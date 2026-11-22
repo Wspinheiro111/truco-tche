@@ -932,7 +932,7 @@ function show(id){
   SFX.click();
 }
 
-function toggleAISection(){
+function openAISelection(){
   // Guard: exige login para jogar
   const _lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   if (!_lu) {
@@ -943,10 +943,10 @@ function toggleAISection(){
     if (infoEl) { infoEl.textContent = 'Faça login para começar a jogar e registrar suas partidas!'; infoEl.classList.remove('hidden'); }
     return;
   }
-  const s=document.getElementById('ai-section');
-  s.style.display=s.style.display==='none'?'block':'none';
-  if(s.style.display==='block')renderChars();
-  SFX.click();
+  show('ai-selection');
+  renderChars();
+  document.getElementById('char-row').scrollTop = 0;
+  document.getElementById('ai-selection-title').focus();
 }
 
 function toast(msg,type='info',dur=3200){
@@ -1081,7 +1081,9 @@ function renderChars(){
     const ok=TT_P.unlocked.includes(ch.id);
     const stat=TT_P.charStats[ch.id]||{wins:0,losses:0};
     const dots=[1,2,3].map(i=>`<div class="dp${i<=ch.diff?' on':''}"></div>`).join('');
-    const btn=document.createElement('div');
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.disabled=!ok;
     btn.className='cc'+(ok?'':' lk');
     btn.innerHTML=`${!ok?`<span class="cc-lock">🔒${ch.need}v</span>`:''}
       <span class="cc-av">${ch.av}</span>
@@ -4574,7 +4576,7 @@ async function renderOnlineHistory() {
           if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
-            toggleAISection();
+            openAISelection();
           } else if (pendingChar === 'tournament') {
             startTournament();
           } else {
@@ -4623,7 +4625,7 @@ async function renderOnlineHistory() {
           if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
-            toggleAISection();
+            openAISelection();
           } else if (pendingChar === 'tournament') {
             startTournament();
           } else {
@@ -5015,7 +5017,7 @@ function recoverWaitingRoom() {
 
 function restorePendingOnlineNegotiation(state) {
   if (!state || state.turn !== state.myRole) return;
-  const callerName = (role) => role === state.myRole ? state.myName : state.opponentName;
+  const callerName = (role) => state.names?.[role] || (role === state.myRole ? state.myName : state.opponentName);
   if (state.phase === 'truco_neg' && !document.getElementById('m-online-truco')) {
     showOnlineTrucoModal({ level: state.trucoLevel, callerName: callerName(state.trucoCaller) });
   }
