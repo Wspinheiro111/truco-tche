@@ -1442,33 +1442,48 @@ export async function updatePixPaymentStatus(mpPaymentId: string, status: string
                     status === 'refunded' ? 'refunded' : 'pending';
 
   if (status !== 'approved') {
-    await db.update(pixPayments)
-      .set({ status: newStatus as any })
-      .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+    // Um estorno vale também para o que já foi creditado; os demais estados não
+    // sobrescrevem um pagamento já aprovado e creditado.
+    const where = newStatus === 'refunded'
+      ? eq(pixPayments.mpPaymentId, mpPaymentId)
+      : and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false));
+    await db.update(pixPayments).set({ status: newStatus as any }).where(where);
     return false;
   }
 
-  // Marca o crédito antes de creditar, só se ainda não foi creditado. Um aviso do
-  // Mercado Pago e a consulta do jogador chegando juntos creditam uma vez só.
-  const claimed = await db.update(pixPayments)
-    .set({ status: 'approved' as any, credited: true })
-    .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
-  if (claimed[0].affectedRows !== 1) return false;
+  // Marca o crédito, soma o saldo e grava o extrato numa transação só. Um aviso do
+  // Mercado Pago e a consulta do jogador chegando juntos creditam uma vez só, e uma
+  // queda no meio desfaz tudo, deixando o pagamento pronto para ser creditado de novo.
+  return db.transaction(async tx => {
+    const [claimed] = await tx.update(pixPayments)
+      .set({ status: 'approved' as any, credited: true })
+      .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+    if (claimed.affectedRows !== 1) return false;
 
-  try {
-    await creditPilas(
-      payment.userId,
-      payment.pilasToCredit,
-      `Compra de ${payment.pilasToCredit} pilas via Pix`,
-      mpPaymentId
-    );
-  } catch (error) {
-    await db.update(pixPayments)
-      .set({ credited: false })
-      .where(eq(pixPayments.mpPaymentId, mpPaymentId));
-    throw error;
-  }
-  return true; // pilas credited
+    const amount = payment.pilasToCredit;
+    await tx.insert(pilasBalance)
+      .values({ userId: payment.userId, balance: 0, totalPurchased: 0, totalSpent: 0 })
+      .onDuplicateKeyUpdate({ set: { userId: payment.userId } });
+    await tx.update(pilasBalance)
+      .set({
+        balance: sql`${pilasBalance.balance} + ${amount}`,
+        totalPurchased: sql`${pilasBalance.totalPurchased} + ${amount}`,
+      })
+      .where(eq(pilasBalance.userId, payment.userId));
+    const rows = await tx.select({ balance: pilasBalance.balance })
+      .from(pilasBalance)
+      .where(eq(pilasBalance.userId, payment.userId))
+      .limit(1);
+    await tx.insert(pilasTransactions).values({
+      userId: payment.userId,
+      type: 'purchase',
+      amount,
+      description: `Compra de ${amount} pilas via Pix`,
+      referenceId: mpPaymentId,
+      balanceAfter: rows[0]?.balance ?? amount,
+    });
+    return true; // pilas credited
+  });
 }
 
 /**
