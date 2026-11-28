@@ -61,6 +61,8 @@ interface RoomData {
   turnTimerPlayer: Player | null;
   /** Versão do snapshot no banco para controlar concorrência entre instâncias. */
   snapshotVersion: number | null;
+  /** Marca que o encerramento já foi anunciado e gravado nesta instância. */
+  gameEnded?: boolean;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -2408,12 +2410,16 @@ function emitGameState(io: Server, room: RoomData) {
 
 // ── Helper: end game and persist ──
 async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false, left = false) {
-  // Guard: prevent double-call if game already ended
-  if (!room.state || room.state.phase === "game_over") return;
+  // Guard: prevent double-call if game already ended. O motor já devolve a fase
+  // game_over quando a última jogada fecha a partida, então a fase sozinha não
+  // indica que o resultado foi anunciado e gravado.
+  if (!room.state || room.gameEnded) return;
+  room.gameEnded = true;
   clearTurnTimer(room); // Stop turn timer when game ends
   room.state.phase = "game_over";
   room.state.winner = winner;
   if (!await persistRoomState(room, left ? "leave_match" : `game_over:${winner}`)) {
+    room.gameEnded = false;
     return;
   }
   playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
