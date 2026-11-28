@@ -3910,8 +3910,11 @@ let _obStep = 0;
 
 function startOnboarding() {
   if (localStorage.getItem('truco_ob_done')) return;
+  const overlay = document.getElementById('ob-overlay');
+  if (!overlay) return;
   _obStep = 0;
-  document.getElementById('ob-overlay').classList.remove('hidden');
+  overlay.style.display = '';
+  overlay.classList.remove('hidden');
   showObStep(0);
 }
 
@@ -3934,8 +3937,13 @@ function showObStep(idx) {
     if (el) {
       const r = el.getBoundingClientRect();
       spotlight.style.cssText = `top:${r.top-8}px;left:${r.left-8}px;width:${r.width+16}px;height:${r.height+16}px;`;
-      tip.style.top = (r.bottom + 16) + 'px';
-      tip.style.left = Math.max(8, r.left) + 'px';
+      // A dica fica dentro da tela: abaixo do alvo quando cabe, senão acima dele.
+      tip.style.transform = 'none';
+      const tipBox = tip.getBoundingClientRect();
+      const below = r.bottom + 16;
+      const top = below + tipBox.height <= innerHeight - 8 ? below : Math.max(8, r.top - 16 - tipBox.height);
+      tip.style.top = top + 'px';
+      tip.style.left = Math.max(8, Math.min(r.left, innerWidth - tipBox.width - 8)) + 'px';
     }
   } else {
     spotlight.style.cssText = 'width:0;height:0;box-shadow:none;';

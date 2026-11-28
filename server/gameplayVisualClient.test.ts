@@ -42,6 +42,15 @@ describe("gameplay visual contract", () => {
     expect(html).toContain("const played = showLastTrick ? lastTrickCards : state.table;");
   });
 
+  it("tem a marcação das telas que o runtime abre", () => {
+    const ids = new Set([...legacyMarkup.matchAll(/id="([^"]+)"/g)].map(m => m[1]));
+    for (const id of ["m-go", "go-score", "shop-scr", "shop-content", "regional-scr", "region-grid", "admin-scr", "admin-sponsor-list",
+      "admin-tab-monitoring", "m-sponsor-form", "m-delete-user", "m-history", "hist-list", "coach-overlay", "ob-overlay", "replay-scr", "first-tip"]) {
+      expect(ids.has(id), id).toBe(true);
+    }
+    for (const target of html.matchAll(/show\('([\w-]+)'\)/g)) expect(ids.has(target[1]), target[1]).toBe(true);
+  });
+
   it("reconcilia rapidamente o estado persistido entre instâncias durante a espera e após ações", () => {
     expect(html).toContain("const ONLINE_STATE_SYNC_WAITING_MS = 700");
     expect(html).toContain("const ONLINE_STATE_SYNC_PLAYING_MS = 1200");
