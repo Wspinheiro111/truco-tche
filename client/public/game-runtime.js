@@ -8031,11 +8031,11 @@ async function loadAdminMonitoring() {
           const isPlaying = r.status === 'playing';
           const statusDot = isPlaying ? '<span style="color:#e94560">●</span>' : '<span style="color:#4ecdc4">●</span>';
           const statusLabel = isPlaying ? 'Jogando' : 'Aguardando';
-          const guestLabel = r.guestName || '<em style="color:#555">aguardando...</em>';
+          const guestLabel = r.guestName ? escapeRoomText(r.guestName) : '<em style="color:#555">aguardando...</em>';
           const duration = r.updatedAt ? Math.round((Date.now() - new Date(r.updatedAt).getTime()) / 60000) : 0;
           return `<div style="display:flex;justify-content:space-between;align-items:center;padding:.45rem .6rem;background:#0f0f23;border-radius:6px;border:1px solid #222">
             <div style="flex:1;min-width:0">
-              <div style="font-size:.78rem;font-weight:600;color:#fff">${r.hostName} <span style="color:#555">vs</span> ${guestLabel}</div>
+              <div style="font-size:.78rem;font-weight:600;color:#fff">${escapeRoomText(r.hostName)} <span style="color:#555">vs</span> ${guestLabel}</div>
               <div style="font-size:.6rem;color:#666;margin-top:.1rem">${statusDot} ${statusLabel} &middot; Sala <code style="color:#4ecdc4">${r.code}</code> &middot; ${r.mode.toUpperCase()}</div>
             </div>
             <div style="font-size:.6rem;color:#555;flex-shrink:0;margin-left:.5rem">${duration}min</div>
@@ -8079,7 +8079,7 @@ async function loadAdminMonitoring() {
           const tourBadge = m.tournamentId ? ' 🏆' : '';
           return `<div style="display:flex;justify-content:space-between;align-items:center;padding:.4rem .6rem;background:#0f0f23;border-radius:6px;border:1px solid #222">
             <div style="flex:1;min-width:0">
-              <div style="font-size:.75rem;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${m.player1Name} <span style="color:#e94560">${m.scoreP1}×${m.scoreP2}</span> ${m.player2Name}${wo}${tourBadge}</div>
+              <div style="font-size:.75rem;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(m.player1Name)} <span style="color:#e94560">${m.scoreP1}×${m.scoreP2}</span> ${escapeRoomText(m.player2Name)}${wo}${tourBadge}</div>
               <div style="font-size:.6rem;color:#555;margin-top:.1rem">${timeStr2} &middot; ${m.mode.toUpperCase()} &middot; ${dur}</div>
             </div>
           </div>`;
