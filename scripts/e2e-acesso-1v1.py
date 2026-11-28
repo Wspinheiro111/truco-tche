@@ -1,0 +1,268 @@
+"""Cadastro, login, PIN antigo, partida contra o Gauchão e partida online 1×1 no Chromium.
+
+Use uma aplicação local e um banco descartável. O teste cadastra quatro jogadores.
+Instale com 'python -m pip install playwright' e 'playwright install chromium'.
+Execute 'python scripts/e2e-acesso-1v1.py' com BASE_URL (padrão localhost:3000).
+CHROMIUM_PATH permite usar um Chromium já instalado.
+"""
+import os
+import re
+import time
+import uuid
+
+from playwright.sync_api import expect, sync_playwright
+
+
+BASE = os.environ.get("BASE_URL", "http://localhost:3000").rstrip("/")
+TIMEOUT = 15_000
+VIEW = """() => {
+    const s = window.sioGameState;
+    if (!s || s.isTeamGame) return null;
+    return {room: s.roomCode, role: s.myRole, turn: s.turn, score: s.score, phase: s.phase,
+            truco: s.trucoLevel, hand: (s.myHand || []).map(c => c.id),
+            cards: (s.table || []).map(c => c.card.id), rounds: s.roundWins || []};
+}"""
+
+
+def new_page(browser, contexts, errors, label):
+    context = browser.new_context(viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True,
+                                  extra_http_headers={"X-Forwarded-Proto": "https"})
+    contexts.append(context)
+    page = context.new_page()
+    page.set_default_timeout(TIMEOUT)
+    page.on("pageerror", lambda error: errors.add(f"{label}: {error} {(error.stack or '').splitlines()[1:3]}"))
+    page.route("https://fonts.**", lambda route: route.abort())
+    page.goto(BASE, wait_until="domcontentloaded")
+    ready(page)
+    return page
+
+
+def ready(page):
+    page.wait_for_function("typeof closeModal === 'function' && typeof localRegister === 'function'")
+
+
+def open_auth(page, screen):
+    page.evaluate("closeModal('m-auth')")
+    page.locator("#home").get_by_role("button", name=screen, exact=True).click()
+
+
+def register_ui(page, name, email, password):
+    open_auth(page, "Criar conta")
+    form = page.locator("#la-register")
+    form.locator("#rg-name").fill(name)
+    form.locator("#rg-email").fill(email)
+    # Senha curta é recusada antes de chegar ao servidor.
+    form.locator("#rg-password").fill("curta")
+    form.locator("#rg-password-confirm").fill("curta")
+    page.evaluate("localRegister()")
+    expect(form.locator("#rg-error")).to_contain_text("8 caracteres")
+    form.locator("#rg-password").fill(password)
+    form.locator("#rg-password-confirm").fill(password)
+    form.locator("#rg-submit").click()
+    page.wait_for_function("window.localUser?.id && window.sioAuthenticated")
+
+
+def login_ui(page, email, secret, ok=True):
+    open_auth(page, "Entrar")
+    page.locator("#li-email").fill(email)
+    page.locator("#li-password").fill(secret)
+    page.locator("#li-submit").click()
+    if ok:
+        page.wait_for_function("window.localUser?.id && window.sioAuthenticated")
+    else:
+        expect(page.locator("#li-error")).to_be_visible()
+        assert page.evaluate("!window.localUser")
+
+
+def logout_ui(page):
+    page.evaluate("openModal('m-auth');laShowScreen('la-logged')")
+    page.get_by_role("button", name="Sair da conta").click()
+    page.wait_for_function("!window.localUser")
+
+
+def check_access(browser, contexts, errors):
+    email = f"{uuid.uuid4().hex}@test.local"
+    page = new_page(browser, contexts, errors, "acesso")
+    register_ui(page, "Teste Senha", email, "senha-forte-123")
+    page.reload(wait_until="domcontentloaded")
+    ready(page)
+    page.wait_for_function("window.localUser?.email && window.sioAuthenticated")
+    logout_ui(page)
+    page.reload(wait_until="domcontentloaded")
+    ready(page)
+    assert page.evaluate("!window.localUser"), "A saída deve encerrar a sessão"
+    login_ui(page, email, "senha-errada-123", ok=False)
+    login_ui(page, email, "senha-forte-123")
+    print("acesso — cadastro, senha curta recusada, sessão após recarregar, saída, senha errada e login", flush=True)
+
+    # Conta antiga criada com PIN de seis dígitos entra pelo mesmo campo.
+    pin_email = f"{uuid.uuid4().hex}@test.local"
+    response = page.context.request.post(BASE + "/api/trpc/localAuth.register", data={
+        "json": {"name": "Teste PIN", "email": pin_email, "pin": "482913"}})
+    assert response.ok, f"Cadastro com PIN: HTTP {response.status}"
+    legacy = new_page(browser, contexts, errors, "pin")
+    login_ui(legacy, pin_email, "482913")
+    print("acesso — conta antiga entrou com o PIN no campo de senha", flush=True)
+
+    # Autorização de WhatsApp: a caixa vem marcada, mas só o botão registra.
+    page.evaluate("closeModal('m-auth');openLegalScreen()")
+    status = page.locator("#legal-whatsapp-status")
+    expect(status).to_contain_text("desativados")
+    expect(page.locator("#legal-whatsapp-optin")).to_be_checked()
+    authorized = page.evaluate("window.trpcQuery('legal.whatsapp').then(r => r.authorized)")
+    assert authorized is False, "Abrir a tela não pode registrar autorização"
+    page.locator("#legal-whatsapp-phone").fill("+55 (55) 99999-0000")
+    page.locator("#legal-whatsapp-form button[type=submit]").click()
+    expect(status).to_contain_text("autorizados")
+    assert page.evaluate("window.trpcQuery('legal.whatsapp').then(r => r.authorized)") is True
+    page.locator("#legal-whatsapp-revoke").click()
+    expect(status).to_contain_text("desativados")
+    assert page.evaluate("window.trpcQuery('legal.whatsapp').then(r => r.authorized)") is False
+    print("acesso — WhatsApp só registra pelo botão e a retirada funciona", flush=True)
+    return page
+
+
+def check_gauchao(page):
+    # O tutorial da primeira partida depende de #ob-overlay, que não está na marcação atual.
+    page.evaluate("localStorage.setItem('truco_ob_done', '1'); show('home')")
+    page.locator(".ai-entry").click()
+    expect(page.locator("#ai-selection")).to_be_visible()
+    page.locator("#char-row .cc", has_text="Gauchão").click()
+    hand = page.locator("#p-hand .hc")
+    expect(hand).to_have_count(3)
+    for key in ("Enter", " "):
+        playable = page.locator("#p-hand .hc:not(.dis)")
+        expect(playable.first).to_be_visible(timeout=TIMEOUT)
+        before = page.locator("#hu-tbl .tc").count()
+        playable.first.focus()
+        page.keyboard.press(key)
+        page.wait_for_function("n => document.querySelectorAll('#hu-tbl .tc').length > n || document.querySelectorAll('#p-hand .hc').length < 3",
+                               arg=before)
+        page.wait_for_timeout(2500)
+    print("Gauchão — partida aberta e cartas jogadas com Enter e Espaço", flush=True)
+
+
+def check_online_1v1(browser, contexts, errors):
+    pages = []
+    for seat in (1, 2):
+        page = new_page(browser, contexts, errors, f"1v1-p{seat}")
+        register_ui(page, f"Online {seat}", f"{uuid.uuid4().hex}@test.local", "senha-forte-123")
+        page.evaluate("closeModal('m-auth')")
+        pages.append(page)
+    host, guest = pages
+    host.evaluate("openOnlineLobby()")
+    host.wait_for_function("window.sioAuthenticated")
+    host.evaluate("socketCreateRoom()")
+    host.wait_for_function("/^[A-Z0-9]{4}$/.test(document.getElementById('sio-rcode').textContent.trim())")
+    room = host.locator("#sio-rcode").inner_text().strip()
+    guest.evaluate("openOnlineLobby()")
+    guest.evaluate("code => { document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", room)
+    for page in pages:
+        expect(page.locator("#online-game")).to_be_visible(timeout=TIMEOUT)
+        page.wait_for_function("window.sioGameState?.myHand?.length === 3")
+    print(f"1v1 — sala {room} criada e aceita, os dois receberam três cartas", flush=True)
+
+    reconnected = refuse_checked = keyboard_checked = False
+    reloaded_role = None
+    moves = 0
+    by_role = {}
+    deadline = time.monotonic() + 600
+    while time.monotonic() < deadline:
+        for page in pages:
+            view = page.evaluate(VIEW)
+            if view:
+                by_role[view["role"]] = page
+        state = host.evaluate(VIEW)
+        if state and state["phase"] == "game_over":
+            break
+        if not state or state["phase"] != "playing" or len(by_role) < 2:
+            host.wait_for_timeout(50)
+            continue
+        actor = by_role[state["turn"]]
+        other = by_role["p2" if state["turn"] == "p1" else "p1"]
+
+        if not reconnected and state["cards"]:
+            # Reconexão com uma carta na mesa: a mão, a vez e o placar voltam iguais.
+            reloaded = other
+            before = reloaded.evaluate(VIEW)
+            reloaded.reload(wait_until="domcontentloaded")
+            ready(reloaded)
+            reloaded.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            expect(reloaded.locator("#online-game")).to_be_visible(timeout=TIMEOUT)
+            after = reloaded.evaluate(VIEW)
+            for key in ("room", "role", "turn", "score", "hand", "cards", "phase"):
+                assert after[key] == before[key], f"1v1: {key} mudou após recarregar: {before[key]} -> {after[key]}"
+            print(f"1v1 — {after['role']} recarregou com uma carta na mesa e recuperou a partida", flush=True)
+            reconnected = True
+            reloaded_role = after["role"]
+            reloaded.evaluate("sio.on('game_over', d => { window.__gameOverSeen = d; })")
+            continue
+
+        if not refuse_checked and state["truco"] == 1 and state["rounds"]:
+            before = state["score"]
+            actor.locator("#og-actions .sb-truco").click()
+            other.locator("#m-online-truco").get_by_role("button", name="Correr").click()
+            host.wait_for_function("prior => { const s = window.sioGameState; return s && (s.score.p1 + s.score.p2) === prior; }",
+                                   arg=before["p1"] + before["p2"] + 1)
+            print(f"1v1 — correu do Truco na vaza {len(state['rounds']) + 1}: placar {host.evaluate(VIEW)['score']}", flush=True)
+            refuse_checked = True
+            continue
+
+        playable = actor.locator("#og-my-hand .hc:not(.dis)")
+        actor.wait_for_function("() => document.querySelector('#og-my-hand .hc:not(.dis)') || window.sioGameState?.phase !== 'playing'")
+        if not playable.count():
+            continue
+        if not keyboard_checked and playable.count() >= 2:
+            playable.first.focus()
+            actor.keyboard.press("Tab")
+            assert playable.nth(1).evaluate("el => el === document.activeElement"), "1v1: Tab não chegou à segunda carta"
+            assert other.locator("#og-my-hand .hc[tabindex='0']").count() == 0, "1v1: carta fora da vez com foco"
+            keyboard_checked = True
+        moves += 1
+        if moves % 3 == 0:
+            playable.first.click()
+        else:
+            playable.first.focus()
+            actor.keyboard.press("Enter" if moves % 3 == 1 else " ")
+        host.wait_for_function("prior => { const s = window.sioGameState; return !s || s.phase !== 'playing' || JSON.stringify((s.table || []).map(t => t.card.id)) !== JSON.stringify(prior) || (s.roundWins || []).length !== %d; }" % len(state["rounds"]),
+                               arg=state["cards"])
+    else:
+        raise AssertionError("1v1: tempo esgotado antes do fim da partida")
+
+    final = host.evaluate(VIEW)
+    assert reconnected and refuse_checked and keyboard_checked, (reconnected, refuse_checked, keyboard_checked)
+    assert final["phase"] == "game_over" and max(final["score"].values()) >= 12, final
+    winner = max(final["score"], key=final["score"].get)
+    for page in pages:
+        view = page.evaluate(VIEW)
+        assert view["score"] == final["score"], (view["score"], final["score"])
+        modal = page.locator("#m-online-gameover")
+        try:
+            expect(modal).to_be_visible(timeout=TIMEOUT)
+        except AssertionError:
+            diag = page.evaluate("({seen: window.__gameOverSeen || null, active: sioGameActive, room: sioRoom, leaving: typeof leavingOnlineMatch !== 'undefined' && leavingOnlineMatch})")
+            raise AssertionError(f"1v1: {view['role']} (recarregou: {view['role'] == reloaded_role}) não viu o resultado final: {diag}")
+        expect(modal).to_contain_text("Vitória" if view["role"] == winner else "Derrota")
+        score = re.search(r"(\d+)\s*[×x]\s*(\d+)", modal.inner_text())
+        assert score and sorted(map(int, score.groups())) == sorted(final["score"].values()), modal.inner_text()
+    print(f"1v1 — placar final igual para os dois: {final['score']}", flush=True)
+
+
+if __name__ == "__main__":
+    failed = False
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        for name, step in (("acesso e Gauchão", lambda c, e: check_gauchao(check_access(browser, c, e))),
+                           ("online 1×1", lambda c, e: check_online_1v1(browser, c, e))):
+            contexts, errors = [], set()
+            try:
+                step(contexts, errors)
+                assert not errors, "Exceções JavaScript: " + "; ".join(sorted(errors))
+            except Exception as exc:
+                failed = True
+                print(f"{name} — FALHOU: {str(exc)[:1500]}", flush=True)
+            finally:
+                for context in contexts:
+                    context.close()
+        browser.close()
+    raise SystemExit(int(failed))
