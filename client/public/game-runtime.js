@@ -4772,6 +4772,7 @@ async function renderOnlineHistory() {
       ctaLog.style.display = 'none';
     }
     setTimeout(refreshHomeActiveRooms, 0);
+    if (document.getElementById('legal-scr')?.classList.contains('on')) loadWhatsappPermission();
   }
 
   // ─── History ───
@@ -4876,6 +4877,7 @@ async function renderOnlineHistory() {
     populateStates();
     updateHomeCTA();
     if (localUser) updateLoggedScreen();
+    if (new URLSearchParams(location.search).has('termos')) openLegalScreen();
     // Verify session with server
     setTimeout(checkSession, 500);
   });
@@ -4999,6 +5001,7 @@ function scheduleOnlineStateSync() {
     sioStateSyncTimer = null;
     if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
     syncOnlineStateNow();
+    if (sioRoom && (document.getElementById('online-game').classList.contains('on') || document.getElementById('online-lobby').classList.contains('on'))) loadOnlineChat();
     sioStateSyncTimer = setTimeout(sync, sioGameActive ? ONLINE_STATE_SYNC_PLAYING_MS : ONLINE_STATE_SYNC_WAITING_MS);
   };
   sioStateSyncTimer = setTimeout(sync, sioGameActive ? ONLINE_STATE_SYNC_PLAYING_MS : ONLINE_STATE_SYNC_WAITING_MS);
@@ -5164,6 +5167,7 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
+    if (data.roomCode) sioRoom = data.roomCode;
     if (data?.isTeamGame && sioGameState?.roomCode === data.roomCode && data.version < sioGameState.version) return;
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
@@ -5175,6 +5179,9 @@ function ensureSocket() {
     sioGameState = data;
     if (data && Array.isArray(data.roundWins) && data.roundWins.length === 0 && window._ogResolvedTrick) {
       clearOnlineResolvedTrick();
+    }
+    for (const kind of ['truco', 'envido', 'flor']) {
+      if (data.phase !== kind + '_neg' || data.turn !== data.myRole) closeOnlineModal('m-online-' + kind);
     }
     renderOnlineGame(data);
   });
@@ -5194,10 +5201,14 @@ function ensureSocket() {
   });
 
   sio.on('game_over', (data) => {
+    if (!sioGameActive && !leavingOnlineMatch) return;
     sioGameActive = false;
     sioRoom = null;
     sessionStorage.removeItem('truco_active_room');
     stopOnlineStateSync();
+    for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
+    if (leavingOnlineMatch) return;
+    closeOnlineModal('m-leave-online');
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
     showOnlineGameOver(isMe, data);
   });
@@ -5208,7 +5219,7 @@ function ensureSocket() {
 
   sio.on('truco_accepted', (data) => {
     closeOnlineModal('m-online-truco');
-    toast(`Truco aceito! Vale ${data.level}`, 'info');
+    toast(`${TT_TN[data.level]} aceito. Vale ${TT_TP[data.level]} pontos.`, 'info');
   });
 
   sio.on('truco_refused', (data) => {
@@ -5424,16 +5435,10 @@ function ensureSocket() {
     }, 150);
   });
 
-  sio.on('chat_msg', (data) => {
-    // Se estiver na sala de espera (lobby), mostrar no chat do lobby
-    var lobbyChat = document.getElementById('sio-lobby-chat');
-    var onlineGameVisible = document.getElementById('online-game') && document.getElementById('online-game').classList.contains('on');
-    if (lobbyChat && lobbyChat.style.display !== 'none' && !onlineGameVisible) {
-      appendLobbyChat(data.name, data.msg, false);
-    } else {
-      appendOnlineChat(data.name, data.msg, false);
-    }
+  sio.on('room_chat_notice', (data) => {
+    if (data.roomCode === sioRoom) loadOnlineChat();
   });
+  sio.on('negotiation_voice', speakOnlineNegotiation);
   sio.on('quick_chat', (data) => {
     const isMine = data.socketId === sio.id;
     if (!isMine) {
@@ -5749,12 +5754,7 @@ function shareRoomGeneric() {
   SFX.click && SFX.click();
 }
 function sendLobbyChat() {
-  var inp = document.getElementById('sio-lobby-chat-input');
-  if (!inp || !inp.value.trim() || !sio) return;
-  var msg = inp.value.trim();
-  sio.emit('chat_msg', { msg });
-  appendLobbyChat(sioMyName, msg, true);
-  inp.value = '';
+  sendRoomChat(document.getElementById('sio-lobby-chat-input'));
 }
 function appendLobbyChat(name, msg, isMine) {
   var area = document.getElementById('sio-lobby-chat-area');
@@ -7087,12 +7087,6 @@ function emitOnlineGameplayAction(type, payload, callback) {
   return sio.emit(type, payload, callback);
 }
 
-function emitOnlineModalAction(type, payload) {
-  if (!sio) return;
-  if (sioGameState?.isTeamGame) sio.emit('team_action', { type, ...(payload || {}) });
-  else sio.emit(type, payload || {});
-}
-
 function normalizeTeamStateForTable(state) {
   const myTeam = state.team;
   const opponentTeam = myTeam === 'A' ? 'B' : 'A';
@@ -7333,8 +7327,15 @@ function renderOnlineGame(state) {
   }
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
-  actionsEl.innerHTML = '';
-  if (!resolvedTrick && isMyTurn && state.phase === 'playing') {
+  const showActions = !resolvedTrick && isMyTurn;
+  const actionsKey = showActions
+    ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor])
+    : '';
+  // Updates with the same actions must preserve focus and the target of a tap.
+  if (actionsEl.dataset.actionsKey === actionsKey) return;
+  actionsEl.dataset.actionsKey = actionsKey;
+  actionsEl.replaceChildren();
+  if (showActions) {
     // Truco button
     if (state.canTruco) {
       const trucoBtn = document.createElement('button');
@@ -7352,10 +7353,7 @@ function renderOnlineGame(state) {
       const envidoBtn = document.createElement('button');
       envidoBtn.className = 'sb sb-envido';
       envidoBtn.textContent = '🎯 Envido';
-      envidoBtn.onclick = () => emitOnlineGameplayAction('call_envido', { action: 'envido' }, (r) => {
-        if (r?.error) return toast(r.error, 'warn');
-        syncOnlineStateNow();
-      });
+      envidoBtn.onclick = openOnlineEnvidoPicker;
       actionsEl.appendChild(envidoBtn);
     }
     // Flor button
@@ -7441,56 +7439,81 @@ if (new URLSearchParams(window.location.search).has('layoutAudit')) {
 
 // ── Modals for Truco/Envido/Flor challenges ──
 function showOnlineTrucoModal(data) {
-  const level = data.level;
-  const labels = { 1: 'Truco!', 2: 'Retruco!', 3: 'Vale 4!' };
-  let html = `
-    <div class="modal-overlay" id="m-online-truco" style="display:flex">
-      <div class="modal" style="max-width:340px">
-        <div style="font-size:2rem;text-align:center;margin-bottom:.5rem">🃏</div>
-        <div style="font-size:1.1rem;font-weight:700;text-align:center;margin-bottom:.3rem">${data.callerName} pediu ${labels[level] || 'Truco!'}</div>
-        <div style="font-size:.75rem;color:var(--txt3);text-align:center;margin-bottom:1rem">Vale ${level * 3 || 3} pontos</div>
-        <div style="display:flex;gap:.5rem;justify-content:center">
-          <button onclick="emitOnlineModalAction('accept_truco');closeOnlineModal('m-online-truco')" style="background:var(--tg-green);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">✅ Aceitar</button>
-          ${level < 3 ? `<button onclick="emitOnlineModalAction(sioGameState?.isTeamGame ? 'call_truco' : 'raise_truco');closeOnlineModal('m-online-truco')" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">🔥 ${level === 1 ? 'Retruco!' : 'Vale 4!'}</button>` : ''}
-          <button onclick="emitOnlineModalAction('refuse_truco');closeOnlineModal('m-online-truco')" style="background:var(--tg-red);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">❌ Correr</button>
+  const { level } = data;
+  const name = TT_TN[level];
+  const points = TT_TP[level];
+  const previousPoints = TT_TP[level - 1];
+  const nextName = TT_TN[level + 1];
+  if (!name || !previousPoints) return;
+  const current = document.getElementById('m-online-truco');
+  if (current?.dataset.level === String(level)) return;
+  current?.remove();
+
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal" id="m-online-truco" role="dialog" aria-modal="true"
+      aria-labelledby="online-truco-title" data-level="${level}">
+      <div class="sheet online-truco-sheet">
+        <div class="sh-ttl" id="online-truco-title">${name}</div>
+        <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
+        <div class="sh-stakes"><strong>${points} pontos</strong> em jogo · Correr concede ${previousPoints} ${previousPoints === 1 ? 'ponto' : 'pontos'}</div>
+        <div class="mbtns">
+          <button type="button" class="mb mb-yes" onclick="respondToOnlineBid('m-online-truco', 'accept_truco')">Aceitar</button>
+          ${nextName ? `<button type="button" class="mb mb-raise" onclick="respondToOnlineBid('m-online-truco', 'raise_truco')">Pedir ${nextName} · ${TT_TP[level + 1]} pontos</button>` : ''}
+          <button type="button" class="mb mb-no" onclick="respondToOnlineBid('m-online-truco', 'refuse_truco')">Correr</button>
         </div>
       </div>
-    </div>`;
-  document.body.insertAdjacentHTML('beforeend', html);
+    </div>`);
+}
+
+function respondToOnlineBid(modalId, action, payload = {}) {
+  const modal = document.getElementById(modalId);
+  if (!modal || !sio?.connected) {
+    toast('Aguarde a reconexão para responder.', 'warn');
+    return;
+  }
+  const buttons = modal.querySelectorAll('button');
+  buttons.forEach(button => { button.disabled = true; });
+  emitOnlineGameplayAction(action, payload, result => {
+    if (result?.ok) modal.remove();
+    else {
+      buttons.forEach(button => { button.disabled = false; });
+      toast(result?.error || 'Não foi possível responder. Tente novamente.', 'warn');
+    }
+  });
 }
 
 function showOnlineEnvidoModal(data) {
-  let html = `
-    <div class="modal-overlay" id="m-online-envido" style="display:flex">
-      <div class="modal" style="max-width:340px">
-        <div style="font-size:2rem;text-align:center;margin-bottom:.5rem">🎯</div>
-        <div style="font-size:1.1rem;font-weight:700;text-align:center;margin-bottom:.3rem">${data.callerName} pediu ${data.action}!</div>
-        <div style="font-size:.75rem;color:var(--txt3);text-align:center;margin-bottom:1rem">Aposta: ${data.bet} pontos</div>
-        <div style="display:flex;gap:.5rem;justify-content:center">
-          <button onclick="emitOnlineModalAction('accept_envido');closeOnlineModal('m-online-envido')" style="background:var(--tg-green);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">✅ Aceitar</button>
-          <button onclick="emitOnlineModalAction('refuse_envido');closeOnlineModal('m-online-envido')" style="background:var(--tg-red);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">❌ Recusar</button>
-        </div>
-      </div>
-    </div>`;
-  document.body.insertAdjacentHTML('beforeend', html);
+  const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
+  showOnlineSideBid('envido', title, data);
 }
 
 function showOnlineFlorModal(data) {
-  let html = `
-    <div class="modal-overlay" id="m-online-flor" style="display:flex">
-      <div class="modal" style="max-width:340px">
-        <div style="font-size:2rem;text-align:center;margin-bottom:.5rem">🌸</div>
-        <div style="font-size:1.1rem;font-weight:700;text-align:center;margin-bottom:.3rem">Flor!</div>
-        <div style="font-size:.75rem;color:var(--txt3);text-align:center;margin-bottom:1rem">Aposta: ${data.bet} pontos</div>
-        <div style="display:flex;gap:.5rem;justify-content:center;flex-wrap:wrap">
-          <button onclick="emitOnlineModalAction('accept_flor');closeOnlineModal('m-online-flor')" style="background:var(--tg-green);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">✅ Aceitar</button>
-          <button onclick="emitOnlineModalAction('refuse_flor');closeOnlineModal('m-online-flor')" style="background:var(--tg-red);color:#fff;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.8rem">❌ Recusar</button>
-          ${data.action === 'flor' ? `<button onclick="emitOnlineModalAction('call_flor',{action:'contra_flor'});closeOnlineModal('m-online-flor')" style="background:var(--tg-gold);color:#2b1705;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:800;cursor:pointer;font-size:.8rem">Contra-Flor</button>` : ''}
-          ${data.action === 'contra_flor' ? `<button onclick="emitOnlineModalAction('call_flor',{action:'contra_flor_resto'});closeOnlineModal('m-online-flor')" style="background:var(--tg-gold);color:#2b1705;border:none;padding:.5rem 1rem;border-radius:var(--r);font-weight:800;cursor:pointer;font-size:.8rem">Contra-Flor e o Resto</button>` : ''}
+  const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
+  const hasFlor = sioGameState?.hasFlor?.[sioGameState.myRole];
+  const raise = hasFlor && data.action === 'flor' ? { action: 'contra_flor', label: 'Contra-Flor' } :
+    hasFlor && data.action === 'contra_flor' ? { action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
+  showOnlineSideBid('flor', title, data, raise);
+}
+
+function showOnlineSideBid(kind, title, data, raise = null) {
+  if (typeof title !== 'string') return;
+  const id = 'm-online-' + kind;
+  const existing = document.getElementById(id);
+  if (existing?.dataset.action === data.action) return;
+  existing?.remove();
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" data-action="${data.action}">
+      <div class="sheet">
+        <div class="sh-ttl" id="${id}-title">${title}</div>
+        <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
+        <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
+        <div class="mbtns">
+          <button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>
+          ${raise ? `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', 'call_flor', {action:'${raise.action}'})">${raise.label}</button>` : ''}
+          <button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>
         </div>
       </div>
-    </div>`;
-  document.body.insertAdjacentHTML('beforeend', html);
+    </div>`);
 }
 
 function closeOnlineModal(id) {
@@ -7506,7 +7529,7 @@ function showOnlineGameOver(isWin, data) {
         <div style="font-size:3rem;margin-bottom:.5rem">${isWin ? '🏆' : '😔'}</div>
         <div style="font-size:1.3rem;font-weight:700;margin-bottom:.3rem;color:${isWin ? 'var(--tg-green)' : 'var(--tg-red)'}">${isWin ? 'Vitória!' : 'Derrota'}</div>
         <div style="font-size:1.5rem;font-weight:900;margin:.5rem 0">${scores.join(' × ')}</div>
-        ${data.isWalkover ? '<div style="font-size:.7rem;color:var(--txt3)">Adversário desconectou (W.O.)</div>' : ''}
+        ${data.left ? '<div class="sh-sub">A partida terminou por saída da mesa.</div>' : data.isWalkover ? '<div class="sh-sub">Adversário desconectou (W.O.)</div>' : ''}
         <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem">
           <button onclick="closeOnlineModal('m-online-gameover');show('online-lobby')" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
         </div>
@@ -7516,23 +7539,249 @@ function showOnlineGameOver(isWin, data) {
 }
 
 // ── Chat ──
-function appendOnlineChat(name, msg, isMine) {
+function appendOnlineChat(name, msg, isMine, notice = false) {
   const chatEl = document.getElementById('og-chat-area');
   if (!chatEl) return;
   const div = document.createElement('div');
-  div.className = 'chat-msg ' + (isMine ? 'mine' : 'theirs');
-  div.textContent = isMine ? msg : `${name}: ${msg}`;
+  div.className = 'chat-msg ' + (notice ? 'notice' : isMine ? 'mine' : 'theirs');
+  div.textContent = notice || isMine ? msg : `${name}: ${msg}`;
   chatEl.appendChild(div);
+  while (chatEl.childElementCount > 100) chatEl.firstElementChild.remove();
   chatEl.scrollTop = chatEl.scrollHeight;
 }
 
+let chatRoom = null;
+let chatCursor = 0;
+let chatLoading = false;
+
+function loadOnlineChat() {
+  if (!sio?.connected || !sioAuthenticated || !sioRoom || chatLoading) return;
+  if (chatRoom !== sioRoom) {
+    chatRoom = sioRoom;
+    chatCursor = 0;
+    document.getElementById('og-chat-area').replaceChildren();
+    document.getElementById('sio-lobby-chat-area')?.replaceChildren();
+  }
+  chatLoading = true;
+  sio.timeout(5000).emit('chat_history', { after: chatCursor }, (error, data) => {
+    chatLoading = false;
+    if (error || !data?.messages || data.roomCode !== sioRoom) return;
+    for (const entry of data.messages) {
+      if (entry.id <= chatCursor) continue;
+      chatCursor = entry.id;
+      const isMine = entry.senderId === window.localUser?.id;
+      const notice = entry.senderId === null;
+      appendOnlineChat(entry.senderName, entry.text, isMine, notice);
+      if (document.getElementById('online-lobby').classList.contains('on')) {
+        appendLobbyChat(entry.senderName || 'Moderação', entry.text, isMine);
+      }
+      if (notice) toast(entry.text, 'warn');
+    }
+  });
+}
+
+function toggleOnlineChat() {
+  const panel = document.getElementById('og-chat-panel');
+  const toggle = document.getElementById('og-chat-toggle');
+  panel.hidden = !panel.hidden;
+  toggle.setAttribute('aria-expanded', String(!panel.hidden));
+  if (!panel.hidden) {
+    loadOnlineChat();
+    document.getElementById('og-chat-input').focus();
+  } else {
+    toggle.focus();
+  }
+}
+
+function sendRoomChat(input) {
+  const msg = input?.value.trim();
+  if (!msg || !sio?.connected || input.readOnly) return;
+  input.readOnly = true;
+  sio.timeout(5000).emit('chat_msg', { msg }, (error, result) => {
+    input.readOnly = false;
+    if (error || !result?.ok) {
+      toast(result?.error || 'Não foi possível enviar a mensagem.', 'warn');
+      return;
+    }
+    input.value = '';
+    loadOnlineChat();
+  });
+}
+
 function sendOnlineChat() {
-  const inp = document.getElementById('og-chat-input');
-  if (!inp || !inp.value.trim() || !sio) return;
-  const msg = inp.value.trim();
-  sio.emit('chat_msg', { msg });
-  appendOnlineChat(sioMyName, msg, true);
-  inp.value = '';
+  sendRoomChat(document.getElementById('og-chat-input'));
+}
+
+let leavingOnlineMatch = false;
+function confirmLeaveOnlineMatch() {
+  if (!sioGameActive) {
+    show('online-lobby');
+    return;
+  }
+  if (document.getElementById('m-leave-online')) return;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal" id="m-leave-online" role="dialog" aria-modal="true" aria-labelledby="leave-online-title">
+      <div class="sheet">
+        <div class="sh-ttl" id="leave-online-title">Sair da mesa?</div>
+        <p class="sh-sub">Ao sair, a vitória vai para o adversário ou para a equipe adversária.</p>
+        <div class="mbtns">
+          <button type="button" class="mb mb-sec" onclick="closeOnlineModal('m-leave-online')">Continuar jogando</button>
+          <button type="button" class="mb mb-no" onclick="leaveOnlineMatch(this)">Confirmar saída</button>
+        </div>
+      </div>
+    </div>`);
+}
+
+function leaveOnlineMatch(button) {
+  if (leavingOnlineMatch) return;
+  if (!sio?.connected) return toast('Aguarde a reconexão para sair da mesa.', 'warn');
+  leavingOnlineMatch = true;
+  button.disabled = true;
+  sio.timeout(10000).emit('leave_match', {}, (error, result) => {
+    leavingOnlineMatch = false;
+    button.disabled = false;
+    if ((error || !result?.ok) && sioGameActive) {
+      return toast(result?.error || 'Não foi possível confirmar a saída.', 'warn');
+    }
+    closeOnlineModal('m-leave-online');
+    document.getElementById('og-chat-panel').hidden = true;
+    document.getElementById('og-chat-toggle').setAttribute('aria-expanded', 'false');
+    show('online-lobby');
+    setOnlineLobbyMode('browse');
+    refreshActiveRooms();
+  });
+}
+
+const onlineVoiceVersions = new Map();
+let onlineVoiceEnabled = false;
+
+function toggleOnlineVoice() {
+  if (!window.speechSynthesis || typeof SpeechSynthesisUtterance !== 'function') {
+    return toast('A voz não está disponível neste navegador.', 'warn');
+  }
+  onlineVoiceEnabled = !onlineVoiceEnabled;
+  const button = document.getElementById('og-voice-toggle');
+  button.setAttribute('aria-pressed', String(onlineVoiceEnabled));
+  button.textContent = onlineVoiceEnabled ? 'Silenciar voz' : 'Ativar voz';
+  if (onlineVoiceEnabled) playOnlineVoice('Voz ativada');
+  else window.speechSynthesis.cancel();
+}
+
+function playOnlineVoice(text) {
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'pt-BR';
+  const voice = window.speechSynthesis.getVoices().find(item => item.lang.toLowerCase().startsWith('pt'));
+  if (voice) utterance.voice = voice;
+  window.speechSynthesis.speak(utterance);
+}
+
+function speakOnlineNegotiation(cue) {
+  if (!onlineVoiceEnabled || !sioGameActive || !cue?.text || typeof cue.id !== 'string') return;
+  const [roomCode, versionString] = cue.id.split(':');
+  const version = Number(versionString);
+  if (!Number.isSafeInteger(version) || (sioRoom && roomCode !== sioRoom) || version <= (onlineVoiceVersions.get(roomCode) ?? -1)) return;
+  onlineVoiceVersions.set(roomCode, version);
+  playOnlineVoice(cue.text);
+}
+
+function openOnlineEnvidoPicker() {
+  if (document.getElementById('m-online-envido-pick')) return;
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal" id="m-online-envido-pick" role="dialog" aria-modal="true" aria-labelledby="envido-pick-title">
+      <div class="sheet">
+        <div class="sh-ttl" id="envido-pick-title">Pedir Envido</div>
+        <div class="mbtns">
+          <button type="button" class="mb mb-yes" onclick="requestOnlineEnvido('envido')">Envido</button>
+          <button type="button" class="mb mb-yes" onclick="requestOnlineEnvido('real_envido')">Real Envido</button>
+          <button type="button" class="mb mb-yes" onclick="requestOnlineEnvido('falta_envido')">Falta Envido</button>
+          <button type="button" class="mb mb-sec" onclick="closeOnlineModal('m-online-envido-pick')">Voltar</button>
+        </div>
+      </div>
+    </div>`);
+}
+
+function requestOnlineEnvido(action) {
+  closeOnlineModal('m-online-envido-pick');
+  emitOnlineGameplayAction('call_envido', { action }, result => {
+    if (result?.error) return toast(result.error, 'warn');
+    syncOnlineStateNow();
+  });
+}
+
+async function openLegalScreen() {
+  show('legal-scr');
+  loadWhatsappPermission();
+  try {
+    const contact = document.getElementById('legal-contact');
+    const { email, controller } = await window.trpcQuery('legal.contact');
+    contact.replaceChildren(document.createTextNode(controller ? controller + ' · Canal de privacidade: ' : 'Canal de privacidade: '));
+    if (email) {
+      const link = document.createElement('a');
+      link.href = 'mailto:' + email;
+      link.textContent = email;
+      contact.append(link);
+    } else {
+      contact.textContent = 'Canal de privacidade em configuração.';
+    }
+  } catch {
+    document.getElementById('legal-contact').textContent = 'Canal de privacidade temporariamente indisponível.';
+  }
+}
+
+async function loadWhatsappPermission() {
+  const form = document.getElementById('legal-whatsapp-form');
+  const revoke = document.getElementById('legal-whatsapp-revoke');
+  const status = document.getElementById('legal-whatsapp-status');
+  const login = document.getElementById('legal-login-button');
+  form.hidden = revoke.hidden = true;
+  login.hidden = Boolean(window.localUser);
+  if (!window.localUser) {
+    status.textContent = 'Entre na conta para configurar sua autorização.';
+    return;
+  }
+  try {
+    const { authorized, phone } = await window.trpcQuery('legal.whatsapp');
+    document.getElementById('legal-whatsapp-phone').value = phone || window.localUser.phone || '';
+    document.getElementById('legal-whatsapp-optin').checked = true;
+    form.hidden = false;
+    revoke.hidden = !authorized;
+    status.textContent = authorized ? 'Envios por WhatsApp autorizados.' : 'Envios por WhatsApp desativados.';
+  } catch {
+    status.textContent = 'Não foi possível carregar a autorização. Abra esta tela novamente para tentar.';
+  }
+}
+
+async function saveWhatsappPermission() {
+  if (!document.getElementById('legal-whatsapp-optin').checked) return;
+  const phone = document.getElementById('legal-whatsapp-phone').value.trim();
+  const status = document.getElementById('legal-whatsapp-status');
+  const button = document.querySelector('#legal-whatsapp-form button[type=submit]');
+  if (!/^[1-9][0-9]{9,14}$/.test(phone.replace(/[\s()+-]/g, ''))) {
+    status.textContent = 'Informe o número com código do país e DDD.';
+    return;
+  }
+  button.disabled = true;
+  try {
+    await window.trpcMutation('legal.authorizeWhatsapp', { phone });
+    await loadWhatsappPermission();
+  } catch {
+    status.textContent = 'Não foi possível salvar a autorização. Tente novamente.';
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function revokeWhatsappPermission() {
+  const button = document.getElementById('legal-whatsapp-revoke');
+  button.disabled = true;
+  try {
+    await window.trpcMutation('legal.revokeWhatsapp', {});
+    await loadWhatsappPermission();
+  } catch {
+    document.getElementById('legal-whatsapp-status').textContent = 'Não foi possível retirar a autorização. Tente novamente.';
+  } finally {
+    button.disabled = false;
+  }
 }
 
 // Multiplayer online (Socket.io) carregado

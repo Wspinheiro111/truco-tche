@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { io } from "socket.io-client";
 
 const baseUrl = process.env.PRIMARY_URL || "http://localhost:3000";
@@ -64,6 +65,22 @@ try {
   const joined = await new Promise(resolve => guest.emit("join_room", { code: room.code }, resolve));
   if (!joined?.success) throw new Error(`O segundo cliente não entrou na sala descoberta: ${joined?.error || "erro desconhecido"}`);
   await Promise.all([hostStarted, guestStarted]);
+
+  const stateOnSync = waitFor(host, "game_state");
+  const synced = await host.timeout(8000).emitWithAck("sync_game_state", {});
+  assert.equal(synced.ok, true);
+  const syncedState = await stateOnSync;
+  assert.equal(syncedState.canTruco, true);
+  assert.equal(syncedState.canEnvido, !syncedState.hasFlor.p1 && !syncedState.hasFlor.p2);
+  assert.equal(syncedState.canFlor, syncedState.hasFlor.p1);
+
+  const stateOnReconnect = waitFor(host, "game_state");
+  const reconnected = await host.timeout(8000).emitWithAck("reconnect_game", {});
+  assert.equal(reconnected.success, true);
+  const recovered = await stateOnReconnect;
+  for (const key of ["canTruco", "canEnvido", "canFlor"]) {
+    assert.equal(recovered[key], syncedState[key], key);
+  }
 
   console.log(JSON.stringify({
     ok: true,

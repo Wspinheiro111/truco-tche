@@ -8,14 +8,16 @@ import { randomInt } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, getPlayerView,
+  callFlor, acceptFlor, refuseFlor, fold, getPlayerView, isBeforeFirstCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
-import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
+import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, sql } from "drizzle-orm";
 import { sdk } from "./_core/sdk";
+import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
+import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
@@ -276,6 +278,11 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
 }
 
 // ── Initialize Socket.io ──
+function voiceCue(roomCode: string, version: number, eventId: string | null, level: number) {
+  const text = onlineVoiceText(eventId, level);
+  return text ? { id: `${roomCode}:${version}`, text } : undefined;
+}
+
 export function initSocketServer(httpServer: HttpServer): Server {
   const io = new Server(httpServer, {
     cors: { origin: "*", methods: ["GET", "POST"] },
@@ -283,6 +290,11 @@ export function initSocketServer(httpServer: HttpServer): Server {
     transports: ["websocket", "polling"],
   });
   socketIo = io;
+  const cleanChat = () => cleanExpiredChatMessages().catch(err => console.error("[Chat] Cleanup failed:", err));
+  void cleanChat();
+  const chatCleanupTimer = setInterval(() => void cleanChat(), 60 * 60 * 1000);
+  chatCleanupTimer.unref();
+  httpServer.once("close", () => clearInterval(chatCleanupTimer));
   console.log("[Socket.io] Multiplayer server initialized");
 
   // ── Startup cleanup: closes only abandoned waiting rooms ──
@@ -978,12 +990,11 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Team Game Actions (Mesa Presencial 2×2 e 3×3) ──
-    async function endTeamGame(room: TeamRoomData, winner: Team) {
+    async function endTeamGame(room: TeamRoomData, winner: Team, left = false) {
       if (!room.state) return;
-      await persistTeamRoomState(room, "team_game_finished");
       await (await db()).update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, room.code));
       playersInGame = Math.max(0, playersInGame - room.maxPlayers);
-      io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true });
+      io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
       room.participants.forEach(participant => userToRoom.delete(participant.userId));
       broadcastOnlineStats();
     }
@@ -1024,7 +1035,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       try {
         let result: { state: TeamGameState; handWinner?: Team; gameWinner?: Team; envidoWinner?: Team; florWinner?: Team; points?: number } | null = null;
         switch (data.type) {
-          case "call_truco": room.state = callTeamTruco(room.state, player); emitTeamToPlayer(io, room, room.state.turn, "truco_called", { level: room.state.trucoLevel, callerName: room.participants.get(player)?.userName }); break;
+          case "call_truco": room.state = callTeamTruco(room.state, player); break;
+          case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
           case "accept_truco": room.state = acceptTeamTruco(room.state, player); io.to(room.code).emit("truco_accepted", { level: room.state.trucoLevel }); break;
           case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; io.to(room.code).emit("truco_refused", { winnerName: `Equipe ${result.handWinner}` }); break;
           case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); emitTeamToPlayer(io, room, room.state.turn, "envido_called", { action: data.action, bet: room.state.envidoBet, callerName: room.participants.get(player)?.userName }); break;
@@ -1035,8 +1047,17 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: false, points: result.points, teamGame: true }); break;
           default: throw new Error("Ação de equipe inválida");
         }
-        if (!await persistTeamRoomState(room, `team_action:${data.type}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
+        const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
+        if (!await persistTeamRoomState(room, eventId)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         emitTeamGameState(io, room);
+        if (data.type === "call_truco" || data.type === "raise_truco") {
+          emitTeamToPlayer(io, room, room.state.turn, "truco_called", {
+            level: room.state.trucoLevel,
+            callerName: room.participants.get(player)?.userName,
+          });
+        }
+        const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state.trucoLevel);
+        if (cue) io.to(room.code).emit("negotiation_voice", cue);
         if (result?.gameWinner) await endTeamGame(room, result.gameWinner);
         else if (result?.handWinner) setTimeout(() => { void dealNextTeamHand(room, `next_hand:${data.type}`); }, 1500);
         cb?.({ ok: true });
@@ -1279,23 +1300,82 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e: any) { cb?.({ error: e.message }); }
     });
 
-    // ── Chat ──
-    socket.on("chat_msg", (data: { msg: string }) => {
-      const room = getRoomForSocket(socket.id);
-      if (!room) return;
+    socket.on("leave_match", async (_data, cb) => {
+      const code = socketToRoom.get(socket.id);
       const user = socketToUser.get(socket.id);
-      socket.to(room.code).emit("chat_msg", { name: user?.userName || "?", msg: data.msg });
+      if (!code || !user) return cb?.({ error: "Partida indisponível" });
+      try {
+        const teamRoom = teamRooms.get(code);
+        const seat = teamRoom && teamRoleForSocket(teamRoom, socket.id);
+        if (teamRoom?.state && seat && teamRoom.state.phase !== "game_over") {
+          const winner = teamRoom.state.teams[seat] === "A" ? "B" : "A";
+          teamRoom.state = { ...teamRoom.state, phase: "game_over", winner };
+          if (!await persistTeamRoomState(teamRoom, "leave_match")) {
+            return cb?.({ error: "A mesa foi atualizada. Tente novamente." });
+          }
+          await endTeamGame(teamRoom, winner, true);
+        } else {
+          const room = rooms.get(code);
+          const role = room && getPlayerRole(room, socket.id);
+          if (!room?.state || !role || room.state.phase === "game_over") return cb?.({ error: "Partida indisponível" });
+          if (!await endOnlineGame(io, room, role === "p1" ? "p2" : "p1", false, true)) {
+            return cb?.({ error: "A mesa foi atualizada. Tente novamente." });
+          }
+        }
+        socketToRoom.delete(socket.id);
+        if (userToRoom.get(user.userId) === code) userToRoom.delete(user.userId);
+        await socket.leave(code);
+        cb?.({ ok: true });
+      } catch (error) {
+        console.error("[Socket] Não foi possível sair da partida:", error);
+        cb?.({ error: "Não foi possível sair. Tente novamente." });
+      }
     });
-    // ── Quick Chat (frases gaúchas pré-definidas) ──
-    socket.on("quick_chat", (data: { phraseId: number }) => {
-      const room = getRoomForSocket(socket.id);
-      if (!room) return;
+
+    let lastChatAt = 0;
+    socket.on("chat_msg", async (data, cb) => {
+      const roomCode = socketToRoom.get(socket.id);
       const user = socketToUser.get(socket.id);
-      // Relay para o adversário e espectadores
-      io.to(room.code).emit("quick_chat", {
-        name: user?.userName || "?",
-        socketId: socket.id,
-        phraseId: data.phraseId,
+      if (!roomCode || !user) return cb?.({ error: "Entre na mesa para conversar." });
+      const message = moderateChat(data?.msg);
+      if (!message) return cb?.({ error: "Escreva uma mensagem de até 160 caracteres." });
+      const now = Date.now();
+      if (now - lastChatAt < 1_000) return cb?.({ error: "Aguarde um instante antes de enviar outra mensagem." });
+      lastChatAt = now;
+      try {
+        const entry = await addChatMessage(roomCode, message.blocked
+          ? { senderId: null, senderName: null, text: CHAT_RULE_NOTICE }
+          : { senderId: user.userId, senderName: user.userName.slice(0, 100), text: message.text });
+        socketToRoom.forEach((code, id) => {
+          if (code === roomCode && socketToUser.has(id)) io.to(id).emit("room_chat_notice", { roomCode });
+        });
+        cb?.({ ok: true, blocked: message.blocked, id: entry.id });
+      } catch (error) {
+        console.error("[Chat] Send failed:", error);
+        cb?.({ error: "Não foi possível enviar a mensagem." });
+      }
+    });
+
+    socket.on("chat_history", async (data, cb) => {
+      const roomCode = socketToRoom.get(socket.id);
+      if (!roomCode || !socketToUser.has(socket.id)) return cb?.({ messages: [] });
+      const after = Number.isSafeInteger(data?.after) && data.after >= 0 ? data.after : 0;
+      try {
+        cb?.({ roomCode, messages: await listChatMessages(roomCode, after) });
+      } catch (error) {
+        console.error("[Chat] Read failed:", error);
+        cb?.({ error: "Não foi possível carregar a conversa." });
+      }
+    });
+
+    socket.on("quick_chat", (data: { phraseId: number }) => {
+      const roomCode = socketToRoom.get(socket.id);
+      const user = socketToUser.get(socket.id);
+      if (!roomCode || !user || !Number.isInteger(data?.phraseId) || data.phraseId < 0 || data.phraseId > 4) return;
+      socketToRoom.forEach((code, id) => {
+        if (code === roomCode && socketToUser.has(id)) {
+          io.to(id).emit("quick_chat", { name: user.userName, socketId: socket.id, phraseId: data.phraseId });
+        }
       });
     });
 
@@ -1849,6 +1929,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         myRole: role,
         myName: room.nameMap[role],
         opponentName: room.nameMap[opponentRole],
+        ...computeCanActions(room.state, role),
         roomCode: resolvedRoomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs,
@@ -1866,7 +1947,22 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!user) return cb?.({ error: "Authentication required" });
 
       const snapshot = await getActiveOnlineGameForUser(user.userId);
-      if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
+      if (!snapshot || snapshot.status !== "active") {
+        const code = socketToRoom.get(socket.id);
+        const finished = code && await getActiveOnlineGameByRoom(code);
+        if (finished && finished.status === "finished" && finished.lastEventId === "leave_match") {
+          const state = JSON.parse(finished.stateJson) as GameState | TeamGameState;
+          socketToRoom.delete(socket.id);
+          if (userToRoom.get(user.userId) === code) userToRoom.delete(user.userId);
+          await socket.leave(finished.roomCode);
+          socket.emit("game_over", { winner: state.winner, score: state.score, teamGame: "kind" in state, left: true });
+          return cb?.({ finished: true });
+        }
+        return cb?.({ error: "No active game found" });
+      }
+      const cue = voiceCue(snapshot.roomCode, snapshot.version, snapshot.lastEventId, JSON.parse(snapshot.stateJson).trucoLevel);
+      if (cue) socket.emit("negotiation_voice", cue);
+
 
       if (JSON.parse(snapshot.stateJson).kind === "team") {
         const role = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
@@ -1901,6 +1997,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         myRole: role,
         myName: room.nameMap[role],
         opponentName: room.nameMap[opponentRole],
+        ...computeCanActions(room.state, role),
         roomCode: snapshot.roomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs: Math.max(0, (room.state.turnStartedAt + room.state.turnTimeoutMs) - Date.now()),
@@ -2176,28 +2273,13 @@ async function startTeamGame(io: Server, code: string) {
 function computeCanActions(state: GameState, player: Player) {
   const isPlaying = state.phase === 'playing';
   const isMyTurn = state.turn === player;
-  // canTruco: playing phase, my turn, not at max level, not the last caller
   const canTruco = isPlaying && isMyTurn &&
     state.trucoLevel < 4 &&
     state.lastTrucoCaller !== player;
-  // In gaúcho truco, flor substitutes envido. A player who holds flor cannot
-  // call envido — and if *either* player has flor, envido is blocked entirely
-  // because the flor takes priority. The condition checks:
-  //   1. Playing phase, my turn
-  //   2. No card played yet (first round only)
-  //   3. Envido not already resolved
-  //   4. Neither player has flor in hand (flor replaces envido)
-  const anyoneHasFlor = state.hasFlor.p1 || state.hasFlor.p2;
-  const canEnvido = isPlaying && isMyTurn &&
-    !state.envidoResolved &&
-    !state.playedFirst[player] &&
-    !anyoneHasFlor;
-  // canFlor: playing phase, my turn, I have flor, envido not resolved
-  // Flor is independent of the envido state — it replaces envido entirely.
-  const canFlor = isPlaying && isMyTurn &&
-    state.hasFlor[player] &&
-    !state.envidoResolved &&
-    state.florChain.length === 0; // only if flor hasn’t been called yet
+  const canBidBeforeFirstCard = isPlaying && isMyTurn &&
+    !state.envidoResolved && isBeforeFirstCard(state);
+  const canEnvido = canBidBeforeFirstCard && !state.hasFlor.p1 && !state.hasFlor.p2;
+  const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   return { canTruco, canEnvido, canFlor };
 }
 
@@ -2261,6 +2343,8 @@ async function persistAndEmitGameState(io: Server, room: RoomData, eventId: stri
     return false;
   }
   emitGameState(io, room);
+  const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state?.trucoLevel ?? 1);
+  if (cue) io.to(room.code).emit("negotiation_voice", cue);
   return true;
 }
 
@@ -2286,6 +2370,7 @@ function emitGameState(io: Server, room: RoomData) {
 
   io.to(room.playerMap.p1).emit("game_state", {
     ...p1View,
+    roomCode: room.code,
     currentPlayer: p1View.turn,
     myRole: "p1",
     opponentName: room.nameMap.p2,
@@ -2296,6 +2381,7 @@ function emitGameState(io: Server, room: RoomData) {
   });
   io.to(room.playerMap.p2).emit("game_state", {
     ...p2View,
+    roomCode: room.code,
     currentPlayer: p2View.turn,
     myRole: "p2",
     opponentName: room.nameMap.p1,
@@ -2321,13 +2407,13 @@ function emitGameState(io: Server, room: RoomData) {
 }
 
 // ── Helper: end game and persist ──
-async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false) {
+async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false, left = false) {
   // Guard: prevent double-call if game already ended
   if (!room.state || room.state.phase === "game_over") return;
   clearTurnTimer(room); // Stop turn timer when game ends
   room.state.phase = "game_over";
   room.state.winner = winner;
-  if (!await persistRoomState(room, `game_over:${winner}`)) {
+  if (!await persistRoomState(room, left ? "leave_match" : `game_over:${winner}`)) {
     return;
   }
   playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
@@ -2339,6 +2425,7 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
     winnerName: room.nameMap[winner],
     score: room.state.score,
     isWalkover,
+    left,
   });
 
   // Persist match result
@@ -2382,10 +2469,17 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
     }
   } catch (e) { console.error("[Socket] DB save match error:", e); }
 
+  if (left) {
+    for (const id of [room.userMap.p1, room.userMap.p2]) {
+      if (userToRoom.get(id) === room.code) userToRoom.delete(id);
+    }
+  }
+
   // Cleanup after delay
   setTimeout(() => {
     rooms.delete(room.code);
   }, 30000);
+  return true;
 }
 
 // ── Helper: get room for socket ──

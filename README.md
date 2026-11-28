@@ -400,3 +400,11 @@ O usuário controla a permissão de notificações no próprio dispositivo. A en
 ## Licença
 
 Este projeto está distribuído sob a licença **MIT**. Consulte o arquivo `package.json` e os avisos de terceiros para obter informações adicionais sobre dependências.
+
+### Chat, privacidade e WhatsApp
+
+A publicação desta versão exige a migração `0025_chat_e_ofertas_whatsapp.sql`. Configure `LEGAL_CONTROLLER_NAME` com o nome do responsável pelo tratamento de dados e `LEGAL_CONTACT_EMAIL` com o endereço oficial para solicitações de privacidade antes de publicar. A página **Termos de Uso e Privacidade** fica disponível pelo rodapé e por `/?termos=1`.
+
+A autorização de WhatsApp é opcional e reúne comunicados, convites para campeonatos e ofertas. O jogo registra a versão do texto, o número autorizado e as datas de autorização ou revogação. Qualquer integração de envio deve consultar apenas autorizações ativas e respeitar as revogações. Esta versão registra a escolha no jogo. O envio depende do provedor que for usado para campanhas.
+
+O chat é acessível aos participantes da mesa. O filtro bloqueia termos ofensivos conhecidos e publica um aviso sem registrar o texto bloqueado. A conversa fica disponível por até 24 horas.
