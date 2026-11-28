@@ -1228,6 +1228,26 @@ function renderTable(){
     (player==='ai'?at:ht).appendChild(d);
   });
 }
+// Cartas jogáveis respondem a clique, Tab, Enter e Espaço.
+function bindPlayableCard(el, playable, onPlay){
+  el.setAttribute('role','button');
+  if(!playable){
+    el.tabIndex=-1;
+    el.setAttribute('aria-disabled','true');
+    el.onclick=null;
+    el.onkeydown=null;
+    return;
+  }
+  el.tabIndex=0;
+  el.removeAttribute('aria-disabled');
+  el.onclick=onPlay;
+  el.onkeydown=e=>{
+    if(e.key!=='Enter'&&e.key!==' '&&e.key!=='Spacebar')return;
+    e.preventDefault();
+    if(e.repeat)return;
+    onPlay();
+  };
+}
 function renderHand(){
   const hand=document.getElementById('p-hand');hand.innerHTML='';
   const can=TT_G.phase==='playing'&&TT_G.turn==='hu';
@@ -1237,9 +1257,8 @@ function renderHand(){
     const valTxt=CFG&&CFG.showVals?` · valor de truco: ${card.tv}`:'';
     d.title=`${card.rank} de ${card.suit}${valTxt}`;
     d.setAttribute('aria-label',`${card.rank} de ${card.suit}${isMan(card.rank,card.suit)?' (manilha)':''}${valTxt}`);
-    d.setAttribute('role','button'); 
     renderReadableCard(d, card);
-    if(can)d.onclick=()=>humanPlay(idx);
+    bindPlayableCard(d, can, ()=>humanPlay(idx));
     hand.appendChild(d);
   });
   document.getElementById('hhint').textContent=can?'Toque para jogar':'';
@@ -7126,8 +7145,12 @@ function renderTeamSeats(state) {
   const vira = document.getElementById('og-team-vira');
   const activeSeat = ['playing', 'truco_neg', 'envido_neg', 'flor_neg'].includes(state.phase) ? state.turn : null;
   const latestResult = state.lastTrick?.result ?? state.roundWins?.at(-1);
-  const showLastTrick = state.roundWins.length > 0 && (!state.table.length || ['between_hands', 'game_over'].includes(state.phase));
-  const played = state.table.length ? state.table : (showLastTrick ? state.lastTrick?.cards || [] : []);
+  // Com a mão encerrada (inclusive quando alguém corre do Truco no meio de uma nova vaza),
+  // a mesa volta a mostrar a última vaza concluída, com o destaque na carta vencedora.
+  const handClosed = ['between_hands', 'game_over'].includes(state.phase);
+  const lastTrickCards = state.lastTrick?.cards || [];
+  const showLastTrick = state.roundWins.length > 0 && lastTrickCards.length > 0 && (!state.table.length || handClosed);
+  const played = showLastTrick ? lastTrickCards : state.table;
   const cards = new Map(played.map(entry => [entry.player, entry.card]));
   const participants = [...state.participants].sort((a, b) => a.seat - b.seat);
   const winner = participants.find(player => player.role === state.lastTrick?.winningPlayer);
@@ -7334,13 +7357,11 @@ function renderOnlineGame(state) {
         d.className = 'hc' + (isMyTurn ? '' : ' dis') + (isManilha ? ' man' : '');
         d.title = card.rank + ' de ' + card.suit;
         d.setAttribute('aria-label', card.rank + ' de ' + card.suit + (isManilha ? ' (manilha)' : ''));
-        d.setAttribute('role', 'button');
         renderReadableCard(d, card);
-        if (isMyTurn) {
-          d.onclick = () => {
+        bindPlayableCard(d, isMyTurn, () => {
             // Lock UI: disable all cards until server ACK
             const allCards = handEl.querySelectorAll('.hc');
-            allCards.forEach(c => { c.classList.add('dis'); c.onclick = null; });
+            allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
             emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
               if (res && res.error) {
                 toast(res.error, 'warn');
@@ -7352,8 +7373,7 @@ function renderOnlineGame(state) {
               // On success, server will emit new game_state which re-renders
               syncOnlineStateNow();
             });
-          };
-        }
+        });
         handEl.appendChild(d);
       });
     }

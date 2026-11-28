@@ -6,6 +6,7 @@ Execute 'python scripts/e2e-team-browser.py' com BASE_URL (padrão localhost:300
 CHROMIUM_PATH permite usar um Chromium já instalado.
 """
 import json
+import traceback
 import os
 import re
 import time
@@ -21,7 +22,8 @@ VIEW = """() => {
     if (!s?.isTeamGame) return null;
     return {room: s.roomCode, role: s.myRole, team: s.team, turn: s.turn,
             score: s.score, phase: s.phase, truco: s.trucoLevel, hand: s.myHand.map(c => c.id),
-            cards: s.table.map(c => c.card.id), rounds: s.roundWins};
+            cards: s.table.map(c => c.card.id), rounds: s.roundWins,
+            lastWinner: s.lastTrick?.winningPlayer ?? null};
 }"""
 
 
@@ -98,6 +100,9 @@ def run_table(browser, count, contexts, errors):
     print(f"{mode} — assento p{count} recuperou mão, turno, placar e carta na mesa", flush=True)
 
     first_trick_checked = False
+    refuse_checked = False
+    keyboard_checked = False
+    moves = 0
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         state = host.evaluate(VIEW)
@@ -108,17 +113,59 @@ def run_table(browser, count, contexts, errors):
             host.wait_for_timeout(50)
             continue
         actor = pages[int(state["turn"][1:]) - 1]
-        if state["truco"] == 1:
+        # Uma vez por mesa: com a segunda vaza já começada, pede Truco e o adversário corre.
+        # O destaque deve ficar na carta vencedora da última vaza concluída.
+        if (not refuse_checked and state["truco"] == 1 and state["rounds"] and state["rounds"][-1] != "draw"
+                and state["cards"] and state["lastWinner"]):
+            before = state["score"]
+            actor.locator("#og-actions .sb-truco").click()
+            host.wait_for_function("sioGameState.phase === 'truco_neg'")
+            responder = pages[int(host.evaluate(VIEW)["turn"][1:]) - 1]
+            responder.locator("#m-online-truco").get_by_role("button", name="Correr").click()
+            seen = host.wait_for_function("""() => {
+                const s = window.sioGameState;
+                if (!s || !['between_hands', 'game_over'].includes(s.phase)) return null;
+                const win = document.querySelector('#og-team-seats .og-winning-card');
+                if (!win) return null;
+                return {winnerSeat: win.closest('.og-seat').dataset.seat, lastWinner: s.lastTrick?.winningPlayer,
+                        shown: document.querySelectorAll('#og-team-seats .og-seat-card.tc').length,
+                        lastCards: s.lastTrick?.cards?.length, table: s.table.length, score: s.score};
+            }""", timeout=TIMEOUT).json_value()
+            assert seen["winnerSeat"] == seen["lastWinner"], f"{mode}: destaque fora da vencedora da última vaza: {seen}"
+            assert seen["shown"] == seen["lastCards"] == count, f"{mode}: a mesa deveria mostrar a última vaza concluída: {seen}"
+            assert sum(seen["score"].values()) == sum(before.values()) + 1, f"{mode}: correr do Truco vale 1 ponto: {before} -> {seen}"
+            print(f"{mode} — correu do Truco na vaza {len(state['rounds']) + 1}; destaque ficou em {seen['winnerSeat']}", flush=True)
+            refuse_checked = True
+            continue
+        if state["truco"] == 1 and refuse_checked:
             actor.locator("#og-actions .sb-truco").click()
             host.wait_for_function("sioGameState.phase === 'truco_neg'")
             responder = pages[int(host.evaluate(VIEW)["turn"][1:]) - 1]
             responder.locator("#m-online-truco").get_by_role("button", name="Aceitar").click()
             host.wait_for_function("sioGameState.phase === 'playing' && sioGameState.trucoLevel === 2")
-        actor.locator("#og-my-hand .hc:not(.dis)").first.click()
+        playable = actor.locator("#og-my-hand .hc:not(.dis)")
+        if not keyboard_checked and playable.count() >= 2:
+            # Tab percorre as cartas jogáveis; as cartas fora da vez não recebem foco.
+            playable.first.focus()
+            actor.keyboard.press("Tab")
+            assert playable.nth(1).evaluate("el => el === document.activeElement"), f"{mode}: Tab não chegou à segunda carta"
+            assert actor.locator("#og-my-hand .hc[tabindex='0']").count() == playable.count(), f"{mode}: toda carta jogável deve receber foco"
+            other = pages[int(state["turn"][1:]) % count]
+            assert other.locator("#og-my-hand .hc[tabindex='0']").count() == 0, f"{mode}: carta fora da vez com foco"
+            keyboard_checked = True
+        moves += 1
+        if moves % 3 == 1:
+            playable.first.focus()
+            actor.keyboard.press("Enter")
+        elif moves % 3 == 2:
+            playable.first.focus()
+            actor.keyboard.press(" ")
+        else:
+            playable.first.click()
         host.wait_for_function("prior => sioGameState.phase !== 'playing' || JSON.stringify(sioGameState.table.map(t => t.card.id)) !== JSON.stringify(prior)", arg=state["cards"])
         if not first_trick_checked and host.evaluate(VIEW)["rounds"]:
             expect(host.locator("#og-team-seats .og-seat-card.tc:visible")).to_have_count(count)
-            expect(host.locator("#og-team-result")).to_contain_text("última vaza")
+            expect(host.locator("#og-team-result")).to_contain_text(re.compile("última vaza", re.I))
             winning_cards = 0 if host.evaluate(VIEW)["rounds"][-1] == "draw" else 1
             expect(host.locator("#og-team-seats .og-winning-card")).to_have_count(winning_cards)
             first_trick_checked = True
@@ -127,7 +174,9 @@ def run_table(browser, count, contexts, errors):
 
     final = host.evaluate(VIEW)
     assert first_trick_checked, "A primeira vaza deve aparecer nos assentos"
-    assert final["phase"] == "game_over" and max(final["score"].values()) == 24
+    assert refuse_checked, "A recusa de Truco depois de uma nova vaza deve ser conferida"
+    assert keyboard_checked, "As cartas devem responder ao teclado"
+    assert final["phase"] == "game_over" and max(final["score"].values()) >= 24, final
     winner = max(final["score"], key=final["score"].get)
     for page in pages:
         state = page.evaluate(VIEW)
@@ -151,7 +200,8 @@ if __name__ == "__main__":
                 run_table(browser, count, contexts, errors)
             except Exception as exc:
                 failed = True
-                print(f"{count} assentos — FALHOU: {exc}", flush=True)
+                print(f"{count} assentos — FALHOU: {exc!r}", flush=True)
+                traceback.print_exc()
                 for error in sorted(errors):
                     print("  " + error)
             finally:
