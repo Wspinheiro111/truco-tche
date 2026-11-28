@@ -312,8 +312,8 @@ async function renderRanking() {
       const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] : `${i+1}º`;
       return `<tr>
         <td style="text-align:center;font-size:1.1rem">${medal}</td>
-        <td style="font-weight:600">${r.name || 'Anônimo'}</td>
-        <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${r.state || '--'} ${r.city ? `/ ${r.city}` : ''}</td>
+        <td style="font-weight:600">${escapeRoomText(r.name || 'Anônimo')}</td>
+        <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${escapeRoomText(r.state || '--')} ${r.city ? `/ ${escapeRoomText(r.city)}` : ''}</td>
         <td style="text-align:center;font-weight:700;color:var(--green)">${r.wins}</td>
         <td style="text-align:center;color:var(--red)">${r.losses}</td>
         <td style="text-align:center;color:var(--txt3)">${r.total}</td>
@@ -991,7 +991,7 @@ function showChallengeNotification(msg) {
   if (existing) existing.remove();
   const notif = document.createElement('div');
   notif.id = 'challenge-notif';
-  notif.innerHTML = `<span style="font-size:1.3rem">&#x1F91C;</span> <span style="font-weight:700">${msg}</span>`;
+  notif.innerHTML = `<span style="font-size:1.3rem">&#x1F91C;</span> <span style="font-weight:700">${escapeRoomText(msg)}</span>`;
   notif.style.cssText = [
     'position:fixed', 'top:60px', 'left:50%', 'transform:translateX(-50%) translateY(-20px)',
     'background:linear-gradient(135deg,#7c3f00,#b8860b)', 'color:#ffe082',
@@ -2610,7 +2610,7 @@ async function loadLiveRooms() {
     <div class="live-room" onclick="joinAsSpectator('${r.code||r.id}')">
       <div style="font-size:1.4rem">${r.mode==='2v2'?'🤝':r.mode==='3v3'?'👥':'⚔️'}</div>
       <div class="live-room-info">
-        <div class="live-room-players"><span class="live-dot"></span>${r.host_name||'Jogador'} vs ${r.guest_name||'Adversário'}</div>
+        <div class="live-room-players"><span class="live-dot"></span>${escapeRoomText(r.host_name||'Jogador')} vs ${escapeRoomText(r.guest_name||'Adversário')}</div>
         <div class="live-room-score">Código: ${r.code||r.id} · ${r.mode||'1v1'}</div>
         <div class="live-room-specs">${r.spectators||0} assistindo</div>
       </div>
@@ -4298,7 +4298,7 @@ async function renderOnlineHistory() {
       return `<div style="display:flex;align-items:center;gap:.6rem;padding:.6rem .5rem;border-bottom:1px solid var(--bdr);">
         <div style="font-size:1.2rem">${won ? '🏆' : '💔'}</div>
         <div style="flex:1;min-width:0">
-          <div style="font-size:.78rem;font-weight:700;color:var(--txt1)">${oppName}${wo}</div>
+          <div style="font-size:.78rem;font-weight:700;color:var(--txt1)">${escapeRoomText(oppName)}${wo}</div>
           <div style="font-size:.62rem;color:var(--txt3)">${date}${dur ? ' · ' + dur : ''} · ${m.mode.toUpperCase()}</div>
         </div>
         <div style="text-align:right">
@@ -5444,9 +5444,9 @@ function ensureSocket() {
       const rcode = document.getElementById('sio-rcode');
       if (rcode) rcode.textContent = data.code;
       const rpRow = document.getElementById('sio-rp-row');
-      if (rpRow) rpRow.innerHTML = `<div class="rp rdy">${sioMyName}</div><div class="rp rdy">${data.opponentName}</div>`;
+      if (rpRow) rpRow.innerHTML = `<div class="rp rdy">${escapeRoomText(sioMyName)}</div><div class="rp rdy">${escapeRoomText(data.opponentName)}</div>`;
       const rsStatus = document.getElementById('sio-room-status');
-      if (rsStatus) rsStatus.innerHTML = `<div class="spinner"></div><span>✅ vs ${data.opponentName} — iniciando partida...</span>`;
+      if (rsStatus) rsStatus.innerHTML = `<div class="spinner"></div><span>✅ vs ${escapeRoomText(data.opponentName)} — iniciando partida...</span>`;
     }
     // game_started vai chamar show('online-game') quando o servidor confirmar
   });
@@ -6629,16 +6629,16 @@ function renderTournamentsList(tournaments) {
         <div style="position:absolute;top:0;left:0;height:3px;width:${pct}%;background:${statusColor};transition:width .4s"></div>
         <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem">
           <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${t.name}</div>
+            <div style="font-weight:700;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(t.name)}</div>
             <div style="font-size:.65rem;color:var(--txt3);margin-top:.15rem">
               <span style="color:${statusColor};font-weight:600">${statusLabel}</span>
               &nbsp;·&nbsp;
               <span style="font-weight:700">${t.currentPlayers}/${t.maxPlayers}</span> jogadores
               &nbsp;·&nbsp;até ${Math.ceil(Math.log2(t.maxPlayers))} rodadas
             </div>
-            ${t.prize ? `<div style="font-size:.62rem;color:var(--tg-gold,#c8a84b);margin-top:.2rem">🏆 ${t.prize}</div>` : ''}
+            ${t.prize ? `<div style="font-size:.62rem;color:var(--tg-gold,#c8a84b);margin-top:.2rem">🏆 ${escapeRoomText(t.prize)}</div>` : ''}
             ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}</div>` : ''}
-            ${playerNames ? `<div style="font-size:.58rem;color:var(--txt3);margin-top:.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${playerNames}</div>` : ''}
+            ${playerNames ? `<div style="font-size:.58rem;color:var(--txt3);margin-top:.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${escapeRoomText(playerNames)}</div>` : ''}
           </div>
           <div style="flex-shrink:0">
             <div style="display:flex;flex-direction:column;gap:.3rem;align-items:flex-end">
@@ -6832,7 +6832,7 @@ function loadLiveRooms() {
       return `
       <div style="background:var(--surf);border:1.5px solid var(--bdr);border-radius:var(--r2);padding:.7rem;display:flex;justify-content:space-between;align-items:center">
         <div>
-          <div style="font-weight:700;font-size:.8rem">🔴 ${r.hostName} vs ${r.guestName}</div>
+          <div style="font-weight:700;font-size:.8rem">🔴 ${escapeRoomText(r.hostName)} vs ${escapeRoomText(r.guestName)}</div>
           <div style="font-size:.6rem;color:var(--txt3)">${r.mode.toUpperCase()} · Placar: ${score} · 👁️ ${r.spectators} assistindo</div>
         </div>
         <button onclick="spectateRoom('${r.code}')" style="background:var(--blue);color:#fff;border:none;padding:.3rem .7rem;border-radius:var(--r);font-size:.65rem;cursor:pointer;font-weight:700">👁️ Assistir</button>
@@ -6966,7 +6966,7 @@ function renderTournamentBracket(data) {
             <div style="height:100%;width:${pct}%;background:var(--tg-gold,#c8a84b);transition:width .4s"></div>
           </div>
           <div style="font-size:.65rem;color:var(--txt3);margin-top:.5rem">O torneio inicia quando todos os jogadores se inscreverem</div>
-          ${data.players.length > 0 ? `<div style="margin-top:.8rem;font-size:.65rem;color:var(--txt2)">👥 ${data.players.map(p => p.userName).join(', ')}</div>` : ''}
+          ${data.players.length > 0 ? `<div style="margin-top:.8rem;font-size:.65rem;color:var(--txt2)">👥 ${escapeRoomText(data.players.map(p => p.userName).join(', '))}</div>` : ''}
         </div>
       `;
     } else {
@@ -7028,13 +7028,13 @@ function renderTournamentBracket(data) {
         : '';
 
       const byeContent = isBye
-        ? `<div style="padding:.35rem .5rem;font-size:.7rem;${p1Style}">${match.p1Name}</div>
+        ? `<div style="padding:.35rem .5rem;font-size:.7rem;${p1Style}">${escapeRoomText(match.p1Name)}</div>
            <div style="padding:.35rem .5rem;font-size:.7rem;opacity:.3;font-style:italic">BYE — avance automático</div>`
         : `<div style="padding:.35rem .5rem;font-size:.7rem;border-bottom:1px solid var(--bdr);${p1Style}">
-             ${p1Won ? '🏆 ' : ''}${match.p1Name}${p1Won ? scoreStr : ''}
+             ${p1Won ? '🏆 ' : ''}${escapeRoomText(match.p1Name)}${p1Won ? scoreStr : ''}
            </div>
            <div style="padding:.35rem .5rem;font-size:.7rem;${p2Style}">
-             ${p2Won ? '🏆 ' : ''}${match.p2Name}${p2Won ? scoreStr : ''}
+             ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}
            </div>`;
 
       return `<div style="position:absolute;left:0;top:${top}px;width:160px;background:var(--surf);border:1.5px solid ${borderColor};border-radius:var(--r2);overflow:hidden;position:absolute;top:${top}px">
@@ -8055,11 +8055,11 @@ async function loadAdminMonitoring() {
           const players = (t.players || []).filter(p => !p.eliminated).map(p => p.userName).join(', ');
           return `<div style="padding:.5rem .6rem;background:#0f0f23;border-radius:6px;border:1px solid #222">
             <div style="display:flex;justify-content:space-between;align-items:center">
-              <div style="font-size:.78rem;font-weight:600;color:#a29bfe">${t.name}</div>
+              <div style="font-size:.78rem;font-weight:600;color:#a29bfe">${escapeRoomText(t.name)}</div>
               <div style="font-size:.6rem;color:#888">${statusLabel}</div>
             </div>
             <div style="font-size:.62rem;color:#666;margin-top:.2rem">${t.currentPlayers}/${t.maxPlayers} jogadores &middot; Rodada ${t.currentRound + 1}/${t.totalRounds}</div>
-            ${players ? `<div style="font-size:.58rem;color:#555;margin-top:.15rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${players}</div>` : ''}
+            ${players ? `<div style="font-size:.58rem;color:#555;margin-top:.15rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${escapeRoomText(players)}</div>` : ''}
           </div>`;
         }).join('');
       }
@@ -8375,8 +8375,8 @@ async function loadAdminStats() {
         return `<div style="display:flex;align-items:center;gap:.5rem;padding:.4rem .5rem;background:${i<3?'#1e1e3a':'transparent'};border-radius:6px">
           <span style="font-size:.9rem;min-width:24px">${medal}</span>
           <div style="flex:1;min-width:0">
-            <div style="color:#fff;font-size:.8rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.name || p.email || 'An\u00f4nimo'}</div>
-            <div style="color:#888;font-size:.65rem">${p.email || ''} ${p.city ? '\u2022 ' + p.city : ''}</div>
+            <div style="color:#fff;font-size:.8rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(p.name || p.email || 'An\u00f4nimo')}</div>
+            <div style="color:#888;font-size:.65rem">${escapeRoomText(p.email || '')} ${p.city ? '\u2022 ' + escapeRoomText(p.city) : ''}</div>
           </div>
           <div style="text-align:right;flex-shrink:0">
             <div style="color:#4ecdc4;font-size:.8rem;font-weight:700">${Number(p.totalMatches).toLocaleString()}</div>
@@ -8459,15 +8459,15 @@ function renderAdminUserCard(u) {
   const isAdmin = u.role === 'admin';
   return `<div style="background:#1a1a2e;border:1px solid ${isAdmin?'#e94560':'#333'};border-radius:10px;padding:.7rem;display:flex;gap:.6rem;align-items:center">
     <div style="width:36px;height:36px;border-radius:50%;background:${isAdmin?'#e94560':'#333'};display:flex;align-items:center;justify-content:center;flex-shrink:0">
-      <span style="color:#fff;font-size:.8rem;font-weight:700">${(u.name || '?')[0].toUpperCase()}</span>
+      <span style="color:#fff;font-size:.8rem;font-weight:700">${escapeRoomText((u.name || '?')[0].toUpperCase())}</span>
     </div>
     <div style="flex:1;min-width:0">
-      <div style="color:#fff;font-size:.8rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${u.name || 'Sem nome'} ${isAdmin?'<span style="color:#e94560;font-size:.65rem">(ADMIN)</span>':''}</div>
-      <div style="color:#888;font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${u.email || '-'}</div>
-      <div style="color:#666;font-size:.6rem;margin-top:.15rem">${u.city||''} ${u.state?'\u2022 '+u.state:''} \u2022 Desde ${created} \u2022 \u00daltimo: ${lastLogin}</div>
+      <div style="color:#fff;font-size:.8rem;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(u.name || 'Sem nome')} ${isAdmin?'<span style="color:#e94560;font-size:.65rem">(ADMIN)</span>':''}</div>
+      <div style="color:#888;font-size:.7rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(u.email || '-')}</div>
+      <div style="color:#666;font-size:.6rem;margin-top:.15rem">${escapeRoomText(u.city||'')} ${u.state?'\u2022 '+escapeRoomText(u.state):''} \u2022 Desde ${created} \u2022 \u00daltimo: ${lastLogin}</div>
       <div style="color:#4ecdc4;font-size:.65rem">${matches} partidas \u2022 ${wins}V ${losses}D</div>
     </div>
-    ${!isAdmin ? `<button onclick="promptDeleteUser(${u.id},'${(u.name||'').replace(/'/g,"\\'")  }','${(u.email||'').replace(/'/g,"\\'")}')" style="background:#ff4444;color:#fff;border:none;padding:.35rem .5rem;border-radius:6px;cursor:pointer;font-size:.65rem;flex-shrink:0">Excluir</button>` : ''}
+    ${!isAdmin ? `<button data-name="${escapeRoomText(u.name||'')}" data-email="${escapeRoomText(u.email||'')}" onclick="promptDeleteUser(${Number(u.id)}, this.dataset.name, this.dataset.email)" style="background:#ff4444;color:#fff;border:none;padding:.35rem .5rem;border-radius:6px;cursor:pointer;font-size:.65rem;flex-shrink:0">Excluir</button>` : ''}
   </div>`;
 }
 

@@ -279,6 +279,27 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   return false;
 }
 
+/**
+ * Um evento com dados inesperados (por exemplo join_room sem código) não pode
+ * derrubar o processo. Cada handler passa a responder com erro em vez de lançar.
+ */
+export function guardSocketHandlers(socket: Socket) {
+  const on = socket.on.bind(socket);
+  socket.on = ((event: string, handler: (...args: any[]) => unknown) => on(event, (...args: any[]) => {
+    const reply = typeof args.at(-1) === "function" ? args.at(-1) as (value: unknown) => void : null;
+    const fail = (error: unknown) => {
+      console.error(`[Socket] Erro no evento ${event}:`, error);
+      try { reply?.({ error: "Requisição inválida" }); } catch { /* resposta já enviada */ }
+    };
+    try {
+      const result = handler(...args);
+      if (result && typeof (result as Promise<unknown>).catch === "function") (result as Promise<unknown>).catch(fail);
+    } catch (error) {
+      fail(error);
+    }
+  })) as Socket["on"];
+}
+
 // ── Initialize Socket.io ──
 function voiceCue(roomCode: string, version: number, eventId: string | null, level: number) {
   const text = onlineVoiceText(eventId, level);
@@ -354,6 +375,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
   io.on("connection", (socket: Socket) => {
     console.log(`[Socket] Connected: ${socket.id}`);
+    guardSocketHandlers(socket);
     // Send current stats to new connection
     setTimeout(() => {
       const totalOnline = getTotalOnlinePlayers(socketToUser.values());
@@ -732,6 +754,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
 
+      if (typeof data?.code !== "string") return cb?.({ error: "Informe o código da sala" });
       const code = data.code.toUpperCase();
       if (!canUseRoomScope(userToRoom.get(user.userId), code)) return cb?.({ error: "Você já está vinculado a outra mesa" });
       const teamInvite = typeof data.inPersonToken === "string" && data.inPersonToken.length >= 20
@@ -2139,7 +2162,6 @@ async function startGame(io: Server, code: string) {
   io.to(code).emit("game_started", {
     names: room.nameMap,
     mode: room.mode,
-    seed,
   });
   // Pequeno delay para garantir que o cliente processou o game_started e
   // mostrou a tela antes de receber o estado do jogo.
@@ -2267,7 +2289,7 @@ async function startTeamGame(io: Server, code: string) {
     return;
   }
   playersInGame += room.maxPlayers;
-  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, seed, teamGame: true, participants: Array.from(room.participants.values()) });
+  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()) });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 

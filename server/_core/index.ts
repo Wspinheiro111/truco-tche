@@ -78,8 +78,12 @@ async function startServer() {
 
       const { type, data } = req.body;
       if (type === 'payment' && data?.id) {
+        // O aviso só diz que o pagamento mudou. O status real vem da API do Mercado Pago,
+        // porque o aviso também chega quando o Pix é gerado e ainda não foi pago.
         const { updatePixPaymentStatus } = await import('../db');
-        const credited = await updatePixPaymentStatus(String(data.id), 'approved');
+        const { getPaymentStatus } = await import('../mercadopago');
+        const payment = await getPaymentStatus(String(data.id));
+        const credited = await updatePixPaymentStatus(payment.id, payment.status);
         if (credited) {
           console.log(`[Webhook] Pilas credited for payment ${data.id}`);
         }
@@ -124,5 +128,11 @@ async function startServer() {
     console.log(`Server running on http://localhost:${port}/`);
   });
 }
+
+// Uma promessa rejeitada sem tratamento (por exemplo uma falha do banco num timer
+// de partida) é registrada em vez de encerrar o servidor de todos os jogadores.
+process.on("unhandledRejection", reason => {
+  console.error("[Server] Promessa rejeitada sem tratamento:", reason);
+});
 
 startServer().catch(console.error);

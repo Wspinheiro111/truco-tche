@@ -120,6 +120,16 @@ export function makeDeck(): Card[] {
   return deck;
 }
 
+/**
+ * Semente nova e imprevisível para cada mão. A semente da partida e o placar são
+ * conhecidos pelos jogadores, então não podem decidir o embaralhamento.
+ */
+export function randomDeckSeed(): number {
+  const value = new Uint32Array(1);
+  globalThis.crypto.getRandomValues(value);
+  return (value[0] % 2147483646) + 1;
+}
+
 export function makeDeckSeeded(seed: number): Card[] {
   const deck = makeDeck();
   const rng = seededRandom(seed);
@@ -290,8 +300,7 @@ export function createGameState(seed?: number, target?: number): GameState {
 
 // ── Deal a New Hand ──
 export function dealHand(state: GameState): GameState {
-  const handSeed = state.seed + state.score.p1 * 37 + state.score.p2 * 73 + state.roundWins.length;
-  const deck = makeDeckSeeded(handSeed);
+  const deck = makeDeckSeeded(randomDeckSeed());
   const p1Hand = deck.splice(0, 3);
   const p2Hand = deck.splice(0, 3);
   const vira = deck.splice(0, 1)[0] ?? null; // carta virada para manilha
@@ -812,7 +821,6 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     trucoPendingEnvido: state.trucoPendingEnvido,
     playedFirst: state.playedFirst,
     winner: state.winner,
-    seed: state.seed,
     vira: state.vira,
     turnStartedAt: state.turnStartedAt,
     turnTimeoutMs: state.turnTimeoutMs,

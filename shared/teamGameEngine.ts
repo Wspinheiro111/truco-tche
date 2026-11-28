@@ -8,6 +8,7 @@ import {
   makeDeckSeeded,
   TRUCO_POINTS,
   TURN_TIMEOUT_MS,
+  randomDeckSeed,
 } from "./gameEngine";
 
 export type Team = "A" | "B";
@@ -125,7 +126,7 @@ export function createTeamGameState(mode: TeamMode, seed = Date.now()): TeamGame
 }
 
 export function dealTeamHand(state: TeamGameState): TeamGameState {
-  const deck = makeDeckSeeded(state.seed + state.score.A * 37 + state.score.B * 73 + state.roundWins.length);
+  const deck = makeDeckSeeded(randomDeckSeed());
   const hands = emptyRecord<Card[]>(state.playerOrder, []);
   const envidoPoints = emptyRecord(state.playerOrder, 0);
   const hasFlor = emptyRecord(state.playerOrder, false);
@@ -296,7 +297,9 @@ export function refuseTeamFlor(state: TeamGameState, responder: TeamPlayer) {
 export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   const hands = Object.fromEntries(state.playerOrder.map(slot => [slot, slot === player ? state.hands[slot] : []]));
   const cardCounts = Object.fromEntries(state.playerOrder.map(slot => [slot, state.hands[slot].length]));
-  return { ...state, hands, cardCounts, myHand: state.hands[player], team: state.teams[player] };
+  // A semente fica só no servidor.
+  const { seed: _seed, ...visible } = state;
+  return { ...visible, hands, cardCounts, myHand: state.hands[player], team: state.teams[player] };
 }
 
 export function canTeamPlayerAct(state: TeamGameState, player: TeamPlayer) {

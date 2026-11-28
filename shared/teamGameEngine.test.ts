@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
+import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
   it("creates alternating team seats and deals three unique cards to each player", () => {
@@ -45,8 +45,15 @@ describe("team game engine", () => {
     expect([1, 2, 3, 4, 5, 6].map(teamForSeat)).toEqual(["A", "B", "A", "B", "A", "B"]);
   });
 
+  it("não envia a semente do embaralhamento aos jogadores", () => {
+    const state = dealTeamHand(createTeamGameState("3v3", 99));
+    expect(getTeamPlayerView(state, "p2")).not.toHaveProperty("seed");
+  });
+
   it("allows the turn player to call a team truco and an opponent team member to accept envido", () => {
-    const state = dealTeamHand(createTeamGameState("2v2", 17));
+    const dealt = dealTeamHand(createTeamGameState("2v2", 17));
+    // A distribuição é aleatória; sem Flor na mesa o Envido fica disponível.
+    const state = { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
     const truco = callTeamTruco(state, "p1");
     expect(truco.phase).toBe("truco_neg");
     expect(truco.turn).toBe("p2");

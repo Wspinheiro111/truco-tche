@@ -1441,25 +1441,34 @@ export async function updatePixPaymentStatus(mpPaymentId: string, status: string
                     status === 'cancelled' ? 'cancelled' :
                     status === 'refunded' ? 'refunded' : 'pending';
 
-  await db.update(pixPayments)
-    .set({ status: newStatus as any })
-    .where(eq(pixPayments.mpPaymentId, mpPaymentId));
+  if (status !== 'approved') {
+    await db.update(pixPayments)
+      .set({ status: newStatus as any })
+      .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+    return false;
+  }
 
-  // Credit pilas if approved and not yet credited
-  if (status === 'approved' && payment.credited === false) {
+  // Marca o crédito antes de creditar, só se ainda não foi creditado. Um aviso do
+  // Mercado Pago e a consulta do jogador chegando juntos creditam uma vez só.
+  const claimed = await db.update(pixPayments)
+    .set({ status: 'approved' as any, credited: true })
+    .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+  if (claimed[0].affectedRows !== 1) return false;
+
+  try {
     await creditPilas(
       payment.userId,
       payment.pilasToCredit,
       `Compra de ${payment.pilasToCredit} pilas via Pix`,
       mpPaymentId
     );
+  } catch (error) {
     await db.update(pixPayments)
-      .set({ credited: true })
+      .set({ credited: false })
       .where(eq(pixPayments.mpPaymentId, mpPaymentId));
-    return true; // pilas credited
+    throw error;
   }
-
-  return false;
+  return true; // pilas credited
 }
 
 /**

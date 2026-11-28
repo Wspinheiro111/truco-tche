@@ -177,11 +177,11 @@ describe("Game Engine", () => {
     expect(moves).toBeGreaterThan(0);
   });
 
-  it("seeded games produce deterministic results", () => {
-    const s1 = dealHand(createGameState(42));
-    const s2 = dealHand(createGameState(42));
-    expect(s1.hands.p1.map(c => c.id)).toEqual(s2.hands.p1.map(c => c.id));
-    expect(s1.hands.p2.map(c => c.id)).toEqual(s2.hands.p2.map(c => c.id));
+  it("não deixa a semente da partida prever as cartas da mão", () => {
+    const deals = Array.from({ length: 8 }, () => dealHand(createGameState(42)));
+    const hands = new Set(deals.map(state => JSON.stringify([state.hands.p1, state.hands.p2].map(hand => hand.map(c => c.id)))));
+    expect(hands.size).toBeGreaterThan(1);
+    expect(getPlayerView(deals[0], "p1")).not.toHaveProperty("seed");
   });
 
   it("rejects an AFK turn after the configured timeout", () => {

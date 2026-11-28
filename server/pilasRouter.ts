@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pilasPriceFor } from "@shared/shopCatalog";
 import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import {
   getPilasBalance,
@@ -177,15 +178,20 @@ export const pilasRouter = router({
     .input(z.object({
       category: z.enum(['skins', 'themes', 'avatars']),
       itemId: z.string().min(1),
-      pricePilas: z.number().min(1),
+      // Aceito por compatibilidade com clientes antigos e ignorado: o preço vem do servidor.
+      pricePilas: z.number().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      const price = pilasPriceFor(input.category, input.itemId);
+      if (price === null) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Item indisponível na loja" });
+      }
       try {
         const newBalance = await purchaseShopItem(
           ctx.user.id,
           input.category,
           input.itemId,
-          input.pricePilas,
+          price,
         );
         return { success: true, balance: newBalance };
       } catch (error: any) {
