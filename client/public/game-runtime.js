@@ -7333,8 +7333,15 @@ function renderOnlineGame(state) {
   }
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
-  actionsEl.innerHTML = '';
-  if (!resolvedTrick && isMyTurn && state.phase === 'playing') {
+  const showActions = !resolvedTrick && isMyTurn;
+  const actionsKey = showActions
+    ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor])
+    : '';
+  // Updates with the same actions must preserve focus and the target of a tap.
+  if (actionsEl.dataset.actionsKey === actionsKey) return;
+  actionsEl.dataset.actionsKey = actionsKey;
+  actionsEl.replaceChildren();
+  if (showActions) {
     // Truco button
     if (state.canTruco) {
       const trucoBtn = document.createElement('button');

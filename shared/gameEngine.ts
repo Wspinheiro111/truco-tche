@@ -523,6 +523,10 @@ export function raiseTruco(state: GameState, raiser: Player): GameState {
 }
 
 // ── Envido Actions ──
+export function isBeforeFirstCard(state: GameState): boolean {
+  return state.roundWins.length === 0 && !state.playedFirst.p1 && !state.playedFirst.p2;
+}
+
 export function callEnvido(
   state: GameState,
   caller: Player,
@@ -531,7 +535,7 @@ export function callEnvido(
   if (state.phase !== 'playing' || state.turn !== caller) {
     throw new Error(`Not ${caller}'s turn`);
   }
-  if (state.envidoResolved || state.playedFirst.p1 || state.playedFirst.p2) {
+  if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new Error('Envido is no longer available after the first card');
   }
   if (state.hasFlor.p1 || state.hasFlor.p2) {
@@ -642,7 +646,7 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
     throw new Error(`Not ${caller}'s turn`);
   }
   if (!state.hasFlor[caller]) throw new Error('Player does not have flor');
-  if (state.envidoResolved || state.playedFirst.p1 || state.playedFirst.p2) {
+  if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new Error('Flor is no longer available after the first card');
   }
   if (isInitialCall) {

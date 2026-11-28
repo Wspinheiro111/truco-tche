@@ -183,6 +183,19 @@ describe("Game Engine", () => {
     expect(() => callEnvido(played, played.turn, "envido")).toThrow("after the first card");
   });
 
+  it("keeps Envido and Flor unavailable when the next trick starts", () => {
+    const dealt = dealHand(createGameState(29));
+    const firstCard = playCard(dealt, "p1", dealt.hands.p1[0].id).state;
+    const nextTrick = playCard(firstCard, "p2", firstCard.hands.p2[0].id).state;
+    expect(nextTrick.roundWins).toHaveLength(1);
+    expect(nextTrick.playedFirst).toEqual({ p1: false, p2: false });
+
+    const noFlor = { ...nextTrick, hasFlor: { p1: false, p2: false } };
+    const withFlor = { ...nextTrick, hasFlor: { ...noFlor.hasFlor, [nextTrick.turn]: true } };
+    expect(() => callEnvido(noFlor, nextTrick.turn, "envido")).toThrow("after the first card");
+    expect(() => callFlor(withFlor, nextTrick.turn, "flor")).toThrow("after the first card");
+  });
+
   it("awards an Envido tie to the hand player", () => {
     const dealt = dealHand(createGameState());
     const noFlor = { ...dealt, hasFlor: { p1: false, p2: false } };

@@ -8,7 +8,7 @@ import { randomInt } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, getPlayerView,
+  callFlor, acceptFlor, refuseFlor, fold, getPlayerView, isBeforeFirstCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -1849,6 +1849,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         myRole: role,
         myName: room.nameMap[role],
         opponentName: room.nameMap[opponentRole],
+        ...computeCanActions(room.state, role),
         roomCode: resolvedRoomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs,
@@ -1901,6 +1902,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         myRole: role,
         myName: room.nameMap[role],
         opponentName: room.nameMap[opponentRole],
+        ...computeCanActions(room.state, role),
         roomCode: snapshot.roomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs: Math.max(0, (room.state.turnStartedAt + room.state.turnTimeoutMs) - Date.now()),
@@ -2176,28 +2178,13 @@ async function startTeamGame(io: Server, code: string) {
 function computeCanActions(state: GameState, player: Player) {
   const isPlaying = state.phase === 'playing';
   const isMyTurn = state.turn === player;
-  // canTruco: playing phase, my turn, not at max level, not the last caller
   const canTruco = isPlaying && isMyTurn &&
     state.trucoLevel < 4 &&
     state.lastTrucoCaller !== player;
-  // In gaúcho truco, flor substitutes envido. A player who holds flor cannot
-  // call envido — and if *either* player has flor, envido is blocked entirely
-  // because the flor takes priority. The condition checks:
-  //   1. Playing phase, my turn
-  //   2. No card played yet (first round only)
-  //   3. Envido not already resolved
-  //   4. Neither player has flor in hand (flor replaces envido)
-  const anyoneHasFlor = state.hasFlor.p1 || state.hasFlor.p2;
-  const canEnvido = isPlaying && isMyTurn &&
-    !state.envidoResolved &&
-    !state.playedFirst[player] &&
-    !anyoneHasFlor;
-  // canFlor: playing phase, my turn, I have flor, envido not resolved
-  // Flor is independent of the envido state — it replaces envido entirely.
-  const canFlor = isPlaying && isMyTurn &&
-    state.hasFlor[player] &&
-    !state.envidoResolved &&
-    state.florChain.length === 0; // only if flor hasn’t been called yet
+  const canBidBeforeFirstCard = isPlaying && isMyTurn &&
+    !state.envidoResolved && isBeforeFirstCard(state);
+  const canEnvido = canBidBeforeFirstCard && !state.hasFlor.p1 && !state.hasFlor.p2;
+  const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   return { canTruco, canEnvido, canFlor };
 }
 
