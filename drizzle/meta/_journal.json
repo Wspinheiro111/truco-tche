@@ -176,6 +176,13 @@
       "when": 1786969397184,
       "tag": "0024_amusing_victor_mancha",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1795891976272,
+      "tag": "0025_chat_e_ofertas_whatsapp",
+      "breakpoints": true
     }
   ]
 }

@@ -1828,3 +1828,73 @@ body, .scr {
 .ai-bk.fly {
   animation: cardFly .45s ease;
 }
+
+.og-table-tools {
+  display: flex;
+  justify-content: space-between;
+  gap: .4rem;
+  padding: .35rem .6rem;
+  flex-shrink: 0;
+  background: #24170d;
+}
+
+.og-table-tools button, .og-chat-panel button {
+  min-height: 36px;
+  padding: .25rem .6rem;
+  border: 1px solid #8e713d;
+  border-radius: 7px;
+  background: #3d291a;
+  color: #fff0c6;
+  font-weight: 700;
+}
+
+.og-chat-panel {
+  position: absolute;
+  z-index: 32;
+  right: .5rem;
+  bottom: .65rem;
+  width: min(360px, calc(100% - 1rem));
+  padding: .65rem;
+  border: 1px solid #ba974f;
+  border-radius: 12px;
+  background: #261b12;
+  color: #fff0c6;
+  box-shadow: 0 6px 32px #0008;
+}
+
+.og-chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem;
+}
+
+.og-chat-panel .chat-area {
+  display: block;
+  height: clamp(100px, 24vh, 190px);
+  overflow: auto;
+  margin: .45rem 0;
+  padding: .35rem;
+  color: #fff0c6;
+  overflow-wrap: anywhere;
+  font-size: .85rem;
+}
+
+.og-chat-panel .chat-msg.notice {
+  color: #ffdb83;
+  font-weight: 700;
+}
+
+.og-chat-panel .og-chat-row input {
+  flex: 1;
+  min-width: 0;
+  min-height: 36px;
+  font-size: 1rem;
+}
+
+.legal-screen { overflow-y: auto; }
+.legal-content { width: min(100%, 740px); margin-inline: auto; }
+.legal-content p { margin: .55rem 0 1rem; line-height: 1.55; }
+.legal-content h2 { font-size: 1.2rem; margin: 1.25rem 0 .4rem; }
+.legal-content h3 { font-size: 1rem; margin-top: .9rem; }
+.legal-content .legal-consent { display: flex; align-items: flex-start; gap: .5rem; margin: .75rem 0; line-height: 1.45; }

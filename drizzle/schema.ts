@@ -744,3 +744,23 @@ export const userPurchases = mysqlTable("userPurchases", {
 
 export type UserPurchase = typeof userPurchases.$inferSelect;
 export type InsertUserPurchase = typeof userPurchases.$inferInsert;
+
+export const roomChatMessages = mysqlTable("roomChatMessages", {
+  id: int("id").autoincrement().primaryKey(),
+  roomCode: varchar("roomCode", { length: 10 }).notNull(),
+  senderId: int("senderId"),
+  senderName: varchar("senderName", { length: 100 }),
+  text: varchar("text", { length: 160 }).notNull(),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, t => ({
+  roomCursor: index("chat_room_cursor").on(t.roomCode, t.id),
+  expiry: index("chat_created_at").on(t.createdAt),
+}));
+
+export const whatsappOffers = mysqlTable("whatsappOffers", {
+  userId: int("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  phone: varchar("phone", { length: 20 }),
+  acceptedAt: timestamp("acceptedAt"),
+  revokedAt: timestamp("revokedAt"),
+  textVersion: varchar("textVersion", { length: 40 }).notNull(),
+});

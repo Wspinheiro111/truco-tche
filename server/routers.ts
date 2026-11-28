@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
+import { legalRouter } from "./legal";
 import { localAuthRouter } from "./localAuth";
 import { tournamentRouter } from "./tournamentRouter";
 import { sponsorRouter } from "./sponsorRouter";
@@ -77,6 +78,7 @@ export const appRouter = router({
     }),
   }),
   localAuth: localAuthRouter,
+  legal: legalRouter,
   tournament: tournamentRouter,
   sponsor: sponsorRouter,
   admin: adminRouter,
