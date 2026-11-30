@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { pilasPriceFor } from "@shared/shopCatalog";
 import { publicProcedure, protectedProcedure, adminProcedure, router } from "./_core/trpc";
 import {
   getPilasBalance,
@@ -130,7 +131,12 @@ export const pilasRouter = router({
       // Check with Mercado Pago
       try {
         const mpStatus = await getPaymentStatus(input.paymentId);
-        const credited = await updatePixPaymentStatus(input.paymentId, mpStatus.status);
+        // A resposta precisa ser do pagamento consultado; senão, nada é gravado.
+        if (mpStatus.id !== input.paymentId) {
+          console.error(`[Pix] Mercado Pago devolveu o pagamento ${mpStatus.id} para a consulta de ${input.paymentId}; nada gravado.`);
+          return { status: payment.status, credited: false };
+        }
+        const credited = await updatePixPaymentStatus(mpStatus);
 
         return {
           status: mpStatus.status,
@@ -177,15 +183,20 @@ export const pilasRouter = router({
     .input(z.object({
       category: z.enum(['skins', 'themes', 'avatars']),
       itemId: z.string().min(1),
-      pricePilas: z.number().min(1),
+      // Aceito por compatibilidade com clientes antigos e ignorado: o preço vem do servidor.
+      pricePilas: z.number().optional(),
     }))
     .mutation(async ({ ctx, input }) => {
+      const price = pilasPriceFor(input.category, input.itemId);
+      if (price === null) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: "Item indisponível na loja" });
+      }
       try {
         const newBalance = await purchaseShopItem(
           ctx.user.id,
           input.category,
           input.itemId,
-          input.pricePilas,
+          price,
         );
         return { success: true, balance: newBalance };
       } catch (error: any) {

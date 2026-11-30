@@ -14,14 +14,17 @@ import {
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
-import { eq, and, or, desc, sql } from "drizzle-orm";
+import { eq, and, or, desc, gte, sql } from "drizzle-orm";
 import { sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
-import { buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
+import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
+import { roomTasks, type RoomTaskController } from "./roomTasks";
+import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
 async function db() {
@@ -63,6 +66,13 @@ interface RoomData {
   snapshotVersion: number | null;
   /** Marca que o encerramento já foi anunciado e gravado nesta instância. */
   gameEnded?: boolean;
+  /** O fim é por W.O. (tolerância de reconexão esgotada). Vai para a obrigação do resultado. */
+  resultWalkover?: boolean;
+  /**
+   * Obrigação do resultado, gravada com o snapshot final (`onlineResults.ts`). Criada na
+   * primeira gravação com a partida encerrada e repetida, igual, nas seguintes.
+   */
+  resultObligation?: OnlineResultObligation | null;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -77,6 +87,8 @@ interface TeamRoomData {
   turnTimer: ReturnType<typeof setTimeout> | null;
   startTime: number;
   snapshotVersion: number | null;
+  endAnnounced?: boolean;
+  resultObligation?: OnlineResultObligation | null;
 }
 
 // ── In-memory state ──
@@ -256,11 +268,59 @@ async function teamRoomFromSnapshot(snapshot: NonNullable<Awaited<ReturnType<typ
   };
 }
 
+/**
+ * O JSON do estado a gravar. Com a partida encerrada, leva junto uma obrigação nova do
+ * resultado, no mesmo UPDATE que grava o fim: não há momento em que o fim esteja gravado
+ * sem a obrigação. A obrigação só entra na memória da sala depois que a gravação deu
+ * certo (`adoptWritten`); uma tentativa que falhou não deixa cópia nenhuma para trás.
+ */
+function stateJsonWithResult(
+  state: GameState | TeamGameState,
+  build: () => OnlineResultObligation,
+): { json: string; obligation: OnlineResultObligation | null } {
+  if (state.phase !== "game_over" || !state.winner) return { json: JSON.stringify(state), obligation: null };
+  const obligation = build();
+  return { json: JSON.stringify({ ...state, [ONLINE_RESULT_KEY]: obligation }), obligation };
+}
+
+/**
+ * A gravação do fim não pegou porque a linha já está encerrada. Se o fim gravado é este
+ * mesmo resultado (mesma fase, vencedor e placar, com obrigação), a sala adota o estado e a
+ * obrigação gravados, que são a fonte de verdade, e não grava mais nada. Senão, nada é
+ * adotado e a sala fica sem obrigação em memória.
+ */
+function adoptPersistedFinish(
+  room: { state: GameState | TeamGameState | null; snapshotVersion: number | null; resultObligation?: OnlineResultObligation | null },
+  latest: { status: string; stateJson: string; version: number } | null | undefined,
+): boolean {
+  const state = room.state;
+  if (!latest || latest.status !== "finished" || !state || state.phase !== "game_over" || !state.winner) return false;
+  const recorded = readOnlineResult(latest.stateJson);
+  if (!recorded) return false;
+  const persisted = recorded.state as { phase?: string; winner?: string; score?: Record<string, number> };
+  const sameScore = JSON.stringify(persisted.score) === JSON.stringify(state.score);
+  if (persisted.phase !== "game_over" || persisted.winner !== state.winner || !sameScore || recorded.obligation.winner !== state.winner) return false;
+  const { [ONLINE_RESULT_KEY]: _obligation, ...persistedState } = recorded.state;
+  room.state = persistedState as unknown as typeof state;
+  room.resultObligation = recorded.obligation;
+  room.snapshotVersion = latest.version;
+  return true;
+}
+
 async function persistRoomState(room: RoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
   const reconnectAt = eventId === "reconnect:p1" || eventId === "reconnect:p2" ? new Date() : undefined;
+  const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
+      kind: "1v1",
+      winner: room.state!.winner!,
+      isWalkover: room.resultWalkover === true,
+      startTime: room.startTime,
+      mode: room.mode,
+      tournamentId: room.tournamentId,
+      score: room.state!.score,
+  }));
   const persisted = await updateActiveOnlineGame(room.code, room.snapshotVersion, {
-    stateJson: JSON.stringify(room.state),
+    stateJson: final.json,
     turnDeadline: getTurnDeadline(room.state),
     lastEventId: eventId,
     ...(eventId === "reconnect:p1" ? { player1ReconnectedAt: reconnectAt } : {}),
@@ -269,15 +329,21 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   });
   if (persisted) {
     room.snapshotVersion += 1;
+    if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
   const latest = await getActiveOnlineGameByRoom(room.code);
   if (latest?.status === "active") {
     room.state = JSON.parse(latest.stateJson) as GameState;
     room.snapshotVersion = latest.version;
+    return false;
   }
-  return false;
+  return adoptPersistedFinish(room, latest);
 }
+
+export { guardSocketHandlers };
+/** Para os testes contra o banco (aplicação real da chave e gravação real do snapshot, sem socket). */
+export { tournamentBracketApplier, persistRoomState, persistTeamRoomState, roomFromSnapshot };
 
 // ── Initialize Socket.io ──
 function voiceCue(roomCode: string, version: number, eventId: string | null, level: number) {
@@ -295,6 +361,24 @@ export function initSocketServer(httpServer: HttpServer): Server {
   const cleanChat = () => cleanExpiredChatMessages().catch(err => console.error("[Chat] Cleanup failed:", err));
   void cleanChat();
   const chatCleanupTimer = setInterval(() => void cleanChat(), 60 * 60 * 1000);
+  // Obrigações de resultado pendentes de qualquer instância (inclusive de uma que caiu).
+  let sweeping = false;
+  const sweepResults = async () => {
+    if (sweeping) return;
+    sweeping = true;
+    try {
+      const database = await getDb();
+      if (database) await sweepOnlineResults(database, tournamentBracketApplier(io));
+    } catch (error) {
+      console.error("[OnlineResult] varredura falhou:", error);
+    } finally {
+      sweeping = false;
+    }
+  };
+  void sweepResults();
+  const resultSweepTimer = setInterval(() => void sweepResults(), ONLINE_RESULT_SWEEP_MS);
+  resultSweepTimer.unref();
+  httpServer.once("close", () => clearInterval(resultSweepTimer));
   chatCleanupTimer.unref();
   httpServer.once("close", () => clearInterval(chatCleanupTimer));
   console.log("[Socket.io] Multiplayer server initialized");
@@ -354,6 +438,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
   io.on("connection", (socket: Socket) => {
     console.log(`[Socket] Connected: ${socket.id}`);
+    guardSocketHandlers(socket);
     // Send current stats to new connection
     setTimeout(() => {
       const totalOnline = getTotalOnlinePlayers(socketToUser.values());
@@ -732,6 +817,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
 
+      if (typeof data?.code !== "string") return cb?.({ error: "Informe o código da sala" });
       const code = data.code.toUpperCase();
       if (!canUseRoomScope(userToRoom.get(user.userId), code)) return cb?.({ error: "Você já está vinculado a outra mesa" });
       const teamInvite = typeof data.inPersonToken === "string" && data.inPersonToken.length >= 20
@@ -770,7 +856,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (teamRoom.waitingTimer) { clearTimeout(teamRoom.waitingTimer); teamRoom.waitingTimer = null; }
         await (await db()).update(onlineRooms).set({ status: "playing" }).where(eq(onlineRooms.code, code));
         cb?.({ success: true, waiting: false, code, mode: claim.mode, team: claim.team, seat: claim.seat, maxPlayers: claim.maxPlayers, participants: claim.participants });
-        setTimeout(() => { void startTeamGame(io, code); }, 800);
+        setTimeout(() => startTeamGameTask(io, code), 800);
         return;
       }
       let room = rooms.get(code);
@@ -852,7 +938,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       console.log(`[Socket] Room ${code} now has 2 players - starting game...`);
 
       // Auto-start game after short delay
-      setTimeout(() => { void startGame(io, code); }, 800);
+      setTimeout(() => startGameTask(io, code), 800);
     });
 
     // ── Matchmaking ──
@@ -945,7 +1031,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         cb?.({ matched: true, code });
         console.log(`[Socket] Match found: ${opponent.userName} vs ${user.userName} in ${code}`);
 
-        setTimeout(() => startGame(io, code), 800);
+        setTimeout(() => startGameTask(io, code), 800);
       } else {
         // Add to queue
         matchmakingQueue.push({ socketId: socket.id, userId: user.userId, userName: user.userName, mode });
@@ -992,20 +1078,33 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Team Game Actions (Mesa Presencial 2×2 e 3×3) ──
+    /**
+     * Fim da partida por equipes, depois de o snapshot final ter sido gravado. O anúncio
+     * e o contador acontecem uma vez só; a marca da sala como encerrada pode ser
+     * repetida sem efeito, então uma nova tentativa não duplica nada.
+     */
     async function endTeamGame(room: TeamRoomData, winner: Team, left = false) {
       if (!room.state) return;
-      await (await db()).update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, room.code));
-      playersInGame = Math.max(0, playersInGame - room.maxPlayers);
-      io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
-      room.participants.forEach(participant => userToRoom.delete(participant.userId));
-      broadcastOnlineStats();
+      if (!room.endAnnounced) {
+        room.endAnnounced = true;
+        playersInGame = Math.max(0, playersInGame - room.maxPlayers);
+        io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
+        room.participants.forEach(participant => userToRoom.delete(participant.userId));
+        broadcastOnlineStats();
+      }
+      // A obrigação foi gravada com o snapshot final: marca a sala como encerrada (repetível).
+      const outcome = await settleOnlineResult(await db(), room.code, tournamentBracketApplier(io));
+      // Sem snapshot com obrigação (não deveria acontecer): marca a sala como antes.
+      if (outcome.status === "none") await (await db()).update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, room.code));
     }
 
-    async function dealNextTeamHand(room: TeamRoomData, eventId: string) {
-      if (!room.state || room.state.phase === "game_over") return;
-      room.state = dealTeamHand(room.state);
-      await persistTeamRoomState(room, eventId);
-      emitTeamGameState(io, room);
+    function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
+      // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
+      teamRoomTasks(io, room).run("game_over", () => endTeamGame(room, winner, left), { durable: true });
+    }
+
+    function scheduleNextTeamHand(room: TeamRoomData, eventId: string) {
+      scheduleNextTeamHandFor(io, room, eventId);
     }
 
     socket.on("team_play_card", async (data: { cardId: string }, cb) => {
@@ -1022,11 +1121,11 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.roundResult) io.to(room.code).emit("round_result", { result: result.roundResult, roundWins: nextState.roundWins, cards: result.completedTrick || [], teamGame: true });
         if (result.handWinner) {
           io.to(room.code).emit("hand_winner", { winner: result.handWinner, winnerName: `Equipe ${result.handWinner}`, points: TRUCO_POINTS[nextState.trucoLevel] || 1, score: nextState.score, teamGame: true });
-          if (result.gameWinner) await endTeamGame(room, result.gameWinner);
-          else setTimeout(() => { void dealNextTeamHand(room, "next_hand:team_play_card"); }, 1500);
+          if (result.gameWinner) finishTeamGame(room, result.gameWinner);
+          else scheduleNextTeamHand(room, "next_hand:team_play_card");
         }
         cb?.({ ok: true });
-      } catch (error: any) { cb?.({ error: error.message }); }
+      } catch (error) { throw asSocketError(error); }
     });
 
     socket.on("team_action", async (data: { type: string; action?: string }, cb) => {
@@ -1047,7 +1146,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); emitTeamToPlayer(io, room, room.state.turn, "flor_called", { action: data.action, bet: room.state.florBet, callerName: room.participants.get(player)?.userName }); break;
           case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: true, winnerName: `Equipe ${result.florWinner}`, points: result.points, teamGame: true }); break;
           case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: false, points: result.points, teamGame: true }); break;
-          default: throw new Error("Ação de equipe inválida");
+          default: throw new SocketRequestError("Ação de equipe inválida");
         }
         const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
         if (!await persistTeamRoomState(room, eventId)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
@@ -1060,10 +1159,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state.trucoLevel);
         if (cue) io.to(room.code).emit("negotiation_voice", cue);
-        if (result?.gameWinner) await endTeamGame(room, result.gameWinner);
-        else if (result?.handWinner) setTimeout(() => { void dealNextTeamHand(room, `next_hand:${data.type}`); }, 1500);
+        if (result?.gameWinner) finishTeamGame(room, result.gameWinner);
+        else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`);
         cb?.({ ok: true });
-      } catch (error: any) { cb?.({ error: error.message }); }
+      } catch (error) { throw asSocketError(error); }
     });
 
     // ── Game Actions ──
@@ -1097,14 +1196,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
           });
 
           if (result.gameWinner) {
-            endOnlineGame(io, room, result.gameWinner);
+            finishOnlineGame(io, room, result.gameWinner);
           } else {
-            setTimeout(() => { void dealNextHand(io, room, "next_hand:play_card"); }, 1500);
+            scheduleNextHand(io, room, "next_hand:play_card");
           }
         }
         cb?.({ ok: true });
-      } catch (e: any) {
-        cb?.({ error: e.message });
+      } catch (e) {
+        throw asSocketError(e);
       }
     });
 
@@ -1122,7 +1221,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           callerName: room.nameMap[player],
         });
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("accept_truco", async (_data, cb) => {
@@ -1135,7 +1234,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (!await persistAndEmitGameState(io, room, "accept_truco")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("truco_accepted", { level: room.state.trucoLevel });
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("refuse_truco", async (_data, cb) => {
@@ -1151,12 +1250,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
           winnerName: room.nameMap[result.handWinner],
         });
         if (result.gameWinner) {
-          endOnlineGame(io, room, result.gameWinner);
+          finishOnlineGame(io, room, result.gameWinner);
         } else {
-          setTimeout(() => { void dealNextHand(io, room, "next_hand:refuse_truco"); }, 1500);
+          scheduleNextHand(io, room, "next_hand:refuse_truco");
         }
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("raise_truco", async (_data, cb) => {
@@ -1173,7 +1272,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           callerName: room.nameMap[player],
         });
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("call_envido", async (data: { action: string }, cb) => {
@@ -1190,7 +1289,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           callerName: room.nameMap[player],
         });
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("accept_envido", async (_data, cb) => {
@@ -1208,9 +1307,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           points: result.points,
           envidoPoints: room.state.envidoPoints,
         });
-        if (result.gameWinner) endOnlineGame(io, room, result.gameWinner);
+        if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("refuse_envido", async (_data, cb) => {
@@ -1225,9 +1324,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         io.to(room.code).emit("envido_resolved", {
           accepted: false, points: result.points,
         });
-        if (result.gameWinner) endOnlineGame(io, room, result.gameWinner);
+        if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("call_flor", async (data: { action: string }, cb) => {
@@ -1243,7 +1342,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           action: data.action, bet: room.state.florBet,
         });
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("accept_flor", async (_data, cb) => {
@@ -1260,9 +1359,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           winnerName: room.nameMap[result.florWinner],
           points: result.points,
         });
-        if (result.gameWinner) endOnlineGame(io, room, result.gameWinner);
+        if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("refuse_flor", async (_data, cb) => {
@@ -1275,9 +1374,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         room.state = result.state;
         if (!await persistAndEmitGameState(io, room, "refuse_flor")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("flor_resolved", { accepted: false, points: result.points });
-        if (result.gameWinner) endOnlineGame(io, room, result.gameWinner);
+        if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("fold_hand", async (_data, cb) => {
@@ -1287,19 +1386,19 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!player) return cb?.({ error: "Not in game" });
       try {
         const result = fold(room.state, player);
-        room.state = result.state;
+        room.state = handEndedByFold(result);
         if (!await persistAndEmitGameState(io, room, "fold_hand")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("player_folded", {
           folderName: room.nameMap[player],
           winnerName: room.nameMap[result.handWinner],
         });
         if (result.gameWinner) {
-          endOnlineGame(io, room, result.gameWinner);
+          finishOnlineGame(io, room, result.gameWinner);
         } else {
-          setTimeout(() => { void dealNextHand(io, room, "next_hand:fold_hand"); }, 1500);
+          scheduleNextHand(io, room, "next_hand:fold_hand");
         }
         cb?.({ ok: true });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("leave_match", async (_data, cb) => {
@@ -1315,7 +1414,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           if (!await persistTeamRoomState(teamRoom, "leave_match")) {
             return cb?.({ error: "A mesa foi atualizada. Tente novamente." });
           }
-          await endTeamGame(teamRoom, winner, true);
+          finishTeamGame(teamRoom, winner, true);
         } else {
           const room = rooms.get(code);
           const role = room && getPlayerRole(room, socket.id);
@@ -1383,7 +1482,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
     // ── Spectate ──
     socket.on("spectate", (data: { code: string }, cb) => {
-      const room = rooms.get(data.code?.toUpperCase());
+      const room = rooms.get(String(data?.code ?? "").toUpperCase());
       if (!room) return cb?.({ error: "Sala não encontrada" });
       room.spectators.add(socket.id);
       socket.join(room.code);
@@ -1515,7 +1614,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }, TOURNAMENT_REGISTER_TIMEOUT_MS);
         tournamentRegisterTimers.set(result.id, regTimer);
 
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     // ── Online Tournament: join ──
@@ -1563,7 +1662,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
 
         cb?.({ ok: true, currentPlayers: updatedPlayers.length });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     socket.on("start_tournament", async (data: { tournamentId: number }, cb) => {
@@ -1588,8 +1687,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         await startOnlineTournament(io, data.tournamentId);
         cb?.({ ok: true });
-      } catch (error: any) {
-        cb?.({ error: error?.message || "Não foi possível iniciar o torneio" });
+      } catch (error) {
+        throw asSocketError(error);
       }
     });
 
@@ -1628,8 +1727,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const payload = { tournamentId: data.tournamentId, name, prize: data.prize === undefined ? tournament.prize : data.prize?.trim() || null, maxPlayers, scheduledStartAt };
         io.emit("tournament_updated", payload);
         cb?.({ ok: true, ...payload });
-      } catch (error: any) {
-        cb?.({ error: error?.message || "Não foi possível editar o torneio" });
+      } catch (error) {
+        throw asSocketError(error);
       }
     });
 
@@ -1652,8 +1751,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const payload = { tournamentId: data.tournamentId, reason: "Cancelado pelo organizador" };
         io.emit("tournament_cancelled", payload);
         cb?.({ ok: true });
-      } catch (error: any) {
-        cb?.({ error: error?.message || "Não foi possível cancelar o torneio" });
+      } catch (error) {
+        throw asSocketError(error);
       }
     });
 
@@ -1709,8 +1808,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const payload = { id: result.id, name, maxPlayers, format: "1v1", creatorName: user.userName, currentPlayers: 1, prize, scheduledStartAt: nextSchedule };
         io.emit("tournament_created", payload);
         cb?.({ ok: true, tournamentId: result.id });
-      } catch (error: any) {
-        cb?.({ error: error?.message || "Não foi possível duplicar o torneio" });
+      } catch (error) {
+        throw asSocketError(error);
       }
     });
 
@@ -1787,7 +1886,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           });
         }
         cb?.({ tournaments: result });
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     // ── Leave Tournament (pre-start desistance) ──
@@ -1824,7 +1923,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
         cb?.({ ok: true });
         console.log(`[Tournament] ${user.userName} left tournament ${data.tournamentId} (${remaining.length}/${tournament.maxPlayers})`);
-      } catch (e: any) { cb?.({ error: e.message }); }
+      } catch (e) { throw asSocketError(e); }
     });
 
     // ── Reconnect: rejoin active game ──
@@ -2034,7 +2133,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
               // Schedule walkover after grace period
               const disconnectedAt = Date.now();
-              const timer = setTimeout(() => { void (async () => {
+              const timer = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, async () => {
                 const stillDisconnected = room.disconnectedPlayers.has(player);
                 if (stillDisconnected && room.state && room.state.phase !== "game_over") {
                   const persisted = await getActiveOnlineGameByRoom(roomCode);
@@ -2054,12 +2153,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
                   io.to(roomCode).emit("opponent_disconnected", {
                     winnerName: room.nameMap[winner],
                   });
-                  endOnlineGame(io, room, winner, true);
+                  await endOnlineGame(io, room, winner, true);
                   room.disconnectedPlayers.delete(player);
                   userToRoom.delete(userId);
                   socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
                 }
-              })(); }, RECONNECT_GRACE_MS);
+              }), RECONNECT_GRACE_MS);
 
               room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt: Date.now(), timer });
               userToRoom.set(userId, roomCode); // keep mapping for reconnection
@@ -2101,6 +2200,19 @@ async function startGame(io: Server, code: string) {
     console.log(`[startGame] SKIPPED: room=${!!room}, guestSocket=${room?.guestSocket}`);
     return;
   }
+  // Já começou (nesta tentativa ou numa anterior que terminou).
+  if (room.state && room.snapshotVersion !== null) return;
+
+  // Uma tentativa anterior pode ter gravado o snapshot e falhado depois: a partida
+  // gravada é adotada, sem distribuir outras cartas nem criar outro registro.
+  const existing = await getActiveOnlineGameByRoom(room.code);
+  if (existing?.status === "active" && existing.player1Id === room.userMap.p1 && existing.player2Id === room.userMap.p2) {
+    room.state = JSON.parse(existing.stateJson) as GameState;
+    room.snapshotVersion = existing.version;
+    room.startTime = existing.createdAt ? new Date(existing.createdAt).getTime() : Date.now();
+    announceGameStarted(io, room);
+    return;
+  }
 
   // Use cryptographically random seed — avoids timestamp collisions when
   // multiple games start simultaneously. crypto.randomInt is Node 14.10+.
@@ -2125,11 +2237,16 @@ async function startGame(io: Server, code: string) {
     });
     room.snapshotVersion = snapshot?.version ?? 1;
   } catch (error) {
+    // O controlador da sala registra, tenta de novo e avisa os jogadores se desistir.
     room.state = null;
-    io.to(code).emit("game_error", { message: "Não foi possível preparar a partida on-line. Tente novamente." });
-    console.error(`[startGame] Snapshot creation failed for ${code}:`, error);
-    return;
+    room.snapshotVersion = null;
+    throw error;
   }
+  announceGameStarted(io, room);
+}
+
+function announceGameStarted(io: Server, room: RoomData) {
+  const code = room.code;
   playersInGame += 2; // Atomic counter: 2 players entered an active game
 
   console.log(`[startGame] Starting game in room ${code}`);
@@ -2139,7 +2256,6 @@ async function startGame(io: Server, code: string) {
   io.to(code).emit("game_started", {
     names: room.nameMap,
     mode: room.mode,
-    seed,
   });
   // Pequeno delay para garantir que o cliente processou o game_started e
   // mostrou a tela antes de receber o estado do jogo.
@@ -2160,8 +2276,17 @@ function teamNames(room: TeamRoomData): Record<TeamPlayer, string> {
 async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
   const expectedVersion = room.snapshotVersion;
+  const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
+      kind: "team",
+      winner: room.state!.winner!,
+      isWalkover: eventId === "leave_match",
+      startTime: room.startTime,
+      mode: room.mode,
+      tournamentId: null,
+      score: room.state!.score,
+  }));
   const persisted = await updateActiveOnlineGame(room.code, expectedVersion, {
-    stateJson: JSON.stringify(room.state),
+    stateJson: final.json,
     turnDeadline: getTurnDeadline(room.state),
     lastEventId: eventId,
     player1ReconnectedAt: undefined,
@@ -2170,11 +2295,15 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
   });
   if (persisted) {
     room.snapshotVersion = Math.max(room.snapshotVersion, expectedVersion + 1);
+    if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
   const latest = await getActiveOnlineGameByRoom(room.code);
-  if (latest?.status === "active" && latest.version >= room.snapshotVersion) { room.state = JSON.parse(latest.stateJson) as TeamGameState; room.snapshotVersion = latest.version; }
-  return false;
+  if (latest?.status === "active") {
+    if (latest.version >= room.snapshotVersion) { room.state = JSON.parse(latest.stateJson) as TeamGameState; room.snapshotVersion = latest.version; }
+    return false;
+  }
+  return adoptPersistedFinish(room, latest);
 }
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
@@ -2238,10 +2367,22 @@ function emitTeamToPlayer(io: Server, room: TeamRoomData, player: TeamPlayer, ev
 
 async function startTeamGame(io: Server, code: string) {
   const room = teamRooms.get(code);
-  if (!room || room.participants.size !== room.maxPlayers || room.state) return;
+  if (!room || room.participants.size !== room.maxPlayers || (room.state && room.snapshotVersion !== null)) return;
   const first = room.participants.get("p1");
   const second = room.participants.get("p2");
   if (!first || !second) return;
+  const players = Array.from(room.participants.values()).map(participant => ({ userId: participant.userId, userName: participant.userName, seat: participant.seat, team: participant.team }));
+  // Snapshot gravado por uma tentativa anterior: adota a partida e grava os assentos
+  // de novo (a gravação dos assentos substitui a anterior, então repetir não duplica).
+  const existing = await getActiveOnlineGameByRoom(room.code);
+  if (existing?.status === "active" && existing.player1Id === first.userId && existing.player2Id === second.userId) {
+    await saveActiveOnlineGamePlayers(room.code, players);
+    room.state = JSON.parse(existing.stateJson) as TeamGameState;
+    room.snapshotVersion = existing.version;
+    room.startTime = existing.createdAt ? new Date(existing.createdAt).getTime() : Date.now();
+    announceTeamGameStarted(io, room);
+    return;
+  }
   const seed = randomInt(2147483646) + 1;
   room.state = dealTeamHand(createTeamGameState(room.mode, seed));
   room.startTime = Date.now();
@@ -2258,16 +2399,20 @@ async function startTeamGame(io: Server, code: string) {
       turnDeadline: getTurnDeadline(room.state),
       lastEventId: "team_game_started",
     });
-    await saveActiveOnlineGamePlayers(room.code, Array.from(room.participants.values()).map(participant => ({ userId: participant.userId, userName: participant.userName, seat: participant.seat, team: participant.team })));
     room.snapshotVersion = snapshot?.version ?? 1;
+    await saveActiveOnlineGamePlayers(room.code, players);
   } catch (error) {
     room.state = null;
-    io.to(code).emit("game_error", { message: "Não foi possível preparar a partida por equipes." });
-    console.error(`[startTeamGame] Snapshot creation failed for ${code}:`, error);
-    return;
+    room.snapshotVersion = null;
+    throw error;
   }
+  announceTeamGameStarted(io, room);
+}
+
+function announceTeamGameStarted(io: Server, room: TeamRoomData) {
+  const code = room.code;
   playersInGame += room.maxPlayers;
-  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, seed, teamGame: true, participants: Array.from(room.participants.values()) });
+  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()) });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 
@@ -2303,11 +2448,14 @@ function startTurnTimer(io: Server, room: RoomData) {
   room.turnTimerPlayer = currentPlayer;
   const remainingMs = Math.max(1, (room.state.turnStartedAt + TURN_TIMEOUT_MS) - Date.now());
 
-  room.turnTimer = setTimeout(() => { void (async () => {
+  room.turnTimer = setTimeout(() => oneVsOneTasks(io, room).run("turn_timeout", async () => {
     // Guard: game may have ended, entered a transition, or changed turn.
     if (!room.state
       || ['waiting', 'between_hands', 'game_over'].includes(room.state.phase)
       || room.state.turn !== currentPlayer) return;
+    // Uma tarefa refeita depois de uma falha pode encontrar uma vez nova do mesmo
+    // jogador: só encerra se o prazo dessa vez também venceu.
+    if (Date.now() < room.state.turnStartedAt + TURN_TIMEOUT_MS - 250) return;
 
     console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
 
@@ -2318,24 +2466,20 @@ function startTurnTimer(io: Server, room: RoomData) {
     });
 
     // Auto-fold the timed-out player
-    try {
-      const result = fold(room.state!, currentPlayer);
-      room.state = result.state;
-      if (!await persistAndEmitGameState(io, room, "turn_timeout")) return;
-      io.to(room.code).emit("player_folded", {
-        folderName: room.nameMap[currentPlayer],
-        winnerName: room.nameMap[result.handWinner],
-        reason: "timeout",
-      });
-      if (result.gameWinner) {
-        endOnlineGame(io, room, result.gameWinner);
-      } else {
-        setTimeout(() => { void dealNextHand(io, room, "next_hand:turn_timeout"); }, 1500);
-      }
-    } catch (e: any) {
-      console.error(`[TurnTimeout] Error during auto-fold: ${e.message}`);
+    const result = fold(room.state!, currentPlayer);
+    room.state = handEndedByFold(result);
+    if (!await persistAndEmitGameState(io, room, "turn_timeout")) return;
+    io.to(room.code).emit("player_folded", {
+      folderName: room.nameMap[currentPlayer],
+      winnerName: room.nameMap[result.handWinner],
+      reason: "timeout",
+    });
+    if (result.gameWinner) {
+      finishOnlineGame(io, room, result.gameWinner);
+    } else {
+      scheduleNextHand(io, room, "next_hand:turn_timeout");
     }
-  })(); }, remainingMs);
+  }), remainingMs);
 }
 
 async function persistAndEmitGameState(io: Server, room: RoomData, eventId: string): Promise<boolean> {
@@ -2350,10 +2494,134 @@ async function persistAndEmitGameState(io: Server, room: RoomData, eventId: stri
   return true;
 }
 
+/**
+ * O motor devolve a fase da mão em jogo depois de uma desistência (o jogo local
+ * distribui a mão seguinte sozinho). On-line, a mão encerrada fica entre mãos, como
+ * depois da última carta ou do truco recusado, para a próxima mão ser distribuída uma
+ * vez só, pela tarefa `next_hand`.
+ */
+function handEndedByFold(result: { state: GameState; gameWinner?: Player }): GameState {
+  return result.gameWinner ? result.state : { ...result.state, phase: "between_hands" };
+}
+
 async function dealNextHand(io: Server, room: RoomData, eventId: string) {
-  if (!room.state || room.state.phase === "game_over") return;
+  // Só distribui depois de uma mão encerrada. Uma nova tentativa, depois de outra
+  // instância já ter distribuído, não troca as cartas de ninguém.
+  if (!room.state || room.state.phase !== "between_hands") return;
   room.state = dealHand(room.state);
   await persistAndEmitGameState(io, room, eventId);
+}
+
+const ROOM_UNAVAILABLE = "A partida está pausada por instabilidade no servidor. Vamos retomar sozinhos assim que possível.";
+const ROOM_GAVE_UP = "Não foi possível retomar a partida agora. Ela continua salva: entre de novo daqui a pouco para continuar.";
+
+/** O controlador das tarefas de fundo da sala 1×1 (ver `roomTasks.ts`). */
+function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
+  return roomTasks(room, `sala ${room.code}`, () => ({
+    recover: () => recoverRoomFromSnapshot(io, room),
+    // Retoma o que a fase gravada pede: a vez em andamento ou a próxima mão. Uma
+    // tentativa descartada (por exemplo, porque a reconexão gravou uma versão nova)
+    // não pode deixar a sala parada entre duas mãos.
+    resume: () => {
+      if (room.gameEnded || !room.state) return;
+      if (room.state.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+      else if (room.state.phase === "game_over" && room.state.winner) finishOnlineGame(io, room, room.state.winner);
+      else startTurnTimer(io, room);
+    },
+    version: () => room.snapshotVersion,
+    onUnavailable: () => {
+      clearTurnTimer(room);
+      io.to(room.code).emit("game_error", { code: "room_unavailable", message: ROOM_UNAVAILABLE });
+    },
+    onAvailable: () => io.to(room.code).emit("room_recovered", { message: "Partida retomada." }),
+    onGiveUp: () => {
+      clearTurnTimer(room);
+      io.to(room.code).emit("game_error", { code: "room_gave_up", message: ROOM_GAVE_UP });
+    },
+  }));
+}
+
+/** O controlador das tarefas de fundo da mesa por equipes. */
+function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
+  return roomTasks(room, `mesa ${room.code}`, () => ({
+    recover: () => recoverTeamRoomFromSnapshot(io, room),
+    // Uma tentativa descartada não pode deixar a mesa parada entre duas mãos.
+    resume: () => { if (room.state?.phase === "between_hands") scheduleNextTeamHandFor(io, room, "next_hand:resume"); },
+    version: () => room.snapshotVersion,
+    onUnavailable: () => io.to(room.code).emit("game_error", { code: "room_unavailable", message: ROOM_UNAVAILABLE }),
+    onAvailable: () => io.to(room.code).emit("room_recovered", { message: "Partida retomada." }),
+    onGiveUp: () => io.to(room.code).emit("game_error", { code: "room_gave_up", message: ROOM_GAVE_UP }),
+  }));
+}
+
+/**
+ * Volta a sala 1×1 ao snapshot gravado e reenvia o estado aos jogadores. Lança se o
+ * banco não responder. Não deixa cronômetro armado: quem rearma é o controlador,
+ * depois que a sala se recupera.
+ */
+async function recoverRoomFromSnapshot(io: Server, room: RoomData) {
+  const latest = await getActiveOnlineGameByRoom(room.code);
+  if (!latest || latest.status !== "active") return;
+  // Leitura atrasada (de uma restauração que perdeu a vez): não volta a sala para trás.
+  if (room.snapshotVersion !== null && latest.version < room.snapshotVersion) return;
+  // O fim da partida não foi gravado: a próxima tentativa pode anunciá-lo.
+  room.gameEnded = false;
+  room.state = JSON.parse(latest.stateJson) as GameState;
+  room.snapshotVersion = latest.version;
+  emitGameState(io, room);
+  clearTurnTimer(room);
+}
+
+/** Volta a sala por equipes ao snapshot gravado e reenvia o estado aos jogadores. */
+async function recoverTeamRoomFromSnapshot(io: Server, room: TeamRoomData) {
+  const latest = await getActiveOnlineGameByRoom(room.code);
+  if (!latest || latest.status !== "active") return;
+  if (room.snapshotVersion !== null && latest.version < room.snapshotVersion) return;
+  room.state = JSON.parse(latest.stateJson) as TeamGameState;
+  room.snapshotVersion = latest.version;
+  emitTeamGameState(io, room);
+}
+
+async function dealNextTeamHand(io: Server, room: TeamRoomData, eventId: string) {
+  if (!room.state || room.state.phase !== "between_hands") return;
+  room.state = dealTeamHand(room.state);
+  await persistTeamRoomState(room, eventId);
+  emitTeamGameState(io, room);
+}
+
+function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string) {
+  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => dealNextTeamHand(io, room, eventId)), 1500);
+}
+
+function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
+  setTimeout(() => oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId)), 1500);
+}
+
+/** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */
+function finishOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false) {
+  oneVsOneTasks(io, room).run("game_over", async () => {
+    await endOnlineGame(io, room, winner, isWalkover);
+  });
+}
+
+function startGameTask(io: Server, code: string) {
+  const room = rooms.get(code);
+  if (!room) return;
+  oneVsOneTasks(io, room).run("start_game", () => startGame(io, code), {
+    // A nova tentativa é que adota um snapshot já gravado; a sala não é restaurada antes.
+    recover: async () => {},
+    onExhausted: () => io.to(code).emit("game_error", { message: "Não foi possível preparar a partida on-line. Tente novamente." }),
+  });
+}
+
+function startTeamGameTask(io: Server, code: string) {
+  const room = teamRooms.get(code);
+  if (!room) return;
+  teamRoomTasks(io, room).run("start_game", () => startTeamGame(io, code), {
+    // A nova tentativa é que adota um snapshot já gravado; a sala não é restaurada antes.
+    recover: async () => {},
+    onExhausted: () => io.to(code).emit("game_error", { message: "Não foi possível preparar a partida por equipes." }),
+  });
 }
 
 // ── Helper: emit game state to each player (hiding opponent cards) ──
@@ -2409,22 +2677,39 @@ function emitGameState(io: Server, room: RoomData) {
 }
 
 // ── Helper: end game and persist ──
+/**
+ * Fim da partida 1×1. Grava o snapshot final e anuncia uma vez só; depois grava o
+ * resultado pelo controlador da sala, que tenta de novo se o banco falhar. Lança se o
+ * snapshot final não puder ser gravado; devolve false se outra instância mudou a sala.
+ */
 async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false, left = false) {
   // Guard: prevent double-call if game already ended. O motor já devolve a fase
   // game_over quando a última jogada fecha a partida, então a fase sozinha não
   // indica que o resultado foi anunciado e gravado.
-  if (!room.state || room.gameEnded) return;
+  if (!room.state || room.gameEnded) return room.gameEnded === true;
   room.gameEnded = true;
   clearTurnTimer(room); // Stop turn timer when game ends
+  const previous = { phase: room.state.phase, winner: room.state.winner };
   room.state.phase = "game_over";
   room.state.winner = winner;
-  if (!await persistRoomState(room, left ? "leave_match" : `game_over:${winner}`)) {
+  // Se a obrigação ainda não foi gravada (fim por W.O. ou saída), ela sai com este snapshot.
+  if (!room.resultObligation) room.resultWalkover = isWalkover;
+  let persisted = false;
+  try {
+    persisted = await persistRoomState(room, left ? "leave_match" : `game_over:${winner}`);
+  } catch (error) {
+    // Nada foi gravado: a sala volta a como estava, e o jogo segue com o cronômetro.
     room.gameEnded = false;
-    return;
+    room.state.phase = previous.phase;
+    room.state.winner = previous.winner;
+    if (left) startTurnTimer(io, room);
+    throw error;
+  }
+  if (!persisted) {
+    room.gameEnded = false;
+    return false;
   }
   playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
-
-  const duration = Math.floor((Date.now() - room.startTime) / 1000);
 
   io.to(room.code).emit("game_over", {
     winner,
@@ -2434,46 +2719,10 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
     left,
   });
 
-  // Persist match result
-  try {
-    await (await db()).insert(onlineMatches).values({
-      roomCode: room.code,
-      player1Id: room.userMap.p1,
-      player1Name: room.nameMap.p1,
-      player2Id: room.userMap.p2,
-      player2Name: room.nameMap.p2,
-      winnerId: room.userMap[winner],
-      scoreP1: room.state.score.p1,
-      scoreP2: room.state.score.p2,
-      mode: room.mode,
-      durationSeconds: duration,
-      tournamentId: room.tournamentId,
-      isWalkover: isWalkover,
-    });
-
-    await (await db()).update(onlineRooms)
-      .set({ status: "finished" })
-      .where(eq(onlineRooms.code, room.code));
-
-    // If this was a tournament match, update bracket and notify watchers
-    if (room.tournamentId) {
-      const winnerId = room.userMap[winner];
-      const winnerName = room.nameMap[winner];
-
-      // Emit match result to tournament room watchers
-      io.to(`tournament_${room.tournamentId}`).emit("tournament_match_result", {
-        tournamentId: room.tournamentId,
-        winnerId,
-        winnerName,
-        scoreP1: room.state.score.p1,
-        scoreP2: room.state.score.p2,
-        roomCode: room.code,
-      });
-
-      // Advance bracket: update bracketData with winner and check if round is complete
-      await advanceTournamentBracket(io, room.tournamentId, winnerId, winnerName);
-    }
-  } catch (e) { console.error("[Socket] DB save match error:", e); }
+  // A obrigação já está gravada com o snapshot final. Esta instância tenta cumprir logo;
+  // se não conseguir, a varredura de qualquer instância cumpre. Durável: nunca é
+  // descartado porque a versão mudou.
+  oneVsOneTasks(io, room).run("record_result", () => recordOnlineResult(io, room), { durable: true });
 
   if (left) {
     for (const id of [room.userMap.p1, room.userMap.p2]) {
@@ -2486,6 +2735,20 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
     rooms.delete(room.code);
   }, 30000);
   return true;
+}
+
+/**
+ * Cumpre a obrigação do resultado gravada com o snapshot final (partida em
+ * `onlineMatches`, sala encerrada, chave do torneio). Repetível e seguro entre
+ * instâncias: cada passo trava a linha da partida e anota o que fez na mesma transação.
+ * Lança se o banco falhar. Chave inconsistente: nada é gravado, a obrigação continua
+ * pendente (a varredura tenta de novo, com espera crescente) e nenhum sucesso é avisado.
+ */
+async function recordOnlineResult(io: Server, room: RoomData) {
+  const outcome = await settleOnlineResult(await db(), room.code, tournamentBracketApplier(io));
+  if (outcome.status === "inconsistent") {
+    console.error(`[OnlineResult] sala ${room.code}: chave inconsistente, resultado segue pendente: ${outcome.reason}`);
+  }
 }
 
 // ── Helper: get room for socket ──
@@ -2546,7 +2809,7 @@ async function startOnlineTournament(io: Server, tournamentId: number) {
 
 /** Creates the private 1×1 room that belongs to each playable bracket match. */
 async function prepareTournamentRound(
-  database: Awaited<ReturnType<typeof db>>,
+  database: Pick<Awaited<ReturnType<typeof db>>, "insert">,
   tournamentId: number,
   matches: OnlineTournamentMatch[],
 ) {
@@ -2588,154 +2851,143 @@ function notifyTournamentMatchReady(io: Server, tournamentId: number, match: Onl
 }
 
 // ── Online Tournament: advance bracket after a match ──
-async function advanceTournamentBracket(io: Server, tournamentId: number, winnerId: number, winnerName: string) {
-  try {
-    const d = await db();
-    const [tournament] = await d.select().from(onlineTournaments)
-      .where(eq(onlineTournaments.id, tournamentId));
-    if (!tournament || !tournament.bracketData) return;
+/**
+ * Aplica o resultado de uma partida à chave do torneio, dentro da transação de quem
+ * cumpre a obrigação do resultado (que já trava a linha da partida). Trava a linha do
+ * torneio com FOR UPDATE. Distingue três casos:
+ * - aplicado agora: grava a chave (e a rodada seguinte, ou o campeão);
+ * - já aplicado com o mesmo vencedor: não grava nada;
+ * - inconsistente (torneio ausente, chave ilegível, sala fora da chave, jogadores que
+ *   não conferem, outro vencedor já gravado, rodada errada): não grava nada e devolve o
+ *   motivo; quem chama não conclui a obrigação nem avisa sucesso.
+ * Os avisos e o certificado (opcional, como antes) ficam para depois do commit.
+ */
+function tournamentBracketApplier(io: Server): BracketApplier {
+  return async (tx: ResultTx, input) => {
+    const { tournamentId, roomCode, winnerId, winnerName, loserId, obligation } = input;
+    const [tournament] = await tx.select().from(onlineTournaments)
+      .where(eq(onlineTournaments.id, tournamentId))
+      .for("update");
+    if (!tournament) return { kind: "inconsistent", reason: `torneio ${tournamentId} não existe` };
+    const outcome = applyTournamentResult(tournament.bracketData, roomCode, winnerId, winnerName, loserId);
+    if (outcome.kind !== "applied") return outcome;
 
-    let bracketData: { rounds: OnlineTournamentMatch[][]; currentRound: number };
-    try {
-      bracketData = JSON.parse(tournament.bracketData);
-    } catch { return; }
-
-    const currentRound = bracketData.currentRound;
-    const currentMatches = bracketData.rounds[currentRound];
-    if (!currentMatches) return;
-
-    // Mark the winner in the match where this player participated
-    let matchUpdated = false;
-    for (const match of currentMatches) {
-      if ((match.p1UserId === winnerId || match.p2UserId === winnerId) && !match.winnerId) {
-        match.winnerId = winnerId;
-        match.winnerName = winnerName;
-        matchUpdated = true;
-        break;
+    const bracketData = outcome.bracket;
+    const notices: Array<() => void> = [];
+    let champion: { userId: number; userName: string; tournamentName: string; bracketData: unknown } | null = null;
+    const closed = outcome.roundClosed;
+    if (closed) {
+      for (const match of closed.byes) {
+        // Folga: p1 avança automaticamente.
+        notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
+          tournamentId,
+          winnerId: match.p1UserId,
+          winnerName: match.p1Name,
+          reason: "bye",
+          scoreP1: 3,
+          scoreP2: 0,
+          roomCode: null,
+        }));
       }
     }
-    if (!matchUpdated) return;
-
-    // Check if all matches in current round are done (or BYE — p2UserId === null)
-    const allDone = currentMatches.every(m => m.winnerId || m.p2UserId === null);
-
-    if (allDone) {
-      // Collect winners (including BYE auto-advances where p2 is null)
-      const winners = currentMatches.map(m => ({
-        userId: m.winnerId || m.p1UserId,
-        userName: m.winnerName || m.p1Name,
-      }));
-
-      // Notify players of BYE auto-advances
-      for (const match of currentMatches) {
-        if (match.p2UserId === null && !match.winnerId) {
-          // This is a BYE match — p1 advances automatically
-          io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
-            tournamentId,
-            winnerId: match.p1UserId,
-            winnerName: match.p1Name,
-            reason: "bye",
-            scoreP1: 3,
-            scoreP2: 0,
-            roomCode: null,
-          });
-        }
-      }
-
-      if (winners.length === 1) {
-        // Tournament complete!
-        let certificate: { key: string; url: string } | null = null;
-        try {
-          certificate = await createChampionCertificate({
-            tournamentId,
-            tournamentName: tournament.name,
-            championName: winners[0].userName,
-            completedAt: new Date(),
-          });
-        } catch (certificateError) {
-          console.error(`[Tournament] Certificate generation failed for ${tournamentId}:`, certificateError);
-        }
-        await d.update(onlineTournaments)
-          .set({
-            status: "completed",
-            bracketData: JSON.stringify(bracketData),
-            completedAt: new Date(),
-            championCertificateKey: certificate?.key ?? null,
-            championCertificateUrl: certificate?.url ?? null,
-          })
-          .where(eq(onlineTournaments.id, tournamentId));
-
-        io.to(`tournament_${tournamentId}`).emit("tournament_completed", {
-          tournamentId,
-          championId: winners[0].userId,
-          championName: winners[0].userName,
-          certificateReady: Boolean(certificate),
-        });
-        if (certificate) {
-          socketToUser.forEach((connectedUser, socketId) => {
-            if (connectedUser.userId === winners[0].userId) {
-              io.to(socketId).emit("tournament_certificate_ready", {
-                tournamentId,
-                tournamentName: tournament.name,
-                certificateUrl: certificate!.url,
-              });
-            }
-          });
-        }
-        // Carry full bracket in payload so clients do not need an extra fetch
-        io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
-          tournamentId,
-          bracketData,
-        });
-        return;
-      }
-
-      // Build next round — use null for empty slots, never 0
-      const nextRoundIndex = currentRound + 1;
+    if (closed && closed.winners.length === 1) {
+      // Fim do torneio. O certificado é gerado depois da gravação.
+      await tx.update(onlineTournaments)
+        .set({ status: "completed", bracketData: JSON.stringify(bracketData), completedAt: new Date() })
+        .where(eq(onlineTournaments.id, tournamentId));
+      champion = { ...closed.winners[0], tournamentName: tournament.name, bracketData };
+    } else if (closed) {
+      // Próxima rodada: espaços vazios são null, nunca 0.
+      const nextRoundIndex = outcome.roundIndex + 1;
       const nextRound: OnlineTournamentMatch[] = [];
-      for (let i = 0; i < winners.length; i += 2) {
+      for (let i = 0; i < closed.winners.length; i += 2) {
         nextRound.push({
           round: nextRoundIndex,
           matchIndex: Math.floor(i / 2),
-          p1UserId: winners[i].userId,
-          p2UserId: winners[i + 1]?.userId ?? null,
-          p1Name: winners[i].userName,
-          p2Name: winners[i + 1]?.userName ?? null,
+          p1UserId: closed.winners[i].userId,
+          p2UserId: closed.winners[i + 1]?.userId ?? null,
+          p1Name: closed.winners[i].userName,
+          p2Name: closed.winners[i + 1]?.userName ?? null,
         });
       }
-
       bracketData.rounds.push(nextRound);
       bracketData.currentRound = nextRoundIndex;
-
-      await prepareTournamentRound(d, tournamentId, nextRound);
-
-      await d.update(onlineTournaments)
-        .set({
-          bracketData: JSON.stringify(bracketData),
-          currentRound: nextRoundIndex,
-        })
+      await prepareTournamentRound(tx, tournamentId, nextRound);
+      await tx.update(onlineTournaments)
+        .set({ bracketData: JSON.stringify(bracketData), currentRound: nextRoundIndex })
         .where(eq(onlineTournaments.id, tournamentId));
-
-      io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", {
-        tournamentId,
-        round: nextRoundIndex,
-        matches: nextRound,
+      notices.push(() => {
+        io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", { tournamentId, round: nextRoundIndex, matches: nextRound });
+        nextRound.forEach((match) => notifyTournamentMatchReady(io, tournamentId, match));
       });
-      nextRound.forEach((match) => notifyTournamentMatchReady(io, tournamentId, match));
     } else {
-      // Just update bracketData with the winner mark
-      await d.update(onlineTournaments)
+      await tx.update(onlineTournaments)
         .set({ bracketData: JSON.stringify(bracketData) })
         .where(eq(onlineTournaments.id, tournamentId));
     }
-
-    // Always notify bracket watchers — carry full bracketData in payload so
-    // clients can update their local state without an extra tRPC round-trip.
-    io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
+    // A chave inteira vai no aviso, para o cliente não precisar buscar de novo.
+    notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", { tournamentId, bracketData }));
+    notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
       tournamentId,
-      bracketData,
+      winnerId,
+      winnerName,
+      scoreP1: obligation.scoreP1,
+      scoreP2: obligation.scoreP2,
+      roomCode,
+    }));
+    return {
+      kind: "applied",
+      after: async () => {
+        for (const notice of notices) notice();
+        if (champion) await announceTournamentChampion(io, tournamentId, champion);
+      },
+    };
+  };
+}
+
+/** Fim do torneio, já gravado: certificado (se der) e avisos. */
+async function announceTournamentChampion(
+  io: Server,
+  tournamentId: number,
+  champion: { userId: number; userName: string; tournamentName: string; bracketData: unknown },
+) {
+  let certificate: { key: string; url: string } | null = null;
+  try {
+    certificate = await createChampionCertificate({
+      tournamentId,
+      tournamentName: champion.tournamentName,
+      championName: champion.userName,
+      completedAt: new Date(),
     });
-  } catch (e) {
-    console.error("[Socket] advanceTournamentBracket error:", e);
+    await (await db()).update(onlineTournaments)
+      .set({ championCertificateKey: certificate.key, championCertificateUrl: certificate.url })
+      .where(eq(onlineTournaments.id, tournamentId));
+  } catch (certificateError) {
+    // Como antes, o certificado é opcional: o campeão e a chave já estão gravados.
+    console.error(`[Tournament] Certificate generation failed for ${tournamentId}:`, certificateError);
+    certificate = null;
   }
+
+  io.to(`tournament_${tournamentId}`).emit("tournament_completed", {
+    tournamentId,
+    championId: champion.userId,
+    championName: champion.userName,
+    certificateReady: Boolean(certificate),
+  });
+  if (certificate) {
+    socketToUser.forEach((connectedUser, socketId) => {
+      if (connectedUser.userId === champion.userId) {
+        io.to(socketId).emit("tournament_certificate_ready", {
+          tournamentId,
+          tournamentName: champion.tournamentName,
+          certificateUrl: certificate!.url,
+        });
+      }
+    });
+  }
+  // Carry full bracket in payload so clients do not need an extra fetch
+  io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
+    tournamentId,
+    bracketData: champion.bracketData,
+  });
 }

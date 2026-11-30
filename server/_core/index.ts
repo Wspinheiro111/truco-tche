@@ -8,7 +8,7 @@ import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
 import { initSocketServer } from "../socketServer";
-import { verifyMercadoPagoWebhookSignature } from "../mercadopago";
+import { createMercadoPagoWebhookHandler } from "../pixWebhook";
 import { registerStorageProxy } from "./storageProxy";
 import { registerPublicTournamentRoutes } from "../publicTournament";
 import { pushConfigHandler } from "../pushConfig";
@@ -54,42 +54,7 @@ async function startServer() {
     })
   );
   // Mercado Pago Pix webhook for payment notifications
-  app.post('/api/webhooks/mercadopago', async (req, res) => {
-    try {
-      const mpSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
-      const dataId = (req.query as Record<string, unknown>)['data.id'] ?? req.body?.data?.id;
-      const hasValidSignature = verifyMercadoPagoWebhookSignature({
-        signature: req.headers['x-signature'],
-        requestId: req.headers['x-request-id'],
-        dataId,
-        secret: mpSecret,
-      });
-      if (mpSecret && !hasValidSignature) {
-        console.warn('[Webhook] Invalid Mercado Pago HMAC signature — rejecting request');
-        return res.sendStatus(401);
-      }
-      if (!mpSecret) {
-        if (process.env.NODE_ENV === 'production') {
-          console.error('[Webhook] MERCADO_PAGO_WEBHOOK_SECRET is required in production');
-          return res.sendStatus(503);
-        }
-        console.warn('[Webhook] MERCADO_PAGO_WEBHOOK_SECRET not set — development-only bypass');
-      }
-
-      const { type, data } = req.body;
-      if (type === 'payment' && data?.id) {
-        const { updatePixPaymentStatus } = await import('../db');
-        const credited = await updatePixPaymentStatus(String(data.id), 'approved');
-        if (credited) {
-          console.log(`[Webhook] Pilas credited for payment ${data.id}`);
-        }
-      }
-      res.sendStatus(200);
-    } catch (error) {
-      console.error('[Webhook] Error processing MP notification:', error);
-      res.sendStatus(200); // Always return 200 to MP
-    }
-  });
+  app.post('/api/webhooks/mercadopago', createMercadoPagoWebhookHandler());
 
   // Health check endpoint for monitoring
   app.get('/api/health', (_req, res) => {
@@ -124,5 +89,11 @@ async function startServer() {
     console.log(`Server running on http://localhost:${port}/`);
   });
 }
+
+// Uma promessa rejeitada sem tratamento (por exemplo uma falha do banco num timer
+// de partida) é registrada em vez de encerrar o servidor de todos os jogadores.
+process.on("unhandledRejection", reason => {
+  console.error("[Server] Promessa rejeitada sem tratamento:", reason);
+});
 
 startServer().catch(console.error);

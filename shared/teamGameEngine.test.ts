@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
+import { makeDeck } from "./gameEngine";
+import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
   it("creates alternating team seats and deals three unique cards to each player", () => {
@@ -45,8 +46,40 @@ describe("team game engine", () => {
     expect([1, 2, 3, 4, 5, 6].map(teamForSeat)).toEqual(["A", "B", "A", "B", "A", "B"]);
   });
 
+  it("não envia a semente do embaralhamento aos jogadores", () => {
+    const state = dealTeamHand(createTeamGameState("3v3", 99));
+    expect(getTeamPlayerView(state, "p2")).not.toHaveProperty("seed");
+  });
+
+  it("mostra só a Flor e o Envido da própria equipe, e nenhuma carta alheia", () => {
+    // p1 (equipe A) recebe Flor de Copas numa distribuição controlada.
+    const flor = ["1-Copas", "2-Copas", "3-Copas"];
+    const base = makeDeck();
+    const deck = [...flor.map(id => base.find(card => card.id === id)!), ...base.filter(card => !flor.includes(card.id))];
+    for (const mode of ["2v2", "3v3"] as const) {
+      const state = dealTeamHand(createTeamGameState(mode, 1), deck);
+      expect(state.hasFlor.p1).toBe(true);
+      for (const viewer of state.playerOrder) {
+        const view = getTeamPlayerView(state, viewer);
+        for (const slot of state.playerOrder) {
+          const sameTeam = state.teams[slot] === state.teams[viewer];
+          expect(view.hasFlor[slot]).toBe(sameTeam ? state.hasFlor[slot] : false);
+          expect(view.envidoPoints[slot]).toBe(sameTeam ? state.envidoPoints[slot] : 0);
+          if (slot !== viewer) {
+            expect(view.hands[slot]).toEqual([]);
+            for (const card of state.hands[slot]) expect(view.myHand.map(own => own.id)).not.toContain(card.id);
+          }
+        }
+      }
+      const resolved = getTeamPlayerView({ ...state, envidoResolved: true }, "p2");
+      expect(resolved.envidoPoints).toEqual(state.envidoPoints);
+    }
+  });
+
   it("allows the turn player to call a team truco and an opponent team member to accept envido", () => {
-    const state = dealTeamHand(createTeamGameState("2v2", 17));
+    const dealt = dealTeamHand(createTeamGameState("2v2", 17));
+    // A distribuição é aleatória; sem Flor na mesa o Envido fica disponível.
+    const state = { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
     const truco = callTeamTruco(state, "p1");
     expect(truco.phase).toBe("truco_neg");
     expect(truco.turn).toBe("p2");

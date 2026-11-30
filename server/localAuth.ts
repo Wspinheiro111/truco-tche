@@ -15,6 +15,9 @@ const emailSchema = z.string().trim().max(320).email('Informe um e-mail válido'
 const pinSchema = z.string().regex(PIN_REGEX, 'Informe um PIN de 6 dígitos');
 const passwordInput = z.string().min(1, 'Informe a senha ou o PIN').max(72)
   .refine(value => !bcrypt.truncates(value), 'A senha deve ter até 72 bytes');
+// Nomes e cidades aparecem para outros jogadores; < e > ficam de fora.
+const NO_MARKUP = /^[^<>]*$/;
+const displayText = (max: number) => z.string().trim().max(max).regex(NO_MARKUP, 'Use apenas letras, números e pontuação simples');
 const newPassword = passwordInput.refine(value => value.length >= 8 && value.trim().length > 0,
   'Crie uma senha com pelo menos 8 caracteres');
 
@@ -106,11 +109,11 @@ function generateResetToken(): string {
 export const localAuthRouter = router({
   register: publicProcedure
     .input(z.object({
-      name: z.string().trim().min(2).max(100),
+      name: displayText(100).pipe(z.string().min(2)),
       email: emailSchema,
       phone: z.string().max(20).optional(),
-      state: z.string().length(2).optional(),
-      city: z.string().max(100).optional(),
+      state: z.string().length(2).regex(NO_MARKUP).optional(),
+      city: displayText(100).optional(),
     }).and(z.union([z.object({ password: newPassword }), z.object({ pin: pinSchema })])))
     .mutation(async ({ input, ctx }) => {
       const email = input.email.toLowerCase();
@@ -424,8 +427,8 @@ export const localAuthRouter = router({
   ranking: publicProcedure
     .input(
       z.object({
-        state: z.string().length(2).optional(),
-        city: z.string().max(100).optional(),
+        state: z.string().length(2).regex(NO_MARKUP).optional(),
+        city: displayText(100).optional(),
       })
     )
     .query(async ({ input }) => {
