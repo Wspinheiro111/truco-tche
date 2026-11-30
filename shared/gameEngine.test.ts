@@ -1,8 +1,9 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido, callFlor, acceptFlor,
   fold, getPlayerView, TRUCO_POINTS, TURN_TIMEOUT_MS, isTurnExpired,
+  makeDeck, makeDeckSecure, makeDeckSeeded, secureRandomInt,
 } from "./gameEngine";
 
 describe("Game Engine", () => {
@@ -182,6 +183,64 @@ describe("Game Engine", () => {
     const hands = new Set(deals.map(state => JSON.stringify([state.hands.p1, state.hands.p2].map(hand => hand.map(c => c.id)))));
     expect(hands.size).toBeGreaterThan(1);
     expect(getPlayerView(deals[0], "p1")).not.toHaveProperty("seed");
+  });
+
+  it("embaralha com uma chamada segura por troca, sem semente", () => {
+    const calls = vi.spyOn(globalThis.crypto, "getRandomValues");
+    const deck = makeDeckSecure();
+    expect(deck).toHaveLength(40);
+    expect(new Set(deck.map(c => c.id)).size).toBe(40);
+    // 39 trocas do Fisher-Yates; a rejeição pode pedir alguns valores a mais.
+    expect(calls.mock.calls.length).toBeGreaterThanOrEqual(39);
+    calls.mockRestore();
+  });
+
+  it("descarta valores que dariam viés no resto da divisão", () => {
+    const values = [0xffff_ffff, 7];
+    const calls = vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation((array: any) => { array[0] = values.shift()!; return array; });
+    // 2^32 não é múltiplo de 10, então o maior valor é descartado e o seguinte é usado.
+    expect(secureRandomInt(10)).toBe(7);
+    expect(calls).toHaveBeenCalledTimes(2);
+    calls.mockRestore();
+    expect(() => secureRandomInt(0)).toThrow(RangeError);
+  });
+
+  it("distribui as cartas de forma uniforme", () => {
+    const firstCard = new Map<string, number>();
+    const runs = 20_000;
+    for (let i = 0; i < runs; i++) {
+      const id = makeDeckSecure()[0].id;
+      firstCard.set(id, (firstCard.get(id) ?? 0) + 1);
+    }
+    expect(firstCard.size).toBe(40);
+    // 500 esperados por carta; o desvio padrão é cerca de 22, então 350 a 650 só falha por viés real.
+    for (const count of Array.from(firstCard.values())) {
+      expect(count).toBeGreaterThan(350);
+      expect(count).toBeLessThan(650);
+    }
+  });
+
+  it("aceita uma distribuição controlada nos testes de regras", () => {
+    const deck = makeDeckSeeded(7);
+    const dealt = dealHand(createGameState(1), deck);
+    expect(dealt.hands.p1.map(c => c.id)).toEqual(deck.slice(0, 3).map(c => c.id));
+    expect(dealt.hands.p2.map(c => c.id)).toEqual(deck.slice(3, 6).map(c => c.id));
+    expect(dealt.vira?.id).toBe(deck[6].id);
+    expect(deck).toHaveLength(40);
+  });
+
+  it("não mostra a Flor nem o Envido do adversário antes da hora", () => {
+    const flor = ["1-Copas", "2-Copas", "3-Copas"];
+    const deck = makeDeck();
+    const ordered = [...flor.map(id => deck.find(c => c.id === id)!), ...deck.filter(c => !flor.includes(c.id))];
+    const dealt = dealHand(createGameState(1), ordered);
+    expect(dealt.hasFlor.p1).toBe(true);
+    const p2View = getPlayerView(dealt, "p2");
+    expect(p2View.hasFlor).toEqual({ p2: dealt.hasFlor.p2, p1: false });
+    expect(p2View.envidoPoints).toEqual({ p1: 0, p2: 0 });
+    expect(p2View.myHand.map(c => c.id)).not.toContain("1-Copas");
+    expect(p2View).not.toHaveProperty("hands");
+    expect(getPlayerView(dealt, "p1").hasFlor?.p1).toBe(true);
   });
 
   it("rejects an AFK turn after the configured timeout", () => {

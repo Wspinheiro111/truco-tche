@@ -131,7 +131,12 @@ export const pilasRouter = router({
       // Check with Mercado Pago
       try {
         const mpStatus = await getPaymentStatus(input.paymentId);
-        const credited = await updatePixPaymentStatus(input.paymentId, mpStatus.status);
+        // A resposta precisa ser do pagamento consultado; senão, nada é gravado.
+        if (mpStatus.id !== input.paymentId) {
+          console.error(`[Pix] Mercado Pago devolveu o pagamento ${mpStatus.id} para a consulta de ${input.paymentId}; nada gravado.`);
+          return { status: payment.status, credited: false };
+        }
+        const credited = await updatePixPaymentStatus(mpStatus);
 
         return {
           status: mpStatus.status,

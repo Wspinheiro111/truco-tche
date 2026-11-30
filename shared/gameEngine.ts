@@ -3,6 +3,17 @@
  * Server-authoritative: all game logic runs here.
  */
 
+/**
+ * Jogada recusada pelas regras do jogo (fora da vez, carta que não está na mão,
+ * aposta inválida). A mensagem é para o jogador; qualquer outro erro é interno.
+ */
+export class GameRuleError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "GameRuleError";
+  }
+}
+
 // ── Types ──
 export interface Card {
   id: string;
@@ -121,15 +132,38 @@ export function makeDeck(): Card[] {
 }
 
 /**
- * Semente nova e imprevisível para cada mão. A semente da partida e o placar são
- * conhecidos pelos jogadores, então não podem decidir o embaralhamento.
+ * Inteiro uniforme em [0, maxExclusive) tirado de crypto.getRandomValues. Valores
+ * acima do maior múltiplo de maxExclusive são descartados para evitar o viés do
+ * resto da divisão.
  */
-export function randomDeckSeed(): number {
+export function secureRandomInt(maxExclusive: number): number {
+  if (!Number.isInteger(maxExclusive) || maxExclusive < 1 || maxExclusive > 0x1_0000_0000) {
+    throw new RangeError("maxExclusive must be an integer between 1 and 2^32");
+  }
+  const limit = Math.floor(0x1_0000_0000 / maxExclusive) * maxExclusive;
   const value = new Uint32Array(1);
-  globalThis.crypto.getRandomValues(value);
-  return (value[0] % 2147483646) + 1;
+  do {
+    globalThis.crypto.getRandomValues(value);
+  } while (value[0] >= limit);
+  return value[0] % maxExclusive;
 }
 
+/**
+ * Baralho das partidas on-line. Cada troca do Fisher-Yates usa um número novo de
+ * crypto.getRandomValues, então não existe semente que um jogador possa deduzir a
+ * partir das cartas que vê. As mãos dadas ficam no estado persistido, e é dele que
+ * a reconexão recupera a mesa.
+ */
+export function makeDeckSecure(): Card[] {
+  const deck = makeDeck();
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = secureRandomInt(i + 1);
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+/** Embaralhamento determinístico, só para testes e reprodução de regras. */
 export function makeDeckSeeded(seed: number): Card[] {
   const deck = makeDeck();
   const rng = seededRandom(seed);
@@ -209,7 +243,7 @@ export function determineHandWinner(roundWins: RoundResult[]): Player | null {
 export function resolveRound(table: TableEntry[]): RoundResult {
   const p1Card = table.find(t => t.player === 'p1');
   const p2Card = table.find(t => t.player === 'p2');
-  if (!p1Card || !p2Card) throw new Error('Both players must play a card');
+  if (!p1Card || !p2Card) throw new GameRuleError('Both players must play a card');
   if (p1Card.card.tv > p2Card.card.tv) return 'p1';
   if (p2Card.card.tv > p1Card.card.tv) return 'p2';
   return 'draw';
@@ -299,8 +333,12 @@ export function createGameState(seed?: number, target?: number): GameState {
 }
 
 // ── Deal a New Hand ──
-export function dealHand(state: GameState): GameState {
-  const deck = makeDeckSeeded(randomDeckSeed());
+/**
+ * `deck` permite que testes de regras usem uma distribuição conhecida. As partidas
+ * reais não passam o parâmetro e recebem um baralho de makeDeckSecure().
+ */
+export function dealHand(state: GameState, deck: Card[] = makeDeckSecure()): GameState {
+  deck = [...deck];
   const p1Hand = deck.splice(0, 3);
   const p2Hand = deck.splice(0, 3);
   const vira = deck.splice(0, 1)[0] ?? null; // carta virada para manilha
@@ -352,18 +390,18 @@ export function playCard(
   cardId: string
 ): { state: GameState; roundResult?: RoundResult; completedTrick?: TableEntry[]; handWinner?: Player; gameWinner?: Player } {
   if (state.phase !== 'playing' || state.turn !== player) {
-    throw new Error(`Not ${player}'s turn`);
+    throw new GameRuleError(`Not ${player}'s turn`);
   }
   if (isTurnExpired(state)) {
-    throw new Error('Turn timed out');
+    throw new GameRuleError('Turn timed out');
   }
   // Already played this round?
   if (state.table.some(t => t.player === player)) {
-    throw new Error(`${player} already played this round`);
+    throw new GameRuleError(`${player} already played this round`);
   }
   const hand = state.hands[player];
   const cardIdx = hand.findIndex(c => c.id === cardId);
-  if (cardIdx === -1) throw new Error('Card not in hand');
+  if (cardIdx === -1) throw new GameRuleError('Card not in hand');
 
   const card = hand[cardIdx];
   const newHand = [...hand];
@@ -455,11 +493,11 @@ export function playCard(
 // ── Truco Actions ──
 export function callTruco(state: GameState, caller: Player): GameState {
   if (state.phase !== 'playing' || state.turn !== caller) {
-    throw new Error(`Not ${caller}'s turn`);
+    throw new GameRuleError(`Not ${caller}'s turn`);
   }
   const level = state.trucoLevel + 1;
-  if (level > 4) throw new Error('Already at max truco level');
-  if (state.lastTrucoCaller === caller) throw new Error('Cannot raise own truco');
+  if (level > 4) throw new GameRuleError('Already at max truco level');
+  if (state.lastTrucoCaller === caller) throw new GameRuleError('Cannot raise own truco');
   return {
     ...state,
     phase: 'truco_neg',
@@ -474,10 +512,10 @@ export function callTruco(state: GameState, caller: Player): GameState {
 
 export function acceptTruco(state: GameState, responder?: Player): GameState {
   if (state.phase !== 'truco_neg' || !state.trucoCaller) {
-    throw new Error('No truco pending');
+    throw new GameRuleError('No truco pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   return {
     ...state,
@@ -492,10 +530,10 @@ export function refuseTruco(
   responder?: Player,
 ): { state: GameState; handWinner: Player; gameWinner?: Player } {
   if (state.phase !== 'truco_neg' || !state.trucoCaller) {
-    throw new Error('No truco pending');
+    throw new GameRuleError('No truco pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const winner = state.trucoCaller;
   const pts = state.trucoLevel === 2 ? 1 : TRUCO_POINTS[state.trucoLevel - 1];
@@ -518,11 +556,11 @@ export function refuseTruco(
 
 export function raiseTruco(state: GameState, raiser: Player): GameState {
   if (state.phase !== 'truco_neg' || state.turn !== raiser) {
-    throw new Error(`Not ${raiser}'s turn to raise truco`);
+    throw new GameRuleError(`Not ${raiser}'s turn to raise truco`);
   }
   const level = state.trucoLevel + 1;
-  if (level > 4) throw new Error('Already at max truco level');
-  if (state.lastTrucoCaller === raiser) throw new Error('Cannot raise own truco');
+  if (level > 4) throw new GameRuleError('Already at max truco level');
+  if (state.lastTrucoCaller === raiser) throw new GameRuleError('Cannot raise own truco');
   return {
     ...state,
     trucoLevel: level,
@@ -544,16 +582,16 @@ export function callEnvido(
   action: string
 ): GameState {
   if (state.phase !== 'playing' || state.turn !== caller) {
-    throw new Error(`Not ${caller}'s turn`);
+    throw new GameRuleError(`Not ${caller}'s turn`);
   }
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
-    throw new Error('Envido is no longer available after the first card');
+    throw new GameRuleError('Envido is no longer available after the first card');
   }
   if (state.hasFlor.p1 || state.hasFlor.p2) {
-    throw new Error('Flor has priority over envido');
+    throw new GameRuleError('Flor has priority over envido');
   }
   if (!['envido', 'envido2', 'real_envido', 'falta_envido'].includes(action)) {
-    throw new Error('Invalid envido action');
+    throw new GameRuleError('Invalid envido action');
   }
   const newChain = [...state.envidoChain, action];
   const bet = getEnvidoBet(newChain);
@@ -573,10 +611,10 @@ export function acceptEnvido(
   responder?: Player,
 ): { state: GameState; envidoWinner: Player; points: number; gameWinner?: Player } {
   if (state.phase !== 'envido_neg' || !state.envidoCaller) {
-    throw new Error('No envido pending');
+    throw new GameRuleError('No envido pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const bet = state.envidoBet;
   const winner: Player = state.envidoPoints.p1 > state.envidoPoints.p2
@@ -618,10 +656,10 @@ export function refuseEnvido(
   responder?: Player,
 ): { state: GameState; points: number; gameWinner?: Player } {
   if (state.phase !== 'envido_neg' || !state.envidoCaller) {
-    throw new Error('No envido pending');
+    throw new GameRuleError('No envido pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const pts = getEnvidoRefusalPoints(state.envidoChain);
   const winner = state.envidoCaller;
@@ -654,22 +692,22 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
   const isInitialCall = state.phase === 'playing';
   const isCounterCall = state.phase === 'flor_neg';
   if ((!isInitialCall && !isCounterCall) || state.turn !== caller) {
-    throw new Error(`Not ${caller}'s turn`);
+    throw new GameRuleError(`Not ${caller}'s turn`);
   }
-  if (!state.hasFlor[caller]) throw new Error('Player does not have flor');
+  if (!state.hasFlor[caller]) throw new GameRuleError('Player does not have flor');
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
-    throw new Error('Flor is no longer available after the first card');
+    throw new GameRuleError('Flor is no longer available after the first card');
   }
   if (isInitialCall) {
-    if (state.florChain.length > 0 || action !== 'flor') throw new Error('Flor is already pending');
+    if (state.florChain.length > 0 || action !== 'flor') throw new GameRuleError('Flor is already pending');
   } else {
-    if (caller === state.florCaller) throw new Error('Caller cannot raise own flor');
+    if (caller === state.florCaller) throw new GameRuleError('Caller cannot raise own flor');
     const expectedAction = state.florChain.length === 1
       ? 'contra_flor'
       : state.florChain.length === 2
         ? 'contra_flor_resto'
         : null;
-    if (action !== expectedAction) throw new Error('Invalid flor raise');
+    if (action !== expectedAction) throw new GameRuleError('Invalid flor raise');
   }
   const newChain = [...state.florChain, action];
   const bet = getFlorBet(newChain);
@@ -689,10 +727,10 @@ export function acceptFlor(
   responder?: Player,
 ): { state: GameState; florWinner: Player; points: number; gameWinner?: Player } {
   if (state.phase !== 'flor_neg' || !state.florCaller) {
-    throw new Error('No flor pending');
+    throw new GameRuleError('No flor pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const bet = state.florBet;
   // Flor uses envido points (same hand)
@@ -735,10 +773,10 @@ export function refuseFlor(
   responder?: Player,
 ): { state: GameState; points: number; gameWinner?: Player } {
   if (state.phase !== 'flor_neg' || !state.florCaller) {
-    throw new Error('No flor pending');
+    throw new GameRuleError('No flor pending');
   }
   if (responder && state.turn !== responder) {
-    throw new Error(`Not ${responder}'s turn`);
+    throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const pts = getFlorRefusalPoints(state.florChain);
   const winner = state.florCaller;
@@ -772,7 +810,7 @@ export function fold(
   player: Player
 ): { state: GameState; handWinner: Player; gameWinner?: Player } {
   if (!['playing', 'truco_neg', 'envido_neg', 'flor_neg'].includes(state.phase)) {
-    throw new Error('Cannot fold outside an active hand');
+    throw new GameRuleError('Cannot fold outside an active hand');
   }
   const winner: Player = player === 'p1' ? 'p2' : 'p1';
   const newScore = { ...state.score };
@@ -814,7 +852,8 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     envidoCaller: state.envidoCaller,
     envidoResolved: state.envidoResolved,
     envidoPoints: state.envidoResolved ? state.envidoPoints : { p1: 0, p2: 0 },
-    hasFlor: state.hasFlor,
+    // A Flor do adversário só aparece quando ele a canta.
+    hasFlor: { [player]: state.hasFlor[player], [other]: false } as GameState['hasFlor'],
     florChain: state.florChain,
     florBet: state.florBet,
     florCaller: state.florCaller,

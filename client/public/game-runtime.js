@@ -287,7 +287,7 @@ async function renderRanking() {
           <option value="">Todos os estados</option>
           ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
         </select>
-        <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${filterCity}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
+        <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${escapeRoomText(filterCity)}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
         <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
       </div>
     </div>
@@ -331,7 +331,7 @@ async function renderRanking() {
             <option value="">Todos os estados</option>
             ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
           </select>
-          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${filterCity}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
+          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${escapeRoomText(filterCity)}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
           <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
         </div>
       </div>
@@ -5298,6 +5298,21 @@ function ensureSocket() {
     } else {
       toast(`${data.folderName} correu! ${data.winnerName} ganhou a mão`, 'info');
     }
+  });
+
+  // Erros de eventos enviados sem callback (o servidor responde por aqui) e falhas ao
+  // preparar a partida. O texto vai por textContent, nunca como HTML.
+  sio.on('request_error', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível concluir. Tente de novo.';
+    toast(message, 'error', 4200);
+  });
+  sio.on('game_error', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';
+    toast(message, 'error', 5000);
+  });
+  sio.on('room_recovered', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Partida retomada.';
+    toast(message, 'success', 3500);
   });
 
   sio.on('turn_timeout', (data) => {
