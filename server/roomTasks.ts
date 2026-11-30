@@ -1,6 +1,7 @@
 /**
  * Controle único das tarefas de fundo de uma sala (próxima mão, tempo de jogada
- * esgotado, fim da tolerância de reconexão, início e fim da partida).
+ * esgotado, fim da tolerância de reconexão, início e fim da partida, registro do
+ * resultado).
  *
  * Cada sala tem um controlador só, e todas as tarefas dela dividem o mesmo orçamento
  * de falhas. O orçamento só volta a zero quando uma tarefa que falhou termina bem; um
@@ -9,22 +10,39 @@
  * sondagem lenta tenta retomar a partida a partir do último estado gravado. Depois de
  * um número fixo de sondagens sem sucesso, o controlador desiste e a partida fica no
  * banco para ser retomada na reconexão.
+ *
+ * Garantias:
+ * - Uma tarefa fica ocupada desde que começa até terminar bem, ser descartada ou ser
+ *   abandonada: durante a execução, a volta ao estado gravado, a espera da nova
+ *   tentativa e a sondagem. Nesse tempo, outra chamada com o mesmo nome não faz nada.
+ * - Há no máximo um cronômetro de sondagem e uma sondagem rodando por controlador, e no
+ *   máximo `ROOM_HEALTH_PROBES` sondagens por indisponibilidade.
+ * - Tarefas que dependem do estado da mão (próxima mão, tempo esgotado) são descartadas
+ *   quando o estado gravado muda. Tarefas duráveis (`durable`, por exemplo o registro do
+ *   resultado) nunca são descartadas por isso: elas são idempotentes e conferem no
+ *   banco o que já foi feito. Elas também sobrevivem à desistência, com novas
+ *   tentativas espaçadas e limitadas.
+ * - `dispose()` cancela todos os cronômetros, e o que ainda estiver em andamento é
+ *   ignorado quando terminar.
  */
 
 export const ROOM_TASK_RETRY_MS = 3_000;
 export const ROOM_TASK_MAX_FAILURES = 3;
 export const ROOM_HEALTH_PROBE_MS = 15_000;
 export const ROOM_HEALTH_PROBES = 40;
+/** Novas tentativas das tarefas duráveis depois da desistência: 1 por minuto, por 24 h. */
+export const ROOM_DURABLE_RETRY_MS = 60_000;
+export const ROOM_DURABLE_RETRIES = 1_440;
 
 export type RoomTaskHooks = {
   /** Volta a sala ao último estado gravado e reenvia o estado. Não arma cronômetros. */
   recover: () => Promise<unknown>;
-  /** Rearma os cronômetros depois que a sala se recuperou. */
+  /** Retoma o que o estado gravado pede (cronômetro da vez, próxima mão, fim da partida). */
   resume?: () => void;
   /**
-   * Marca do estado gravado da sala (por exemplo, a versão do snapshot). Uma tentativa,
-   * ou uma tarefa refeita na sondagem, é descartada se a marca mudou desde a falha.
-   * Precisa ser algo que só muda quando uma gravação dá certo.
+   * Marca do estado gravado da sala (por exemplo, a versão do snapshot). Uma tarefa que
+   * depende do estado é descartada se a marca mudou desde a falha. Precisa ser algo que
+   * só muda quando uma gravação dá certo.
    */
   version?: () => unknown;
   onUnavailable?: () => void;
@@ -38,88 +56,128 @@ export type RoomTaskOptions = {
   onExhausted?: () => void;
   /** Recuperação própria da tarefa, no lugar da volta ao snapshot (por exemplo, no início). */
   recover?: () => Promise<unknown>;
+  /**
+   * Tarefa durável: idempotente, não depende do estado em memória da mão, e nunca é
+   * descartada porque a versão mudou (por exemplo, gravar o resultado da partida).
+   */
+  durable?: boolean;
 };
 
 type Task = () => Promise<unknown>;
+type Entry = { task: Task; options: RoomTaskOptions; mark: unknown };
 
 export class RoomTaskController {
   failures = 0;
   unavailable = false;
   gaveUp = false;
   probes = 0;
-  private readonly running = new Set<string>();
+  /** Nomes ocupados: em execução, recuperando, com nova tentativa marcada ou à espera da sondagem. */
+  private readonly busy = new Set<string>();
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly failing = new Map<string, { task: Task; options: RoomTaskOptions; mark: unknown }>();
+  private readonly failing = new Map<string, Entry>();
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
+  private probing = false;
   private needsResume = false;
+  private durableTimer: ReturnType<typeof setTimeout> | null = null;
+  private durableAttempts = 0;
+  private readonly durableQueue = new Map<string, Entry>();
+  /** Muda no `dispose()`: o que estava em andamento antes é ignorado ao terminar. */
+  private epoch = 0;
 
   constructor(private readonly name: string, private readonly hooks: RoomTaskHooks) {}
 
-  /** Tarefas com nova tentativa ou sondagem pendente. */
+  /** Tarefas ocupadas, com nova tentativa ou à espera da sondagem. */
   pending() {
-    return { retries: Array.from(this.retries.keys()), failing: Array.from(this.failing.keys()), running: Array.from(this.running) };
+    return {
+      busy: Array.from(this.busy),
+      retries: Array.from(this.retries.keys()),
+      failing: Array.from(this.failing.keys()),
+      durable: Array.from(this.durableQueue.keys()),
+      probeScheduled: this.probeTimer !== null,
+      probing: this.probing,
+    };
   }
 
   run(label: string, task: Task, options: RoomTaskOptions = {}): void {
     if (this.gaveUp) return;
-    // A mesma tarefa já está rodando, ou tem uma nova tentativa marcada: não duplica.
-    if (this.running.has(label) || this.retries.has(label)) return;
-    // Em indisponibilidade, quem retoma é a sondagem.
-    if (this.unavailable) return;
+    // A mesma tarefa já está em algum ponto do ciclo: não duplica.
+    if (this.busy.has(label)) return;
+    this.busy.add(label);
+    if (this.unavailable) {
+      // Em indisponibilidade, quem roda é a sondagem, depois de voltar ao estado gravado.
+      this.failing.set(label, { task, options, mark: this.hooks.version?.() });
+      return;
+    }
     void this.execute(label, task, options);
   }
 
-  /** Cancela tudo o que estava marcado para esta sala (desistência ou sala apagada). */
+  /** Cancela tudo o que estava marcado para esta sala (sala apagada). */
   dispose() {
-    for (const timer of Array.from(this.retries.values())) clearTimeout(timer);
-    this.retries.clear();
+    this.epoch += 1;
+    this.clearRetries();
     this.failing.clear();
+    this.busy.clear();
     if (this.probeTimer) clearTimeout(this.probeTimer);
     this.probeTimer = null;
+    if (this.durableTimer) clearTimeout(this.durableTimer);
+    this.durableTimer = null;
+    this.durableQueue.clear();
     this.gaveUp = true;
   }
 
-  private async execute(label: string, task: Task, options: RoomTaskOptions): Promise<boolean> {
-    this.running.add(label);
+  private async execute(label: string, task: Task, options: RoomTaskOptions): Promise<void> {
+    const epoch = this.epoch;
     try {
       await task();
-      this.running.delete(label);
-      this.succeeded(label);
-      return true;
     } catch (error) {
-      this.running.delete(label);
+      if (epoch !== this.epoch) return;
       await this.failed(label, task, options, error);
-      return false;
+      return;
     }
+    if (epoch !== this.epoch) return;
+    this.succeeded(label);
   }
 
   private succeeded(label: string) {
+    this.busy.delete(label);
     if (!this.failing.delete(label)) return;
-    if (this.failing.size === 0) this.failures = 0;
-    if (this.needsResume && this.failing.size === 0) {
+    this.afterFailingCleared();
+  }
+
+  /** Volta o orçamento a zero e retoma a sala quando a última tarefa com falha saiu. */
+  private afterFailingCleared() {
+    if (this.failing.size > 0) return;
+    this.failures = 0;
+    if (this.needsResume) {
       this.needsResume = false;
       this.safe("resume", () => this.hooks.resume?.());
     }
   }
 
   private async failed(label: string, task: Task, options: RoomTaskOptions, error: unknown) {
+    const epoch = this.epoch;
     this.failures += 1;
-    const exhausted = this.failures >= ROOM_TASK_MAX_FAILURES;
     console.error(`[RoomTask] ${this.name}: ${label} falhou (${this.failures}/${ROOM_TASK_MAX_FAILURES}):`, error);
     if (this.unavailable) {
+      // Outra tarefa já esgotou o orçamento: a sondagem refaz esta.
       this.failing.set(label, { task, options, mark: this.failing.get(label)?.mark ?? this.hooks.version?.() });
       return;
     }
-
-    if (exhausted && options.onExhausted) {
+    if (this.failures >= ROOM_TASK_MAX_FAILURES && options.onExhausted) {
+      this.busy.delete(label);
       this.failing.delete(label);
       if (this.failing.size === 0) this.failures = 0;
       this.safe("onExhausted", options.onExhausted);
       return;
     }
-    const recovered = await this.restore(options);
-    this.failing.set(label, { task, options, mark: this.hooks.version?.() });
-    if (exhausted) {
+    // Tarefa durável não depende da memória da mão: não precisa voltar ao snapshot.
+    const recovered = options.durable ? true : await this.restore(options);
+    if (epoch !== this.epoch) return;
+    const mark = options.durable ? undefined : this.hooks.version?.();
+    this.failing.set(label, { task, options, mark });
+    // Recalculado depois da espera: outra tarefa pode ter falhado nesse meio tempo.
+    if (this.unavailable) return;
+    if (this.failures >= ROOM_TASK_MAX_FAILURES) {
       this.enterUnavailable();
       return;
     }
@@ -138,24 +196,34 @@ export class RoomTaskController {
     }
   }
 
+  private obsolete(entry: Entry | undefined) {
+    return Boolean(entry && !entry.options.durable && this.hooks.version && this.hooks.version() !== entry.mark);
+  }
+
   private async retry(label: string, task: Task, options: RoomTaskOptions, recovered: boolean) {
+    const epoch = this.epoch;
     this.retries.delete(label);
+    // Em indisponibilidade, a tarefa continua ocupada em `failing` e a sondagem a refaz.
     if (this.gaveUp || this.unavailable) return;
-    const entry = this.failing.get(label);
-    if (this.hooks.version && entry && this.hooks.version() !== entry.mark) {
+    if (this.obsolete(this.failing.get(label))) {
       // A sala andou (outra jogada, outra instância): a tentativa ficou obsoleta.
       this.dropObsolete(label);
       return;
     }
     // A memória pode ter ficado com o que a tarefa mudou antes de falhar. Sem voltar ao
     // estado gravado, a tarefa não é refeita: ela acharia que já terminou.
-    if (!recovered && !await this.restore(options)) {
-      await this.failed(label, task, options, new Error("estado gravado indisponível"));
-      return;
-    }
-    if (!recovered && this.hooks.version && entry && this.hooks.version() !== entry.mark) {
-      this.dropObsolete(label);
-      return;
+    if (!recovered) {
+      const restored = await this.restore(options);
+      if (epoch !== this.epoch) return;
+      if (!restored) {
+        await this.failed(label, task, options, new Error("estado gravado indisponível"));
+        return;
+      }
+      if (this.unavailable) return;
+      if (this.obsolete(this.failing.get(label))) {
+        this.dropObsolete(label);
+        return;
+      }
     }
     void this.execute(label, task, options);
   }
@@ -163,15 +231,19 @@ export class RoomTaskController {
   private dropObsolete(label: string) {
     console.log(`[RoomTask] ${this.name}: ${label} descartada, a sala mudou desde a falha.`);
     this.failing.delete(label);
-    if (this.failing.size === 0) {
-      this.failures = 0;
-      if (this.needsResume) { this.needsResume = false; this.safe("resume", () => this.hooks.resume?.()); }
-    }
+    this.busy.delete(label);
+    this.afterFailingCleared();
   }
 
-  private enterUnavailable() {
+  private clearRetries() {
     for (const timer of Array.from(this.retries.values())) clearTimeout(timer);
     this.retries.clear();
+  }
+
+  /** Idempotente: uma indisponibilidade por vez, com um cronômetro de sondagem só. */
+  private enterUnavailable() {
+    if (this.unavailable || this.gaveUp) return;
+    this.clearRetries();
     this.unavailable = true;
     this.probes = 0;
     console.error(`[RoomTask] ${this.name}: indisponível; sondando a cada ${ROOM_HEALTH_PROBE_MS} ms.`);
@@ -180,12 +252,15 @@ export class RoomTaskController {
   }
 
   private scheduleProbe() {
+    if (this.probeTimer || this.probing || this.gaveUp) return;
     this.probeTimer = setTimeout(() => { void this.probe(); }, ROOM_HEALTH_PROBE_MS);
   }
 
   private async probe() {
+    const epoch = this.epoch;
     this.probeTimer = null;
-    if (this.gaveUp) return;
+    if (this.gaveUp || this.probing || !this.unavailable) return;
+    this.probing = true;
     this.probes += 1;
     let healthy = false;
     try {
@@ -194,33 +269,35 @@ export class RoomTaskController {
     } catch (error) {
       console.error(`[RoomTask] ${this.name}: sondagem ${this.probes}/${ROOM_HEALTH_PROBES} falhou:`, error);
     }
-    if (healthy) {
-      // A sala volta a aceitar tarefas já durante a sondagem: uma tarefa refeita aqui
-      // pode marcar outra (por exemplo, o registro do resultado depois do fim).
-      this.unavailable = false;
-      for (const [label, { task, mark }] of Array.from(this.failing.entries())) {
-        if (this.running.has(label)) continue;
-        if (this.hooks.version && this.hooks.version() !== mark) {
-          // O estado gravado mudou enquanto a sala estava indisponível (outra instância
-          // seguiu a partida): a tarefa antiga não vale mais.
-          console.log(`[RoomTask] ${this.name}: ${label} descartada na sondagem, a sala mudou desde a falha.`);
-          this.failing.delete(label);
-          continue;
-        }
-        this.running.add(label);
-        try {
-          await task();
-          this.running.delete(label);
-          this.failing.delete(label);
-        } catch (error) {
-          this.running.delete(label);
-          console.error(`[RoomTask] ${this.name}: ${label} falhou de novo na sondagem ${this.probes}:`, error);
-          healthy = false;
-          break;
-        }
+    if (epoch !== this.epoch) return;
+    // A sala continua indisponível até a sondagem terminar: uma tarefa marcada no meio
+    // dela (por exemplo, o registro do resultado depois do fim) entra na fila e é
+    // refeita aqui mesmo.
+    while (healthy && this.failing.size > 0) {
+      const [label, entry] = this.failing.entries().next().value as [string, Entry];
+      if (this.obsolete(entry)) {
+        // O estado gravado mudou enquanto a sala estava indisponível (outra instância
+        // seguiu a partida): a tarefa antiga não vale mais.
+        console.log(`[RoomTask] ${this.name}: ${label} descartada na sondagem, a sala mudou desde a falha.`);
+        this.failing.delete(label);
+        this.busy.delete(label);
+        continue;
       }
+      try {
+        await entry.task();
+      } catch (error) {
+        if (epoch !== this.epoch) return;
+        console.error(`[RoomTask] ${this.name}: ${label} falhou de novo na sondagem ${this.probes}:`, error);
+        healthy = false;
+        break;
+      }
+      if (epoch !== this.epoch) return;
+      this.failing.delete(label);
+      this.busy.delete(label);
     }
+    this.probing = false;
     if (healthy) {
+      this.unavailable = false;
       this.failures = 0;
       this.needsResume = false;
       console.log(`[RoomTask] ${this.name}: retomada depois de ${this.probes} sondagem(ns).`);
@@ -228,16 +305,56 @@ export class RoomTaskController {
       this.safe("resume", () => this.hooks.resume?.());
       return;
     }
-    this.unavailable = true;
-    for (const timer of Array.from(this.retries.values())) clearTimeout(timer);
-    this.retries.clear();
     if (this.probes >= ROOM_HEALTH_PROBES) {
-      console.error(`[RoomTask] ${this.name}: sem recuperação depois de ${this.probes} sondagens; a partida fica no banco para a reconexão.`);
-      this.dispose();
-      this.safe("onGiveUp", () => this.hooks.onGiveUp?.());
+      this.giveUp();
       return;
     }
     this.scheduleProbe();
+  }
+
+  private giveUp() {
+    console.error(`[RoomTask] ${this.name}: sem recuperação depois de ${this.probes} sondagens; a partida fica no banco para a reconexão.`);
+    const durable = Array.from(this.failing.entries()).filter(([, entry]) => entry.options.durable);
+    this.clearRetries();
+    this.failing.clear();
+    this.busy.clear();
+    this.gaveUp = true;
+    this.safe("onGiveUp", () => this.hooks.onGiveUp?.());
+    if (durable.length === 0) return;
+    // O resultado não se perde: as tarefas duráveis seguem, espaçadas e limitadas.
+    for (const [label, entry] of durable) this.durableQueue.set(label, entry);
+    console.error(`[RoomTask] ${this.name}: ${durable.map(([label]) => label).join(", ")} seguem pendentes; nova tentativa a cada ${ROOM_DURABLE_RETRY_MS} ms.`);
+    this.scheduleDurable();
+  }
+
+  private scheduleDurable() {
+    if (this.durableTimer || this.durableQueue.size === 0) return;
+    this.durableTimer = setTimeout(() => { void this.runDurable(); }, ROOM_DURABLE_RETRY_MS);
+  }
+
+  private async runDurable() {
+    const epoch = this.epoch;
+    this.durableTimer = null;
+    this.durableAttempts += 1;
+    for (const [label, entry] of Array.from(this.durableQueue.entries())) {
+      try {
+        await entry.task();
+        if (epoch !== this.epoch) return;
+        this.durableQueue.delete(label);
+        console.log(`[RoomTask] ${this.name}: ${label} concluída depois da desistência.`);
+      } catch (error) {
+        if (epoch !== this.epoch) return;
+        console.error(`[RoomTask] ${this.name}: ${label} ainda pendente (${this.durableAttempts}/${ROOM_DURABLE_RETRIES}):`, error);
+        break;
+      }
+    }
+    if (this.durableQueue.size === 0) return;
+    if (this.durableAttempts >= ROOM_DURABLE_RETRIES) {
+      console.error(`[RoomTask] ${this.name}: ${Array.from(this.durableQueue.keys()).join(", ")} não concluídas em ${ROOM_DURABLE_RETRIES} tentativas.`);
+      this.durableQueue.clear();
+      return;
+    }
+    this.scheduleDurable();
   }
 
   private safe(hook: string, fn: () => unknown) {

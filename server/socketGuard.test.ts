@@ -190,3 +190,71 @@ describe("handlers do servidor de sockets", () => {
     expect(source).toMatch(/throw asSocketError\(/);
   });
 });
+
+describe("recusas funcionais sem callback (rodada 4)", () => {
+  it("a recusa respondida pelo handler vira request_error quando o cliente não mandou callback", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("fold_hand", async (_data: unknown, cb?: (value: unknown) => void) => cb?.({ error: "No game" }));
+    fire("fold_hand");
+    await flush();
+    expect(emit).toHaveBeenCalledWith("request_error", { event: "fold_hand", code: "rejected", message: "No game" });
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it("mantém o código mandado pelo handler e a mesma resposta pelo callback quando ele existe", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("join_room", async (_data: unknown, cb?: (value: unknown) => void) => cb?.({ error: "Sala cheia", code: "room_full" }));
+    fire("join_room", { code: "ABC123" });
+    await flush();
+    expect(emit).toHaveBeenCalledWith("request_error", { event: "join_room", code: "room_full", message: "Sala cheia" });
+    const cb = vi.fn();
+    emit.mockClear();
+    fire("join_room", { code: "ABC123" }, cb);
+    await flush();
+    expect(cb).toHaveBeenCalledWith({ error: "Sala cheia", code: "room_full" });
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("sucesso sem callback não emite nada", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("play_card", async (_data: unknown, cb?: (value: unknown) => void) => cb?.({ ok: true }));
+    fire("play_card", { cardId: "1-espadas" });
+    await flush();
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("nunca responde duas vezes: recusa seguida de exceção, ou duas recusas", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("fold_hand", async (_data: unknown, cb?: (value: unknown) => void) => {
+      cb?.({ error: "No game" });
+      cb?.({ error: "de novo" });
+      throw new Error("depois da resposta");
+    });
+    fire("fold_hand");
+    await flush();
+    expect(emit).toHaveBeenCalledTimes(1);
+    const cb = vi.fn();
+    fire("fold_hand", cb);
+    await flush();
+    expect(cb).toHaveBeenCalledTimes(1);
+    expect(cb).toHaveBeenCalledWith({ error: "No game" });
+  });
+
+  it("handler que só recebe o callback, sem dados", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("cancel_room", async (cb?: (value: unknown) => void) => cb?.({ error: "Nenhuma sala" }));
+    fire("cancel_room");
+    await flush();
+    expect(emit).toHaveBeenCalledWith("request_error", { event: "cancel_room", code: "rejected", message: "Nenhuma sala" });
+  });
+
+  it("não troca o primeiro argumento de eventos que não usam callback", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    const seen: unknown[] = [];
+    socket.on("disconnect", (reason: unknown) => { seen.push(reason); });
+    fire("disconnect", "transport close");
+    await flush();
+    expect(seen).toEqual(["transport close"]);
+    expect(emit).not.toHaveBeenCalled();
+  });
+});

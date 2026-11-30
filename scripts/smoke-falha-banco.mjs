@@ -24,6 +24,8 @@ const sockets = [];
 const results = {};
 const sql = await mysql.createConnection({ uri: process.env.DATABASE_URL, ssl: {} });
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+// Tempo para a nova tentativa ou a sondagem refazer a tarefa depois de o banco voltar.
+const ROOM_WAIT_MS = 20000;
 
 async function trpc(path, input) {
   const response = await fetch(`${baseUrl}/api/trpc/${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ json: input }) });
@@ -77,9 +79,11 @@ async function installTriggers() {
   await sql.query(`CREATE TRIGGER smoke_aogp_insert BEFORE INSERT ON activeOnlineGamePlayers FOR EACH ROW BEGIN IF ${hit("aogp_insert", "roomCode")} THEN ${signal}; END IF; END`);
   await sql.query(`CREATE TRIGGER smoke_om_insert BEFORE INSERT ON onlineMatches FOR EACH ROW BEGIN IF ${hit("om_insert", "roomCode")} THEN ${signal}; END IF; END`);
   await sql.query(`CREATE TRIGGER smoke_rooms_update BEFORE UPDATE ON onlineRooms FOR EACH ROW BEGIN IF ${hit("rooms_update", "code", " AND NEW.status = f.pattern")} THEN ${signal}; END IF; END`);
+  await sql.query(`CREATE TRIGGER smoke_rooms_insert BEFORE INSERT ON onlineRooms FOR EACH ROW BEGIN IF ${hit("rooms_insert", "tournamentId")} THEN ${signal}; END IF; END`);
+  await sql.query(`CREATE TRIGGER smoke_tour_update BEFORE UPDATE ON onlineTournaments FOR EACH ROW BEGIN IF ${hit("tour_update", "id")} THEN ${signal}; END IF; END`);
 }
 async function dropTriggers() {
-  for (const name of ["smoke_aog_insert", "smoke_aog_update", "smoke_aogp_insert", "smoke_om_insert", "smoke_rooms_update"]) await sql.query(`DROP TRIGGER IF EXISTS ${name}`);
+  for (const name of ["smoke_aog_insert", "smoke_aog_update", "smoke_aogp_insert", "smoke_om_insert", "smoke_rooms_update", "smoke_rooms_insert", "smoke_tour_update"]) await sql.query(`DROP TRIGGER IF EXISTS ${name}`);
 }
 
 async function oneVsOne() {
@@ -128,12 +132,35 @@ async function oneVsOne() {
   assert.equal(folded[0].count, 1, "a jogada foi encerrada mais de uma vez");
   assert.equal(folded[1].count, 1);
   const version1 = await scalar("SELECT version FROM activeOnlineGames WHERE roomCode = ?", [code]);
-  // O motor encerra a mão e já distribui a seguinte numa gravação só.
-  assert.equal(version1, version0 + 1, `versão ${version0} → ${version1}: esperada uma gravação só`);
-  assert.equal(await scalar("SELECT lastEventId FROM activeOnlineGames WHERE roomCode = ?", [code]), "turn_timeout");
-  const score = JSON.parse(await scalar("SELECT stateJson FROM activeOnlineGames WHERE roomCode = ?", [code])).score;
+  // Duas gravações: a mão encerrada pelo tempo e a mão seguinte, distribuída uma vez.
+  assert.equal(version1, version0 + 2, `versão ${version0} → ${version1}: esperadas duas gravações`);
+  assert.equal(await scalar("SELECT lastEventId FROM activeOnlineGames WHERE roomCode = ?", [code]), "next_hand:turn_timeout");
+  const dealt = JSON.parse(await scalar("SELECT stateJson FROM activeOnlineGames WHERE roomCode = ?", [code]));
+  assert.equal(dealt.phase, "playing");
+  assert.deepEqual([dealt.hands.p1.length, dealt.hands.p2.length], [3, 3], "a mão seguinte não foi distribuída");
+  const score = dealt.score;
   assert.equal(score.p1 + score.p2, 1, `placar ${JSON.stringify(score)}: a mão foi encerrada mais de uma vez`);
   results["tempo esgotado com banco fora e depois de volta"] = { ok: true, timeoutFailures, probeFailures, recoveredAfterMs, version0, version1, turnBefore: state.turn };
+
+  // B2: a próxima mão falha ao gravar, e uma reconexão grava uma versão nova durante a
+  // espera da nova tentativa. A tentativa é descartada, mas a mão seguinte tem de sair.
+  await fault("aog_update", code, "next_hand%");
+  const folded2 = await host.socket.timeout(6000).emitWithAck("fold_hand", {});
+  assert.equal(folded2?.ok, true, JSON.stringify(folded2));
+  const versionFold = await scalar("SELECT version FROM activeOnlineGames WHERE roomCode = ?", [code]);
+  await sleep(2500);
+  assert.equal((await logLines(`sala ${code}: next_hand falhou (`)).length, 1, "a próxima mão devia ter falhado uma vez");
+  const reconnected = await host.socket.timeout(6000).emitWithAck("reconnect_game", {});
+  assert.equal(reconnected?.success, true, JSON.stringify(reconnected));
+  assert.equal(await scalar("SELECT version FROM activeOnlineGames WHERE roomCode = ?", [code]), versionFold + 1, "a reconexão não gravou");
+  await clearFaults(code);
+  await sleep(6000);
+  assert.ok((await logLines(`sala ${code}: next_hand descartada`)).length >= 1, "a tentativa velha não foi descartada");
+  const afterResume = JSON.parse(await scalar("SELECT stateJson FROM activeOnlineGames WHERE roomCode = ?", [code]));
+  assert.equal(afterResume.phase, "playing", `a sala ficou parada em ${afterResume.phase}`);
+  assert.equal(await scalar("SELECT lastEventId FROM activeOnlineGames WHERE roomCode = ?", [code]), "next_hand:resume");
+  assert.equal(await scalar("SELECT version FROM activeOnlineGames WHERE roomCode = ?", [code]), versionFold + 2, "mão distribuída mais de uma vez");
+  results["próxima mão descartada pela reconexão e retomada"] = { ok: true, versionFold };
 
   // C1: fim da partida com falha antes da gravação do snapshot final.
   await fault("aog_update", code, "leave_match");
@@ -166,6 +193,85 @@ async function oneVsOne() {
   assert.ok(recordFailures >= 1 && recordFailures < 3);
   results["fim da partida com falha antes e depois da gravação"] = { ok: true, recordFailures };
   return code;
+}
+
+/**
+ * Torneio de 4: o resultado de cada confronto e o avanço da chave com o banco falhando
+ * antes e depois das gravações. Nada pode ser perdido, nem aplicado duas vezes.
+ */
+async function tournament() {
+  const players = [];
+  for (let i = 1; i <= 4; i++) players.push(await player("torneio", 10 + i));
+  const created = await players[0].socket.timeout(6000).emitWithAck("create_tournament", { name: `Falha ${runId}`, maxPlayers: 4 });
+  assert.ok(created?.tournamentId, JSON.stringify(created));
+  const tid = created.tournamentId;
+  for (const p of players.slice(1)) {
+    const joined = await p.socket.timeout(6000).emitWithAck("join_tournament", { tournamentId: tid });
+    assert.ok(joined?.ok, JSON.stringify(joined));
+  }
+  const started = await players[0].socket.timeout(6000).emitWithAck("start_tournament", { tournamentId: tid });
+  assert.ok(!started?.error, JSON.stringify(started));
+  const assignments = [];
+  for (const p of players) {
+    let found = null;
+    for (let i = 0; i < 20 && !found; i++) {
+      const result = await p.socket.timeout(6000).emitWithAck("get_tournament_match", {});
+      if (result?.found && result.roomCode) found = result; else await sleep(250);
+    }
+    assert.ok(found, "confronto não apareceu");
+    assignments.push({ ...found, p });
+  }
+  const rooms = [...new Set(assignments.map(a => a.roomCode))];
+  assert.equal(rooms.length, 2);
+  for (const a of assignments.filter(a => a.role === "guest")) {
+    const joined = await a.p.socket.timeout(6000).emitWithAck("join_room", { code: a.roomCode });
+    assert.ok(joined?.success, JSON.stringify(joined));
+  }
+  for (const a of assignments.filter(a => a.role === "host")) {
+    const recovered = await a.p.socket.timeout(6000).emitWithAck("recover_waiting_room", { code: a.roomCode });
+    assert.ok(recovered?.found && recovered?.started, JSON.stringify(recovered));
+  }
+  await sleep(2500);
+  const bracket = async () => JSON.parse(await scalar("SELECT bracketData FROM onlineTournaments WHERE id = ?", [tid]));
+  const leaver = code => assignments.find(a => a.roomCode === code && a.role === "host").p;
+
+  // Confronto 1: a chave falha ao gravar depois de o resultado da partida já estar gravado.
+  const [roomA, roomB] = rooms;
+  await fault("tour_update", String(tid));
+  const leftA = await leaver(roomA).socket.timeout(6000).emitWithAck("leave_match", {});
+  assert.equal(leftA?.ok, true, JSON.stringify(leftA));
+  await sleep(4000);
+  assert.equal(await scalar("SELECT COUNT(*) FROM onlineMatches WHERE roomCode = ?", [roomA]), 1, "resultado da partida não gravado");
+  assert.equal((await bracket()).rounds[0].filter(m => m.winnerId).length, 0, "a chave foi gravada apesar da falha");
+  const bracketFailures = (await logLines(`sala ${roomA}: record_result falhou (`)).length;
+  assert.ok(bracketFailures >= 1, "a falha da chave foi engolida");
+  await clearFaults(String(tid));
+  await sleep(ROOM_WAIT_MS);
+  let b = await bracket();
+  assert.equal(b.rounds[0].filter(m => m.winnerId).length, 1, "o vencedor do confronto 1 não foi marcado");
+  assert.equal(b.currentRound, 0);
+  assert.equal(await scalar("SELECT COUNT(*) FROM onlineMatches WHERE roomCode = ?", [roomA]), 1, "resultado duplicado");
+
+  // Confronto 2: falha ao criar a sala da rodada seguinte (antes da gravação da chave).
+  // A transação desfaz a marca do vencedor; ao voltar, a chave avança uma vez só.
+  await fault("rooms_insert", String(tid));
+  const leftB = await leaver(roomB).socket.timeout(6000).emitWithAck("leave_match", {});
+  assert.equal(leftB?.ok, true, JSON.stringify(leftB));
+  await sleep(4000);
+  b = await bracket();
+  assert.equal(b.rounds.length, 1, "rodada seguinte criada apesar da falha");
+  assert.equal(b.rounds[0].filter(m => m.winnerId).length, 1, "marca do vencedor sobrou de uma transação desfeita");
+  await clearFaults(String(tid));
+  await sleep(ROOM_WAIT_MS);
+  b = await bracket();
+  assert.equal(b.currentRound, 1, "a chave não avançou");
+  assert.equal(b.rounds.length, 2);
+  assert.equal(b.rounds[1].length, 1);
+  assert.ok(b.rounds[1][0].roomCode);
+  assert.equal(await scalar("SELECT COUNT(*) FROM onlineRooms WHERE tournamentId = ?", [tid]), 3, "sala da final criada mais de uma vez");
+  await sleep(4000);
+  assert.equal((await bracket()).rounds.length, 2, "a chave avançou de novo");
+  results["torneio: falhas antes e depois das gravações da chave"] = { ok: true, tid, bracketFailures };
 }
 
 async function teams(mode, size) {
@@ -224,6 +330,7 @@ async function teams(mode, size) {
 try {
   await installTriggers();
   await oneVsOne();
+  await tournament();
   await teams("2v2", 4);
   await teams("3v3", 6);
   console.log(JSON.stringify({ ok: true, runId, results }, null, 2));

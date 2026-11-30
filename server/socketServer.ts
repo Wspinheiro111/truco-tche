@@ -19,7 +19,7 @@ import { sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
-import { buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { buildOneVsOneOpeningRound, findTournamentMatch, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
@@ -1019,18 +1019,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
     }
 
     function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
-      teamRoomTasks(io, room).run("game_over", () => endTeamGame(room, winner, left));
-    }
-
-    async function dealNextTeamHand(room: TeamRoomData, eventId: string) {
-      if (!room.state || room.state.phase !== "between_hands") return;
-      room.state = dealTeamHand(room.state);
-      await persistTeamRoomState(room, eventId);
-      emitTeamGameState(io, room);
+      // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
+      teamRoomTasks(io, room).run("game_over", () => endTeamGame(room, winner, left), { durable: true });
     }
 
     function scheduleNextTeamHand(room: TeamRoomData, eventId: string) {
-      setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => dealNextTeamHand(room, eventId)), 1500);
+      scheduleNextTeamHandFor(io, room, eventId);
     }
 
     socket.on("team_play_card", async (data: { cardId: string }, cb) => {
@@ -1312,7 +1306,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!player) return cb?.({ error: "Not in game" });
       try {
         const result = fold(room.state, player);
-        room.state = result.state;
+        room.state = handEndedByFold(result);
         if (!await persistAndEmitGameState(io, room, "fold_hand")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("player_folded", {
           folderName: room.nameMap[player],
@@ -2380,7 +2374,7 @@ function startTurnTimer(io: Server, room: RoomData) {
 
     // Auto-fold the timed-out player
     const result = fold(room.state!, currentPlayer);
-    room.state = result.state;
+    room.state = handEndedByFold(result);
     if (!await persistAndEmitGameState(io, room, "turn_timeout")) return;
     io.to(room.code).emit("player_folded", {
       folderName: room.nameMap[currentPlayer],
@@ -2407,6 +2401,16 @@ async function persistAndEmitGameState(io: Server, room: RoomData, eventId: stri
   return true;
 }
 
+/**
+ * O motor devolve a fase da mão em jogo depois de uma desistência (o jogo local
+ * distribui a mão seguinte sozinho). On-line, a mão encerrada fica entre mãos, como
+ * depois da última carta ou do truco recusado, para a próxima mão ser distribuída uma
+ * vez só, pela tarefa `next_hand`.
+ */
+function handEndedByFold(result: { state: GameState; gameWinner?: Player }): GameState {
+  return result.gameWinner ? result.state : { ...result.state, phase: "between_hands" };
+}
+
 async function dealNextHand(io: Server, room: RoomData, eventId: string) {
   // Só distribui depois de uma mão encerrada. Uma nova tentativa, depois de outra
   // instância já ter distribuído, não troca as cartas de ninguém.
@@ -2422,7 +2426,15 @@ const ROOM_GAVE_UP = "Não foi possível retomar a partida agora. Ela continua s
 function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
   return roomTasks(room, `sala ${room.code}`, () => ({
     recover: () => recoverRoomFromSnapshot(io, room),
-    resume: () => { if (!room.gameEnded) startTurnTimer(io, room); },
+    // Retoma o que a fase gravada pede: a vez em andamento ou a próxima mão. Uma
+    // tentativa descartada (por exemplo, porque a reconexão gravou uma versão nova)
+    // não pode deixar a sala parada entre duas mãos.
+    resume: () => {
+      if (room.gameEnded || !room.state) return;
+      if (room.state.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+      else if (room.state.phase === "game_over" && room.state.winner) finishOnlineGame(io, room, room.state.winner);
+      else startTurnTimer(io, room);
+    },
     version: () => room.snapshotVersion,
     onUnavailable: () => {
       clearTurnTimer(room);
@@ -2440,6 +2452,8 @@ function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
 function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
   return roomTasks(room, `mesa ${room.code}`, () => ({
     recover: () => recoverTeamRoomFromSnapshot(io, room),
+    // Uma tentativa descartada não pode deixar a mesa parada entre duas mãos.
+    resume: () => { if (room.state?.phase === "between_hands") scheduleNextTeamHandFor(io, room, "next_hand:resume"); },
     version: () => room.snapshotVersion,
     onUnavailable: () => io.to(room.code).emit("game_error", { code: "room_unavailable", message: ROOM_UNAVAILABLE }),
     onAvailable: () => io.to(room.code).emit("room_recovered", { message: "Partida retomada." }),
@@ -2470,6 +2484,17 @@ async function recoverTeamRoomFromSnapshot(io: Server, room: TeamRoomData) {
   room.state = JSON.parse(latest.stateJson) as TeamGameState;
   room.snapshotVersion = latest.version;
   emitTeamGameState(io, room);
+}
+
+async function dealNextTeamHand(io: Server, room: TeamRoomData, eventId: string) {
+  if (!room.state || room.state.phase !== "between_hands") return;
+  room.state = dealTeamHand(room.state);
+  await persistTeamRoomState(room, eventId);
+  emitTeamGameState(io, room);
+}
+
+function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string) {
+  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => dealNextTeamHand(io, room, eventId)), 1500);
 }
 
 function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
@@ -2597,7 +2622,9 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   });
 
   room.pendingResult = { winner, isWalkover, durationSeconds: Math.floor((Date.now() - room.startTime) / 1000), tournamentNotified: false };
-  oneVsOneTasks(io, room).run("record_result", () => recordOnlineResult(io, room));
+  // Durável: nunca é descartado porque a versão mudou; o próprio registro confere no
+  // banco o que já foi gravado.
+  oneVsOneTasks(io, room).run("record_result", () => recordOnlineResult(io, room), { durable: true });
 
   if (left) {
     for (const id of [room.userMap.p1, room.userMap.p2]) {
@@ -2653,6 +2680,12 @@ async function recordOnlineResult(io: Server, room: RoomData) {
   if (room.tournamentId && !result.tournamentNotified) {
     const winnerId = room.userMap[result.winner];
     const winnerName = room.nameMap[result.winner];
+    const loserId = room.userMap[result.winner === "p1" ? "p2" : "p1"];
+    // Uma falha aqui é lançada e a tarefa é refeita. A chave localiza o confronto desta
+    // sala e só marca o vencedor se ele ainda não tiver um, então repetir é seguro,
+    // também entre duas instâncias.
+    await advanceTournamentBracket(io, room.tournamentId, room.code, winnerId, winnerName, loserId);
+    result.tournamentNotified = true;
     io.to(`tournament_${room.tournamentId}`).emit("tournament_match_result", {
       tournamentId: room.tournamentId,
       winnerId,
@@ -2661,9 +2694,6 @@ async function recordOnlineResult(io: Server, room: RoomData) {
       scoreP2: room.state.score.p2,
       roomCode: room.code,
     });
-    // A chave só marca o vencedor num confronto que ainda não tem vencedor.
-    await advanceTournamentBracket(io, room.tournamentId, winnerId, winnerName);
-    result.tournamentNotified = true;
   }
   room.pendingResult = null;
 }
@@ -2726,7 +2756,7 @@ async function startOnlineTournament(io: Server, tournamentId: number) {
 
 /** Creates the private 1×1 room that belongs to each playable bracket match. */
 async function prepareTournamentRound(
-  database: Awaited<ReturnType<typeof db>>,
+  database: Pick<Awaited<ReturnType<typeof db>>, "insert">,
   tournamentId: number,
   matches: OnlineTournamentMatch[],
 ) {
@@ -2768,33 +2798,47 @@ function notifyTournamentMatchReady(io: Server, tournamentId: number, match: Onl
 }
 
 // ── Online Tournament: advance bracket after a match ──
-async function advanceTournamentBracket(io: Server, tournamentId: number, winnerId: number, winnerName: string) {
-  try {
-    const d = await db();
-    const [tournament] = await d.select().from(onlineTournaments)
-      .where(eq(onlineTournaments.id, tournamentId));
+/**
+ * Marca o vencedor do confronto desta sala e, se a rodada terminou, monta a próxima ou
+ * encerra o torneio. Tudo numa transação com o torneio travado (`FOR UPDATE`): duas
+ * instâncias, ou uma nova tentativa, são tratadas uma de cada vez. Se o confronto já
+ * tem vencedor, não faz nada. Erros são lançados para a tarefa tentar de novo; os
+ * avisos aos jogadores só saem depois da gravação.
+ */
+async function advanceTournamentBracket(io: Server, tournamentId: number, roomCode: string, winnerId: number, winnerName: string, loserId: number) {
+  const d = await db();
+  const notices: Array<() => void> = [];
+  let champion: { userId: number; userName: string; tournamentName: string; bracketData: unknown } | null = null;
+
+  await d.transaction(async tx => {
+    const [tournament] = await tx.select().from(onlineTournaments)
+      .where(eq(onlineTournaments.id, tournamentId))
+      .for("update");
     if (!tournament || !tournament.bracketData) return;
 
     let bracketData: { rounds: OnlineTournamentMatch[][]; currentRound: number };
     try {
       bracketData = JSON.parse(tournament.bracketData);
-    } catch { return; }
-
-    const currentRound = bracketData.currentRound;
-    const currentMatches = bracketData.rounds[currentRound];
-    if (!currentMatches) return;
-
-    // Mark the winner in the match where this player participated
-    let matchUpdated = false;
-    for (const match of currentMatches) {
-      if ((match.p1UserId === winnerId || match.p2UserId === winnerId) && !match.winnerId) {
-        match.winnerId = winnerId;
-        match.winnerName = winnerName;
-        matchUpdated = true;
-        break;
-      }
+    } catch {
+      console.error(`[Tournament] Chave ilegível no torneio ${tournamentId}; resultado da sala ${roomCode} não aplicado.`);
+      return;
     }
-    if (!matchUpdated) return;
+
+    const located = findTournamentMatch(bracketData.rounds, roomCode, winnerId, loserId);
+    if (!located) {
+      console.warn(`[Tournament] Sala ${roomCode} não pertence à chave do torneio ${tournamentId}.`);
+      return;
+    }
+    // Nova tentativa, ou outra instância já registrou: nada a fazer.
+    if (located.match.winnerId) return;
+    const currentRound = bracketData.currentRound;
+    if (located.roundIndex !== currentRound) {
+      console.warn(`[Tournament] Sala ${roomCode} é da rodada ${located.roundIndex}, mas o torneio ${tournamentId} está na ${currentRound}.`);
+      return;
+    }
+    located.match.winnerId = winnerId;
+    located.match.winnerName = winnerName;
+    const currentMatches = bracketData.rounds[currentRound];
 
     // Check if all matches in current round are done (or BYE — p2UserId === null)
     const allDone = currentMatches.every(m => m.winnerId || m.p2UserId === null);
@@ -2810,7 +2854,7 @@ async function advanceTournamentBracket(io: Server, tournamentId: number, winner
       for (const match of currentMatches) {
         if (match.p2UserId === null && !match.winnerId) {
           // This is a BYE match — p1 advances automatically
-          io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
+          notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
             tournamentId,
             winnerId: match.p1UserId,
             winnerName: match.p1Name,
@@ -2818,55 +2862,20 @@ async function advanceTournamentBracket(io: Server, tournamentId: number, winner
             scoreP1: 3,
             scoreP2: 0,
             roomCode: null,
-          });
+          }));
         }
       }
 
       if (winners.length === 1) {
-        // Tournament complete!
-        let certificate: { key: string; url: string } | null = null;
-        try {
-          certificate = await createChampionCertificate({
-            tournamentId,
-            tournamentName: tournament.name,
-            championName: winners[0].userName,
-            completedAt: new Date(),
-          });
-        } catch (certificateError) {
-          console.error(`[Tournament] Certificate generation failed for ${tournamentId}:`, certificateError);
-        }
-        await d.update(onlineTournaments)
+        // Tournament complete! O certificado é gerado depois da gravação.
+        await tx.update(onlineTournaments)
           .set({
             status: "completed",
             bracketData: JSON.stringify(bracketData),
             completedAt: new Date(),
-            championCertificateKey: certificate?.key ?? null,
-            championCertificateUrl: certificate?.url ?? null,
           })
           .where(eq(onlineTournaments.id, tournamentId));
-
-        io.to(`tournament_${tournamentId}`).emit("tournament_completed", {
-          tournamentId,
-          championId: winners[0].userId,
-          championName: winners[0].userName,
-          certificateReady: Boolean(certificate),
-        });
-        if (certificate) {
-          socketToUser.forEach((connectedUser, socketId) => {
-            if (connectedUser.userId === winners[0].userId) {
-              io.to(socketId).emit("tournament_certificate_ready", {
-                tournamentId,
-                tournamentName: tournament.name,
-                certificateUrl: certificate!.url,
-              });
-            }
-          });
-        }
-        // Carry full bracket in payload so clients do not need an extra fetch
-        io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
-          tournamentId,
-          bracketData,
-        });
+        champion = { ...winners[0], tournamentName: tournament.name, bracketData };
         return;
       }
 
@@ -2887,35 +2896,85 @@ async function advanceTournamentBracket(io: Server, tournamentId: number, winner
       bracketData.rounds.push(nextRound);
       bracketData.currentRound = nextRoundIndex;
 
-      await prepareTournamentRound(d, tournamentId, nextRound);
+      await prepareTournamentRound(tx, tournamentId, nextRound);
 
-      await d.update(onlineTournaments)
+      await tx.update(onlineTournaments)
         .set({
           bracketData: JSON.stringify(bracketData),
           currentRound: nextRoundIndex,
         })
         .where(eq(onlineTournaments.id, tournamentId));
 
-      io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", {
-        tournamentId,
-        round: nextRoundIndex,
-        matches: nextRound,
+      notices.push(() => {
+        io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", {
+          tournamentId,
+          round: nextRoundIndex,
+          matches: nextRound,
+        });
+        nextRound.forEach((match) => notifyTournamentMatchReady(io, tournamentId, match));
       });
-      nextRound.forEach((match) => notifyTournamentMatchReady(io, tournamentId, match));
     } else {
       // Just update bracketData with the winner mark
-      await d.update(onlineTournaments)
+      await tx.update(onlineTournaments)
         .set({ bracketData: JSON.stringify(bracketData) })
         .where(eq(onlineTournaments.id, tournamentId));
     }
 
     // Always notify bracket watchers — carry full bracketData in payload so
     // clients can update their local state without an extra tRPC round-trip.
-    io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
+    notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
       tournamentId,
       bracketData,
+    }));
+  });
+
+  for (const notice of notices) notice();
+  if (champion) await announceTournamentChampion(io, tournamentId, champion);
+}
+
+/** Fim do torneio, já gravado: certificado (se der) e avisos. */
+async function announceTournamentChampion(
+  io: Server,
+  tournamentId: number,
+  champion: { userId: number; userName: string; tournamentName: string; bracketData: unknown },
+) {
+  let certificate: { key: string; url: string } | null = null;
+  try {
+    certificate = await createChampionCertificate({
+      tournamentId,
+      tournamentName: champion.tournamentName,
+      championName: champion.userName,
+      completedAt: new Date(),
     });
-  } catch (e) {
-    console.error("[Socket] advanceTournamentBracket error:", e);
+    await (await db()).update(onlineTournaments)
+      .set({ championCertificateKey: certificate.key, championCertificateUrl: certificate.url })
+      .where(eq(onlineTournaments.id, tournamentId));
+  } catch (certificateError) {
+    // Como antes, o certificado é opcional: o campeão e a chave já estão gravados.
+    console.error(`[Tournament] Certificate generation failed for ${tournamentId}:`, certificateError);
+    certificate = null;
   }
+
+  io.to(`tournament_${tournamentId}`).emit("tournament_completed", {
+    tournamentId,
+    championId: champion.userId,
+    championName: champion.userName,
+    certificateReady: Boolean(certificate),
+  });
+  if (certificate) {
+    socketToUser.forEach((connectedUser, socketId) => {
+      if (connectedUser.userId === champion.userId) {
+        io.to(socketId).emit("tournament_certificate_ready", {
+          tournamentId,
+          tournamentName: champion.tournamentName,
+          certificateUrl: certificate!.url,
+        });
+      }
+    });
+  }
+  // Carry full bracket in payload so clients do not need an extra fetch
+  io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", {
+    tournamentId,
+    bracketData: champion.bracketData,
+  });
 }

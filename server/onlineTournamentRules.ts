@@ -69,3 +69,29 @@ export function buildOneVsOneOpeningRound(
   }
   return matches;
 }
+
+/**
+ * O confronto de uma partida já jogada: pela sala, ou, para chaves antigas sem sala
+ * gravada, pelo par de jogadores (numa eliminatória simples, dois jogadores só se
+ * enfrentam uma vez). Não usa só o vencedor: numa nova tentativa, depois de a rodada
+ * ter avançado, o vencedor já está no confronto seguinte, que ainda não tem vencedor.
+ */
+export function findTournamentMatch(
+  rounds: OnlineTournamentMatch[][],
+  roomCode: string,
+  winnerId: number,
+  loserId: number,
+): { roundIndex: number; match: OnlineTournamentMatch } | null {
+  for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
+    const match = rounds[roundIndex].find(candidate => candidate.roomCode === roomCode);
+    if (match) return { roundIndex, match };
+  }
+  for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
+    const match = rounds[roundIndex].find(candidate =>
+      candidate.p2UserId !== null &&
+      ((candidate.p1UserId === winnerId && candidate.p2UserId === loserId) ||
+        (candidate.p1UserId === loserId && candidate.p2UserId === winnerId)));
+    if (match) return { roundIndex, match };
+  }
+  return null;
+}

@@ -1,5 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ROOM_HEALTH_PROBE_MS, ROOM_HEALTH_PROBES, ROOM_TASK_MAX_FAILURES, ROOM_TASK_RETRY_MS, RoomTaskController, roomTasks } from "./roomTasks";
+import { ROOM_DURABLE_RETRIES, ROOM_DURABLE_RETRY_MS, ROOM_HEALTH_PROBE_MS, ROOM_HEALTH_PROBES, ROOM_TASK_MAX_FAILURES, ROOM_TASK_RETRY_MS, RoomTaskController, roomTasks } from "./roomTasks";
+
+/** Promessa liberada à mão: a ordem dos eventos não depende de atrasos. */
+function gate() {
+  let open!: () => void;
+  let fail!: (error: Error) => void;
+  const promise = new Promise<void>((resolve, reject) => { open = resolve; fail = reject; });
+  return { promise, open, fail };
+}
 
 function hooks(overrides: Partial<ConstructorParameters<typeof RoomTaskController>[1]> = {}) {
   return {
@@ -217,5 +225,212 @@ describe("controlador das tarefas da sala", () => {
     expect(roomTasks(sala, "sala", () => hooks())).toBe(first);
     first.dispose();
     expect(roomTasks(sala, "sala", () => hooks())).not.toBe(first);
+  });
+});
+
+describe("controlador: exclusão mútua e concorrência (rodada 4)", () => {
+  it("a mesma tarefa não roda de novo enquanto a volta ao estado gravado está pendente", async () => {
+    const restoring = gate();
+    const h = hooks({ recover: vi.fn(() => restoring.promise) });
+    const room = new RoomTaskController("sala T", h);
+    let calls = 0;
+    const task = vi.fn(async () => { if (++calls === 1) throw new Error("banco fora"); });
+    room.run("next_hand", task);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.recover).toHaveBeenCalledTimes(1); // falhou e está restaurando
+    expect(room.pending().busy).toEqual(["next_hand"]);
+    expect(room.pending().retries).toEqual([]);
+    // Outro evento pede a mesma tarefa no meio da restauração.
+    room.run("next_hand", task);
+    room.run("next_hand", task);
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 2);
+    expect(task).toHaveBeenCalledTimes(1);
+    restoring.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.pending().retries).toEqual(["next_hand"]);
+    room.run("next_hand", task); // durante a espera da nova tentativa
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(task).toHaveBeenCalledTimes(2);
+    expect(room.pending().busy).toEqual([]);
+    expect(room.failures).toBe(0);
+  });
+
+  it("a mesma tarefa não roda de novo durante a restauração feita pela nova tentativa", async () => {
+    let attempt = 0;
+    const second = gate();
+    const h = hooks({ recover: vi.fn(() => { attempt += 1; return attempt === 1 ? Promise.reject(new Error("fora")) : second.promise; }) });
+    const room = new RoomTaskController("sala T", h);
+    let calls = 0;
+    const task = vi.fn(async () => { if (++calls === 1) throw new Error("banco fora"); });
+    room.run("turn_timeout", task);
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS); // primeira restauração falhou; a tentativa restaura de novo
+    expect(h.recover).toHaveBeenCalledTimes(2);
+    room.run("turn_timeout", task);
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(task).toHaveBeenCalledTimes(1);
+    second.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(task).toHaveBeenCalledTimes(2);
+    expect(room.pending().busy).toEqual([]);
+  });
+
+  it("dispose invalida a restauração e a tarefa ainda em andamento", async () => {
+    const restoring = gate();
+    const running = gate();
+    const h = hooks({ recover: vi.fn(() => restoring.promise) });
+    const room = new RoomTaskController("sala T", h);
+    const failing = vi.fn(async () => { throw new Error("banco fora"); });
+    const slow = vi.fn(() => running.promise);
+    room.run("a", failing);
+    room.run("b", slow);
+    await vi.advanceTimersByTimeAsync(0);
+    room.dispose();
+    restoring.open();
+    running.fail(new Error("depois do dispose"));
+    await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS * 3);
+    expect(failing).toHaveBeenCalledTimes(1);
+    expect(room.failures).toBe(1); // a falha de b não foi contada
+    expect(room.pending()).toMatchObject({ busy: [], retries: [], failing: [], probeScheduled: false });
+    expect(h.resume).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("várias tarefas esgotando o orçamento juntas: uma indisponibilidade e um cronômetro de sondagem", async () => {
+    const restoring = gate();
+    let down = true;
+    const h = hooks({ recover: vi.fn(() => (down ? restoring.promise.then(() => { if (down) throw new Error("fora"); }) : Promise.resolve())) });
+    const room = new RoomTaskController("sala T", h);
+    const fail = () => vi.fn(async () => { if (down) throw new Error("banco fora"); });
+    const tasks = [fail(), fail(), fail(), fail()];
+    tasks.forEach((task, i) => room.run(`t${i}`, task));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.failures).toBe(4);
+    expect(room.unavailable).toBe(false); // todas ainda restaurando
+    restoring.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.unavailable).toBe(true);
+    expect(h.onUnavailable).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(1);
+    expect(room.pending().failing.sort()).toEqual(["t0", "t1", "t2", "t3"]);
+    // Exatamente 40 sondagens e nada sobrando.
+    const before = h.recover.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS * (ROOM_HEALTH_PROBES + 5));
+    expect(h.recover.mock.calls.length - before).toBe(ROOM_HEALTH_PROBES);
+    expect(room.probes).toBe(ROOM_HEALTH_PROBES);
+    expect(h.onGiveUp).toHaveBeenCalledTimes(1);
+    expect(vi.getTimerCount()).toBe(0);
+    tasks.forEach(task => expect(task).toHaveBeenCalledTimes(1));
+  });
+
+  it("uma sondagem por vez: enquanto a sondagem espera o banco, nenhuma outra é marcada", async () => {
+    let down = true;
+    const hanging = gate();
+    let probeRecover = false;
+    const h = hooks({ recover: vi.fn(() => (probeRecover ? hanging.promise : down ? Promise.reject(new Error("fora")) : Promise.resolve())) });
+    const room = new RoomTaskController("sala T", h);
+    room.run("x", async () => { if (down) throw new Error("banco fora"); });
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * (ROOM_TASK_MAX_FAILURES - 1));
+    expect(room.unavailable).toBe(true);
+    probeRecover = true;
+    const calls = h.recover.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS * 10);
+    expect(h.recover.mock.calls.length).toBe(calls + 1);
+    expect(room.pending()).toMatchObject({ probing: true, probeScheduled: false });
+    expect(vi.getTimerCount()).toBe(0);
+    down = false;
+    probeRecover = false;
+    hanging.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.unavailable).toBe(false);
+    expect(room.probes).toBe(1);
+  });
+
+  it("a sala segue indisponível até a sondagem terminar; tarefa marcada no meio entra na fila", async () => {
+    let down = true;
+    const h = hooks({ recover: vi.fn(async () => { if (down) throw new Error("fora"); }) });
+    const room = new RoomTaskController("sala T", h);
+    const record = vi.fn(async () => {});
+    const end = gate();
+    let endCalls = 0;
+    const gameOver = vi.fn(async () => {
+      endCalls += 1;
+      if (down) throw new Error("banco fora");
+      await end.promise;
+      room.run("record_result", record, { durable: true });
+    });
+    room.run("game_over", gameOver);
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * (ROOM_TASK_MAX_FAILURES - 1));
+    expect(room.unavailable).toBe(true);
+    down = false;
+    await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS);
+    expect(endCalls).toBeGreaterThan(1);
+    expect(room.unavailable).toBe(true); // a sondagem ainda está refazendo game_over
+    room.run("game_over", gameOver); // pedido repetido durante a sondagem
+    end.open();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(record).toHaveBeenCalledTimes(1);
+    expect(room.unavailable).toBe(false);
+    expect(h.onAvailable).toHaveBeenCalledTimes(1);
+    expect(room.pending().busy).toEqual([]);
+    // Uma execução antes da indisponibilidade e uma na sondagem; o pedido repetido foi ignorado.
+    expect(endCalls).toBe(2);
+  });
+});
+
+describe("controlador: tarefas duráveis (rodada 4)", () => {
+  it("o registro do resultado não é descartado quando a versão muda", async () => {
+    let version = 1;
+    let calls = 0;
+    const h = hooks({ version: () => version });
+    const room = new RoomTaskController("sala T", h);
+    const record = vi.fn(async () => { if (++calls === 1) throw new Error("banco fora"); });
+    room.run("record_result", record, { durable: true });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(h.recover).not.toHaveBeenCalled(); // não depende do snapshot da mão
+    version = 2; // reconexão gravou uma versão nova
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(record).toHaveBeenCalledTimes(2);
+    expect(room.failures).toBe(0);
+  });
+
+  it("depois da desistência, a tarefa durável segue espaçada e limitada; dispose a cancela", async () => {
+    let down = true;
+    const h = hooks({ version: () => 1, recover: vi.fn(async () => { if (down) throw new Error("fora"); }) });
+    const room = new RoomTaskController("sala T", h);
+    const record = vi.fn(async () => { if (down) throw new Error("banco fora"); });
+    room.run("record_result", record, { durable: true });
+    room.run("turn_timeout", async () => { throw new Error("banco fora"); });
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 3 + ROOM_HEALTH_PROBE_MS * ROOM_HEALTH_PROBES);
+    expect(room.gaveUp).toBe(true);
+    expect(room.pending().durable).toEqual(["record_result"]);
+    expect(vi.getTimerCount()).toBe(1);
+    const calls = record.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(ROOM_DURABLE_RETRY_MS * 3);
+    expect(record.mock.calls.length).toBe(calls + 3);
+    down = false;
+    await vi.advanceTimersByTimeAsync(ROOM_DURABLE_RETRY_MS);
+    expect(room.pending().durable).toEqual([]);
+    expect(vi.getTimerCount()).toBe(0);
+
+    // Outra sala: dispose cancela a fila durável.
+    down = true;
+    const other = new RoomTaskController("sala U", h);
+    other.run("record_result", record, { durable: true });
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 3 + ROOM_HEALTH_PROBE_MS * ROOM_HEALTH_PROBES);
+    expect(other.pending().durable).toEqual(["record_result"]);
+    other.dispose();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a fila durável para depois do limite", async () => {
+    const h = hooks({ recover: vi.fn(async () => { throw new Error("fora"); }) });
+    const room = new RoomTaskController("sala T", h);
+    const record = vi.fn(async () => { throw new Error("banco fora"); });
+    room.run("record_result", record, { durable: true });
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 3 + ROOM_HEALTH_PROBE_MS * ROOM_HEALTH_PROBES);
+    const calls = record.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(ROOM_DURABLE_RETRY_MS * (ROOM_DURABLE_RETRIES + 10));
+    expect(record.mock.calls.length - calls).toBe(ROOM_DURABLE_RETRIES);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

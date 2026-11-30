@@ -1310,32 +1310,35 @@ export async function creditPilas(userId: number, amount: number, description: s
   return newBalance;
 }
 
-/**
- * Debit pilas from a user (spend).
- * Returns the new balance or throws if insufficient funds.
- */
-export async function debitPilas(userId: number, amount: number, description: string, referenceId?: string): Promise<number> {
-  const db = await getDb();
-  if (!db) throw new Error('Database not available');
-  if (amount <= 0) throw new Error('Debit amount must be positive');
+type PilasTx = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
 
-  const currentBalance = await getPilasBalance(userId);
-  if (currentBalance < amount) {
+/**
+ * Débito dentro de uma transação já aberta. A linha do saldo fica travada
+ * (`FOR UPDATE`) e o débito só acontece se o saldo cobrir o valor: duas compras ao
+ * mesmo tempo são tratadas uma de cada vez, e nenhuma compra deixa o saldo negativo.
+ * Saldo negativo só existe por estorno (a dívida), e ele também recusa a compra.
+ */
+async function debitPilasInTx(tx: PilasTx, userId: number, amount: number, description: string, referenceId?: string) {
+  const [locked] = await tx.select({ balance: pilasBalance.balance })
+    .from(pilasBalance)
+    .where(eq(pilasBalance.userId, userId))
+    .limit(1)
+    .for('update');
+  const currentBalance = locked?.balance ?? 0;
+  if (!locked || currentBalance < amount) {
     throw new Error(`Saldo insuficiente: ${currentBalance} pilas disponíveis, ${amount} necessárias`);
   }
-
-  // Update balance
-  await db.update(pilasBalance)
+  const [updated] = await tx.update(pilasBalance)
     .set({
       balance: sql`${pilasBalance.balance} - ${amount}`,
       totalSpent: sql`${pilasBalance.totalSpent} + ${amount}`,
     })
-    .where(eq(pilasBalance.userId, userId));
-
+    .where(and(eq(pilasBalance.userId, userId), gte(pilasBalance.balance, amount)));
+  if ((updated as unknown as { affectedRows?: number }).affectedRows !== 1) {
+    throw new Error(`Saldo insuficiente: ${currentBalance} pilas disponíveis, ${amount} necessárias`);
+  }
   const newBalance = currentBalance - amount;
-
-  // Record transaction
-  await db.insert(pilasTransactions).values({
+  const [inserted] = await tx.insert(pilasTransactions).values({
     userId,
     type: 'spend',
     amount: -amount,
@@ -1343,8 +1346,21 @@ export async function debitPilas(userId: number, amount: number, description: st
     referenceId: referenceId ?? null,
     balanceAfter: newBalance,
   });
+  return { newBalance, transactionId: (inserted as unknown as { insertId?: number }).insertId ?? null };
+}
 
-  return newBalance;
+/**
+ * Debit pilas from a user (spend).
+ * Returns the new balance or throws if insufficient funds. Saldo, travamento e extrato
+ * ficam numa transação só.
+ */
+export async function debitPilas(userId: number, amount: number, description: string, referenceId?: string): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  if (amount <= 0) throw new Error('Debit amount must be positive');
+  // Garante a linha do saldo antes de travá-la.
+  await getPilasBalance(userId);
+  return db.transaction(async tx => (await debitPilasInTx(tx, userId, amount, description, referenceId)).newBalance);
 }
 
 /**
@@ -1700,37 +1716,44 @@ export async function userOwnsItem(userId: number, category: string, itemId: str
  * Returns the new pilas balance.
  */
 export async function purchaseShopItem(userId: number, category: string, itemId: string, pricePilas: number): Promise<number> {
-  // Check if already owned
-  const alreadyOwned = await userOwnsItem(userId, category, itemId);
-  if (alreadyOwned) throw new Error('Você já possui este item');
-
-  // Debit pilas (throws if insufficient)
-  const newBalance = await debitPilas(userId, pricePilas, `Compra: ${category}/${itemId}`, `shop:${category}:${itemId}`);
-
-  // Record purchase
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  // Get the transaction ID from the pilas_transactions table
-  // The debitPilas call above created a transaction with referenceId = `shop:${category}:${itemId}`
-  const txRows = await db.select({ id: pilasTransactions.id })
-    .from(pilasTransactions)
-    .where(and(
-      eq(pilasTransactions.userId, userId),
-      eq(pilasTransactions.referenceId, `shop:${category}:${itemId}`)
-    ))
-    .orderBy(desc(pilasTransactions.createdAt))
-    .limit(1);
-  const txId = txRows.length > 0 ? txRows[0].id : null;
+  if (pricePilas <= 0) throw new Error('Debit amount must be positive');
+  // Garante a linha do saldo antes de travá-la.
+  await getPilasBalance(userId);
 
-  await db.insert(userPurchases).values({
-    userId,
-    category,
-    itemId,
-    pricePilas,
-    transactionId: txId,
+  // Saldo, extrato e item numa transação só. A linha do saldo é travada primeiro, então
+  // duas compras do mesmo jogador (do mesmo item ou de itens diferentes) são tratadas
+  // uma de cada vez. Se qualquer gravação falhar, nada fica: nem débito, nem extrato,
+  // nem item.
+  return db.transaction(async tx => {
+    const [locked] = await tx.select({ balance: pilasBalance.balance })
+      .from(pilasBalance)
+      .where(eq(pilasBalance.userId, userId))
+      .limit(1)
+      .for('update');
+    if (!locked) throw new Error('Database not available');
+
+    const owned = await tx.select({ id: userPurchases.id })
+      .from(userPurchases)
+      .where(and(
+        eq(userPurchases.userId, userId),
+        eq(userPurchases.category, category),
+        eq(userPurchases.itemId, itemId),
+      ))
+      .limit(1);
+    if (owned.length > 0) throw new Error('Você já possui este item');
+
+    const { newBalance, transactionId } = await debitPilasInTx(tx, userId, pricePilas, `Compra: ${category}/${itemId}`, `shop:${category}:${itemId}`);
+    await tx.insert(userPurchases).values({
+      userId,
+      category,
+      itemId,
+      pricePilas,
+      transactionId,
+    });
+    return newBalance;
   });
-
-  return newBalance;
 }
 
 // ─── Admin Monitoring ─────────────────────────────────────────────────────────

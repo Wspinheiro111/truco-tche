@@ -94,10 +94,19 @@ export function normalizeSocketArgs(event: string, args: unknown[]): unknown[] {
   return normalized;
 }
 
+/** A recusa funcional que um handler manda pelo callback: `{ error: "...", code? }`. */
+function refusalOf(value: unknown): { code: string; message: string } | null {
+  if (!isObject(value) || typeof value.error !== "string" || value.error === "") return null;
+  return { code: typeof value.code === "string" && value.code !== "" ? value.code : "rejected", message: value.error };
+}
+
 /**
  * Nenhum evento com dados inesperados derruba o processo, e o jogador sempre recebe
  * uma resposta: pelo callback, uma vez só, ou pelo evento `request_error` quando o
- * cliente não mandou callback.
+ * cliente não mandou callback. Isso vale para os erros lançados e também para as
+ * recusas que o handler responde pelo callback (`cb?.({ error })`): sem callback do
+ * cliente, o guard entrega ao handler um callback que transforma a recusa em
+ * `request_error`. Nunca há duas respostas para a mesma chamada.
  */
 export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">) {
   const on = socket.on.bind(socket);
@@ -115,12 +124,31 @@ export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">) {
         : { event, code: "internal_error", message: "Não foi possível concluir. Tente de novo." };
       if (payload.code === "internal_error") console.error(`[Socket] Erro interno no evento ${event}:`, error);
       else console.warn(`[Socket] Requisição inválida em ${event}: ${payload.message}`);
-      if (callback && !replied) reply({ error: payload.message, code: payload.code });
-      else if (!callback) socket.emit("request_error", payload);
+      if (replied) return;
+      if (callback) reply({ error: payload.message, code: payload.code });
+      else {
+        replied = true;
+        socket.emit("request_error", payload);
+      }
     };
     try {
       const args = normalizeSocketArgs(event, rawArgs);
-      if (callback) args[args.length - 1] = reply;
+      if (callback) {
+        args[args.length - 1] = reply;
+        // Só o callback, num handler `(dados, cb)`: o callback vai para o lugar dele.
+        while (args.length < handler.length) args.splice(args.length - 1, 0, undefined);
+      } else if (args.length < handler.length) {
+        // Sem callback do cliente: o handler recebe um no lugar do que ele espera. Uma
+        // recusa (`{ error }`) vira `request_error`, com a mesma mensagem e o código
+        // que o handler mandou; respostas de sucesso não precisam de aviso.
+        while (args.length < handler.length - 1) args.push(undefined);
+        args.push((value: unknown) => {
+          if (replied) return;
+          replied = true;
+          const refusal = refusalOf(value);
+          if (refusal) socket.emit("request_error", { event, ...refusal } satisfies SocketErrorPayload);
+        });
+      }
       const result = handler(...args);
       if (result && typeof (result as Promise<unknown>).catch === "function") (result as Promise<unknown>).catch(fail);
     } catch (error) {
