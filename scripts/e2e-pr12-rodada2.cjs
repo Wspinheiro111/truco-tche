@@ -1476,6 +1476,72 @@ function check(name, ok, detail) {
     { sbWhileXHeld, sbOrder, finalShown, xyRows }
   );
 
+  // R6-01: falha de comunicação antes de o servidor concluir a criação. O envio de X
+  // (Zeca, Zilda) não chega ao servidor e a resposta falha; a conferência com getActive
+  // também falha (resultado indeterminado). A fila segue, e Y (Wagner, Wanda) é criada e
+  // aparece. Depois, o pedido de X que estava "no caminho" chega ao servidor (reenviado
+  // aqui com o mesmo corpo e a mesma sessão). Ele não pode substituir Y.
+  let heldX = null;
+  let gaFail6ae = 0;
+  await openBracketSetup();
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    const req = route.request();
+    if ((req.postData() || "").includes("Zeca")) {
+      heldX = { url: req.url(), body: req.postData() };
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+  await p.route("**/api/trpc/tournament.getActive**", route =>
+    gaFail6ae++ === 0 ? route.abort("failed") : route.continue()
+  );
+  const xTry6ae = await mkBracket(["Zeca", "Zilda"]);
+  await p.unroute("**/api/trpc/tournament.getActive**");
+  const yNew6ae = await mkBracket(["Wagner", "Wanda"]);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  let replay6ae = null;
+  if (heldX) {
+    const r = await p.context().request.post(heldX.url, {
+      data: heldX.body,
+      headers: { "content-type": "application/json" },
+    });
+    replay6ae = { status: r.status(), body: (await r.text()).slice(0, 300) };
+  }
+  const screen6ae = await p.evaluate(() => ({
+    dbId: BRACKET.dbId,
+    players: BRACKET.players.map(x => x.name),
+  }));
+  let db6ae = null;
+  if (process.env.E2E_DATABASE_URL) {
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [act] = await c.execute(
+      "SELECT id FROM tournaments WHERE userId = ? AND status = 'active'",
+      [idA]
+    );
+    const [zeca] = await c.execute(
+      "SELECT id, status FROM tournaments WHERE userId = ? AND type = 'bracket' AND bracketData LIKE ?",
+      [idA, "%Zeca%"]
+    );
+    await c.end();
+    db6ae = { active: act.map(r => r.id), zeca };
+  }
+  check(
+    "6ae. criação antiga que chega ao servidor depois da mais nova (falha de comunicação antes de concluir) é recusada; Y continua ativa e na tela",
+    !!heldX &&
+      xTry6ae.dbId !== undefined &&
+      yNew6ae.dbId &&
+      yNew6ae.players[0] === "Wagner" &&
+      replay6ae &&
+      replay6ae.status === 409 &&
+      screen6ae.dbId === yNew6ae.dbId &&
+      (!db6ae ||
+        (db6ae.active.length === 1 &&
+          db6ae.active[0] === yNew6ae.dbId &&
+          db6ae.zeca.length === 0)),
+    { xTry6ae, yNew6ae, replay6ae, screen6ae, db6ae }
+  );
+
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
   // como pago; quando o armazenamento volta, o prêmio entra uma vez. O aviso confere a
   // conta na hora de aparecer.

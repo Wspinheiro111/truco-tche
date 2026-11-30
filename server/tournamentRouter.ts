@@ -10,7 +10,7 @@ import {
   getTournamentHistory, updateTournamentProgress, abandonActiveTournaments, startBracketAtomic,
   saveTournamentMatch, getTournamentMatches,
   generateFirstRound, generateNextRound, isRoundComplete, getBracketChampion,
-  BracketData, BracketPlayer, recordAiRound, AiRoundError,
+  BracketData, BracketPlayer, recordAiRound, AiRoundError, BracketSupersededError,
 } from "./tournamentDb";
 
 // ─── Shared schemas ───────────────────────────────────────────────────────────
@@ -69,6 +69,10 @@ export const tournamentRouter = router({
       /** Identidade desta tentativa de criação, gerada pelo cliente. Um reenvio com a mesma
        *  identidade devolve a chave já criada em vez de criar outra. */
       requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+      /** Aparelho (página) e ordem do pedido nele. Uma criação mais antiga que outra já
+       *  gravada do mesmo aparelho é recusada com CONFLICT, sem abandonar nada. */
+      clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+      clientSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
       const firstRound = generateFirstRound(input.players);
@@ -77,6 +81,7 @@ export const tournamentRouter = router({
         rounds: [firstRound],
         currentRoundIdx: 0,
         ...(input.requestId ? { requestId: input.requestId } : {}),
+        ...(input.clientId && input.clientSeq !== undefined ? { clientId: input.clientId, clientSeq: input.clientSeq } : {}),
       };
 
       // Total rounds = log2(players.length) for power-of-2 brackets
@@ -100,6 +105,9 @@ export const tournamentRouter = router({
           bracketData,
         });
       } catch (e) {
+        if (e instanceof BracketSupersededError) {
+          throw new TRPCError({ code: "CONFLICT", message: e.message, cause: { superseded: true } });
+        }
         console.error("[tournament.startBracket]", e);
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Erro ao criar torneio." });
       }

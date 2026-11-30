@@ -4051,6 +4051,10 @@ const BRACKET_LATEST_ATTEMPT = new Map();
 let BRACKET_CREATE_SEQ = 0;
 // Fila das criações de chave de cada conta (uma de cada vez, em ordem).
 const BRACKET_CREATE_CHAIN = new Map();
+// Identidade desta página (aparelho) nas criações de chave. Com o número da tentativa
+// (clientSeq), o servidor recusa uma criação mais antiga que chegue depois de uma mais nova.
+const BRACKET_CLIENT_ID = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+  : 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 
 function setBracketSize(n, el) {
   BRACKET.size = n;
@@ -4145,7 +4149,12 @@ async function createBracketTournament() {
   const isLatest = () => BRACKET_LATEST_ATTEMPT.get(ownerId) === attempt;
   // As criações da mesma conta saem uma de cada vez, na ordem em que o jogador as pediu:
   // a próxima só é enviada depois que a anterior teve resposta (ou falhou e foi conferida).
-  // Assim a ordem no servidor é a ordem do jogador, e a última pedida é a que fica ativa.
+  // Quando a falha deixa o resultado indeterminado (rede caiu, sem resposta), a anterior
+  // ainda pode chegar ao servidor depois. Por isso a ordem também é garantida no servidor:
+  // cada envio leva o aparelho (BRACKET_CLIENT_ID) e o número da tentativa (clientSeq), e o
+  // servidor recusa uma criação mais antiga que outra já gravada deste aparelho. Assim a
+  // fila pode seguir sem travar, e um pedido antigo nunca substitui um mais novo.
+  let refusedDefinitively = null;
   const prevCreate = BRACKET_CREATE_CHAIN.get(ownerId) || Promise.resolve();
   let releaseCreate;
   const myCreate = new Promise(r => { releaseCreate = r; });
@@ -4156,7 +4165,7 @@ async function createBracketTournament() {
   if (!sameOwner() || !isLatest()) return;
   // Persist to server
   try {
-    const res = await trpcMutation('tournament.startBracket', { name, players, requestId });
+    const res = await trpcMutation('tournament.startBracket', { name, players, requestId, clientId: BRACKET_CLIENT_ID, clientSeq: attempt });
     if (res && res.tournamentId) {
       if (res.tournament && res.tournament.status && res.tournament.status !== 'active') {
         // Reenvio de uma criação que outra chave já substituiu: o servidor devolve a chave
@@ -4170,10 +4179,16 @@ async function createBracketTournament() {
     }
   } catch (e) {
     console.warn('Bracket create error:', e);
-    // A resposta pode ter se perdido depois de o servidor criar a chave: confere o
-    // torneio ativo antes de concluir que nada foi criado. Só adota uma chave que tenha a
-    // identidade desta tentativa; uma chave antiga, mesmo com o mesmo nome, não serve.
-    if (sameOwner()) {
+    if (tourneySendFailure(e) === 'definitive') {
+      // Recusa definitiva do servidor (por exemplo, CONFLICT: uma criação mais nova deste
+      // aparelho já foi gravada). Nada foi gravado para esta tentativa e a identidade não
+      // serve mais: sai da lista de pendentes.
+      refusedDefinitively = e;
+      clearPending();
+    } else if (sameOwner()) {
+      // Resultado indeterminado: a resposta pode ter se perdido depois de o servidor criar a
+      // chave. Confere o torneio ativo antes de concluir que nada foi criado, e só adota uma
+      // chave com a identidade desta tentativa. A identidade fica guardada para "Tente de novo".
       try {
         const act = await trpcQuery('tournament.getActive');
         if (act && act.tournament && act.tournament.type === 'bracket' && act.bracketData && act.bracketData.requestId === requestId) {
@@ -4204,7 +4219,8 @@ async function createBracketTournament() {
   // Sem confirmação do servidor, a tela fica como estava e a criação aparece como não
   // confirmada (em vez de abrir uma chave sem ID, ou com o ID de outra).
   if (!dbId) {
-    toast('Não foi possível confirmar a criação da chave. Tente de novo.', 'info', 4000);
+    if (refusedDefinitively && refusedDefinitively.code === 'CONFLICT') toast('Essa criação foi substituída por uma mais recente.', 'info', 4000);
+    else toast('Não foi possível confirmar a criação da chave. Tente de novo.', 'info', 4000);
     return;
   }
 

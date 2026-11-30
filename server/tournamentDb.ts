@@ -39,6 +39,10 @@ export interface BracketData {
   currentRoundIdx: number;
   /** Identidade da tentativa de criação (startBracket), para reconhecer um reenvio. */
   requestId?: string;
+  /** Aparelho (página) que pediu a criação e a ordem do pedido nele: uma criação mais
+   *  antiga que outra já gravada do mesmo aparelho é recusada (ver startBracketAtomic). */
+  clientId?: string;
+  clientSeq?: number;
 }
 
 // ─── Tournaments CRUD ─────────────────────────────────────────────────────────
@@ -253,6 +257,11 @@ export async function recordAiRound(userId: number, tournamentId: number, input:
   });
 }
 
+/** A criação chegou depois de outra mais recente do mesmo aparelho: nada foi alterado. */
+export class BracketSupersededError extends Error {
+  constructor() { super("Esta criação de chave foi substituída por uma mais recente."); }
+}
+
 export interface StartBracketOutcome {
   tournament: Tournament;
   bracketData: BracketData;
@@ -266,7 +275,11 @@ export interface StartBracketOutcome {
  * 2. procura a identidade (`requestId`) entre todas as chaves da conta, ativas ou já
  *    substituídas; se achar, devolve essa chave como `duplicate` sem mexer em nada,
  *    nem na chave que está ativa agora;
- * 3. só então abandona o torneio ativo e insere a chave nova. Se a inserção falhar,
+ * 3. ordem do aparelho: se a conta já tem uma chave gravada do mesmo `clientId` com
+ *    `clientSeq` maior, esta criação é mais antiga que aquela e chegou depois (por exemplo,
+ *    um envio cuja resposta se perdeu). Ela é recusada (BracketSupersededError) sem
+ *    abandonar nada, para que um pedido antigo nunca substitua um mais novo;
+ * 4. só então abandona o torneio ativo e insere a chave nova. Se a inserção falhar,
  *    o rollback devolve o torneio anterior ao estado ativo.
  * `hooks.afterAbandon` existe só para o teste de falha entre o abandono e a inserção.
  */
@@ -296,6 +309,24 @@ export async function startBracketAtomic(
         let data: BracketData | null = null;
         try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
         if (data && data.requestId === requestId) return { tournament: c, bracketData: data, duplicate: true };
+      }
+    }
+
+    const { clientId, clientSeq } = input.bracketData;
+    if (clientId && typeof clientSeq === "number") {
+      const sameClient = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+        .where(and(
+          eq(tournaments.userId, userId),
+          eq(tournaments.type, "bracket"),
+          like(tournaments.bracketData, `%"clientId":"${clientId}"%`),
+        ))
+        .for("update");
+      for (const c of sameClient) {
+        let data: BracketData | null = null;
+        try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
+        if (data && data.clientId === clientId && typeof data.clientSeq === "number" && data.clientSeq > clientSeq) {
+          throw new BracketSupersededError();
+        }
       }
     }
 

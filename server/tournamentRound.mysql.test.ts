@@ -286,4 +286,40 @@ describe.skipIf(!url)("recordAiRound (MySQL real)", () => {
     expect(await activeIds()).toEqual([prev.tournamentId]);
     expect(await bracketsWith("req-falha-meio")).toHaveLength(0);
   });
+
+  // ── Rodada 7 (P2-12-R6-01): ordem das criações garantida no servidor ──
+  it("startBracket: uma criação mais antiga do mesmo aparelho que chega depois da mais nova é recusada e não abandona a nova", async () => {
+    const caller = bracketCaller();
+    const dev = "dev-aparelho-ordem-1";
+    // Y (tentativa 2) é gravada primeiro; X (tentativa 1) chega depois, como um envio cuja
+    // resposta se perdeu e que o servidor só processou mais tarde.
+    const y = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Yago", "Yara"), requestId: "req-ordem-y", clientId: dev, clientSeq: 2 });
+    const [[{ n: before }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    await expect(
+      caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Xavi", "Ximena"), requestId: "req-ordem-x", clientId: dev, clientSeq: 1 })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const [[{ n: after }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    expect(Number(after)).toBe(Number(before));
+    expect(await bracketsWith("req-ordem-x")).toHaveLength(0);
+    expect(await activeIds()).toEqual([y.tournamentId]);
+    // Idempotência preservada: reenviar Y devolve Y.
+    const yAgain = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Yago", "Yara"), requestId: "req-ordem-y", clientId: dev, clientSeq: 2 });
+    expect(yAgain).toMatchObject({ tournamentId: y.tournamentId, duplicate: true });
+    // Nova tentativa do jogador (número maior) com a identidade de X: cria X agora.
+    const xRetry = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Xavi", "Ximena"), requestId: "req-ordem-x", clientId: dev, clientSeq: 3 });
+    expect(xRetry.duplicate).toBe(false);
+    expect(await activeIds()).toEqual([xRetry.tournamentId]);
+    // O envio antigo de X que ainda chegasse agora é reconhecido pela identidade (duplicate).
+    const xLate = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Xavi", "Ximena"), requestId: "req-ordem-x", clientId: dev, clientSeq: 1 });
+    expect(xLate).toMatchObject({ tournamentId: xRetry.tournamentId, duplicate: true });
+    expect(await bracketsWith("req-ordem-x")).toHaveLength(1);
+  });
+
+  it("startBracket: a ordem vale por aparelho; outro aparelho da mesma conta não é recusado pela numeração do primeiro", async () => {
+    const caller = bracketCaller();
+    await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Ana", "Bia"), requestId: "req-dev-a-9", clientId: "dev-aparelho-a", clientSeq: 9 });
+    const other = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Caio", "Dani"), requestId: "req-dev-b-1", clientId: "dev-aparelho-b", clientSeq: 1 });
+    expect(other.duplicate).toBe(false);
+    expect(await activeIds()).toEqual([other.tournamentId]);
+  });
 });
