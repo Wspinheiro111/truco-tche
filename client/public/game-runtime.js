@@ -2223,12 +2223,25 @@ function startTournament(forceNew) {
         throw new Error('torneio anterior com resultado pendente');
       }
     })
-    // Se a conta mudou enquanto esperava, não cria nada na sessão da conta nova.
-    .then(() => tourneyIsMine(inst) ? trpcMutation('tournament.startAI', {
-      name: 'Torneio dos Piquetes',
-      opponentIds: pool.map(c => c.id),
-      prizeCoins,
-    }) : null)
+    .then(() => {
+      // Se a conta mudou enquanto esperava, não cria nada na sessão da conta nova, e este
+      // torneio, que nunca existiu no servidor, é cancelado: quando a dona voltar, o cartão
+      // da Home cria um novo em vez de retomar um torneio sem registro.
+      if (!tourneyIsMine(inst)) {
+        inst.active = false;
+        inst.cancelled = true;
+        if (TOURNEY_BY_OWNER.get(ownerId) === inst) {
+          if (prev && prev.ownerId === ownerId && !prev.cancelled) TOURNEY_BY_OWNER.set(ownerId, prev);
+          else TOURNEY_BY_OWNER.delete(ownerId);
+        }
+        return null;
+      }
+      return trpcMutation('tournament.startAI', {
+        name: 'Torneio dos Piquetes',
+        opponentIds: pool.map(c => c.id),
+        prizeCoins,
+      });
+    })
     .then(res => {
       if (res && res.tournamentId) inst.dbId = res.tournamentId;
     }).catch(e => console.warn('Tournament persist error:', e));

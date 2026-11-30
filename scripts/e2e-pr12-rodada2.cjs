@@ -644,15 +644,42 @@ function check(name, ok, detail) {
     );
     await A.dbReady;
     await B.dbReady;
-    localStorage.setItem("truco_local_user", me);
-    return { A: A.dbId, B: B.dbId };
+    window.saveLocalUser(JSON.parse(me)); // a dona volta
+    window.__Bdef = B;
+    return {
+      A: A.dbId,
+      B: B.dbId,
+      bCancelled: !!B.cancelled,
+      bActive: B.active,
+    };
   });
   await p.unroute("**/api/trpc/tournament.startAI**");
   const nStart2 = sent.filter(s => s.path === "tournament.startAI").length;
   check(
-    "6j. criação adiada não sai depois que a conta muda",
-    deferred.A && deferred.B === null && nStart2 === nStart + 1,
+    "6j. criação adiada não sai depois que a conta muda, e o torneio sem registro é cancelado",
+    deferred.A &&
+      deferred.B === null &&
+      deferred.bCancelled &&
+      !deferred.bActive &&
+      nStart2 === nStart + 1,
     { deferred, enviados: nStart2 - nStart }
+  );
+  // Quando a dona volta, o cartão da Home não retoma o torneio cancelado: cria um novo,
+  // registrado no servidor.
+  await homeCard();
+  await settle();
+  const afterDef = await p.evaluate(() => ({
+    isOld: TOURNEY === __Bdef,
+    dbId: TOURNEY.dbId,
+    active: TOURNEY.active,
+  }));
+  check(
+    "6j2. depois da volta, o cartão da Home cria um torneio novo com ID do servidor",
+    !afterDef.isOld &&
+      afterDef.dbId &&
+      afterDef.active &&
+      sent.filter(s => s.path === "tournament.startAI").length === nStart2 + 1,
+    afterDef
   );
   // Falha de rede no envio da rodada 0 (rede cortada uma vez, simulada): o resultado fica
   // pendente, é reenviado antes da rodada 1 e o torneio termina com prêmio no servidor.
