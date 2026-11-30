@@ -5852,6 +5852,21 @@ function ensureSocket() {
     }
   });
 
+  // Erros de eventos enviados sem callback (o servidor responde por aqui) e falhas ao
+  // preparar a partida. O texto vai por textContent, nunca como HTML.
+  sio.on('request_error', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível concluir. Tente de novo.';
+    toast(message, 'error', 4200);
+  });
+  sio.on('game_error', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';
+    toast(message, 'error', 5000);
+  });
+  sio.on('room_recovered', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Partida retomada.';
+    toast(message, 'success', 3500);
+  });
+
   sio.on('turn_timeout', (data) => {
     // Show warning that a player timed out
     const isMe = data.player === sioRole;

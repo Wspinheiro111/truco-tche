@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { makeDeck } from "./gameEngine";
 import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
@@ -48,6 +49,31 @@ describe("team game engine", () => {
   it("não envia a semente do embaralhamento aos jogadores", () => {
     const state = dealTeamHand(createTeamGameState("3v3", 99));
     expect(getTeamPlayerView(state, "p2")).not.toHaveProperty("seed");
+  });
+
+  it("mostra só a Flor e o Envido da própria equipe, e nenhuma carta alheia", () => {
+    // p1 (equipe A) recebe Flor de Copas numa distribuição controlada.
+    const flor = ["1-Copas", "2-Copas", "3-Copas"];
+    const base = makeDeck();
+    const deck = [...flor.map(id => base.find(card => card.id === id)!), ...base.filter(card => !flor.includes(card.id))];
+    for (const mode of ["2v2", "3v3"] as const) {
+      const state = dealTeamHand(createTeamGameState(mode, 1), deck);
+      expect(state.hasFlor.p1).toBe(true);
+      for (const viewer of state.playerOrder) {
+        const view = getTeamPlayerView(state, viewer);
+        for (const slot of state.playerOrder) {
+          const sameTeam = state.teams[slot] === state.teams[viewer];
+          expect(view.hasFlor[slot]).toBe(sameTeam ? state.hasFlor[slot] : false);
+          expect(view.envidoPoints[slot]).toBe(sameTeam ? state.envidoPoints[slot] : 0);
+          if (slot !== viewer) {
+            expect(view.hands[slot]).toEqual([]);
+            for (const card of state.hands[slot]) expect(view.myHand.map(own => own.id)).not.toContain(card.id);
+          }
+        }
+      }
+      const resolved = getTeamPlayerView({ ...state, envidoResolved: true }, "p2");
+      expect(resolved.envidoPoints).toEqual(state.envidoPoints);
+    }
   });
 
   it("allows the turn player to call a team truco and an opponent team member to accept envido", () => {

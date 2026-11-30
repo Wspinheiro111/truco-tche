@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, matches, InsertMatch, pinResetTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
@@ -851,7 +851,9 @@ export async function updateActiveOnlineGame(
   if (!db) throw new Error("Database not available");
   const result = await db.update(activeOnlineGames)
     .set({ ...update, version: expectedVersion + 1, updatedAt: new Date() })
-    .where(and(eq(activeOnlineGames.roomCode, roomCode), eq(activeOnlineGames.version, expectedVersion)));
+    // Só partidas em andamento: o snapshot final (com a obrigação do resultado) é imutável
+    // para as gravações do motor do jogo; quem mexe nele depois é só o registro do resultado.
+    .where(and(eq(activeOnlineGames.roomCode, roomCode), eq(activeOnlineGames.version, expectedVersion), eq(activeOnlineGames.status, "active")));
   return result[0].affectedRows === 1;
 }
 
@@ -1348,32 +1350,35 @@ export async function creditPilas(userId: number, amount: number, description: s
   return newBalance;
 }
 
-/**
- * Debit pilas from a user (spend).
- * Returns the new balance or throws if insufficient funds.
- */
-export async function debitPilas(userId: number, amount: number, description: string, referenceId?: string): Promise<number> {
-  const db = await getDb();
-  if (!db) throw new Error('Database not available');
-  if (amount <= 0) throw new Error('Debit amount must be positive');
+type PilasTx = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
 
-  const currentBalance = await getPilasBalance(userId);
-  if (currentBalance < amount) {
+/**
+ * Débito dentro de uma transação já aberta. A linha do saldo fica travada
+ * (`FOR UPDATE`) e o débito só acontece se o saldo cobrir o valor: duas compras ao
+ * mesmo tempo são tratadas uma de cada vez, e nenhuma compra deixa o saldo negativo.
+ * Saldo negativo só existe por estorno (a dívida), e ele também recusa a compra.
+ */
+async function debitPilasInTx(tx: PilasTx, userId: number, amount: number, description: string, referenceId?: string) {
+  const [locked] = await tx.select({ balance: pilasBalance.balance })
+    .from(pilasBalance)
+    .where(eq(pilasBalance.userId, userId))
+    .limit(1)
+    .for('update');
+  const currentBalance = locked?.balance ?? 0;
+  if (!locked || currentBalance < amount) {
     throw new Error(`Saldo insuficiente: ${currentBalance} pilas disponíveis, ${amount} necessárias`);
   }
-
-  // Update balance
-  await db.update(pilasBalance)
+  const [updated] = await tx.update(pilasBalance)
     .set({
       balance: sql`${pilasBalance.balance} - ${amount}`,
       totalSpent: sql`${pilasBalance.totalSpent} + ${amount}`,
     })
-    .where(eq(pilasBalance.userId, userId));
-
+    .where(and(eq(pilasBalance.userId, userId), gte(pilasBalance.balance, amount)));
+  if ((updated as unknown as { affectedRows?: number }).affectedRows !== 1) {
+    throw new Error(`Saldo insuficiente: ${currentBalance} pilas disponíveis, ${amount} necessárias`);
+  }
   const newBalance = currentBalance - amount;
-
-  // Record transaction
-  await db.insert(pilasTransactions).values({
+  const [inserted] = await tx.insert(pilasTransactions).values({
     userId,
     type: 'spend',
     amount: -amount,
@@ -1381,8 +1386,21 @@ export async function debitPilas(userId: number, amount: number, description: st
     referenceId: referenceId ?? null,
     balanceAfter: newBalance,
   });
+  return { newBalance, transactionId: (inserted as unknown as { insertId?: number }).insertId ?? null };
+}
 
-  return newBalance;
+/**
+ * Debit pilas from a user (spend).
+ * Returns the new balance or throws if insufficient funds. Saldo, travamento e extrato
+ * ficam numa transação só.
+ */
+export async function debitPilas(userId: number, amount: number, description: string, referenceId?: string): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  if (amount <= 0) throw new Error('Debit amount must be positive');
+  // Garante a linha do saldo antes de travá-la.
+  await getPilasBalance(userId);
+  return db.transaction(async tx => (await debitPilasInTx(tx, userId, amount, description, referenceId)).newBalance);
 }
 
 /**
@@ -1463,39 +1481,98 @@ export async function getPixPaymentByMpId(mpPaymentId: string) {
   return rows[0];
 }
 
+/** Dados do pagamento como o Mercado Pago informa, conferidos antes de creditar. */
+export type RemotePixPayment = {
+  id: string;
+  status: string;
+  /** Valor em reais, como `transaction_amount`. */
+  amount: number | null;
+  currency: string | null;
+};
+
 /**
- * Update Pix payment status and credit pilas if approved.
+ * Estado local que o status do Mercado Pago produz. `charged_back` (contestação) é
+ * tratado como estorno; estados intermediários (`in_process`, `in_mediation`,
+ * `authorized`) continuam pendentes.
  */
-export async function updatePixPaymentStatus(mpPaymentId: string, status: string): Promise<boolean> {
+export function localPixStatus(status: string): 'pending' | 'approved' | 'rejected' | 'cancelled' | 'refunded' {
+  if (status === 'approved') return 'approved';
+  if (status === 'rejected') return 'rejected';
+  if (status === 'cancelled') return 'cancelled';
+  if (status === 'refunded' || status === 'charged_back') return 'refunded';
+  return 'pending';
+}
+
+/**
+ * Estados de onde cada status pode ser gravado. Estorno, recusa e cancelamento são
+ * finais: uma aprovação que chegue atrasada não os desfaz nem credita Pilas.
+ */
+const PIX_ALLOWED_FROM = {
+  approved: ['pending', 'approved'],
+  refunded: ['pending', 'approved'],
+  rejected: ['pending'],
+  cancelled: ['pending'],
+} as const;
+
+/** Motivo para não creditar um pagamento aprovado, ou null se ele confere com o registro local. */
+export function pixMismatch(local: { mpPaymentId: string; amountCents: number }, remote: RemotePixPayment): string | null {
+  if (String(remote.id) !== local.mpPaymentId) return `identificador ${remote.id} diferente de ${local.mpPaymentId}`;
+  if (remote.currency !== 'BRL') return `moeda ${remote.currency ?? 'ausente'}`;
+  if (remote.amount === null || !Number.isFinite(remote.amount)) return 'valor ausente';
+  if (Math.round(remote.amount * 100) !== local.amountCents) return `valor ${remote.amount} diferente de ${local.amountCents / 100}`;
+  return null;
+}
+
+/**
+ * Grava o status que o Mercado Pago informou e, se o pagamento foi aprovado e confere
+ * com o registro local, credita as Pilas uma vez só. Devolve true quando creditou.
+ */
+export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
+  const mpPaymentId = String(remote.id);
   const payment = await getPixPaymentByMpId(mpPaymentId);
   if (!payment) return false;
 
-  // Update status
-  const newStatus = status === 'approved' ? 'approved' :
-                    status === 'rejected' ? 'rejected' :
-                    status === 'cancelled' ? 'cancelled' :
-                    status === 'refunded' ? 'refunded' : 'pending';
+  const newStatus = localPixStatus(remote.status);
+  if (newStatus === 'pending') return false;
 
-  if (status !== 'approved') {
-    // Um estorno vale também para o que já foi creditado; os demais estados não
-    // sobrescrevem um pagamento já aprovado e creditado.
-    const where = newStatus === 'refunded'
-      ? eq(pixPayments.mpPaymentId, mpPaymentId)
-      : and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false));
-    await db.update(pixPayments).set({ status: newStatus as any }).where(where);
+  if (newStatus === 'refunded') {
+    await refundPixPayment(mpPaymentId);
+    return false;
+  }
+
+  if (newStatus !== 'approved') {
+    // Recusa e cancelamento só valem para pagamentos ainda pendentes.
+    const allowed = PIX_ALLOWED_FROM[newStatus];
+    await db.update(pixPayments).set({ status: newStatus }).where(and(
+      eq(pixPayments.mpPaymentId, mpPaymentId),
+      inArray(pixPayments.status, [...allowed]),
+      eq(pixPayments.credited, false),
+    ));
+    return false;
+  }
+
+  const mismatch = pixMismatch(payment, remote);
+  if (mismatch) {
+    console.error(`[Pix] Pagamento ${mpPaymentId} aprovado não confere com o registro local (${mismatch}); Pilas não creditadas.`);
     return false;
   }
 
   // Marca o crédito, soma o saldo e grava o extrato numa transação só. Um aviso do
   // Mercado Pago e a consulta do jogador chegando juntos creditam uma vez só, e uma
   // queda no meio desfaz tudo, deixando o pagamento pronto para ser creditado de novo.
+  // A condição de status impede que uma aprovação atrasada credite um pagamento já
+  // estornado, recusado ou cancelado.
   return db.transaction(async tx => {
     const [claimed] = await tx.update(pixPayments)
-      .set({ status: 'approved' as any, credited: true })
-      .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+      .set({ status: 'approved', credited: true })
+      .where(and(
+        eq(pixPayments.mpPaymentId, mpPaymentId),
+        eq(pixPayments.credited, false),
+        inArray(pixPayments.status, [...PIX_ALLOWED_FROM.approved]),
+      ));
     if (claimed.affectedRows !== 1) return false;
 
     const amount = payment.pilasToCredit;
@@ -1521,6 +1598,71 @@ export async function updatePixPaymentStatus(mpPaymentId: string, status: string
       balanceAfter: rows[0]?.balance ?? amount,
     });
     return true; // pilas credited
+  });
+}
+
+/** Referência do lançamento de compensação de um estorno no extrato. */
+export const pixRefundReference = (mpPaymentId: string) => `${mpPaymentId}:estorno`;
+
+/**
+ * Estorno de um Pix (política aprovada pelo dono em 2026-11-30: debitar e registrar
+ * dívida). Marca o pagamento como estornado e, se as Pilas já tinham sido creditadas,
+ * debita o mesmo valor num único lançamento de compensação. Se as Pilas já foram
+ * gastas, o saldo fica negativo: esse saldo negativo é a dívida, e o `debitPilas`
+ * recusa qualquer compra enquanto o saldo não cobrir o preço. O próximo crédito
+ * abate a dívida primeiro.
+ *
+ * O registro do pagamento fica travado (`FOR UPDATE`) durante a transação, então
+ * estornos repetidos ou simultâneos, e uma aprovação chegando junto, são tratados um
+ * de cada vez. Devolve true quando debitou.
+ */
+export async function refundPixPayment(mpPaymentId: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+
+  return db.transaction(async tx => {
+    const [locked] = await tx.select().from(pixPayments)
+      .where(eq(pixPayments.mpPaymentId, mpPaymentId))
+      .limit(1)
+      .for('update');
+    if (!locked) return false;
+    // Recusado e cancelado são finais e nunca creditaram: nada a estornar.
+    if (locked.status !== 'pending' && locked.status !== 'approved' && locked.status !== 'refunded') return false;
+    if (locked.status !== 'refunded') {
+      await tx.update(pixPayments).set({ status: 'refunded' }).where(eq(pixPayments.id, locked.id));
+    }
+    if (!locked.credited) return false;
+
+    const reference = pixRefundReference(mpPaymentId);
+    const existing = await tx.select({ id: pilasTransactions.id })
+      .from(pilasTransactions)
+      .where(and(eq(pilasTransactions.userId, locked.userId), eq(pilasTransactions.referenceId, reference)))
+      .limit(1);
+    if (existing.length > 0) return false;
+
+    const amount = locked.pilasToCredit;
+    await tx.update(pilasBalance)
+      .set({ balance: sql`${pilasBalance.balance} - ${amount}` })
+      .where(eq(pilasBalance.userId, locked.userId));
+    const rows = await tx.select({ balance: pilasBalance.balance })
+      .from(pilasBalance)
+      .where(eq(pilasBalance.userId, locked.userId))
+      .limit(1);
+    const balanceAfter = rows[0]?.balance ?? -amount;
+    await tx.insert(pilasTransactions).values({
+      userId: locked.userId,
+      type: 'refund',
+      amount: -amount,
+      description: balanceAfter < 0
+        ? `Estorno do Pix ${mpPaymentId}: ${amount} pilas debitadas, dívida de ${-balanceAfter} pilas`
+        : `Estorno do Pix ${mpPaymentId}: ${amount} pilas debitadas`,
+      referenceId: reference,
+      balanceAfter,
+    });
+    if (balanceAfter < 0) {
+      console.warn(`[Pix] Estorno de ${mpPaymentId} deixou o usuário ${locked.userId} com dívida de ${-balanceAfter} pilas; compras com Pilas bloqueadas até quitar.`);
+    }
+    return true;
   });
 }
 
@@ -1614,37 +1756,44 @@ export async function userOwnsItem(userId: number, category: string, itemId: str
  * Returns the new pilas balance.
  */
 export async function purchaseShopItem(userId: number, category: string, itemId: string, pricePilas: number): Promise<number> {
-  // Check if already owned
-  const alreadyOwned = await userOwnsItem(userId, category, itemId);
-  if (alreadyOwned) throw new Error('Você já possui este item');
-
-  // Debit pilas (throws if insufficient)
-  const newBalance = await debitPilas(userId, pricePilas, `Compra: ${category}/${itemId}`, `shop:${category}:${itemId}`);
-
-  // Record purchase
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  // Get the transaction ID from the pilas_transactions table
-  // The debitPilas call above created a transaction with referenceId = `shop:${category}:${itemId}`
-  const txRows = await db.select({ id: pilasTransactions.id })
-    .from(pilasTransactions)
-    .where(and(
-      eq(pilasTransactions.userId, userId),
-      eq(pilasTransactions.referenceId, `shop:${category}:${itemId}`)
-    ))
-    .orderBy(desc(pilasTransactions.createdAt))
-    .limit(1);
-  const txId = txRows.length > 0 ? txRows[0].id : null;
+  if (pricePilas <= 0) throw new Error('Debit amount must be positive');
+  // Garante a linha do saldo antes de travá-la.
+  await getPilasBalance(userId);
 
-  await db.insert(userPurchases).values({
-    userId,
-    category,
-    itemId,
-    pricePilas,
-    transactionId: txId,
+  // Saldo, extrato e item numa transação só. A linha do saldo é travada primeiro, então
+  // duas compras do mesmo jogador (do mesmo item ou de itens diferentes) são tratadas
+  // uma de cada vez. Se qualquer gravação falhar, nada fica: nem débito, nem extrato,
+  // nem item.
+  return db.transaction(async tx => {
+    const [locked] = await tx.select({ balance: pilasBalance.balance })
+      .from(pilasBalance)
+      .where(eq(pilasBalance.userId, userId))
+      .limit(1)
+      .for('update');
+    if (!locked) throw new Error('Database not available');
+
+    const owned = await tx.select({ id: userPurchases.id })
+      .from(userPurchases)
+      .where(and(
+        eq(userPurchases.userId, userId),
+        eq(userPurchases.category, category),
+        eq(userPurchases.itemId, itemId),
+      ))
+      .limit(1);
+    if (owned.length > 0) throw new Error('Você já possui este item');
+
+    const { newBalance, transactionId } = await debitPilasInTx(tx, userId, pricePilas, `Compra: ${category}/${itemId}`, `shop:${category}:${itemId}`);
+    await tx.insert(userPurchases).values({
+      userId,
+      category,
+      itemId,
+      pricePilas,
+      transactionId,
+    });
+    return newBalance;
   });
-
-  return newBalance;
 }
 
 // ─── Admin Monitoring ─────────────────────────────────────────────────────────
