@@ -37,6 +37,8 @@ export interface BracketData {
   players: BracketPlayer[];
   rounds: BracketRound[];
   currentRoundIdx: number;
+  /** Identidade da tentativa de criação (startBracket), para reconhecer um reenvio. */
+  requestId?: string;
 }
 
 // ─── Tournaments CRUD ─────────────────────────────────────────────────────────

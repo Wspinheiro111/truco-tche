@@ -12,6 +12,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { recordAiRound, AiRoundError } from "./tournamentDb";
+import { appRouter } from "./routers";
+import type { TrpcContext } from "./_core/context";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 const url =
@@ -152,5 +154,54 @@ describe.skipIf(!url)("recordAiRound (MySQL real)", () => {
     await expect(recordAiRound(userId, tid, round(0))).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
+  });
+  it("startBracket: reenvio com a mesma identidade devolve a mesma chave; outra identidade com o mesmo nome cria outra", async () => {
+    const ctx = {
+      user: {
+        id: userId,
+        openId: TAG,
+        name: "Torneio Teste",
+        role: "user",
+        loginMethod: "local",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastSignedIn: new Date(),
+      },
+      req: { protocol: "https", headers: {} },
+      res: { clearCookie: () => {} },
+    } as unknown as TrpcContext;
+    const caller = appRouter.createCaller(ctx);
+    const players = (a: string, b: string) => [
+      { id: 0, name: a, avatar: "🤠", seed: 0 },
+      { id: 1, name: b, avatar: "🌄", seed: 1 },
+    ];
+    const first = await caller.tournament.startBracket({
+      name: "Torneio Gaúcho",
+      players: players("Ana", "Beto"),
+      requestId: "req-aaaaaaaa",
+    });
+    const again = await caller.tournament.startBracket({
+      name: "Torneio Gaúcho",
+      players: players("Ana", "Beto"),
+      requestId: "req-aaaaaaaa",
+    });
+    expect(first.duplicate).toBe(false);
+    expect(again.duplicate).toBe(true);
+    expect(again.tournamentId).toBe(first.tournamentId);
+    const other = await caller.tournament.startBracket({
+      name: "Torneio Gaúcho",
+      players: players("Caio", "Duda"),
+      requestId: "req-bbbbbbbb",
+    });
+    expect(other.duplicate).toBe(false);
+    expect(other.tournamentId).not.toBe(first.tournamentId);
+    const active = await caller.tournament.getActive();
+    expect(active?.tournament.id).toBe(other.tournamentId);
+    expect(active?.bracketData?.requestId).toBe("req-bbbbbbbb");
+    const [rows] = (await conn.query(
+      "SELECT COUNT(*) AS n FROM tournaments WHERE userId = ? AND type = 'bracket'",
+      [userId]
+    )) as any;
+    expect(Number(rows[0].n)).toBe(2);
   });
 });

@@ -66,8 +66,22 @@ export const tournamentRouter = router({
     .input(z.object({
       name: z.string().min(1).max(100).default("Torneio Gaúcho"),
       players: z.array(bracketPlayerSchema).min(2).max(16),
+      /** Identidade desta tentativa de criação, gerada pelo cliente. Um reenvio com a mesma
+       *  identidade devolve a chave já criada em vez de criar outra. */
+      requestId: z.string().min(8).max(64).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
+      if (input.requestId) {
+        const existing = await getActiveTournament(ctx.user.id);
+        if (existing && existing.type === "bracket" && existing.bracketData) {
+          let data: BracketData | null = null;
+          try { data = JSON.parse(existing.bracketData); } catch { /* ignore */ }
+          if (data && data.requestId === input.requestId) {
+            return { tournamentId: existing.id, tournament: existing, bracketData: data, duplicate: true };
+          }
+        }
+      }
+
       await abandonActiveTournaments(ctx.user.id);
 
       const firstRound = generateFirstRound(input.players);
@@ -75,6 +89,7 @@ export const tournamentRouter = router({
         players: input.players,
         rounds: [firstRound],
         currentRoundIdx: 0,
+        ...(input.requestId ? { requestId: input.requestId } : {}),
       };
 
       // Total rounds = log2(players.length) for power-of-2 brackets
@@ -97,7 +112,7 @@ export const tournamentRouter = router({
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Erro ao criar torneio." });
       }
 
-      return { tournamentId: tournament.id, tournament, bracketData };
+      return { tournamentId: tournament.id, tournament, bracketData, duplicate: false };
     }),
 
   /**

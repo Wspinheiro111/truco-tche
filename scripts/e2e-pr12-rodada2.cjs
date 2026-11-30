@@ -398,13 +398,14 @@ function check(name, ok, detail) {
       sent.filter(s => s.path === "tournament.startAI").length === 1,
     { uid: tAfter2.uid, txt: scrTxt.slice(0, 120) }
   );
-  // Servidor recusa repetir a última rodada
+  // Servidor recusa a rodada 0 com outro resultado (a rodada 0 foi vitória; aqui vai
+  // derrota, que nunca coincide com o gravado)
   const dup = await p.evaluate(async id => {
     try {
       await trpcMutation("tournament.recordMatchResult", {
         tournamentId: id,
-        result: "win",
-        score: "12×0",
+        result: "lose",
+        score: "0×12",
         roundIndex: 0,
         matchIndex: 0,
       });
@@ -987,6 +988,357 @@ function check(name, ok, detail) {
       crossResp.join(",") === "completed" &&
       (await prizeToasts()).length === prizeBefore5 + 1,
     { crossB, crossA, crossResp }
+  );
+
+  // ── Rodada 4 ──
+  const recIdx = from =>
+    sent
+      .slice(from)
+      .filter(s => s.path === "tournament.recordMatchResult")
+      .map(s => s.input.roundIndex);
+  const trpcErr = (status, code, message) => ({
+    status,
+    contentType: "application/json",
+    body: JSON.stringify({
+      error: {
+        json: { message, code: -32603, data: { code, httpStatus: status } },
+      },
+    }),
+  });
+
+  // R3-02a. Rodada 0 recebe um erro tRPC em JSON de indisponibilidade (simulado, uma
+  // vez): ela fica na frente da fila, o servidor confirma 0 antes de receber 1.
+  await two();
+  await settle();
+  let unavailOnce = true;
+  await p.route("**/api/trpc/tournament.recordMatchResult**", route => {
+    if (unavailOnce) {
+      unavailOnce = false;
+      return route.fulfill(
+        trpcErr(500, "INTERNAL_SERVER_ERROR", "Database not available")
+      );
+    }
+    return route.continue();
+  });
+  const s6 = sent.length;
+  const r6 = responses.length;
+  const pz6 = (await prizeToasts()).length;
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await closeGo();
+  const midUnavail = await p.evaluate(() => ({
+    pending: TOURNEY.pending.length,
+    waiting: !!TOURNEY.syncWaiting,
+  }));
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await closeGo();
+  await p
+    .waitForFunction(
+      () => TOURNEY.pending.length === 0 && TOURNEY.finished,
+      null,
+      { timeout: 15000 }
+    )
+    .catch(() => {});
+  await p.waitForTimeout(800);
+  await p.unroute("**/api/trpc/tournament.recordMatchResult**");
+  const unavailOrder = recIdx(s6);
+  const unavailResp = responses
+    .slice(r6)
+    .map(r => r?.result?.data?.json?.status || r?.error?.json?.data?.code);
+  check(
+    "6v. erro tRPC de indisponibilidade na rodada 0: fica na fila, servidor confirma 0 antes de 1, um prêmio",
+    midUnavail.pending >= 1 &&
+      JSON.stringify(unavailOrder) === "[0,0,1]" &&
+      unavailResp.join(",") === "INTERNAL_SERVER_ERROR,active,completed" &&
+      (await prizeToasts()).length === pz6 + 1,
+    { midUnavail, unavailOrder, unavailResp }
+  );
+
+  // R3-02b. Conflito definitivo (simulado, sempre): a sequência para, o resultado fica
+  // guardado, a tela avisa e não há reenvio infinito nem descarte.
+  await two();
+  await settle();
+  await p.route("**/api/trpc/tournament.recordMatchResult**", route =>
+    route.fulfill(
+      trpcErr(
+        409,
+        "CONFLICT",
+        "Esta rodada do torneio já foi registrada com outro resultado."
+      )
+    )
+  );
+  const s7 = sent.length;
+  await p.evaluate(() => {
+    window.__C = TOURNEY;
+    playTourneyRound();
+  });
+  await finishShortcut(true);
+  await closeGo();
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await closeGo();
+  await p.waitForTimeout(4000);
+  const conflict = await p.evaluate(() => {
+    show("tournament-scr");
+    renderTournament();
+    return {
+      pending: __C.pending.map(x => x.roundIndex),
+      conflict: __C.syncConflict && __C.syncConflict.code,
+      notice: !!document.getElementById("tourney-sync-conflict"),
+    };
+  });
+  const conflictSent = recIdx(s7);
+  await p.unroute("**/api/trpc/tournament.recordMatchResult**");
+  const afterConflict = await p.evaluate(async () => {
+    startTournament(true);
+    await TOURNEY.dbReady;
+    return { isNew: TOURNEY !== __C, dbId: !!TOURNEY.dbId };
+  });
+  check(
+    "6w. conflito definitivo na rodada 0: para, guarda 0 e 1, avisa, um único envio; torneio novo continua possível",
+    JSON.stringify(conflict.pending) === "[0,1]" &&
+      conflict.conflict === "CONFLICT" &&
+      conflict.notice &&
+      JSON.stringify(conflictSent) === "[0]" &&
+      afterConflict.isNew &&
+      afterConflict.dbId,
+    { conflict, conflictSent, afterConflict }
+  );
+
+  // R3-01 com duas contas reais na mesma página: A fica com a final pendente (rede fora,
+  // simulado), B entra de verdade, joga o próprio Piquetes, A entra de novo. No banco, a
+  // rodada de A foi gravada uma vez no ID de A, o torneio de B continua, e o prêmio de A
+  // só aparece depois que A volta.
+  const emailA = `pr12.r2.${stamp}@example.com`;
+  const emailB = `pr12.r4b.${stamp}@example.com`;
+  {
+    const ctxR = await browser.newContext();
+    await ctxR.addInitScript(() => {
+      try {
+        localStorage.setItem("truco_ob_done", "1");
+      } catch (e) {}
+    });
+    const pr = await ctxR.newPage();
+    await pr.goto(BASE, { waitUntil: "load" });
+    await pr.waitForFunction(() => typeof window.trpcMutation === "function");
+    await pr.evaluate(
+      ([email, password, name]) =>
+        trpcMutation("localAuth.register", { name, email, password }).catch(e =>
+          String(e)
+        ),
+      [emailB, TEST_PASSWORD, "Bconta" + stamp.slice(-4)]
+    );
+    await ctxR.close();
+  }
+  await two();
+  await settle();
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await settle();
+  await closeGo();
+  await p.route("**/api/trpc/tournament.recordMatchResult**", route =>
+    route.abort("failed")
+  );
+  const pz8 = (await prizeToasts()).length;
+  await p.evaluate(() => {
+    window.__A3 = TOURNEY;
+    playTourneyRound();
+  });
+  await finishShortcut(true);
+  await closeGo();
+  await p
+    .waitForFunction(() => __A3.syncWaiting === true, null, { timeout: 5000 })
+    .catch(() => {});
+  const asB = await p.evaluate(
+    async ([email, password]) => {
+      const d = await trpcMutation("localAuth.login", { email, password });
+      window.saveLocalUser(d.user);
+      return { id: d.user.id };
+    },
+    [emailB, TEST_PASSWORD]
+  );
+  await p.evaluate(() => __A3.queue);
+  await p.unroute("**/api/trpc/tournament.recordMatchResult**");
+  const bRun = await p.evaluate(async () => {
+    TT_P.unlocked = CHARS.slice(0, 2).map(c => c.id);
+    saveP();
+    startTournament(true);
+    const B = TOURNEY;
+    await B.dbReady;
+    playTourneyRound();
+    TT_G.score.hu = 12;
+    TT_G.score.ai = 3;
+    endGame("hu");
+    await B.queue;
+    try {
+      closeModal("m-go");
+    } catch (e) {}
+    return {
+      bDb: B.dbId,
+      bRound: B.round,
+      aPendingWhileB: __A3.pending.length,
+      toasts: window.__prizeToasts.length,
+    };
+  });
+  await closeGo();
+  const backToA = await p.evaluate(
+    async ([email, password]) => {
+      const d = await trpcMutation("localAuth.login", { email, password });
+      window.saveLocalUser(d.user);
+      await new Promise(r => setTimeout(r, 50));
+      await __A3.queue;
+      await new Promise(r => setTimeout(r, 800));
+      return {
+        aPending: __A3.pending.length,
+        back: TOURNEY === __A3,
+        aDb: __A3.dbId,
+      };
+    },
+    [emailA, TEST_PASSWORD]
+  );
+  let cross = null;
+  if (process.env.E2E_DATABASE_URL) {
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [[ta]] = await c.execute(
+      "SELECT userId, status, coinsAwarded FROM tournaments WHERE id = ?",
+      [backToA.aDb]
+    );
+    const [ma] = await c.execute(
+      "SELECT roundIndex FROM tournamentMatches WHERE tournamentId = ? ORDER BY roundIndex",
+      [backToA.aDb]
+    );
+    const [[tb]] = await c.execute(
+      "SELECT userId, status, currentRound FROM tournaments WHERE id = ?",
+      [bRun.bDb]
+    );
+    await c.end();
+    cross = { ta, aRounds: ma.map(r => r.roundIndex), tb };
+  }
+  check(
+    "6x. A pendente, B joga o próprio Piquetes de verdade, A volta: o resultado de A sai e o prêmio aparece só para A",
+    bRun.bDb &&
+      bRun.bRound === 1 &&
+      bRun.aPendingWhileB === 1 &&
+      bRun.toasts === pz8 &&
+      backToA.aPending === 0 &&
+      backToA.back &&
+      (await prizeToasts()).length === pz8 + 1,
+    { asB, bRun, backToA }
+  );
+  if (cross)
+    check(
+      "6y. no banco: rodadas de A gravadas uma vez no ID de A (completed, 200), torneio de B preservado (ativo, rodada 1, dono B)",
+      JSON.stringify(cross.aRounds) === "[0,1]" &&
+        cross.ta.status === "completed" &&
+        cross.ta.coinsAwarded === 200 &&
+        cross.tb.status === "active" &&
+        cross.tb.currentRound === 1 &&
+        cross.tb.userId === asB.id &&
+        cross.ta.userId !== asB.id,
+      cross
+    );
+
+  // R3-03. Duas chaves com o mesmo nome e jogadores diferentes. A segunda falha antes de
+  // gravar (simulado): não adota o ID da primeira. Depois a segunda é gravada e só a
+  // resposta se perde (simulado): recupera exatamente o ID novo.
+  const mkBracket = names =>
+    p.evaluate(async names => {
+      document.getElementById("bracket-name-input").value = "Torneio Gaúcho";
+      names.forEach((n, i) => {
+        const el = document.getElementById("bp-name-" + i);
+        if (el) el.value = n;
+      });
+      await createBracketTournament();
+      return {
+        dbId: BRACKET.dbId,
+        players: (BRACKET.players || []).map(x => x.name),
+      };
+    }, names);
+  await p.evaluate(() => {
+    show("tournament-scr");
+    switchTourneyTab("bracket");
+    if (typeof renderBracketPlayerSlots === "function")
+      renderBracketPlayerSlots();
+  });
+  const firstB = await mkBracket(["Ana", "Beto"]);
+  await p.route("**/api/trpc/tournament.startBracket**", route =>
+    route.abort("failed")
+  );
+  const failedB = await mkBracket(["Caio", "Duda"]);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    await route.fetch();
+    return route.abort("failed");
+  });
+  const lostB = await mkBracket(["Caio", "Duda"]);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  check(
+    "6z. mesma chave por nome: falha antes de gravar não adota o ID antigo; resposta perdida recupera o ID novo",
+    firstB.dbId &&
+      failedB.dbId === firstB.dbId &&
+      JSON.stringify(failedB.players.slice(0, 2)) ===
+        JSON.stringify(firstB.players.slice(0, 2)) &&
+      lostB.dbId &&
+      lostB.dbId !== firstB.dbId &&
+      lostB.players[1] === "Duda",
+    { firstB, failedB, lostB }
+  );
+
+  // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
+  // como pago; quando o armazenamento volta, o prêmio entra uma vez. O aviso confere a
+  // conta na hora de aparecer.
+  const prizeSafe = await p.evaluate(async () => {
+    const me = JSON.parse(localStorage.getItem("truco_local_user"));
+    const fake = { ownerId: me.id ?? null };
+    const c0 = TT_P.coins;
+    const t0 = window.__prizeToasts.length;
+    const orig = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === "truco_P5") throw new Error("QuotaExceededError simulado");
+      return orig.call(this, k, v);
+    };
+    awardTourneyPrize(fake, "teste-falha-" + Date.now(), 77);
+    Storage.prototype.setItem = orig;
+    await new Promise(r => setTimeout(r, 800));
+    const during = {
+      coins: TT_P.coins - c0,
+      toasts: window.__prizeToasts.length - t0,
+    };
+    onTourneyAccountChanged();
+    await new Promise(r => setTimeout(r, 800));
+    const after = {
+      coins: TT_P.coins - c0,
+      toasts: window.__prizeToasts.length - t0,
+    };
+    onTourneyAccountChanged();
+    loadP();
+    await new Promise(r => setTimeout(r, 800));
+    const again = {
+      coins: TT_P.coins - c0,
+      toasts: window.__prizeToasts.length - t0,
+    };
+    // Aviso: prêmio aplicado e conta trocada antes dos 600 ms do aviso.
+    awardTourneyPrize(fake, "teste-aviso-" + Date.now(), 5);
+    localStorage.setItem(
+      "truco_local_user",
+      JSON.stringify({ ...me, id: (me.id || 0) + 100000 })
+    );
+    await new Promise(r => setTimeout(r, 900));
+    localStorage.setItem("truco_local_user", JSON.stringify(me));
+    const toastOther = window.__prizeToasts.length - t0;
+    return { during, after, again, toastOther };
+  });
+  check(
+    "6aa. saldo que não grava: prêmio não é marcado como pago e entra uma vez depois; aviso não aparece para outra conta",
+    prizeSafe.during.coins === 0 &&
+      prizeSafe.during.toasts === 0 &&
+      prizeSafe.after.coins === 77 &&
+      prizeSafe.after.toasts === 1 &&
+      prizeSafe.again.coins === 77 &&
+      prizeSafe.toastOther === 1,
+    prizeSafe
   );
 
   // Dois resultados na fila e troca de conta durante o primeiro envio: o segundo não sai
