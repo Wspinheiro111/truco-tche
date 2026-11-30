@@ -2144,7 +2144,10 @@ function startTournament(forceNew) {
   }
   // Torneio em andamento (inclusive na rodada 0) ou já encerrado: o cartão da Home
   // reabre a tela dele em vez de criar outro. Só o botão "Novo Torneio" passa forceNew.
-  if (!forceNew && (TOURNEY.active || TOURNEY.finished)) {
+  // Só retoma um torneio do mesmo usuário: trocar de conta sem recarregar a página
+  // não pode reabrir (nem enviar resultados para) o torneio de outra pessoa.
+  const ownerId = _lu.id ?? null;
+  if (!forceNew && (TOURNEY.active || TOURNEY.finished) && TOURNEY.ownerId === ownerId) {
     renderTournament();
     show('tournament-scr');
     switchTourneyTab('piquetes');
@@ -2156,7 +2159,7 @@ function startTournament(forceNew) {
   // Cada torneio é uma instância com identidade própria (uid). O ID do servidor e a fila de
   // resultados ficam nela, então uma resposta atrasada nunca cai em outro torneio.
   const inst = {
-    uid: ++TOURNEY_SEQ, active: true, finished: false, round: 0, opponents: pool, prizeCoins,
+    uid: ++TOURNEY_SEQ, ownerId, active: true, finished: false, round: 0, opponents: pool, prizeCoins,
     wins: 0, losses: 0, results: [], scores: [], dbId: null, dbReady: null, queue: Promise.resolve(),
   };
   const prev = TOURNEY;
@@ -2185,7 +2188,7 @@ function startTournament(forceNew) {
 function renderTournament() {
   const body = document.getElementById('tourney-body');
   const t = TOURNEY;
-  if (!t.active && !t.finished) {
+  if ((!t.active && !t.finished) || !tourneyIsMine(t)) {
     body.innerHTML = '<p style="color:var(--txt3);padding:2rem;text-align:center">Nenhum torneio ativo.</p>' +
       '<button class="mb mb-yes" onclick="startTournament(true)" style="margin:.5rem auto;display:block">🏆 Iniciar Torneio</button>';
     return;
@@ -2232,8 +2235,15 @@ function renderTournament() {
     </div>` : ''}`;
 }
 
+// O torneio em memória pertence à conta que o criou.
+function tourneyIsMine(t) {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  return !!lu && (lu.id ?? null) === t.ownerId;
+}
+
 function playTourneyRound() {
-  if (!TOURNEY.active || TOURNEY.finished || TOURNEY.round >= TOURNEY.opponents.length) return;
+  if (!TOURNEY.active || TOURNEY.finished || TOURNEY.round >= TOURNEY.opponents.length || !tourneyIsMine(TOURNEY)) return;
   const ch = TOURNEY.opponents[TOURNEY.round];
   TOURNEY.startScore = { ...TT_P };
   const prevGame = TT_G;
@@ -2252,6 +2262,7 @@ function claimTourneyRound() {
   TT_G.tourney = null;
   const t = TOURNEY;
   if (!t.active || t.finished || bind.uid !== t.uid || bind.round !== t.round) return null;
+  if (!tourneyIsMine(t)) return null; // outra conta entrou no meio da partida
   if (t.round >= t.opponents.length || (t.results && t.results[t.round])) return null;
   return t;
 }

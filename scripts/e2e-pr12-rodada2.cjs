@@ -268,6 +268,17 @@ function check(name, ok, detail) {
   const finalResp = responses.slice(respBefore).pop();
   check('6h. chave criada com o resultado final do Piquetes na fila: o resultado chega antes e o prêmio sai', bracketOrder && finalResp && finalResp.result?.data?.json?.status === 'completed' && (await prizeToasts()).length === prizeBefore + 1, { bracketOrder, finalResp });
   await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 3).map(c => c.id); saveP(); });
+  // Troca de conta sem recarregar: o torneio da conta anterior não aparece nem joga.
+  const other = await p.evaluate(() => {
+    const me = localStorage.getItem('truco_local_user');
+    const u = JSON.parse(me); localStorage.setItem('truco_local_user', JSON.stringify({ ...u, id: (u.id || 0) + 100000, name: 'Outra Conta' }));
+    show('tournament-scr'); renderTournament();
+    const txt = document.getElementById('tourney-body').innerText;
+    const g = TT_G; playTourneyRound(); const started = TT_G !== g;
+    localStorage.setItem('truco_local_user', me);
+    return { txt: txt.slice(0, 60), started };
+  });
+  check('6i. outra conta na mesma página não vê nem joga o torneio da anterior', /Nenhum torneio ativo/.test(other.txt) && !other.started, other);
   check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && startsAfterHome === startsBefore + 1, afterBracket2);
   takeErrs();
 
