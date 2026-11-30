@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
-import { recordAiRound, AiRoundError, startBracketAtomic } from "./tournamentDb";
+import { recordAiRound, AiRoundError, startBracketAtomic, updateTournamentProgress } from "./tournamentDb";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -313,6 +313,53 @@ describe.skipIf(!url)("recordAiRound (MySQL real)", () => {
     const xLate = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Xavi", "Ximena"), requestId: "req-ordem-x", clientId: dev, clientSeq: 1 });
     expect(xLate).toMatchObject({ tournamentId: xRetry.tournamentId, duplicate: true });
     expect(await bracketsWith("req-ordem-x")).toHaveLength(1);
+  });
+
+  // ── Rodada 8 (P2-12-R7-01): o reenvio idempotente registra a sequência mais recente ──
+  it("startBracket: reenvio de X com sequência nova registra a sequência; um Y intermediário atrasado é recusado e X continua ativa", async () => {
+    const caller = bracketCaller();
+    const dev = "dev-aparelho-r7-01";
+    // 1. X com sequência 1 é gravada (a resposta se perde).
+    const x = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Quim", "Quela"), requestId: "req-r7-x", clientId: dev, clientSeq: 1 });
+    // 2. Y com sequência 2 fica no caminho. 3. O reenvio de X chega com sequência 3.
+    const xAgain = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Quim", "Quela"), requestId: "req-r7-x", clientId: dev, clientSeq: 3 });
+    expect(xAgain).toMatchObject({ tournamentId: x.tournamentId, duplicate: true });
+    expect(xAgain.bracketData.clientSeq).toBe(3);
+    const [[row]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [x.tournamentId])) as any;
+    expect(JSON.parse(row.bracketData).clientSeq).toBe(3);
+    // 4. Y chega: é mais antigo que a sequência registrada e é recusado sem abandonar X.
+    await expect(
+      caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Rui", "Rita"), requestId: "req-r7-y", clientId: dev, clientSeq: 2 })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await activeIds()).toEqual([x.tournamentId]);
+    expect(await bracketsWith("req-r7-y")).toHaveLength(0);
+    // Um reenvio com sequência menor não rebaixa a sequência registrada.
+    await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Quim", "Quela"), requestId: "req-r7-x", clientId: dev, clientSeq: 1 });
+    const [[row2]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [x.tournamentId])) as any;
+    expect(JSON.parse(row2.bracketData).clientSeq).toBe(3);
+  });
+
+  it("atualização das rodadas da chave não sobrescreve a identidade nem a sequência registrada", async () => {
+    const caller = bracketCaller();
+    const dev = "dev-aparelho-r7-02";
+    const x = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Sara", "Teo"), requestId: "req-r7-rodada", clientId: dev, clientSeq: 1 });
+    // O cliente/rota lê a chave com sequência 1 e, enquanto isso, um reenvio registra 5.
+    const stale = { ...x.bracketData };
+    await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Sara", "Teo"), requestId: "req-r7-rodada", clientId: dev, clientSeq: 5 });
+    // A atualização da rodada grava os dados lidos antes (sequência 1, ou sem identidade).
+    await updateTournamentProgress(x.tournamentId, { currentRound: 0, bracketData: { ...stale, currentRoundIdx: 0 } });
+    await updateTournamentProgress(x.tournamentId, { bracketData: { players: stale.players, rounds: stale.rounds, currentRoundIdx: 0 } });
+    const [[row]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [x.tournamentId])) as any;
+    const data = JSON.parse(row.bracketData);
+    expect(data).toMatchObject({ requestId: "req-r7-rodada", clientId: dev, clientSeq: 5 });
+    // E pelo caminho real: o resultado de uma partida da chave preserva a sequência.
+    await caller.tournament.recordMatchResult({
+      tournamentId: x.tournamentId, roundIndex: 0, matchIndex: 0, result: "win", score: "12×3",
+      winnerPlayer: stale.players[0],
+    } as any);
+    const [[row3]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [x.tournamentId])) as any;
+    expect(JSON.parse(row3.bracketData)).toMatchObject({ requestId: "req-r7-rodada", clientId: dev, clientSeq: 5 });
+    expect(JSON.parse(row3.bracketData).rounds[0].matches[0].winner.name).toBe("Sara");
   });
 
   it("startBracket: a ordem vale por aparelho; outro aparelho da mesma conta não é recusado pela numeração do primeiro", async () => {

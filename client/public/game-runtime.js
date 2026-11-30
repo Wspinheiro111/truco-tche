@@ -4187,15 +4187,29 @@ async function createBracketTournament() {
       clearPending();
     } else if (sameOwner()) {
       // Resultado indeterminado: a resposta pode ter se perdido depois de o servidor criar a
-      // chave. Confere o torneio ativo antes de concluir que nada foi criado, e só adota uma
-      // chave com a identidade desta tentativa. A identidade fica guardada para "Tente de novo".
+      // chave. A confirmação passa pelo mesmo pedido idempotente (mesma identidade, mesmo
+      // aparelho, mesma sequência), e não por uma simples leitura: se a chave existe, o
+      // servidor a devolve como `duplicate` e registra nela esta sequência, na mesma
+      // transação; assim um pedido mais antigo ainda no caminho é recusado ao chegar. Se não
+      // existe, este é o pedido mais recente do jogador e ela é criada agora. Se a
+      // confirmação também falhar, a identidade fica guardada para "Tente de novo".
       try {
-        const act = await trpcQuery('tournament.getActive');
-        if (act && act.tournament && act.tournament.type === 'bracket' && act.bracketData && act.bracketData.requestId === requestId) {
-          dbId = act.tournament.id;
-          if (act.bracketData && act.bracketData.rounds) rounds = mapRounds(act.bracketData.rounds);
+        const res2 = await trpcMutation('tournament.startBracket', { name, players, requestId, clientId: BRACKET_CLIENT_ID, clientSeq: attempt });
+        if (res2 && res2.tournamentId) {
+          if (res2.tournament && res2.tournament.status && res2.tournament.status !== 'active') {
+            clearPending();
+            if (sameOwner() && isLatest()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
+            return;
+          }
+          dbId = res2.tournamentId;
+          if (res2.bracketData && res2.bracketData.rounds) rounds = mapRounds(res2.bracketData.rounds);
         }
-      } catch (e2) {}
+      } catch (e2) {
+        if (tourneySendFailure(e2) === 'definitive') {
+          refusedDefinitively = e2;
+          clearPending();
+        }
+      }
     }
   }
   } finally {

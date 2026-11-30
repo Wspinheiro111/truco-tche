@@ -94,6 +94,20 @@ export async function getTournamentHistory(userId: number, limit = 10): Promise<
     .limit(limit);
 }
 
+function progressSet(update: {
+  currentRound?: number; wins?: number; losses?: number;
+  status?: "active" | "completed" | "abandoned"; coinsAwarded?: number; completedAt?: Date;
+}): Record<string, unknown> {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  if (update.currentRound !== undefined) set.currentRound = update.currentRound;
+  if (update.wins !== undefined) set.wins = update.wins;
+  if (update.losses !== undefined) set.losses = update.losses;
+  if (update.status !== undefined) set.status = update.status;
+  if (update.coinsAwarded !== undefined) set.coinsAwarded = update.coinsAwarded;
+  if (update.completedAt !== undefined) set.completedAt = update.completedAt;
+  return set;
+}
+
 /**
  * Updates tournament progress after a match is played.
  */
@@ -113,12 +127,32 @@ export async function updateTournamentProgress(
   if (!db) throw new Error("Database not available");
 
   const set: Record<string, unknown> = { updatedAt: new Date() };
+  if (update.bracketData !== undefined) {
+    // A atualização das rodadas nunca muda a identidade da criação: requestId, clientId e
+    // clientSeq vêm da linha atual, lida com trava na mesma transação da escrita, para que
+    // um reenvio que acabou de registrar uma sequência maior não seja sobrescrito.
+    const bd = update.bracketData;
+    const rest = { ...update, bracketData: undefined };
+    await db.transaction(async (tx) => {
+      const [cur] = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+        .where(eq(tournaments.id, tournamentId)).limit(1).for("update");
+      let curData: BracketData | null = null;
+      try { curData = JSON.parse(cur?.bracketData ?? ""); } catch { /* ignore */ }
+      const merged: BracketData = { ...bd };
+      delete merged.requestId; delete merged.clientId; delete merged.clientSeq;
+      if (curData?.requestId) merged.requestId = curData.requestId;
+      if (curData?.clientId) merged.clientId = curData.clientId;
+      if (typeof curData?.clientSeq === "number") merged.clientSeq = curData.clientSeq;
+      await tx.update(tournaments).set({ ...progressSet(rest), bracketData: JSON.stringify(merged) })
+        .where(eq(tournaments.id, tournamentId));
+    });
+    return;
+  }
   if (update.currentRound !== undefined) set.currentRound = update.currentRound;
   if (update.wins !== undefined) set.wins = update.wins;
   if (update.losses !== undefined) set.losses = update.losses;
   if (update.status !== undefined) set.status = update.status;
   if (update.coinsAwarded !== undefined) set.coinsAwarded = update.coinsAwarded;
-  if (update.bracketData !== undefined) set.bracketData = JSON.stringify(update.bracketData);
   if (update.completedAt !== undefined) set.completedAt = update.completedAt;
 
   await db.update(tournaments).set(set).where(eq(tournaments.id, tournamentId));
@@ -308,7 +342,22 @@ export async function startBracketAtomic(
       for (const c of candidates) {
         let data: BracketData | null = null;
         try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
-        if (data && data.requestId === requestId) return { tournament: c, bracketData: data, duplicate: true };
+        if (data && data.requestId === requestId) {
+          // Reenvio confirmado por identidade: registra nesta chave a sequência mais recente
+          // do aparelho, na mesma transação (a linha está travada). Assim um pedido de
+          // sequência intermediária que ainda esteja no caminho é recusado ao chegar.
+          const { clientId: inId, clientSeq: inSeq } = input.bracketData;
+          if (inId && typeof inSeq === "number" && (!data.clientId || data.clientId === inId)
+              && (typeof data.clientSeq !== "number" || inSeq > data.clientSeq)) {
+            data = { ...data, clientId: inId, clientSeq: inSeq };
+            await tx.update(tournaments)
+              .set({ bracketData: JSON.stringify(data), updatedAt: new Date() })
+              .where(eq(tournaments.id, c.id));
+            const [fresh] = await tx.select().from(tournaments).where(eq(tournaments.id, c.id)).limit(1);
+            return { tournament: fresh ?? c, bracketData: data, duplicate: true };
+          }
+          return { tournament: c, bracketData: data, duplicate: true };
+        }
       }
     }
 

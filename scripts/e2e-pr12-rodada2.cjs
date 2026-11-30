@@ -1295,9 +1295,12 @@ function check(name, ok, detail) {
   );
   const failedB = await mkBracket(["Caio", "Duda"]);
   await p.unroute("**/api/trpc/tournament.startBracket**");
+  // Só a primeira resposta se perde; a confirmação (o mesmo pedido idempotente) passa.
+  let lostOnce = 0;
   await p.route("**/api/trpc/tournament.startBracket**", async route => {
-    await route.fetch();
-    return route.abort("failed");
+    const resp = await route.fetch();
+    if (lostOnce++ === 0) return route.abort("failed");
+    return route.fulfill({ response: resp });
   });
   const lostB = await mkBracket(["Caio", "Duda"]);
   await p.unroute("**/api/trpc/tournament.startBracket**");
@@ -1313,8 +1316,9 @@ function check(name, ok, detail) {
     { firstB, failedB, lostB }
   );
 
-  // R4-02 no navegador: a criação é gravada, a resposta se perde e a primeira consulta de
-  // confirmação também (simulado). "Tente de novo" com a mesma chave reutiliza a identidade
+  // R4-02 no navegador: a criação é gravada, a resposta se perde e a confirmação também
+  // (simulado). Desde a rodada 8 a confirmação é o reenvio idempotente do mesmo pedido, que
+  // também perde a resposta aqui; a rota do getActive fica só por garantia. "Tente de novo" com a mesma chave reutiliza a identidade
   // e recupera o primeiro ID, sem criar uma segunda chave.
   const nSB = sent.filter(s => s.path === "tournament.startBracket").length;
   let gaAborts = 0;
@@ -1376,10 +1380,12 @@ function check(name, ok, detail) {
   check(
     "6ab. resposta da criação e primeira confirmação perdidas; B cria a própria chave no mesmo aparelho; A tenta de novo com a mesma identidade e recupera o primeiro ID (uma chave só); a de B continua",
     lost2.dbId === lostB.dbId &&
-      sbIds.length === 3 &&
+      // envio de A, confirmação de A (mesma identidade), envio de B, "Tente de novo" de A
+      sbIds.length === 4 &&
       sbIds[0] &&
-      sbIds[0] === sbIds[2] &&
-      sbIds[1] !== sbIds[0] &&
+      sbIds[0] === sbIds[1] &&
+      sbIds[0] === sbIds[3] &&
+      sbIds[2] !== sbIds[0] &&
       bBracket.dbId &&
       bBracket.players[0] === "Bia" &&
       retry2.dbId &&
@@ -1540,6 +1546,78 @@ function check(name, ok, detail) {
           db6ae.active[0] === yNew6ae.dbId &&
           db6ae.zeca.length === 0)),
     { xTry6ae, yNew6ae, replay6ae, screen6ae, db6ae }
+  );
+
+  // R7-01: X é gravada e as respostas se perdem (inclusive a da confirmação). Y é pedida e
+  // não chega ao servidor (fica "no caminho"). O jogador toca em "Tente de novo" em X: o
+  // servidor devolve X (duplicate) e registra nela a sequência nova. Quando o pedido de Y
+  // finalmente chega, ele é mais antigo que essa sequência e é recusado: X continua ativa
+  // e na tela.
+  let heldY7 = null;
+  await openBracketSetup();
+  await p.route("**/api/trpc/tournament.getActive**", route => route.abort("failed"));
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    const body = route.request().postData() || "";
+    if (body.includes("Quim")) {
+      await route.fetch();
+      return route.abort("failed");
+    }
+    if (body.includes("Rui")) {
+      if (!heldY7) heldY7 = { url: route.request().url(), body };
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+  const x7 = await mkBracket(["Quim", "Quela"]);
+  const y7 = await mkBracket(["Rui", "Rita"]);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  await p.unroute("**/api/trpc/tournament.getActive**");
+  const xRetry7 = await mkBracket(["Quim", "Quela"]);
+  let replay7 = null;
+  if (heldY7) {
+    const r = await p.context().request.post(heldY7.url, {
+      data: heldY7.body,
+      headers: { "content-type": "application/json" },
+    });
+    replay7 = { status: r.status(), body: (await r.text()).slice(0, 200) };
+  }
+  const screen7 = await p.evaluate(() => ({
+    dbId: BRACKET.dbId,
+    players: BRACKET.players.map(x => x.name),
+  }));
+  let db7 = null;
+  if (process.env.E2E_DATABASE_URL) {
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [act] = await c.execute(
+      "SELECT id, JSON_UNQUOTE(JSON_EXTRACT(bracketData, '$.players[0].name')) AS p0 FROM tournaments WHERE userId = ? AND status = 'active'",
+      [idA]
+    );
+    const [quim] = await c.execute(
+      "SELECT id, status FROM tournaments WHERE userId = ? AND type = 'bracket' AND bracketData LIKE ?",
+      [idA, "%Quim%"]
+    );
+    const [rui] = await c.execute(
+      "SELECT id FROM tournaments WHERE userId = ? AND type = 'bracket' AND bracketData LIKE ?",
+      [idA, "%Rui%"]
+    );
+    await c.end();
+    db7 = { active: act, quim, rui: rui.length };
+  }
+  check(
+    "6af. Tente de novo de X registra a sequência nova; o pedido atrasado de Y chega depois e é recusado; X continua ativa e na tela",
+    !!heldY7 &&
+      xRetry7.dbId &&
+      xRetry7.players[0] === "Quim" &&
+      replay7 &&
+      replay7.status === 409 &&
+      screen7.dbId === xRetry7.dbId &&
+      (!db7 ||
+        (db7.active.length === 1 &&
+          db7.active[0].id === xRetry7.dbId &&
+          db7.quim.length === 1 &&
+          db7.rui === 0)),
+    { x7, y7, xRetry7, replay7, screen7, db7 }
   );
 
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
@@ -1803,9 +1881,12 @@ function check(name, ok, detail) {
 
   // Resposta da chave perdida depois de o servidor criar (simulado): a página confere o
   // torneio ativo, reconhece a chave criada e só então tira o Piquetes de cena.
+  // Desde a rodada 8 a confirmação é o reenvio idempotente: só a primeira resposta se perde.
+  let lostFirst6s = 0;
   await p.route("**/api/trpc/tournament.startBracket**", async route => {
-    await route.fetch();
-    return route.abort("failed");
+    const resp = await route.fetch();
+    if (lostFirst6s++ === 0) return route.abort("failed");
+    return route.fulfill({ response: resp });
   });
   const lostBracket = await p.evaluate(async () => {
     document.getElementById("bracket-name-input").value =
