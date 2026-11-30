@@ -888,7 +888,14 @@ export function executedRows<T = Record<string, unknown>>(result: unknown): T[] 
  */
 export async function getRanking(filters?: { state?: string; city?: string }) {
   const db = await getDb();
-  if (!db) return [];
+  if (!db) {
+    // Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking
+    // vazio. Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
+    if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
+      throw new Error("Não foi possível carregar o ranking agora.");
+    }
+    return [];
+  }
 
   try {
     let rawSql = sql`

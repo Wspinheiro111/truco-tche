@@ -151,6 +151,106 @@ export async function getTournamentMatches(tournamentId: number): Promise<Tourna
     .orderBy(tournamentMatches.roundIndex, tournamentMatches.matchIndex);
 }
 
+// ─── AI tournament: one atomic write per round ────────────────────────────────
+
+export type AiRoundInput = {
+  roundIndex: number;
+  matchIndex?: number;
+  result: "win" | "lose";
+  score: string;
+  scorePlayer?: number | null;
+  scoreOpponent?: number | null;
+  opponentName?: string | null;
+  opponentAvatar?: string | null;
+  durationSeconds?: number | null;
+};
+
+export type AiRoundOutcome = {
+  status: "active" | "completed" | "abandoned";
+  currentRound: number;
+  wins: number;
+  losses: number;
+  totalRounds: number;
+  coinsAwarded: number | null;
+  isChampion: boolean;
+  /** true quando a rodada já estava gravada com o mesmo resultado (reenvio). */
+  duplicate: boolean;
+};
+
+export class AiRoundError extends Error {
+  constructor(public code: "NOT_FOUND" | "FORBIDDEN" | "BAD_REQUEST" | "CONFLICT", message: string) {
+    super(message);
+  }
+}
+
+/**
+ * Grava o resultado de uma rodada do torneio contra a IA numa transação:
+ * trava a linha do torneio (SELECT ... FOR UPDATE), confere dono e rodada,
+ * reconhece um reenvio idêntico da mesma rodada sem gravar nada de novo,
+ * recusa um reenvio com placar diferente, e só então insere a partida e avança
+ * o progresso. Dois envios simultâneos da mesma rodada ficam em fila na trava:
+ * o primeiro grava, o segundo vê a rodada já gravada e volta como `duplicate`.
+ */
+export async function recordAiRound(userId: number, tournamentId: number, input: AiRoundInput): Promise<AiRoundOutcome> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1).for("update");
+    if (!t) throw new AiRoundError("NOT_FOUND", "Torneio não encontrado.");
+    if (t.userId !== userId) throw new AiRoundError("FORBIDDEN", "Acesso negado.");
+    if (t.type !== "ai") throw new AiRoundError("BAD_REQUEST", "Este torneio não é contra a IA.");
+
+    const state = (src: typeof t, duplicate: boolean): AiRoundOutcome => ({
+      status: src.status,
+      currentRound: src.currentRound,
+      wins: src.wins,
+      losses: src.losses,
+      totalRounds: src.totalRounds,
+      coinsAwarded: src.status === "completed" ? src.coinsAwarded ?? 0 : null,
+      isChampion: src.status === "completed" && src.wins === src.totalRounds,
+      duplicate,
+    });
+
+    // Rodada já gravada: reenvio idêntico é reconhecido; placar diferente é conflito.
+    if (input.roundIndex < t.currentRound) {
+      const [prev] = await tx.select().from(tournamentMatches)
+        .where(and(eq(tournamentMatches.tournamentId, t.id), eq(tournamentMatches.roundIndex, input.roundIndex)))
+        .limit(1);
+      if (prev && prev.result === input.result && prev.score === input.score) return state(t, true);
+      throw new AiRoundError("CONFLICT", "Esta rodada do torneio já foi registrada com outro resultado.");
+    }
+    if (t.status !== "active") throw new AiRoundError("BAD_REQUEST", "Este torneio já foi encerrado.");
+    if (input.roundIndex > t.currentRound) throw new AiRoundError("CONFLICT", "Rodada fora de ordem: a anterior ainda não foi registrada.");
+
+    await tx.insert(tournamentMatches).values({
+      tournamentId: t.id,
+      userId,
+      roundIndex: input.roundIndex,
+      matchIndex: input.matchIndex ?? 0,
+      result: input.result,
+      score: input.score,
+      scorePlayer: input.scorePlayer ?? null,
+      scoreOpponent: input.scoreOpponent ?? null,
+      opponentName: input.opponentName ?? null,
+      opponentAvatar: input.opponentAvatar ?? null,
+      durationSeconds: input.durationSeconds ?? null,
+    });
+
+    const isWin = input.result === "win";
+    const wins = t.wins + (isWin ? 1 : 0);
+    const losses = t.losses + (isWin ? 0 : 1);
+    const currentRound = t.currentRound + 1;
+    const isOver = currentRound >= t.totalRounds;
+    const coinsAwarded = isOver ? Math.floor(t.prizeCoins * wins / t.totalRounds) : null;
+    const update = isOver
+      ? { currentRound, wins, losses, status: "completed" as const, coinsAwarded, completedAt: new Date(), updatedAt: new Date() }
+      : { currentRound, wins, losses, updatedAt: new Date() };
+    await tx.update(tournaments).set(update).where(eq(tournaments.id, t.id));
+    return state({ ...t, ...update } as typeof t, false);
+  });
+}
+
 // ─── Bracket helpers ──────────────────────────────────────────────────────────
 
 const ROUND_NAMES: Record<number, string> = {

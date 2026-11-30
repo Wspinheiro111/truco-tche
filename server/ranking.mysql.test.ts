@@ -1,10 +1,10 @@
 /**
  * Teste de integração do ranking contra um MySQL de verdade.
- * Roda só quando RANKING_IT_DATABASE_URL aponta para um MySQL local (127.0.0.1 ou
+ * Roda só quando MYSQL_IT_DATABASE_URL aponta para um MySQL local (127.0.0.1 ou
  * localhost); sem isso, a suíte é pulada e aparece como "skipped". Nunca use o
  * banco de produção: o teste grava e apaga jogadores.
  *
- *   RANKING_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco \
+ *   MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco \
  *     pnpm vitest run server/ranking.mysql.test.ts
  *
  * (O pool do projeto usa SSL; com o MySQL do Docker, passe também
@@ -17,8 +17,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { getRanking } from "./db";
 
-const rawUrl = process.env.RANKING_IT_DATABASE_URL;
-const url = rawUrl && ["127.0.0.1", "localhost"].includes(new URL(rawUrl).hostname) ? rawUrl : undefined;
+const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
+const url =
+  rawUrl && ["127.0.0.1", "localhost"].includes(new URL(rawUrl).hostname)
+    ? rawUrl
+    : undefined;
 const TAG = `rk-test-${Date.now()}`;
 const CITY = 'Vila "A" & Centro';
 
@@ -26,21 +29,38 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
   let conn: mysql.Connection;
   const ids: Record<string, number> = {};
 
-  async function addUser(key: string, name: string, state: string, city: string) {
+  async function addUser(
+    key: string,
+    name: string,
+    state: string,
+    city: string
+  ) {
     const [res] = await conn.execute(
       "INSERT INTO users (openId, name, state, city) VALUES (?, ?, ?, ?)",
-      [`${TAG}-${key}`, name, state, city],
+      [`${TAG}-${key}`, name, state, city]
     );
     ids[key] = (res as mysql.ResultSetHeader).insertId;
   }
   async function addMatch(key: string, result: "win" | "lose") {
     await conn.execute(
       "INSERT INTO matches (userId, result, score, scorePlayer, scoreOpponent, characterName, characterAvatar) VALUES (?, ?, ?, ?, ?, ?, ?)",
-      [ids[key], result, result === "win" ? "12x5" : "5x12", result === "win" ? 12 : 5, result === "win" ? 5 : 12, "Teste", "🤠"],
+      [
+        ids[key],
+        result,
+        result === "win" ? "12x5" : "5x12",
+        result === "win" ? 12 : 5,
+        result === "win" ? 5 : 12,
+        "Teste",
+        "🤠",
+      ]
     );
   }
 
-  const savedEnv = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
+  const savedEnv = {
+    VITEST: process.env.VITEST,
+    NODE_ENV: process.env.NODE_ENV,
+    DATABASE_URL: process.env.DATABASE_URL,
+  };
 
   beforeAll(async () => {
     // getDb() se desliga dentro do vitest para proteger o banco gerenciado; aqui, e só
@@ -49,10 +69,10 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    await addUser("none", "Sem Partidas", "ZZ", CITY);      // nenhuma partida
-    await addUser("oneLoss", "Uma Derrota", "ZZ", CITY);    // 1 derrota
-    await addUser("mixed", "Duas e Uma", "ZZ", CITY);       // 2 vitórias + 1 derrota
-    await addUser("other", "Outra Cidade", "ZY", "Outra");  // outro estado
+    await addUser("none", "Sem Partidas", "ZZ", CITY); // nenhuma partida
+    await addUser("oneLoss", "Uma Derrota", "ZZ", CITY); // 1 derrota
+    await addUser("mixed", "Duas e Uma", "ZZ", CITY); // 2 vitórias + 1 derrota
+    await addUser("other", "Outra Cidade", "ZY", "Outra"); // outro estado
     await addMatch("oneLoss", "lose");
     await addMatch("mixed", "win");
     await addMatch("mixed", "win");
@@ -64,12 +84,16 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
     const list = Object.values(ids);
     if (list.length) {
       const marks = list.map(() => "?").join(",");
-      await conn.execute(`DELETE FROM matches WHERE userId IN (${marks})`, list);
+      await conn.execute(
+        `DELETE FROM matches WHERE userId IN (${marks})`,
+        list
+      );
       await conn.execute(`DELETE FROM users WHERE id IN (${marks})`, list);
     }
     await conn.end();
     for (const [k, v] of Object.entries(savedEnv)) {
-      if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
     }
   });
 
@@ -96,7 +120,10 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
   });
 
   it("filtra por cidade com aspas e & (sem diferenciar maiúsculas)", async () => {
-    const rows = (await getRanking({ state: "ZZ", city: '  vila "a" & centro ' })) as any[];
+    const rows = (await getRanking({
+      state: "ZZ",
+      city: '  vila "a" & centro ',
+    })) as any[];
     expect(rows.map(r => r.name).sort()).toEqual(["Duas e Uma", "Uma Derrota"]);
     const none = (await getRanking({ state: "ZY", city: CITY })) as any[];
     expect(none).toEqual([]);

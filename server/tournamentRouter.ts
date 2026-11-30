@@ -10,7 +10,7 @@ import {
   getTournamentHistory, updateTournamentProgress, abandonActiveTournaments,
   saveTournamentMatch, getTournamentMatches,
   generateFirstRound, generateNextRound, isRoundComplete, getBracketChampion,
-  BracketData, BracketPlayer,
+  BracketData, BracketPlayer, recordAiRound, AiRoundError,
 } from "./tournamentDb";
 
 // ─── Shared schemas ───────────────────────────────────────────────────────────
@@ -152,13 +152,32 @@ export const tournamentRouter = router({
       if (tournament.userId !== ctx.user.id) {
         throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado." });
       }
+
+      // ── AI Tournament: uma gravação atômica por rodada (ver recordAiRound) ──
+      if (tournament.type === "ai") {
+        if (input.roundIndex === undefined) {
+          throw new TRPCError({ code: "BAD_REQUEST", message: "Informe a rodada do torneio." });
+        }
+        try {
+          return await recordAiRound(ctx.user.id, tournament.id, {
+            roundIndex: input.roundIndex,
+            matchIndex: input.matchIndex,
+            result: input.result,
+            score: input.score,
+            scorePlayer: input.scorePlayer,
+            scoreOpponent: input.scoreOpponent,
+            opponentName: input.opponentName,
+            opponentAvatar: input.opponentAvatar,
+            durationSeconds: input.durationSeconds,
+          });
+        } catch (e) {
+          if (e instanceof AiRoundError) throw new TRPCError({ code: e.code, message: e.message });
+          throw e;
+        }
+      }
+
       if (tournament.status !== "active") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Este torneio já foi encerrado." });
-      }
-      // Torneio contra a IA: o resultado tem de ser da rodada atual. Um envio repetido
-      // (ou atrasado) da mesma rodada não grava partida nem avança o torneio de novo.
-      if (tournament.type === "ai" && input.roundIndex !== undefined && input.roundIndex !== tournament.currentRound) {
-        throw new TRPCError({ code: "CONFLICT", message: "Esta rodada do torneio já foi registrada." });
       }
 
       // Save the match record
@@ -179,46 +198,6 @@ export const tournamentRouter = router({
       const isWin = input.result === "win";
       const newWins = tournament.wins + (isWin ? 1 : 0);
       const newLosses = tournament.losses + (isWin ? 0 : 1);
-
-      // ── AI Tournament ──
-      if (tournament.type === "ai") {
-        const nextRound = tournament.currentRound + 1;
-        const isOver = nextRound >= tournament.totalRounds;
-
-        if (isOver) {
-          const coinsAwarded = Math.floor(tournament.prizeCoins * newWins / tournament.totalRounds);
-          await updateTournamentProgress(tournament.id, {
-            currentRound: nextRound,
-            wins: newWins,
-            losses: newLosses,
-            status: "completed",
-            coinsAwarded,
-            completedAt: new Date(),
-          });
-          return {
-            status: "completed",
-            wins: newWins,
-            losses: newLosses,
-            totalRounds: tournament.totalRounds,
-            coinsAwarded,
-            isChampion: newWins === tournament.totalRounds,
-          };
-        }
-
-        await updateTournamentProgress(tournament.id, {
-          currentRound: nextRound,
-          wins: newWins,
-          losses: newLosses,
-        });
-
-        return {
-          status: "active",
-          currentRound: nextRound,
-          wins: newWins,
-          losses: newLosses,
-          totalRounds: tournament.totalRounds,
-        };
-      }
 
       // ── Bracket Tournament ──
       if (tournament.type === "bracket") {
