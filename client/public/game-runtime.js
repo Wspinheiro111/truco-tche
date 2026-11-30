@@ -3816,9 +3816,10 @@ async function createBracketTournament() {
   // Criar a chave no servidor abandona o Torneio dos Piquetes ativo deste usuário.
   // Os resultados pendentes do Piquetes saem antes, e depois ele deixa de ser retomável
   // (o cartão da Home passa a criar um novo, como o servidor espera).
+  // Espera também um Piquetes já encerrado: o resultado final dele pode ainda estar na fila.
   const aiTourney = TOURNEY;
+  try { await aiTourney.dbReady; await aiTourney.queue; } catch (e) {}
   if (aiTourney.active && !aiTourney.finished) {
-    try { await aiTourney.dbReady; await aiTourney.queue; } catch (e) {}
     aiTourney.active = false;
     aiTourney.abandoned = true;
   }

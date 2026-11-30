@@ -250,7 +250,25 @@ function check(name, ok, detail) {
   await homeCard();
   await settle();
   const afterBracket2 = await T();
-  check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && sent.filter(s => s.path === 'tournament.startAI').length === startsBefore + 1, afterBracket2);
+  const startsAfterHome = sent.filter(s => s.path === 'tournament.startAI').length;
+  // Piquetes terminado com o resultado final ainda na fila (rede lenta simulada) e chave
+  // criada logo em seguida: o resultado final tem de chegar antes e o prêmio tem de sair.
+  await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 2).map(c => c.id); saveP(); startTournament(true); });
+  await settle();
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true); await settle(); await closeGo();
+  await p.route('**/api/trpc/tournament.recordMatchResult**', async route => { await new Promise(r => setTimeout(r, 2000)); await route.continue(); });
+  const prizeBefore = (await prizeToasts()).length;
+  const respBefore = responses.length;
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true); await closeGo();
+  const bracketOrder = await p.evaluate(async () => { const fin = TOURNEY.finished; await createBracketTournament(); return fin; });
+  await p.unroute('**/api/trpc/tournament.recordMatchResult**');
+  await p.waitForTimeout(1200);
+  const finalResp = responses.slice(respBefore).pop();
+  check('6h. chave criada com o resultado final do Piquetes na fila: o resultado chega antes e o prêmio sai', bracketOrder && finalResp && finalResp.result?.data?.json?.status === 'completed' && (await prizeToasts()).length === prizeBefore + 1, { bracketOrder, finalResp });
+  await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 3).map(c => c.id); saveP(); });
+  check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && startsAfterHome === startsBefore + 1, afterBracket2);
   takeErrs();
 
   // ── 9. Ranking ──
@@ -327,13 +345,13 @@ function check(name, ok, detail) {
   const florState = () => p.evaluate(() => ({ phase: TT_G.phase, turn: TT_G.turn, score: TT_G.score, mFlor: !document.getElementById('m-flor').classList.contains('hidden'), mTruco: !document.getElementById('m-truco').classList.contains('hidden'), envRes: TT_G.envRes }));
   // IA mão, com Flor: canta sozinha. Jogador aceita e depois recusa.
   for (const accept of [true, false]) {
-    await p.evaluate(h => { startGame(CHARS[0]); show('game'); TT_G.mano = 'ai'; window.__forceHands = h; deal(); }, [...ids.hu, ...ids.ai]);
+    await p.evaluate(h => { ['m-truco', 'm-envido', 'm-flor'].forEach(id => { try { closeModal(id); } catch (e) {} }); startGame(CHARS[0]); show('game'); TT_G.mano = 'ai'; window.__forceHands = h; deal(); }, [...ids.hu, ...ids.ai]);
     await p.waitForFunction(() => !document.getElementById('m-flor').classList.contains('hidden'), null, { timeout: 15000 }).catch(() => {});
     const before = await florState();
     await p.evaluate(a => { const b = document.querySelector(a ? '#mf-btns .mb-yes' : '#mf-btns .mb-no'); b.click(); }, accept);
     await p.waitForTimeout(3500);
     const after = await florState();
-    check(`7${accept ? 'a' : 'b'}. Flor natural da IA ${accept ? 'aceita' : 'recusada'}: pontos para a IA e o jogo segue`, before.mFlor && after.envRes && after.score.ai >= 3 && after.phase === 'playing' && !after.mFlor, { before, after, errs: takeErrs() });
+    check(`7${accept ? 'a' : 'b'}. Flor natural da IA ${accept ? 'aceita' : 'recusada'}: pontos para a IA e o jogo segue (na vez do jogador ou com um Truco novo da IA para responder)`, before.mFlor && after.envRes && after.score.ai >= 3 && !after.mFlor && (after.phase === 'playing' || (after.phase === 'truco_neg' && after.turn === 'hu' && after.mTruco)), { before, after, errs: takeErrs() });
   }
   // Jogador com Flor responde a um Truco da IA (Truco pendente)
   await p.evaluate(h => { startGame(CHARS[0]); show('game'); TT_G.mano = 'ai'; window.__forceHands = h; deal(); window.__rnd = Math.random; Math.random = () => 0; }, [...ids.huFlor, ...ids.aiLow]);
