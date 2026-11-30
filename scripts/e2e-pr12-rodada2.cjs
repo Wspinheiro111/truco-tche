@@ -279,6 +279,24 @@ function check(name, ok, detail) {
     return { txt: txt.slice(0, 60), started };
   });
   check('6i. outra conta na mesma página não vê nem joga o torneio da anterior', /Nenhum torneio ativo/.test(other.txt) && !other.started, other);
+  // Criação adiada (esperando a anterior, rede lenta simulada) e troca de conta no meio:
+  // a criação adiada não sai na sessão da conta nova.
+  let slowOnce = true;
+  await p.route('**/api/trpc/tournament.startAI**', async route => { if (slowOnce) { slowOnce = false; await new Promise(r => setTimeout(r, 2000)); } await route.continue(); });
+  const nStart = sent.filter(s => s.path === 'tournament.startAI').length;
+  const deferred = await p.evaluate(async () => {
+    startTournament(true); const A = TOURNEY;     // sai logo, resposta lenta
+    await new Promise(r => setTimeout(r, 400));   // pedido de A já em andamento
+    startTournament(true); const B = TOURNEY;     // espera A
+    const me = localStorage.getItem('truco_local_user');
+    const u = JSON.parse(me); localStorage.setItem('truco_local_user', JSON.stringify({ ...u, id: (u.id || 0) + 100000 }));
+    await A.dbReady; await B.dbReady;
+    localStorage.setItem('truco_local_user', me);
+    return { A: A.dbId, B: B.dbId };
+  });
+  await p.unroute('**/api/trpc/tournament.startAI**');
+  const nStart2 = sent.filter(s => s.path === 'tournament.startAI').length;
+  check('6j. criação adiada não sai depois que a conta muda', deferred.A && deferred.B === null && nStart2 === nStart + 1, { deferred, enviados: nStart2 - nStart });
   check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && startsAfterHome === startsBefore + 1, afterBracket2);
   takeErrs();
 

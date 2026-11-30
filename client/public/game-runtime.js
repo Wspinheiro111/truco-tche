@@ -770,6 +770,8 @@ function endGame(winner){
     const wins = tourney.wins, total = tourney.opponents.length, prizeCoins = tourney.prizeCoins;
     tourney.queue = tourney.queue.then(async () => {
       if (tourney.dbReady) await tourney.dbReady;
+      // A conta mudou enquanto o resultado esperava na fila: não envia nem paga na conta nova.
+      if (!tourneyIsMine(tourney)) return;
       if (tourney.dbId) {
         const res = await trpcMutation('tournament.recordMatchResult', { tournamentId: tourney.dbId, ...payload });
         if (res && res.coinsAwarded) {
@@ -2171,11 +2173,12 @@ function startTournament(forceNew) {
   inst.dbReady = Promise.resolve(prev && prev.dbReady)
     .then(() => prev && prev.queue)
     .catch(() => {})
-    .then(() => trpcMutation('tournament.startAI', {
+    // Se a conta mudou enquanto esperava, não cria nada na sessão da conta nova.
+    .then(() => tourneyIsMine(inst) ? trpcMutation('tournament.startAI', {
       name: 'Torneio dos Piquetes',
       opponentIds: pool.map(c => c.id),
       prizeCoins,
-    }))
+    }) : null)
     .then(res => {
       if (res && res.tournamentId) inst.dbId = res.tournamentId;
     }).catch(e => console.warn('Tournament persist error:', e));
