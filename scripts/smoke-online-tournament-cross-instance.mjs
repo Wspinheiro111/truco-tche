@@ -61,6 +61,9 @@ try {
     if (!joined?.ok) throw new Error(`Inscrição falhou: ${joined?.error || "erro desconhecido"}`);
   }
 
+  const started = await new Promise((resolve) => sockets[0].emit("start_tournament", { tournamentId: created.tournamentId }, resolve));
+  if (started?.error) throw new Error(`Início falhou: ${started.error}`);
+
   const assignments = await Promise.all(sockets.map(findTournamentMatch));
   const hosts = assignments.map((assignment, index) => ({ assignment, socket: sockets[index] })).filter(({ assignment }) => assignment.role === "host");
   const guests = assignments.map((assignment, index) => ({ assignment, socket: sockets[index] })).filter(({ assignment }) => assignment.role === "guest");
