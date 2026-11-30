@@ -11,7 +11,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
-import { recordAiRound, AiRoundError } from "./tournamentDb";
+import { recordAiRound, AiRoundError, startBracketAtomic } from "./tournamentDb";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 
@@ -203,5 +203,87 @@ describe.skipIf(!url)("recordAiRound (MySQL real)", () => {
       [userId]
     )) as any;
     expect(Number(rows[0].n)).toBe(2);
+  });
+
+  // ── Rodada 5 (P2-12-R4-02): criação de chave atômica e serializada por conta ──
+  const bracketCaller = () =>
+    appRouter.createCaller({
+      user: {
+        id: userId,
+        openId: TAG,
+        name: "Torneio Teste",
+        role: "user",
+        loginMethod: "local",
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        lastSignedIn: new Date(),
+      },
+      req: { protocol: "https", headers: {} },
+      res: { clearCookie: () => {} },
+    } as unknown as TrpcContext);
+  const twoPlayers = (a: string, b: string) => [
+    { id: 0, name: a, avatar: "🤠", seed: 0 },
+    { id: 1, name: b, avatar: "🌄", seed: 1 },
+  ];
+  async function bracketsWith(requestId: string) {
+    const [r] = (await conn.query(
+      "SELECT id, status FROM tournaments WHERE userId = ? AND type = 'bracket' AND bracketData LIKE ?",
+      [userId, `%"requestId":"${requestId}"%`]
+    )) as any;
+    return r as { id: number; status: string }[];
+  }
+  async function activeIds() {
+    const [r] = (await conn.query(
+      "SELECT id FROM tournaments WHERE userId = ? AND status = 'active' ORDER BY id",
+      [userId]
+    )) as any;
+    return (r as any[]).map(x => x.id);
+  }
+
+  it("startBracket: o mesmo requestId em duas conexões ao mesmo tempo cria uma chave só, com um ID e um torneio ativo", async () => {
+    const input = { name: "Torneio Gaúcho", players: twoPlayers("Gil", "Hugo"), requestId: "req-concorrente-1" };
+    const [a, b] = await Promise.all([
+      bracketCaller().tournament.startBracket(input),
+      bracketCaller().tournament.startBracket(input),
+    ]);
+    expect(a.tournamentId).toBe(b.tournamentId);
+    expect([a.duplicate, b.duplicate].sort()).toEqual([false, true]);
+    const rows = await bracketsWith("req-concorrente-1");
+    expect(rows).toHaveLength(1);
+    expect(await activeIds()).toEqual([a.tournamentId]);
+  });
+
+  it("startBracket: X, depois Y, depois um reenvio atrasado de X devolve o ID original de X e mantém Y ativa", async () => {
+    const caller = bracketCaller();
+    const x = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Ivo", "Jair"), requestId: "req-x-atrasado" });
+    const y = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Kika", "Lia"), requestId: "req-y-substituta" });
+    const [[{ n: before }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    const xAgain = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Ivo", "Jair"), requestId: "req-x-atrasado" });
+    const [[{ n: after }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    expect(xAgain.duplicate).toBe(true);
+    expect(xAgain.tournamentId).toBe(x.tournamentId);
+    expect(xAgain.tournament.status).toBe("abandoned");
+    expect(Number(after)).toBe(Number(before));
+    expect(await activeIds()).toEqual([y.tournamentId]);
+  });
+
+  it("startBracket: falha entre o abandono e a inserção desfaz tudo e o torneio anterior continua ativo", async () => {
+    const caller = bracketCaller();
+    const prev = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Mano", "Nina"), requestId: "req-anterior-ok" });
+    const [[{ n: before }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    await expect(
+      startBracketAtomic(
+        userId,
+        {
+          values: { name: "Falha", type: "bracket", status: "active", totalRounds: 1, currentRound: 0, wins: 0, losses: 0, prizeCoins: 100 },
+          bracketData: { players: twoPlayers("Otto", "Pia"), rounds: [], currentRoundIdx: 0, requestId: "req-falha-meio" },
+        },
+        { afterAbandon: () => { throw new Error("falha simulada entre o abandono e a inserção"); } }
+      )
+    ).rejects.toThrow("falha simulada");
+    const [[{ n: after }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    expect(Number(after)).toBe(Number(before));
+    expect(await activeIds()).toEqual([prev.tournamentId]);
+    expect(await bracketsWith("req-falha-meio")).toHaveLength(0);
   });
 });

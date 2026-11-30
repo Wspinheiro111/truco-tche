@@ -85,7 +85,7 @@ function check(name, ok, detail) {
   const sent = [];
   p.on("request", r => {
     const u = r.url();
-    if (/tournament\.(startAI|recordMatchResult)/.test(u)) {
+    if (/tournament\.(startAI|recordMatchResult|startBracket)/.test(u)) {
       let body = null;
       try {
         body = JSON.parse(r.postData() || "null");
@@ -1313,6 +1313,54 @@ function check(name, ok, detail) {
     { firstB, failedB, lostB }
   );
 
+  // R4-02 no navegador: a criação é gravada, a resposta se perde e a primeira consulta de
+  // confirmação também (simulado). "Tente de novo" com a mesma chave reutiliza a identidade
+  // e recupera o primeiro ID, sem criar uma segunda chave.
+  const nSB = sent.filter(s => s.path === "tournament.startBracket").length;
+  let gaAborts = 0;
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    await route.fetch();
+    return route.abort("failed");
+  });
+  await p.route("**/api/trpc/tournament.getActive**", route => {
+    if (gaAborts++ === 0) return route.abort("failed");
+    return route.continue();
+  });
+  const lost2 = await mkBracket(["Eva", "Fábio"]);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  await p.unroute("**/api/trpc/tournament.getActive**");
+  const retry2 = await mkBracket(["Eva", "Fábio"]);
+  const sbIds = sent
+    .filter(s => s.path === "tournament.startBracket")
+    .slice(nSB)
+    .map(s => s.input && s.input.requestId);
+  let sameIdRows = null;
+  if (process.env.E2E_DATABASE_URL && sbIds[0]) {
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [rows] = await c.execute(
+      "SELECT id, status FROM tournaments WHERE type = 'bracket' AND bracketData LIKE ?",
+      ['%"requestId":"' + sbIds[0] + '"%']
+    );
+    await c.end();
+    sameIdRows = rows;
+  }
+  check(
+    "6ab. resposta da criação e primeira confirmação perdidas: Tente de novo reutiliza a identidade e recupera o primeiro ID (uma chave só)",
+    lost2.dbId === lostB.dbId &&
+      sbIds.length === 2 &&
+      sbIds[0] &&
+      sbIds[0] === sbIds[1] &&
+      retry2.dbId &&
+      retry2.dbId !== lostB.dbId &&
+      retry2.players[0] === "Eva" &&
+      (!sameIdRows ||
+        (sameIdRows.length === 1 &&
+          sameIdRows[0].id === retry2.dbId &&
+          sameIdRows[0].status === "active")),
+    { lost2, retry2, sbIds, sameIdRows }
+  );
+
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
   // como pago; quando o armazenamento volta, o prêmio entra uma vez. O aviso confere a
   // conta na hora de aparecer.
@@ -1366,6 +1414,84 @@ function check(name, ok, detail) {
       prizeSafe.again.coins === 77 &&
       prizeSafe.toastOther === 1,
     prizeSafe
+  );
+
+  // R4-01: a final é confirmada pelo servidor (200 moedas) e só a primeira anotação em
+  // truco_tourney_prizes falha (simulado). O torneio guarda a entrega pendente; com o
+  // armazenamento de volta, a recuperação normal (evento online) entrega 200 uma vez,
+  // inclusive com uma confirmação duplicada da final chegando depois. (O saldo também
+  // recebe as moedas da vitória da partida; o prêmio é medido a partir de depois dela.)
+  await two();
+  await settle();
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await settle();
+  await closeGo();
+  const c41 = await coins();
+  const t41 = (await prizeToasts()).length;
+  await p.evaluate(() => {
+    window.__P41 = TOURNEY;
+    window.__origSet41 = Storage.prototype.setItem;
+    window.__failPrizeWrites = 0;
+    Storage.prototype.setItem = function (k, v) {
+      if (k === "truco_tourney_prizes" && window.__failPrizeWrites++ === 0)
+        throw new Error("QuotaExceededError simulado");
+      return window.__origSet41.call(this, k, v);
+    };
+    playTourneyRound();
+  });
+  await finishShortcut(true);
+  await p.evaluate(async () => {
+    await __P41.queue;
+  });
+  await closeGo();
+  const during41 = await p.evaluate(() => ({
+    pending: __P41.pending.length,
+    undelivered: !!__P41.prizeUndelivered,
+    inUnsynced: TOURNEY_UNSYNCED.has(__P41),
+    stored: Object.keys(readTourneyPrizes()).some(k => k.endsWith(":db-" + __P41.dbId)),
+    applied: (TT_P.tourneyPrizesPaid || []).some(k => k.endsWith(":db-" + __P41.dbId)),
+  }));
+  const coinsDuring41 = (await coins()) - c41;
+  const final41 = sent
+    .filter(s => s.path === "tournament.recordMatchResult")
+    .slice(-1)[0].input;
+  const after41 = await p.evaluate(async final => {
+    Storage.prototype.setItem = window.__origSet41;
+    window.dispatchEvent(new Event("online"));
+    await new Promise(r => setTimeout(r, 50));
+    await __P41.queue;
+    await new Promise(r => setTimeout(r, 800));
+    const first = {
+      undelivered: !!__P41.prizeUndelivered,
+      inUnsynced: TOURNEY_UNSYNCED.has(__P41),
+    };
+    // Confirmação duplicada da final: o mesmo resultado é reenviado, o servidor responde
+    // duplicate com o prêmio, e a entrega não se repete.
+    const { tournamentId, ...round } = final;
+    __P41.pending.push(round);
+    TOURNEY_UNSYNCED.add(__P41);
+    await enqueueTourneyFlush(__P41);
+    await new Promise(r => setTimeout(r, 800));
+    return { ...first, pendingEnd: __P41.pending.length };
+  }, final41);
+  const lastResp41 = responses.slice(-1)[0];
+  const coinsAfter41 = (await coins()) - c41;
+  const toasts41 = (await prizeToasts()).length - t41;
+  check(
+    "6ac. primeira anotação do prêmio falha: entrega fica pendente; com o armazenamento de volta, saldo vai de 0 a 200 uma vez, mesmo com confirmação duplicada",
+    during41.pending === 0 &&
+      during41.undelivered &&
+      during41.inUnsynced &&
+      !during41.stored &&
+      !during41.applied &&
+      !after41.undelivered &&
+      !after41.inUnsynced &&
+      after41.pendingEnd === 0 &&
+      JSON.stringify(lastResp41 || {}).includes('"duplicate":true') &&
+      coinsAfter41 - coinsDuring41 === 200 &&
+      toasts41 === 1,
+    { during41, coinsDuring41, after41, coinsAfter41, toasts41 }
   );
 
   // Dois resultados na fila e troca de conta durante o primeiro envio: o segundo não sai

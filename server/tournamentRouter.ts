@@ -7,7 +7,7 @@ import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
   createTournament, getTournamentById, getActiveTournament,
-  getTournamentHistory, updateTournamentProgress, abandonActiveTournaments,
+  getTournamentHistory, updateTournamentProgress, abandonActiveTournaments, startBracketAtomic,
   saveTournamentMatch, getTournamentMatches,
   generateFirstRound, generateNextRound, isRoundComplete, getBracketChampion,
   BracketData, BracketPlayer, recordAiRound, AiRoundError,
@@ -68,22 +68,9 @@ export const tournamentRouter = router({
       players: z.array(bracketPlayerSchema).min(2).max(16),
       /** Identidade desta tentativa de criação, gerada pelo cliente. Um reenvio com a mesma
        *  identidade devolve a chave já criada em vez de criar outra. */
-      requestId: z.string().min(8).max(64).optional(),
+      requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      if (input.requestId) {
-        const existing = await getActiveTournament(ctx.user.id);
-        if (existing && existing.type === "bracket" && existing.bracketData) {
-          let data: BracketData | null = null;
-          try { data = JSON.parse(existing.bracketData); } catch { /* ignore */ }
-          if (data && data.requestId === input.requestId) {
-            return { tournamentId: existing.id, tournament: existing, bracketData: data, duplicate: true };
-          }
-        }
-      }
-
-      await abandonActiveTournaments(ctx.user.id);
-
       const firstRound = generateFirstRound(input.players);
       const bracketData: BracketData = {
         players: input.players,
@@ -95,24 +82,29 @@ export const tournamentRouter = router({
       // Total rounds = log2(players.length) for power-of-2 brackets
       const totalRounds = Math.ceil(Math.log2(input.players.length));
 
-      const tournament = await createTournament({
-        userId: ctx.user.id,
-        name: input.name,
-        type: "bracket",
-        status: "active",
-        totalRounds,
-        currentRound: 0,
-        wins: 0,
-        losses: 0,
-        prizeCoins: input.players.length * 50,
-        bracketData: JSON.stringify(bracketData),
-      });
-
-      if (!tournament) {
+      // Busca da identidade, abandono do anterior e inserção numa transação só,
+      // serializada por conta (ver startBracketAtomic).
+      let out;
+      try {
+        out = await startBracketAtomic(ctx.user.id, {
+          values: {
+            name: input.name,
+            type: "bracket",
+            status: "active",
+            totalRounds,
+            currentRound: 0,
+            wins: 0,
+            losses: 0,
+            prizeCoins: input.players.length * 50,
+          },
+          bracketData,
+        });
+      } catch (e) {
+        console.error("[tournament.startBracket]", e);
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Erro ao criar torneio." });
       }
 
-      return { tournamentId: tournament.id, tournament, bracketData, duplicate: false };
+      return { tournamentId: out.tournament.id, tournament: out.tournament, bracketData: out.bracketData, duplicate: out.duplicate };
     }),
 
   /**

@@ -2123,8 +2123,8 @@ const TOURNEY_UNSYNCED = new Set();
 // Retoma o envio de todos os torneios da conta atual que têm resultado guardado.
 function resumeTourneyQueuesForCurrentUser() {
   for (const t of [...TOURNEY_UNSYNCED]) {
-    if (!t.pending || !t.pending.length) { TOURNEY_UNSYNCED.delete(t); continue; }
-    if (tourneyIsMine(t) && !t.syncConflict) enqueueTourneyFlush(t);
+    if ((!t.pending || !t.pending.length) && !t.prizeUndelivered) { TOURNEY_UNSYNCED.delete(t); continue; }
+    if (tourneyIsMine(t) && (!t.syncConflict || t.prizeUndelivered)) enqueueTourneyFlush(t);
   }
 }
 // Algum torneio desta conta tem resultado esperando o servidor por falha temporária?
@@ -2332,16 +2332,19 @@ async function flushTourneyResults(t) {
   // A conta mudou enquanto os resultados esperavam: não envia na conta nova. Os
   // resultados ficam guardados e saem quando a dona do torneio voltar.
   if (!tourneyIsMine(t)) return;
+  // Prêmio confirmado pelo servidor cuja anotação no aparelho falhou: tenta anotar de novo
+  // antes de qualquer outra coisa.
+  if (t.prizeUndelivered) deliverTourneyPrize(t, t.prizeUndelivered.ref, t.prizeUndelivered.coins);
   if (!t.dbId) {
     // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
     t.pending = [];
-    TOURNEY_UNSYNCED.delete(t);
-    if (t.finished && !t.localPrizePaid) {
-      t.localPrizePaid = true;
+    if (t.finished && !t.localPrizeRef) {
       const total = t.opponents.length;
-      // A instância só paga uma vez (localPrizePaid); a chave só precisa ser única.
-      awardTourneyPrize(t, 'local-' + Date.now() + '-' + t.uid, t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
+      // A chave é fixada uma vez por instância; uma nova tentativa usa a mesma.
+      t.localPrizeRef = 'local-' + Date.now() + '-' + t.uid;
+      deliverTourneyPrize(t, t.localPrizeRef, t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
     }
+    if (!t.prizeUndelivered) TOURNEY_UNSYNCED.delete(t);
     return;
   }
   if (t.syncConflict) return; // recusa definitiva anterior: espera conferência, não reenvia
@@ -2386,10 +2389,12 @@ async function flushTourneyResults(t) {
       t.pending.shift();
       // O prêmio vem só quando o servidor diz que o torneio terminou. Num reenvio
       // (duplicate) ele vem de novo, e awardTourneyPrize paga uma única vez por torneio.
-      if (res.status === 'completed' && res.coinsAwarded != null) awardTourneyPrize(t, 'db-' + t.dbId, res.coinsAwarded);
+      if (res.status === 'completed' && res.coinsAwarded != null) deliverTourneyPrize(t, 'db-' + t.dbId, res.coinsAwarded);
     }
     t.syncWaiting = false;
-    TOURNEY_UNSYNCED.delete(t);
+    // Com o prêmio ainda sem anotação, o torneio continua na lista dos que têm algo a
+    // entregar, e o login, o evento online ou o próximo resultado tentam de novo.
+    if (!t.prizeUndelivered) TOURNEY_UNSYNCED.delete(t);
   } finally {
     refreshTourneyIfShown(t);
   }
@@ -2414,15 +2419,31 @@ function writeTourneyPrizes(s) {
   const keys = Object.keys(s);
   // Guarda no máximo 100 registros; descarta primeiro os já pagos e mais antigos.
   for (const k of keys) { if (Object.keys(s).length <= 100) break; if (s[k] && s[k].paid) delete s[k]; }
-  try { localStorage.setItem(TOURNEY_PRIZES_KEY, JSON.stringify(s)); } catch (e) {}
+  try { localStorage.setItem(TOURNEY_PRIZES_KEY, JSON.stringify(s)); } catch (e) { return false; }
+  return true;
 }
+// Anota o prêmio e diz se ele ficou registrado no aparelho: já aplicado ao perfil, já
+// anotado antes, ou gravado agora e conferido por leitura. Devolve false se a anotação falhou.
 function awardTourneyPrize(t, ref, coins) {
   const key = String(t.ownerId) + ':' + ref;
+  if (currentLocalUserId() === t.ownerId && Array.isArray(TT_P.tourneyPrizesPaid) && TT_P.tourneyPrizesPaid.includes(key)) return true;
   const store = readTourneyPrizes();
-  if (store[key]) return; // já anotado (pago ou à espera da conta dona)
-  store[key] = { owner: t.ownerId, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
-  writeTourneyPrizes(store);
+  if (!store[key]) {
+    store[key] = { owner: t.ownerId, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
+    if (!writeTourneyPrizes(store) || !readTourneyPrizes()[key]) return false;
+  }
   applyPendingTourneyPrizes();
+  return true;
+}
+// Entrega o prêmio de um torneio confirmado pelo servidor. Se a anotação falha, o torneio
+// guarda uma pendência de entrega (prizeUndelivered) e continua em TOURNEY_UNSYNCED até a
+// anotação passar. A chave db-<id> impede pagar duas vezes, mesmo com confirmação repetida.
+function deliverTourneyPrize(t, ref, coins) {
+  if (awardTourneyPrize(t, ref, coins)) { t.prizeUndelivered = null; return true; }
+  t.prizeUndelivered = { ref, coins };
+  TOURNEY_UNSYNCED.add(t);
+  console.warn('Prêmio do torneio: não foi possível anotar no aparelho; fica pendente.');
+  return false;
 }
 // O saldo (TT_P.coins) e a lista de prêmios já aplicados (TT_P.tourneyPrizesPaid) ficam no
 // mesmo objeto e são gravados juntos, numa única escrita (truco_P5). Se essa escrita falha,
@@ -4022,6 +4043,8 @@ const ___baseAPlay = aiPlay;
 //  BRACKET TOURNAMENT — with tRPC persistence
 // ══════════════════════════════════════════════════════════════
 let BRACKET = { size: 4, name: 'Torneio Gaúcho', rounds: [], players: [], currentMatch: null, dbId: null };
+// Criação de chave enviada e ainda não confirmada: { intentKey, requestId }.
+let BRACKET_PENDING_CREATE = null;
 
 function setBracketSize(n, el) {
   BRACKET.size = n;
@@ -4098,12 +4121,26 @@ async function createBracketTournament() {
 
   // Identidade desta tentativa de criação: o servidor guarda na chave e reconhece num
   // reenvio. É ela, e não o nome, que diz se uma chave ativa é desta tentativa.
-  const requestId = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+  // Uma criação ainda não confirmada guarda a identidade: tocar em "Tente de novo" com a
+  // mesma chave (mesma conta, nome e jogadores) reenvia a mesma operação, e o servidor
+  // devolve a chave já criada em vez de criar outra.
+  const intentKey = JSON.stringify([ownerId, name, players.map(p => [p.id, p.name, p.avatar, p.seed])]);
+  const pendingCreate = BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.intentKey === intentKey ? BRACKET_PENDING_CREATE : null;
+  const requestId = pendingCreate ? pendingCreate.requestId
+    : (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
     : 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
+  BRACKET_PENDING_CREATE = { intentKey, requestId };
   // Persist to server
   try {
     const res = await trpcMutation('tournament.startBracket', { name, players, requestId });
     if (res && res.tournamentId) {
+      if (res.tournament && res.tournament.status && res.tournament.status !== 'active') {
+        // Reenvio de uma criação que outra chave já substituiu: o servidor devolve a chave
+        // original sem reativá-la, e ela não abre aqui.
+        if (BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.requestId === requestId) BRACKET_PENDING_CREATE = null;
+        if (sameOwner()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
+        return;
+      }
       dbId = res.tournamentId;
       if (res.bracketData && res.bracketData.rounds) rounds = mapRounds(res.bracketData.rounds);
     }
@@ -4138,6 +4175,7 @@ async function createBracketTournament() {
     toast('Não foi possível confirmar a criação da chave. Tente de novo.', 'info', 4000);
     return;
   }
+  if (BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.requestId === requestId) BRACKET_PENDING_CREATE = null;
 
   BRACKET.name = name;
   BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));

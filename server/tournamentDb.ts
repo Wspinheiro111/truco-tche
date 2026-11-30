@@ -2,10 +2,10 @@
  * Database helpers for the Tournament system.
  * All tournament persistence lives here — keeps routers thin.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, like } from "drizzle-orm";
 import { getDb } from "./db";
 import {
-  tournaments, tournamentMatches,
+  users, tournaments, tournamentMatches,
   InsertTournament, InsertTournamentMatch,
   Tournament, TournamentMatch,
 } from "../drizzle/schema";
@@ -250,6 +250,68 @@ export async function recordAiRound(userId: number, tournamentId: number, input:
       : { currentRound, wins, losses, updatedAt: new Date() };
     await tx.update(tournaments).set(update).where(eq(tournaments.id, t.id));
     return state({ ...t, ...update } as typeof t, false);
+  });
+}
+
+export interface StartBracketOutcome {
+  tournament: Tournament;
+  bracketData: BracketData;
+  duplicate: boolean;
+}
+
+/**
+ * Cria uma chave numa transação só, serializada por conta:
+ * 1. trava a linha do usuário (SELECT ... FOR UPDATE), para que duas criações da mesma
+ *    conta não corram ao mesmo tempo;
+ * 2. procura a identidade (`requestId`) entre todas as chaves da conta, ativas ou já
+ *    substituídas; se achar, devolve essa chave como `duplicate` sem mexer em nada,
+ *    nem na chave que está ativa agora;
+ * 3. só então abandona o torneio ativo e insere a chave nova. Se a inserção falhar,
+ *    o rollback devolve o torneio anterior ao estado ativo.
+ * `hooks.afterAbandon` existe só para o teste de falha entre o abandono e a inserção.
+ */
+export async function startBracketAtomic(
+  userId: number,
+  input: { values: Omit<InsertTournament, "userId" | "bracketData">; bracketData: BracketData },
+  hooks?: { afterAbandon?: () => void | Promise<void> }
+): Promise<StartBracketOutcome> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const requestId = input.bracketData.requestId;
+
+  return db.transaction(async (tx) => {
+    const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
+    if (!owner) throw new Error("Usuário não encontrado.");
+
+    if (requestId) {
+      const candidates = await tx.select().from(tournaments)
+        .where(and(
+          eq(tournaments.userId, userId),
+          eq(tournaments.type, "bracket"),
+          like(tournaments.bracketData, `%"requestId":"${requestId}"%`),
+        ))
+        .orderBy(desc(tournaments.id))
+        .for("update"); // leitura com trava: vê o que outra criação acabou de confirmar
+      for (const c of candidates) {
+        let data: BracketData | null = null;
+        try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
+        if (data && data.requestId === requestId) return { tournament: c, bracketData: data, duplicate: true };
+      }
+    }
+
+    await tx.update(tournaments)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(and(eq(tournaments.userId, userId), eq(tournaments.status, "active")));
+    if (hooks?.afterAbandon) await hooks.afterAbandon();
+
+    const [res] = await tx.insert(tournaments)
+      .values({ ...input.values, userId, bracketData: JSON.stringify(input.bracketData) })
+      .$returningId();
+    const [created] = res?.id
+      ? await tx.select().from(tournaments).where(eq(tournaments.id, res.id)).limit(1)
+      : [];
+    if (!created) throw new Error("Erro ao criar torneio.");
+    return { tournament: created, bracketData: input.bracketData, duplicate: false };
   });
 }
 
