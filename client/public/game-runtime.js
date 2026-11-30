@@ -282,91 +282,113 @@ const ESTADOS_BR=[
   {uf:'SP',nome:'São Paulo'},{uf:'SE',nome:'Sergipe'},{uf:'TO',nome:'Tocantins'}
 ];
 
+// Cada chamada de renderRanking() recebe um número; só a mais recente pode desenhar o
+// resultado. Assim uma resposta lenta de um filtro antigo nunca substitui a do filtro atual.
+let _rankingReq = 0;
+
+function _rankingMsg(panel, text, color, withRetry) {
+  panel.innerHTML = '';
+  const box = document.createElement('div');
+  box.style.cssText = 'text-align:center;padding:2rem;color:' + color;
+  const p = document.createElement('div');
+  p.textContent = text;
+  box.appendChild(p);
+  if (withRetry) {
+    const b = document.createElement('button');
+    b.className = 'mb mb-yes';
+    b.style.marginTop = '.8rem';
+    b.textContent = 'Tentar de novo';
+    b.onclick = () => renderRanking();
+    box.appendChild(b);
+  }
+  panel.appendChild(box);
+}
+
 async function renderRanking() {
   const body = document.getElementById('ranking-body');
-  
+  if (!body) return;
+  const reqId = ++_rankingReq;
+
   // Filtros de estado e cidade
   const filterState = window._rankingFilterState || '';
   const filterCity = window._rankingFilterCity || '';
 
-  body.innerHTML = `
-    <div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem">
-      <div style="font-size:.7rem;color:var(--txt3);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.08em">Filtrar por região</div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <select id="rank-filter-state" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem">
-          <option value="">Todos os estados</option>
-          ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
-        </select>
-        <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${filterCity}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
-        <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
-      </div>
-    </div>
-    <div style="text-align:center;padding:2rem;color:var(--txt3)">
-      <div style="font-size:1.5rem;margin-bottom:.5rem">⏳</div>
-      <div>Carregando ranking...</div>
-    </div>
-  `;
-
-  try {
-    const params = new URLSearchParams();
-    if(filterState) params.append('state', filterState);
-    if(filterCity) params.append('city', filterCity);
-    const ranking = await window.trpcQuery('localAuth.ranking', params.toString() ? { state: filterState || undefined, city: filterCity || undefined } : {});
-
-    if(!ranking || ranking.length === 0) {
-      body.innerHTML += `<div style="text-align:center;padding:2rem;color:var(--txt3)">Nenhum jogador encontrado com esses filtros.</div>`;
-      return;
-    }
-
-    const rows = ranking.map((r, i) => {
-      const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] : `${i+1}º`;
-      return `<tr>
-        <td style="text-align:center;font-size:1.1rem">${medal}</td>
-        <td style="font-weight:600">${escapeRoomText(r.name || 'Anônimo')}</td>
-        <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${escapeRoomText(r.state || '--')} ${r.city ? `/ ${escapeRoomText(r.city)}` : ''}</td>
-        <td style="text-align:center;font-weight:700;color:var(--green)">${r.wins}</td>
-        <td style="text-align:center;color:var(--red)">${r.losses}</td>
-        <td style="text-align:center;color:var(--txt3)">${r.total}</td>
-        <td style="text-align:center;font-weight:700;color:var(--gold-d)">${r.winRate}%</td>
-      </tr>`;
-    }).join('');
-
-    const filterInfo = filterState || filterCity ? `<div style="font-size:.7rem;color:var(--txt3);margin-bottom:.5rem">Filtrado: ${filterState ? ESTADOS_BR.find(e=>e.uf===filterState)?.nome : 'Todos'} ${filterCity ? `/ ${filterCity}` : ''}</div>` : '';
-
+  // O formulário é montado uma vez e fica; só o painel de resultados troca de conteúdo.
+  if (!document.getElementById('rank-results')) {
     body.innerHTML = `
       <div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem">
         <div style="font-size:.7rem;color:var(--txt3);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.08em">Filtrar por região</div>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
           <select id="rank-filter-state" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem">
             <option value="">Todos os estados</option>
-            ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
+            ${ESTADOS_BR.map(e=>`<option value="${e.uf}">${e.uf} - ${e.nome}</option>`).join('')}
           </select>
-          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${filterCity}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
+          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
           <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
         </div>
       </div>
-      ${filterInfo}
-      <div style="overflow-x:auto">
-        <table class="rank-table" style="width:100%;border-collapse:collapse">
-          <thead>
-            <tr style="background:var(--surf);border-bottom:2px solid var(--bdr)">
-              <th style="padding:.5rem;text-align:center">#</th>
-              <th style="padding:.5rem;text-align:left">Jogador</th>
-              <th style="padding:.5rem;text-align:center">Região</th>
-              <th style="padding:.5rem;text-align:center">Vitórias</th>
-              <th style="padding:.5rem;text-align:center">Derrotas</th>
-              <th style="padding:.5rem;text-align:center">Total</th>
-              <th style="padding:.5rem;text-align:center">% Vit.</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
+      <div id="rank-filter-info" style="font-size:.7rem;color:var(--txt3);margin-bottom:.5rem"></div>
+      <div id="rank-results"></div>
     `;
-  } catch(err) {
-    console.error('Erro ao carregar ranking:', err);
-    body.innerHTML += `<div style="text-align:center;padding:2rem;color:var(--red)">Erro ao carregar ranking. Tente novamente.</div>`;
   }
+  // Valores do filtro entram pelas propriedades do DOM, nunca dentro de HTML.
+  document.getElementById('rank-filter-state').value = filterState;
+  document.getElementById('rank-filter-city').value = filterCity;
+  const info = document.getElementById('rank-filter-info');
+  info.textContent = filterState || filterCity
+    ? 'Filtrado: ' + (filterState ? (ESTADOS_BR.find(e => e.uf === filterState)?.nome || filterState) : 'Todos') + (filterCity ? ' / ' + filterCity : '')
+    : '';
+  const panel = document.getElementById('rank-results');
+  _rankingMsg(panel, '⏳ Carregando ranking...', 'var(--txt3)', false);
+
+  let ranking;
+  try {
+    ranking = await window.trpcQuery('localAuth.ranking', { state: filterState || undefined, city: filterCity || undefined });
+  } catch (err) {
+    if (reqId !== _rankingReq) return;
+    console.error('Erro ao carregar ranking:', err);
+    _rankingMsg(panel, 'Erro ao carregar ranking.', 'var(--red)', true);
+    return;
+  }
+  if (reqId !== _rankingReq) return; // resposta de um filtro antigo: descarta
+
+  if (!Array.isArray(ranking) || ranking.length === 0) {
+    _rankingMsg(panel, filterState || filterCity ? 'Nenhum jogador encontrado com esses filtros.' : 'Ninguém entrou no ranking ainda.', 'var(--txt3)', false);
+    return;
+  }
+
+  const esc = v => escapeRoomText(String(v ?? ''));
+  const rows = ranking.map((r, i) => {
+    const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] : `${i+1}º`;
+    return `<tr>
+      <td style="text-align:center;font-size:1.1rem">${medal}</td>
+      <td style="font-weight:600">${escapeRoomText(r.name || 'Anônimo')}</td>
+      <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${escapeRoomText(r.state || '--')} ${r.city ? `/ ${escapeRoomText(r.city)}` : ''}</td>
+      <td style="text-align:center;font-weight:700;color:var(--green)">${esc(r.wins)}</td>
+      <td style="text-align:center;color:var(--red)">${esc(r.losses)}</td>
+      <td style="text-align:center;color:var(--txt3)">${esc(r.total)}</td>
+      <td style="text-align:center;font-weight:700;color:var(--gold-d)">${esc(r.winRate)}%</td>
+    </tr>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div style="overflow-x:auto">
+      <table class="rank-table" style="width:100%;border-collapse:collapse">
+        <thead>
+          <tr style="background:var(--surf);border-bottom:2px solid var(--bdr)">
+            <th style="padding:.5rem;text-align:center">#</th>
+            <th style="padding:.5rem;text-align:left">Jogador</th>
+            <th style="padding:.5rem;text-align:center">Região</th>
+            <th style="padding:.5rem;text-align:center">Vitórias</th>
+            <th style="padding:.5rem;text-align:center">Derrotas</th>
+            <th style="padding:.5rem;text-align:center">Total</th>
+            <th style="padding:.5rem;text-align:center">% Vit.</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
 }
 
 function applyRankingFilter() {
@@ -719,45 +741,50 @@ function endGame(winner){
   // Per-char stats
   addCharStat(TT_G.char.id,hw);
   // --- Tournament hook (AI) ---
-  if (TOURNEY.active) {
-    if (!TOURNEY.results) TOURNEY.results = [];
-    if (!TOURNEY.scores) TOURNEY.scores = [];
+  const tourney = claimTourneyRound();
+  if (tourney) {
     const won = winner === 'hu';
     const scoreStr = TT_G.score.hu + '×' + TT_G.score.ai;
-    TOURNEY.results[TOURNEY.round] = won ? 'win' : 'lose';
-    TOURNEY.scores[TOURNEY.round] = scoreStr;
-    if (won) TOURNEY.wins = (TOURNEY.wins || 0) + 1;
-    else TOURNEY.losses = (TOURNEY.losses || 0) + 1;
-    const roundIdx = TOURNEY.round;
-    TOURNEY.round++;
-    const isOver = TOURNEY.round >= TOURNEY.opponents.length;
-    // Persist match result to server
-    if (TOURNEY.dbId) {
-      const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
-      trpcMutation('tournament.recordMatchResult', {
-        tournamentId: TOURNEY.dbId,
-        result: won ? 'win' : 'lose',
-        score: scoreStr,
-        scorePlayer: TT_G.score.hu,
-        scoreOpponent: TT_G.score.ai,
-        opponentName: TT_G.char.name,
-        opponentAvatar: TT_G.char.av,
-        durationSeconds: dur,
-        roundIndex: roundIdx,
-        matchIndex: 0,
-      }).then(res => {
+    tourney.results[tourney.round] = won ? 'win' : 'lose';
+    tourney.scores[tourney.round] = scoreStr;
+    if (won) tourney.wins = (tourney.wins || 0) + 1;
+    else tourney.losses = (tourney.losses || 0) + 1;
+    const roundIdx = tourney.round;
+    tourney.round++;
+    const isOver = tourney.round >= tourney.opponents.length;
+    // Torneio acabou: sai do estado "ativo" mas guarda o resultado para a tela final.
+    if (isOver) { tourney.active = false; tourney.finished = true; }
+    const payload = {
+      result: won ? 'win' : 'lose',
+      score: scoreStr,
+      scorePlayer: TT_G.score.hu,
+      scoreOpponent: TT_G.score.ai,
+      opponentName: TT_G.char.name,
+      opponentAvatar: TT_G.char.av,
+      durationSeconds: _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined,
+      roundIndex: roundIdx,
+      matchIndex: 0,
+    };
+    // Resultados são enviados em ordem, depois que a criação do torneio no servidor responde,
+    // sempre para o ID da instância que os originou (nunca para o do torneio atual).
+    const wins = tourney.wins, total = tourney.opponents.length, prizeCoins = tourney.prizeCoins;
+    tourney.queue = tourney.queue.then(async () => {
+      if (tourney.dbReady) await tourney.dbReady;
+      if (tourney.dbId) {
+        const res = await trpcMutation('tournament.recordMatchResult', { tournamentId: tourney.dbId, ...payload });
         if (res && res.coinsAwarded) {
           TT_P.coins = (TT_P.coins || 0) + res.coinsAwarded;
           saveP();
           setTimeout(() => toast('Torneio finalizado! 🪙 +' + res.coinsAwarded + ' moedas', 'unlock', 4000), 600);
         }
-      }).catch(e => console.warn('Tournament record error:', e));
-    } else if (isOver) {
-      const bonus = TOURNEY.wins === TOURNEY.opponents.length ? TOURNEY.prizeCoins : Math.floor(TOURNEY.prizeCoins * TOURNEY.wins / TOURNEY.opponents.length);
-      TT_P.coins = (TT_P.coins || 0) + bonus;
-      saveP();
-      setTimeout(() => toast('Torneio finalizado! 🪙 +' + bonus + ' moedas', 'unlock', 4000), 600);
-    }
+      } else if (isOver) {
+        // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
+        const bonus = wins === total ? prizeCoins : Math.floor(prizeCoins * wins / total);
+        TT_P.coins = (TT_P.coins || 0) + bonus;
+        saveP();
+        setTimeout(() => toast('Torneio finalizado! 🪙 +' + bonus + ' moedas', 'unlock', 4000), 600);
+      }
+    }).catch(e => console.warn('Tournament record error:', e));
   }
   // --- Bracket hook ---
   if (BRACKET.currentMatch) {
@@ -1568,9 +1595,17 @@ function resolveFlor(accept){
     toast(winner==='hu'?`Flor sua! +${pts} 🌸`:`Bagual leva Flor +${pts}`,winner==='hu'?'win':'lose');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   }
+  // Flor cantada em resposta a um Truco: volta para a resposta do Truco, como o Envido
+  // faz em afterEnvido(). Sem isso o jogo ficava em truco_neg sem modal e sem vez da IA.
+  if(nextPhase==='truco_neg'){
+    TT_G.phase='truco_neg';TT_G.turn=nextTurn;renderAll();
+    if(nextTurn==='hu')showTrucoModal();
+    else{bubbleSay('',true);setTimeout(aiRespondTruco,1100);}
+    return;
+  }
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nextTurn==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nextTurn='hu';
-  TT_G.phase=nextPhase==='truco_neg'?'truco_neg':'playing';TT_G.turn=nextTurn;
+  TT_G.phase='playing';TT_G.turn=nextTurn;
   renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
   if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
 }
@@ -2012,7 +2047,9 @@ function hideTips(){
 // ══════════════════════════════════════════════════════════════
 // Histórico local (partidas contra a IA neste aparelho). Não confundir com
 // window.loadHistory(period), que carrega o histórico do servidor na janela da conta.
-function loadLocalHistory(){try{const h=JSON.parse(localStorage.getItem('truco_hist')||'[]');return Array.isArray(h)?h:[];}catch(e){return[];}}
+// Histórico local: só itens que são objetos (descarta null, números, strings, arrays
+// e JSON corrompido), para que Histórico e Replay nunca leiam campo de algo que não é partida.
+function loadLocalHistory(){try{const h=JSON.parse(localStorage.getItem('truco_hist')||'[]');return Array.isArray(h)?h.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];}catch(e){return[];}}
 // ══════════════════════════════════════════════════════════════
 //  GAME SAVE / RESTORE
 // ══════════════════════════════════════════════════════════════
@@ -2077,7 +2114,8 @@ function ctxSlang(ctx){
 // ══════════════════════════════════════════════════════════════
 //  TOURNAMENT SYSTEM — with tRPC persistence
 // ══════════════════════════════════════════════════════════════
-let TOURNEY = { active: false, round: 0, opponents: [], coins: 0, dbId: null };
+let TOURNEY_SEQ = 0;
+let TOURNEY = { uid: 0, active: false, finished: false, round: 0, opponents: [], coins: 0, dbId: null };
 let _currentTourneyTab = 'piquetes';
 
 // ── Tab switching ──
@@ -2094,7 +2132,7 @@ function switchTourneyTab(tab) {
 }
 
 // ── Start AI Tournament (Torneio dos Piquetes) ──
-function startTournament() {
+function startTournament(forceNew) {
   const _lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   if (!_lu) {
     window._pendingGameChar = 'tournament';
@@ -2104,8 +2142,9 @@ function startTournament() {
     if (infoEl) { infoEl.textContent = 'Faça login para participar do torneio!'; infoEl.classList.remove('hidden'); }
     return;
   }
-  // Torneio em andamento: o cartão da Home retoma em vez de zerar o progresso.
-  if (TOURNEY.active && TOURNEY.round > 0 && TOURNEY.round < TOURNEY.opponents.length) {
+  // Torneio em andamento (inclusive na rodada 0) ou já encerrado: o cartão da Home
+  // reabre a tela dele em vez de criar outro. Só o botão "Novo Torneio" passa forceNew.
+  if (!forceNew && (TOURNEY.active || TOURNEY.finished)) {
     renderTournament();
     show('tournament-scr');
     switchTourneyTab('piquetes');
@@ -2114,16 +2153,29 @@ function startTournament() {
   const pool = CHARS.filter(c => TT_P.unlocked.includes(c.id)).sort((a, b) => a.diff - b.diff);
   if (pool.length < 2) { toast('Desbloqueie mais personagens para o torneio!', 'info'); return; }
   const prizeCoins = pool.length * 100;
-  TOURNEY = { active: true, round: 0, opponents: pool, prizeCoins, wins: 0, losses: 0, results: [], dbId: null };
+  // Cada torneio é uma instância com identidade própria (uid). O ID do servidor e a fila de
+  // resultados ficam nela, então uma resposta atrasada nunca cai em outro torneio.
+  const inst = {
+    uid: ++TOURNEY_SEQ, active: true, finished: false, round: 0, opponents: pool, prizeCoins,
+    wins: 0, losses: 0, results: [], scores: [], dbId: null, dbReady: null, queue: Promise.resolve(),
+  };
+  const prev = TOURNEY;
+  TOURNEY = inst;
 
-  // Persist to server
-  trpcMutation('tournament.startAI', {
-    name: 'Torneio dos Piquetes',
-    opponentIds: pool.map(c => c.id),
-    prizeCoins,
-  }).then(res => {
-    if (res && res.tournamentId) TOURNEY.dbId = res.tournamentId;
-  }).catch(e => console.warn('Tournament persist error:', e));
+  // Persist to server. Criar um torneio no servidor abandona o torneio ativo anterior,
+  // então a criação só sai depois que o anterior terminou de ser criado e de enviar
+  // seus resultados pendentes. Assim o servidor fica com este como o torneio ativo.
+  inst.dbReady = Promise.resolve(prev && prev.dbReady)
+    .then(() => prev && prev.queue)
+    .catch(() => {})
+    .then(() => trpcMutation('tournament.startAI', {
+      name: 'Torneio dos Piquetes',
+      opponentIds: pool.map(c => c.id),
+      prizeCoins,
+    }))
+    .then(res => {
+      if (res && res.tournamentId) inst.dbId = res.tournamentId;
+    }).catch(e => console.warn('Tournament persist error:', e));
 
   renderTournament();
   show('tournament-scr');
@@ -2133,9 +2185,9 @@ function startTournament() {
 function renderTournament() {
   const body = document.getElementById('tourney-body');
   const t = TOURNEY;
-  if (!t.active) {
+  if (!t.active && !t.finished) {
     body.innerHTML = '<p style="color:var(--txt3);padding:2rem;text-align:center">Nenhum torneio ativo.</p>' +
-      '<button class="mb mb-yes" onclick="startTournament()" style="margin:.5rem auto;display:block">🏆 Iniciar Torneio</button>';
+      '<button class="mb mb-yes" onclick="startTournament(true)" style="margin:.5rem auto;display:block">🏆 Iniciar Torneio</button>';
     return;
   }
   const rounds = t.opponents.map((ch, i) => {
@@ -2176,16 +2228,32 @@ function renderTournament() {
       <div style="font-size:3rem">${t.wins === t.opponents.length ? '🏆' : '🎖️'}</div>
       <div style="font-size:1.1rem;font-weight:700;margin:.3rem 0">${t.wins === t.opponents.length ? 'Campeão do Pago!' : 'Torneio finalizado'}</div>
       <div style="color:var(--txt2);font-size:.8rem">${t.wins} vitórias de ${t.opponents.length}</div>
-      <button onclick="startTournament()" class="mb mb-yes" style="margin-top:.8rem">🔄 Novo Torneio</button>
+      <button onclick="startTournament(true)" class="mb mb-yes" style="margin-top:.8rem">🔄 Novo Torneio</button>
     </div>` : ''}`;
 }
 
 function playTourneyRound() {
-  if (!TOURNEY.active || TOURNEY.round >= TOURNEY.opponents.length) return;
+  if (!TOURNEY.active || TOURNEY.finished || TOURNEY.round >= TOURNEY.opponents.length) return;
   const ch = TOURNEY.opponents[TOURNEY.round];
   TOURNEY.startScore = { ...TT_P };
+  const prevGame = TT_G;
   startGame(ch);
+  // Só esta partida, iniciada pelo botão Jogar, pertence ao torneio: guarda de qual
+  // torneio (uid) e de qual rodada ela é. Partidas iniciadas por outros caminhos nascem sem vínculo.
+  if (TT_G !== prevGame) TT_G.tourney = { uid: TOURNEY.uid, round: TOURNEY.round };
   show('game');
+}
+
+// Chamado por endGame(): devolve a instância do torneio se, e só se, a partida que
+// terminou é a rodada esperada de um torneio em andamento. O vínculo é consumido uma vez.
+function claimTourneyRound() {
+  const bind = TT_G && TT_G.tourney;
+  if (!bind) return null;
+  TT_G.tourney = null;
+  const t = TOURNEY;
+  if (!t.active || t.finished || bind.uid !== t.uid || bind.round !== t.round) return null;
+  if (t.round >= t.opponents.length || (t.results && t.results[t.round])) return null;
+  return t;
 }
 
 // Hook into endGame for tournament

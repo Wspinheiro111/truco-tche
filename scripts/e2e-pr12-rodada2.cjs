@@ -1,0 +1,381 @@
+/*
+ * Regressão no navegador da rodada 2 do PR nº 12 (Torneio dos Piquetes, Ranking,
+ * Flor e históricos). Roda contra um servidor local de desenvolvimento ligado a um
+ * MySQL descartável: cria uma conta nova e torneios de teste.
+ *
+ *   BASE_URL=http://localhost:3001 node scripts/e2e-pr12-rodada2.cjs
+ *
+ * O que é real e o que é forçado:
+ * - Login, criação de torneio, gravação de resultado e prêmio passam pelo servidor e
+ *   pelo banco de verdade.
+ * - Para não jogar 12 pontos em cada rodada, o placar é posto em 11 e a mão é
+ *   jogada até o fim pelo próprio jogo (cliques nas cartas), ou o jogo chama endGame()
+ *   direto quando só importa o fim da partida (marcado como "atalho").
+ * - Respostas lentas, fora de ordem e de erro são simuladas interceptando a rede
+ *   (page.route); isso está marcado em cada caso.
+ * - Na Flor, as cartas são escolhidas (baralho determinístico); daí em diante quem
+ *   joga é o próprio jogo e a IA.
+ */
+const { chromium } = require('playwright');
+const BASE = process.env.BASE_URL || 'http://localhost:3001';
+
+const results = [];
+function check(name, ok, detail) {
+  results.push({ name, ok: !!ok, detail });
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail !== undefined ? ' :: ' + JSON.stringify(detail).slice(0, 400) : ''}`);
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ viewport: { width: 412, height: 915 } });
+  await ctx.addInitScript(() => {
+    try { localStorage.setItem('truco_ob_done', '1'); } catch (e) {}
+    // Baralho determinístico opcional: quando window.__forceHands existir, as 6 primeiras
+    // cartas do próximo deal() são as pedidas (3 do jogador, 3 da IA).
+    let real;
+    Object.defineProperty(window, '__TRUCO_OFFLINE_GAME', {
+      configurable: true,
+      get() { return real; },
+      set(v) {
+        const orig = v.makeDeck;
+        v.makeDeck = function () {
+          const d = orig.apply(this, arguments);
+          const want = window.__forceHands;
+          if (!want) return d;
+          window.__forceHands = null;
+          const pick = id => { const i = d.findIndex(c => c.id === id); return d.splice(i, 1)[0]; };
+          const head = want.map(pick);
+          return head.concat(d);
+        };
+        real = v;
+      },
+    });
+  });
+  const p = await ctx.newPage();
+  let errs = [];
+  p.on('pageerror', e => errs.push('PAGEERROR ' + e.message.slice(0, 200)));
+  p.on('dialog', async d => { errs.push('DIALOG ' + d.message().slice(0, 80)); try { await d.accept(); } catch (e) {} });
+  const takeErrs = () => { const x = [...new Set(errs)]; errs = []; return x; };
+
+  // Registro de chamadas de torneio que saem do navegador
+  const sent = [];
+  p.on('request', r => {
+    const u = r.url();
+    if (/tournament\.(startAI|recordMatchResult)/.test(u)) {
+      let body = null; try { body = JSON.parse(r.postData() || 'null'); } catch (e) {}
+      sent.push({ path: u.split('/api/trpc/')[1].split('?')[0], input: body && (body.json ?? body) });
+    }
+  });
+  const responses = [];
+  p.on('response', async r => {
+    if (/tournament\.recordMatchResult/.test(r.url())) {
+      try { const j = await r.json(); responses.push(j); } catch (e) {}
+    }
+  });
+
+  const load = async () => {
+    await p.goto(BASE, { waitUntil: 'load' });
+    await p.waitForFunction(() => typeof window.show === 'function' && typeof window.trpcQuery === 'function');
+    await p.waitForTimeout(1000);
+  };
+  await load();
+  const stamp = Date.now().toString(36);
+  await p.click('#home-auth-cta button:first-child');
+  await p.fill('#rg-name', 'Rodada' + stamp.slice(-4));
+  await p.fill('#rg-email', `pr12.r2.${stamp}@example.com`);
+  await p.fill('#rg-password', 'SenhaForte123');
+  await p.fill('#rg-password-confirm', 'SenhaForte123');
+  await p.click('#rg-submit');
+  await p.waitForTimeout(1500);
+  await load();
+  takeErrs();
+
+  const T = () => p.evaluate(() => ({ uid: TOURNEY.uid, active: TOURNEY.active, finished: !!TOURNEY.finished, round: TOURNEY.round, total: TOURNEY.opponents.length, dbId: TOURNEY.dbId, results: TOURNEY.results, wins: TOURNEY.wins }));
+  const vis = id => p.evaluate(id => { const m = document.getElementById(id); return !!m && !m.classList.contains('hidden') && m.getClientRects().length > 0; }, id);
+  const homeCard = () => p.evaluate(() => { show('home'); startTournament(); });
+  // Fecha a tela de fim de partida pelo botão de voltar ao lobby do próprio jogo.
+  const closeGo = async () => {
+    await p.waitForFunction(() => { const m = document.getElementById('m-go'); return m && !m.classList.contains('hidden'); }, null, { timeout: 8000 }).catch(() => {});
+    await p.evaluate(() => goToLobby());
+    await p.waitForTimeout(300);
+  };
+  // Termina a partida atual: placar em 11 e a mão é jogada pelo jogo até o fim.
+  const finishByPlaying = async (huWins) => {
+    await p.evaluate(w => { TT_G.score.hu = w ? 11 : 0; TT_G.score.ai = w ? 0 : 11; renderScores(); }, huWins);
+    const t0 = Date.now();
+    while (Date.now() - t0 < 120000) {
+      const s = await p.evaluate(() => {
+        const v = id => { const m = document.getElementById(id); return m && !m.classList.contains('hidden') && m.getClientRects().length > 0; };
+        if (v('m-go')) return 'GO';
+        for (const id of ['m-truco', 'm-envido', 'm-flor', 'm-env-pick']) if (v(id)) { const b = document.querySelector('#' + id + ' .mb-yes') || document.querySelector('#' + id + ' button'); if (b) { b.click(); return 'm'; } }
+        const c = document.querySelector('#p-hand .hc:not(.dis)'); if (c && TT_G.turn === 'hu' && TT_G.phase === 'playing') { c.click(); return 'c'; }
+        return 'w';
+      });
+      if (s === 'GO') return true;
+      await p.waitForTimeout(500);
+    }
+    return false;
+  };
+  // Atalho: chama o fim de partida real do jogo (endGame) com o placar final.
+  const finishShortcut = async (huWins) => {
+    await p.evaluate(w => { TT_G.score.hu = w ? 12 : 3; TT_G.score.ai = w ? 3 : 12; endGame(w ? 'hu' : 'ai'); }, huWins);
+    await p.waitForTimeout(400);
+  };
+  const settle = async () => { await p.evaluate(async () => { await TOURNEY.dbReady; await TOURNEY.queue; }); await p.waitForTimeout(300); };
+
+  // Registra os avisos de prêmio de torneio que o jogo mostra
+  await p.evaluate(() => { window.__prizeToasts = []; const t = window.toast; window.toast = function (m) { if (/Torneio finalizado/.test(String(m))) window.__prizeToasts.push(String(m)); return t.apply(this, arguments); }; });
+  const prizeToasts = () => p.evaluate(() => window.__prizeToasts.slice());
+  const coins = () => p.evaluate(() => TT_P.coins || 0);
+
+  // ── 1. Retomar antes da rodada 1 (rodada 0) ──
+  await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 3).map(c => c.id); saveP(); });
+  await homeCard();
+  await settle();
+  const t0 = await T();
+  check('torneio criado na rodada 0 com ID do servidor', t0.active && t0.round === 0 && t0.dbId, t0);
+  await homeCard();
+  const t0b = await T();
+  check('1. cartão da Home na rodada 0 reabre o mesmo torneio', t0b.uid === t0.uid && t0b.dbId === t0.dbId && sent.filter(s => s.path === 'tournament.startAI').length === 1, { t0b, startAI: sent.filter(s => s.path === 'tournament.startAI').length });
+
+  // ── 3. Partida avulsa durante o torneio não conta ──
+  const cAv0 = await coins();
+  await p.evaluate(() => { startGame(CHARS[1]); show('game'); });
+  await finishShortcut(true);
+  await closeGo();
+  const winReward = (await coins()) - cAv0; // moedas normais de uma vitória fora do torneio
+  const tAv = await T();
+  check('3a. partida avulsa durante o torneio não muda rodada nem resultados', tAv.round === 0 && tAv.results.length === 0 && sent.filter(s => s.path === 'tournament.recordMatchResult').length === 0, tAv);
+  // revanche (restartGame) depois de uma rodada também não pode contar
+  // ── rodada 1 jogada de verdade (a mão é jogada até o fim) ──
+  await p.evaluate(() => { show('tournament-scr'); playTourneyRound(); });
+  const played = await finishByPlaying(true);
+  await settle();
+  const t1 = await T();
+  check('rodada 1 jogada até o fim conta uma vez', played && t1.round === 1 && t1.results[0] === 'win', t1);
+  // revanche depois da rodada: nasce sem vínculo
+  await p.waitForFunction(() => { const m = document.getElementById('m-go'); return m && !m.classList.contains('hidden'); }, null, { timeout: 8000 }).catch(() => {});
+  await p.evaluate(() => { restartGame(); show('game'); });
+  await finishShortcut(false);
+  await closeGo();
+  const tRe = await T();
+  check('3b. revanche depois da rodada não conta para o torneio', tRe.round === 1 && tRe.results.length === 1, tRe);
+
+  // ── 2. Retomar entre rodadas ──
+  await homeCard();
+  const t1b = await T();
+  check('2. cartão da Home entre rodadas reabre o mesmo torneio na rodada 1', t1b.uid === t0.uid && t1b.round === 1, t1b);
+
+  // ── 4/5. Terminar o torneio, um prêmio e um registro ──
+  const coinsBefore = await p.evaluate(() => TT_P.coins || 0);
+  while ((await T()).round < (await T()).total) {
+    await p.evaluate(() => { playTourneyRound(); });
+    await finishShortcut(true);
+    await settle();
+    await closeGo();
+  }
+  await settle();
+  await p.waitForTimeout(800);
+  const tEnd = await T();
+  const coinsAfter = await p.evaluate(() => TT_P.coins || 0);
+  const recs = sent.filter(s => s.path === 'tournament.recordMatchResult');
+  const awarded = responses.map(r => r?.result?.data?.json?.coinsAwarded).filter(x => x !== undefined);
+  check('4a. fim do torneio: inativo, encerrado e com todos os resultados', !tEnd.active && tEnd.finished && tEnd.results.length === tEnd.total, tEnd);
+  check('5a. um registro por rodada, todos com o ID deste torneio e rodadas 0..n-1', recs.length === tEnd.total && recs.every((r, i) => r.input.tournamentId === t0.dbId && r.input.roundIndex === i), recs.map(r => [r.input.tournamentId, r.input.roundIndex]));
+  const pt = await prizeToasts();
+  const roundsLeft = tEnd.total - 1; // rodadas vencidas neste trecho (cada uma rende a moeda normal de vitória)
+  check('5b. prêmio do torneio pago uma vez, igual ao do servidor', awarded.length === 1 && pt.length === 1 && pt[0].includes('+' + awarded[0]) && coinsAfter - coinsBefore === awarded[0] + roundsLeft * winReward, { awarded, pt, delta: coinsAfter - coinsBefore, winReward, roundsLeft });
+
+  // Partida avulsa depois do torneio
+  const recsBefore = recs.length;
+  await p.evaluate(() => { startGame(CHARS[0]); show('game'); });
+  await finishShortcut(true);
+  await closeGo();
+  await p.waitForTimeout(500);
+  const tAfter = await T();
+  const coinsAfter2 = await p.evaluate(() => TT_P.coins || 0);
+  check('3c/4b. partida avulsa após o fim não registra nem paga de novo', sent.filter(s => s.path === 'tournament.recordMatchResult').length === recsBefore && coinsAfter2 - coinsAfter === winReward && (await prizeToasts()).length === 1 && tAfter.round === tEnd.total, { coinsAfter, coinsAfter2, tAfter });
+  // Home depois do fim mostra o resultado e não cria outro
+  await homeCard();
+  const tAfter2 = await T();
+  const scrTxt = await p.evaluate(() => document.getElementById('tourney-body').innerText);
+  check('4c. cartão da Home após o fim mostra o resultado, sem novo torneio', tAfter2.uid === t0.uid && /Novo Torneio/.test(scrTxt) && sent.filter(s => s.path === 'tournament.startAI').length === 1, { uid: tAfter2.uid, txt: scrTxt.slice(0, 120) });
+  // Servidor recusa repetir a última rodada
+  const dup = await p.evaluate(async (id) => { try { await trpcMutation('tournament.recordMatchResult', { tournamentId: id, result: 'win', score: '12×0', roundIndex: 0, matchIndex: 0 }); return 'aceito'; } catch (e) { return String(e.message || e); } }, t0.dbId);
+  check('5c. servidor recusa resultado de torneio já encerrado', dup !== 'aceito', dup);
+
+  // ── 6. Criações concorrentes e resposta atrasada (rede simulada) ──
+  let delayFirst = true;
+  await p.route('**/api/trpc/tournament.startAI**', async route => {
+    if (delayFirst) { delayFirst = false; await new Promise(r => setTimeout(r, 2500)); }
+    await route.continue();
+  });
+  const nRec0 = sent.filter(s => s.path === 'tournament.recordMatchResult').length;
+  await p.evaluate(() => { startTournament(true); window.__A = TOURNEY; playTourneyRound(); });
+  await finishShortcut(true);            // rodada 0 de A termina antes do servidor criar A
+  await closeGo();
+  await p.evaluate(() => { startTournament(true); window.__B = TOURNEY; });
+  await p.evaluate(async () => { await __A.dbReady; await __A.queue; await __B.dbReady; });
+  await p.waitForTimeout(500);
+  const AB = await p.evaluate(() => ({ A: { uid: __A.uid, dbId: __A.dbId }, B: { uid: __B.uid, dbId: __B.dbId }, cur: TOURNEY.uid, curDb: TOURNEY.dbId }));
+  const newRecs = sent.filter(s => s.path === 'tournament.recordMatchResult').slice(nRec0);
+  check('6a. cada torneio fica com o seu ID, mesmo com a resposta de A chegando depois', AB.A.dbId && AB.B.dbId && AB.A.dbId !== AB.B.dbId && AB.cur === AB.B.uid && AB.curDb === AB.B.dbId, AB);
+  check('6b. o resultado de A espera a criação e vai para o ID de A', newRecs.length === 1 && newRecs[0].input.tournamentId === AB.A.dbId, newRecs.map(r => r.input.tournamentId));
+  const lastResp = responses[responses.length - 1];
+  check('6c. o servidor aceitou o resultado de A (A ainda era o ativo quando ele chegou)', lastResp && !lastResp.error && lastResp.result, lastResp);
+  check('6d. a criação de B só saiu depois da de A (B recebe o ID mais novo)', AB.B.dbId > AB.A.dbId, AB);
+  if (process.env.E2E_DATABASE_URL) {
+    const mysql = require('mysql2/promise');
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [rows] = await c.execute('SELECT id, status FROM tournaments WHERE id IN (?, ?) ORDER BY id', [AB.A.dbId, AB.B.dbId]);
+    const [m] = await c.execute('SELECT tournamentId, roundIndex FROM tournamentMatches WHERE tournamentId IN (?, ?, ?)', [t0.dbId, AB.A.dbId, AB.B.dbId]);
+    await c.end();
+    const st = Object.fromEntries(rows.map(r => [r.id, r.status]));
+    check('6e. no banco: A abandonado pelo novo, B ativo', st[AB.A.dbId] === 'abandoned' && st[AB.B.dbId] === 'active', st);
+    const per = {}; m.forEach(r => { per[r.tournamentId] = (per[r.tournamentId] || 0) + 1; });
+    check('5d. no banco: um registro por rodada no torneio terminado e um na rodada 0 de A', per[t0.dbId] === 3 && per[AB.A.dbId] === 1 && !per[AB.B.dbId], per);
+  }
+  // Servidor: resultado de outra rodada que não a atual é recusado e não grava nada
+  const wrongRound = await p.evaluate(async (id) => { try { await trpcMutation('tournament.recordMatchResult', { tournamentId: id, result: 'win', score: '12×0', roundIndex: 3, matchIndex: 0 }); return 'aceito'; } catch (e) { return String(e.message || e); } }, AB.B.dbId);
+  check('5e. servidor recusa resultado de rodada diferente da atual', /já foi registrada/.test(wrongRound), wrongRound);
+  await p.unroute('**/api/trpc/tournament.startAI**');
+  takeErrs();
+
+  // ── 9. Ranking ──
+  const rk = () => p.evaluate(() => ({
+    loading: /Carregando/.test(document.getElementById('ranking-body').innerText),
+    rows: [...document.querySelectorAll('#rank-results tbody tr')].map(tr => tr.children[1].textContent),
+    info: document.getElementById('rank-filter-info')?.textContent,
+    panels: document.querySelectorAll('#rank-results').length,
+    msg: document.getElementById('rank-results')?.innerText,
+    retry: !!document.querySelector('#rank-results button'),
+    city: document.getElementById('rank-filter-city')?.value,
+    imgs: document.querySelectorAll('#ranking-body img').length,
+  }));
+  await p.evaluate(() => { window._rankingFilterState = ''; window._rankingFilterCity = ''; show('ranking-scr'); });
+  await p.evaluate(() => renderRanking());
+  await p.waitForTimeout(1200);
+  const r0 = await rk();
+  check('9a. ranking real carrega lista e some o "Carregando"', !r0.loading && r0.panels === 1 && r0.rows.length > 0, r0);
+
+  // vazio (banco real, estado sem jogadores)
+  await p.evaluate(() => { document.getElementById('rank-filter-state').value = 'AP'; document.getElementById('rank-filter-city').value = 'Cidade Que Não Existe'; applyRankingFilter(); });
+  await p.waitForTimeout(1200);
+  const rEmpty = await rk();
+  check('9b. filtro sem resultado mostra mensagem e não fica "Carregando"', !rEmpty.loading && rEmpty.rows.length === 0 && /Nenhum jogador/.test(rEmpty.msg) && rEmpty.panels === 1, rEmpty);
+
+  // cidade com aspas, & e tentativa de HTML (banco real)
+  for (const city of ['Vila "A" & Centro', '"><img src=x onerror=alert(1)>']) {
+    await p.evaluate(c => { document.getElementById('rank-filter-state').value = ''; document.getElementById('rank-filter-city').value = c; applyRankingFilter(); }, city);
+    await p.waitForTimeout(1200);
+    const rc = await rk();
+    check(`9c. cidade ${JSON.stringify(city)} volta igual no campo e não vira HTML`, rc.city === city && rc.imgs === 0 && rc.info.endsWith(city) && rc.panels === 1, rc);
+  }
+  check('9c. nenhum alerta disparado pela cidade', !takeErrs().some(e => e.startsWith('DIALOG')));
+
+  // fora de ordem (rede simulada): AC lento com "LENTO", RS rápido com "RAPIDO"
+  await p.route('**/api/trpc/localAuth.ranking**', async route => {
+    const u = decodeURIComponent(route.request().url());
+    const row = n => ({ id: 1, name: n, state: 'XX', city: '', wins: 1, losses: 0, total: 1, winRate: 100 });
+    if (u.includes('"AC"')) { await new Promise(r => setTimeout(r, 2000)); return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: { json: [row('LENTO')] } } }) }); }
+    if (u.includes('"RS"')) return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ result: { data: { json: [row('RAPIDO')] } } }) });
+    if (u.includes('"SC"')) return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: { json: { message: 'falha simulada' } } }) });
+    return route.continue();
+  });
+  await p.evaluate(() => { document.getElementById('rank-filter-city').value = ''; document.getElementById('rank-filter-state').value = 'AC'; applyRankingFilter(); document.getElementById('rank-filter-state').value = 'RS'; applyRankingFilter(); });
+  await p.waitForTimeout(2800);
+  const rOrder = await rk();
+  check('9d. resposta lenta de um filtro antigo não sobrescreve a do filtro atual', JSON.stringify(rOrder.rows) === '["RAPIDO"]' && /Rio Grande do Sul/.test(rOrder.info), rOrder);
+
+  // erro (rede simulada) com tentar de novo
+  await p.evaluate(() => { document.getElementById('rank-filter-state').value = 'SC'; applyRankingFilter(); });
+  await p.waitForTimeout(1000);
+  const rErr = await rk();
+  check('9e. erro mostra mensagem e botão "Tentar de novo", sem "Carregando"', !rErr.loading && /Erro ao carregar/.test(rErr.msg) && rErr.retry && rErr.panels === 1, rErr);
+  await p.unroute('**/api/trpc/localAuth.ranking**');
+  await p.click('#rank-results button');
+  await p.waitForTimeout(1200);
+  const rRetry = await rk();
+  check('9f. "Tentar de novo" refaz a consulta e sai do erro', !rRetry.loading && !/Erro ao carregar/.test(rRetry.msg), rRetry);
+  takeErrs();
+
+  // ── 7. Flor (cartas forçadas, partida jogada pelo jogo) ──
+  const ids = await p.evaluate(() => {
+    const d = window.__TRUCO_OFFLINE_GAME.makeDeck();
+    const bySuit = {}; d.forEach(c => { (bySuit[c.suit] = bySuit[c.suit] || []).push(c); });
+    const suits = Object.keys(bySuit);
+    // IA: três do mesmo naipe (Flor); jogador: naipes diferentes, cartas baixas
+    const ai = bySuit[suits[0]].sort((a, b) => b.ev - a.ev).slice(0, 3).map(c => c.id);
+    const low = s => bySuit[s].sort((a, b) => a.tv - b.tv)[0].id;
+    const hu = [low(suits[1]), low(suits[2]), low(suits[3])];
+    const huFlor = bySuit[suits[1]].sort((a, b) => b.ev - a.ev).slice(0, 3).map(c => c.id);
+    const aiLow = [bySuit[suits[0]].sort((a, b) => a.tv - b.tv)[0].id, bySuit[suits[2]].sort((a, b) => a.tv - b.tv)[1].id, bySuit[suits[3]].sort((a, b) => a.tv - b.tv)[1].id];
+    return { ai, hu, huFlor, aiLow };
+  });
+  const florState = () => p.evaluate(() => ({ phase: TT_G.phase, turn: TT_G.turn, score: TT_G.score, mFlor: !document.getElementById('m-flor').classList.contains('hidden'), mTruco: !document.getElementById('m-truco').classList.contains('hidden'), envRes: TT_G.envRes }));
+  // IA mão, com Flor: canta sozinha. Jogador aceita e depois recusa.
+  for (const accept of [true, false]) {
+    await p.evaluate(h => { startGame(CHARS[0]); show('game'); TT_G.mano = 'ai'; window.__forceHands = h; deal(); }, [...ids.hu, ...ids.ai]);
+    await p.waitForFunction(() => !document.getElementById('m-flor').classList.contains('hidden'), null, { timeout: 15000 }).catch(() => {});
+    const before = await florState();
+    await p.evaluate(a => { const b = document.querySelector(a ? '#mf-btns .mb-yes' : '#mf-btns .mb-no'); b.click(); }, accept);
+    await p.waitForTimeout(3500);
+    const after = await florState();
+    check(`7${accept ? 'a' : 'b'}. Flor natural da IA ${accept ? 'aceita' : 'recusada'}: pontos para a IA e o jogo segue`, before.mFlor && after.envRes && after.score.ai >= 3 && after.phase === 'playing' && !after.mFlor, { before, after, errs: takeErrs() });
+  }
+  // Jogador com Flor responde a um Truco da IA (Truco pendente)
+  await p.evaluate(h => { startGame(CHARS[0]); show('game'); TT_G.mano = 'ai'; window.__forceHands = h; deal(); window.__rnd = Math.random; Math.random = () => 0; }, [...ids.huFlor, ...ids.aiLow]);
+  await p.waitForFunction(() => !document.getElementById('m-truco').classList.contains('hidden') && TT_G.phase === 'truco_neg', null, { timeout: 15000 }).catch(() => {});
+  await p.evaluate(() => { Math.random = window.__rnd; });
+  const trucoBefore = await florState();
+  const hasFlorBtn = await p.evaluate(() => !!document.querySelector('.sb-flor, #m-truco [onclick*="humanFlor"]'));
+  await p.evaluate(() => { closeModal('m-truco'); humanFlor('flor'); });
+  await p.waitForTimeout(4000);
+  const trucoAfter = await florState();
+  check('7c. Flor em resposta a Truco: Flor resolvida e o Truco volta para o jogador responder', trucoBefore.phase === 'truco_neg' && trucoAfter.envRes && trucoAfter.score.hu >= 3 && trucoAfter.phase === 'truco_neg' && trucoAfter.turn === 'hu' && trucoAfter.mTruco, { trucoBefore, hasFlorBtn, trucoAfter, errs: takeErrs() });
+  await p.evaluate(() => { const b = document.querySelector('#m-truco .mb-yes'); if (b) b.click(); });
+  await p.waitForTimeout(1500);
+  const trucoAcc = await florState();
+  check('7d. depois de aceitar o Truco a mão continua', trucoAcc.phase === 'playing' && !trucoAcc.mTruco, trucoAcc);
+  // IA já jogou: jogador mão, joga uma carta; IA (com Flor) responde jogando, depois
+  // o jogador canta Flor na sua vez. A vez não pode voltar para a IA que já jogou.
+  await p.evaluate(h => { startGame(CHARS[0]); show('game'); TT_G.mano = 'hu'; window.__forceHands = h; deal(); }, [...ids.huFlor, ...ids.aiLow]);
+  await p.waitForTimeout(800);
+  await p.evaluate(() => { TT_G.mano = 'hu'; });
+  const ai1 = await p.evaluate(() => { TT_G.turn = 'ai'; TT_G.handMano = 'ai'; aiTurn(); return true; });
+  await p.waitForFunction(() => TT_G.table.some(t => t.player === 'ai') || TT_G.phase !== 'playing', null, { timeout: 15000 }).catch(() => {});
+  const mid = await florState();
+  if (mid.phase === 'playing' && mid.turn === 'hu') {
+    await p.evaluate(() => humanFlor('flor'));
+    await p.waitForTimeout(4000);
+  }
+  const aiPlayed = await florState();
+  const aiOnTable = await p.evaluate(() => TT_G.table.filter(t => t.player === 'ai').length);
+  check('7e. Flor depois que a IA já jogou: a vez fica com o jogador (sem travar)', mid.phase === 'playing' && aiOnTable === 1 && aiPlayed.envRes && aiPlayed.phase === 'playing' && aiPlayed.turn === 'hu', { ai1, mid, aiPlayed, aiOnTable, errs: takeErrs() });
+
+  // ── 10. Histórico local, replay e histórico on-line ──
+  await p.evaluate(() => { try { closeModal('m-go'); } catch (e) {} stopTimer && stopTimer(); show('home'); });
+  const hist = await p.evaluate(() => {
+    const good = { date: new Date().toISOString(), char: CHARS[0].name, av: CHARS[0].av, score: '12×3', result: 'win', duration: 60, replay: [] };
+    localStorage.setItem('truco_hist', JSON.stringify([null, 5, 'x', [1], good]));
+    const list = loadLocalHistory();
+    let renderOk = true, replayOk = true;
+    try { show('history'); renderHistory(); } catch (e) { renderOk = String(e); }
+    try { openReplayFromHistory(0); } catch (e) { replayOk = String(e); }
+    try { closeModal('m-replay'); } catch (e) {}
+    return { n: list.length, renderOk, replayOk };
+  });
+  check('10a. histórico local descarta null, número, texto e array', hist.n === 1 && hist.renderOk === true && hist.replayOk === true, hist);
+  const corrupt = await p.evaluate(() => { localStorage.setItem('truco_hist', '{quebrado'); return loadLocalHistory().length; });
+  check('10b. histórico local corrompido vira lista vazia', corrupt === 0);
+  const online = await p.evaluate(async () => { try { await renderOnlineHistory(); return 'ok'; } catch (e) { return String(e); } });
+  check('10c. histórico on-line abre sem erro', online === 'ok', { online, errs: takeErrs() });
+
+  const pageErrors = takeErrs().filter(e => e.startsWith('PAGEERROR'));
+  check('sem erros de página no fim', pageErrors.length === 0, pageErrors);
+
+  const failed = results.filter(r => !r.ok);
+  console.log(`\n${results.length - failed.length}/${results.length} verificações passaram`);
+  await browser.close();
+  process.exit(failed.length ? 1 : 0);
+})().catch(e => { console.error(e); process.exit(2); });

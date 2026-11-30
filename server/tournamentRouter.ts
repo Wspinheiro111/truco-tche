@@ -155,6 +155,11 @@ export const tournamentRouter = router({
       if (tournament.status !== "active") {
         throw new TRPCError({ code: "BAD_REQUEST", message: "Este torneio já foi encerrado." });
       }
+      // Torneio contra a IA: o resultado tem de ser da rodada atual. Um envio repetido
+      // (ou atrasado) da mesma rodada não grava partida nem avança o torneio de novo.
+      if (tournament.type === "ai" && input.roundIndex !== undefined && input.roundIndex !== tournament.currentRound) {
+        throw new TRPCError({ code: "CONFLICT", message: "Esta rodada do torneio já foi registrada." });
+      }
 
       // Save the match record
       await saveTournamentMatch({
