@@ -4049,6 +4049,8 @@ const BRACKET_PENDING_CREATES = new Map();
 // Tentativa de criação mais recente de cada conta: só ela atualiza a tela da chave.
 const BRACKET_LATEST_ATTEMPT = new Map();
 let BRACKET_CREATE_SEQ = 0;
+// Fila das criações de chave de cada conta (uma de cada vez, em ordem).
+const BRACKET_CREATE_CHAIN = new Map();
 
 function setBracketSize(n, el) {
   BRACKET.size = n;
@@ -4141,6 +4143,17 @@ async function createBracketTournament() {
   const attempt = ++BRACKET_CREATE_SEQ;
   BRACKET_LATEST_ATTEMPT.set(ownerId, attempt);
   const isLatest = () => BRACKET_LATEST_ATTEMPT.get(ownerId) === attempt;
+  // As criações da mesma conta saem uma de cada vez, na ordem em que o jogador as pediu:
+  // a próxima só é enviada depois que a anterior teve resposta (ou falhou e foi conferida).
+  // Assim a ordem no servidor é a ordem do jogador, e a última pedida é a que fica ativa.
+  const prevCreate = BRACKET_CREATE_CHAIN.get(ownerId) || Promise.resolve();
+  let releaseCreate;
+  const myCreate = new Promise(r => { releaseCreate = r; });
+  BRACKET_CREATE_CHAIN.set(ownerId, prevCreate.then(() => myCreate));
+  await prevCreate;
+  try {
+  // Enquanto esperava, a conta mudou ou o jogador já pediu outra chave: esta não é enviada.
+  if (!sameOwner() || !isLatest()) return;
   // Persist to server
   try {
     const res = await trpcMutation('tournament.startBracket', { name, players, requestId });
@@ -4169,6 +4182,9 @@ async function createBracketTournament() {
         }
       } catch (e2) {}
     }
+  }
+  } finally {
+    releaseCreate();
   }
 
   // Chave confirmada no servidor: o Piquetes ativo foi abandonado lá, e deixa de ser

@@ -1396,8 +1396,9 @@ function check(name, ok, detail) {
     { lost2, bBracket, retry2, sbIds, sameIdRows, bRow }
   );
 
-  // R5-02: duas criações da mesma conta, X e depois Y. O servidor conclui X e depois Y, mas
-  // a resposta de X é entregue por último (simulado). A tela fica com Y.
+  // R5-02 e achado do Codex: duas criações da mesma conta, X e depois Y, com a resposta de X
+  // atrasada (simulado, depois de o servidor gravar X). Y espera a resposta de X para sair,
+  // então o servidor recebe X e depois Y, e a tela e o banco terminam com Y.
   let releaseX;
   const xGate = new Promise(r => (releaseX = r));
   let xServerDone;
@@ -1426,13 +1427,17 @@ function check(name, ok, detail) {
   });
   await xDone;
   await setForm(["Yago", "Yara"]);
-  const yShown = await p.evaluate(async () => {
-    await createBracketTournament();
-    return { dbId: BRACKET.dbId, players: BRACKET.players.map(x => x.name) };
+  const sbBeforeY = sent.filter(s => s.path === "tournament.startBracket").length;
+  await p.evaluate(() => {
+    window.__py = createBracketTournament();
   });
+  // Y não sai enquanto X não tiver resposta: as criações da conta vão em ordem.
+  await p.waitForTimeout(1500);
+  const sbWhileXHeld = sent.filter(s => s.path === "tournament.startBracket").length - sbBeforeY;
   releaseX();
   const finalShown = await p.evaluate(async () => {
     await window.__px;
+    await window.__py;
     return {
       dbId: BRACKET.dbId,
       players: BRACKET.players.map(x => x.name),
@@ -1440,6 +1445,11 @@ function check(name, ok, detail) {
       pendingLeft: BRACKET_PENDING_CREATES.size,
     };
   });
+  const sbOrder = sent
+    .filter(s => s.path === "tournament.startBracket")
+    .slice(sbBeforeY - 1)
+    .map(s => s.input && s.input.players && s.input.players[0].name);
+  const yShown = { dbId: finalShown.dbId };
   await p.unroute("**/api/trpc/tournament.startBracket**");
   let xyRows = null;
   if (process.env.E2E_DATABASE_URL) {
@@ -1453,16 +1463,17 @@ function check(name, ok, detail) {
     xyRows = rows;
   }
   check(
-    "6ad. respostas na ordem Y e depois X: a tela fica com ID, jogadores e rodadas de Y; Y é a única chave ativa no banco",
-    yShown.dbId &&
-      finalShown.dbId === yShown.dbId &&
+    "6ad. X e depois Y da mesma conta, com a resposta de X atrasada: Y só é enviada depois da resposta de X; a tela fica com ID, jogadores e rodadas de Y; Y é a única chave ativa no banco",
+    finalShown.dbId &&
+      sbWhileXHeld === 0 &&
+      JSON.stringify(sbOrder) === '["Xavi","Yago"]' &&
       finalShown.players[0] === "Yago" &&
       finalShown.players[1] === "Yara" &&
       finalShown.round0.some(m => m.includes("Yago")) &&
       !finalShown.round0.some(m => m.includes("Xavi")) &&
       finalShown.pendingLeft === 0 &&
       (!xyRows || (xyRows.length === 1 && xyRows[0].id === yShown.dbId)),
-    { yShown, finalShown, xyRows }
+    { sbWhileXHeld, sbOrder, finalShown, xyRows }
   );
 
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
