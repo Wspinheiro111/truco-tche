@@ -765,28 +765,10 @@ function endGame(winner){
       roundIndex: roundIdx,
       matchIndex: 0,
     };
-    // Resultados são enviados em ordem, depois que a criação do torneio no servidor responde,
-    // sempre para o ID da instância que os originou (nunca para o do torneio atual).
-    const wins = tourney.wins, total = tourney.opponents.length, prizeCoins = tourney.prizeCoins;
-    tourney.queue = tourney.queue.then(async () => {
-      if (tourney.dbReady) await tourney.dbReady;
-      // A conta mudou enquanto o resultado esperava na fila: não envia nem paga na conta nova.
-      if (!tourneyIsMine(tourney)) return;
-      if (tourney.dbId) {
-        const res = await trpcMutation('tournament.recordMatchResult', { tournamentId: tourney.dbId, ...payload });
-        if (res && res.coinsAwarded) {
-          TT_P.coins = (TT_P.coins || 0) + res.coinsAwarded;
-          saveP();
-          setTimeout(() => toast('Torneio finalizado! 🪙 +' + res.coinsAwarded + ' moedas', 'unlock', 4000), 600);
-        }
-      } else if (isOver) {
-        // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
-        const bonus = wins === total ? prizeCoins : Math.floor(prizeCoins * wins / total);
-        TT_P.coins = (TT_P.coins || 0) + bonus;
-        saveP();
-        setTimeout(() => toast('Torneio finalizado! 🪙 +' + bonus + ' moedas', 'unlock', 4000), 600);
-      }
-    }).catch(e => console.warn('Tournament record error:', e));
+    // Resultados entram numa lista de pendentes e são enviados em ordem, depois que a
+    // criação do torneio no servidor responde, sempre para o ID da instância que os originou.
+    (tourney.pending = tourney.pending || []).push(payload);
+    enqueueTourneyFlush(tourney);
   }
   // --- Bracket hook ---
   if (BRACKET.currentMatch) {
@@ -2236,6 +2218,54 @@ function renderTournament() {
       <div style="color:var(--txt2);font-size:.8rem">${t.wins} vitórias de ${t.opponents.length}</div>
       <button onclick="startTournament(true)" class="mb mb-yes" style="margin-top:.8rem">🔄 Novo Torneio</button>
     </div>` : ''}`;
+}
+
+// Envia os resultados pendentes de um torneio, em ordem. Uma falha de rede (fetch que não
+// chega ou resposta que não é JSON) mantém o resultado na lista e tenta de novo depois,
+// antes de qualquer rodada seguinte; assim o servidor nunca recebe a rodada 1 sem a 0.
+// Uma recusa do servidor (por exemplo, rodada já registrada) descarta só aquele resultado.
+function enqueueTourneyFlush(t) {
+  t.queue = (t.queue || Promise.resolve()).then(() => flushTourneyResults(t))
+    .catch(e => console.warn('Tournament record error:', e));
+  return t.queue;
+}
+
+async function flushTourneyResults(t) {
+  if (t.dbReady) await t.dbReady;
+  // A conta mudou enquanto os resultados esperavam: não envia nem paga na conta nova.
+  if (!tourneyIsMine(t)) return;
+  const prize = coins => {
+    TT_P.coins = (TT_P.coins || 0) + coins;
+    saveP();
+    setTimeout(() => toast('Torneio finalizado! 🪙 +' + coins + ' moedas', 'unlock', 4000), 600);
+  };
+  if (!t.dbId) {
+    // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
+    t.pending = [];
+    if (t.finished && !t.localPrizePaid) {
+      t.localPrizePaid = true;
+      const total = t.opponents.length;
+      prize(t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
+    }
+    return;
+  }
+  while (t.pending && t.pending.length) {
+    let res = null;
+    try {
+      res = await trpcMutation('tournament.recordMatchResult', { tournamentId: t.dbId, ...t.pending[0] });
+    } catch (e) {
+      if (e instanceof TypeError || e instanceof SyntaxError) {
+        t.retries = (t.retries || 0) + 1;
+        if (t.retries <= 6) setTimeout(() => enqueueTourneyFlush(t), 1000 * 2 ** Math.min(t.retries, 5));
+        console.warn('Tournament record: falha de rede, nova tentativa agendada', e);
+        return;
+      }
+      console.warn('Tournament record recusado pelo servidor:', e);
+    }
+    t.retries = 0;
+    t.pending.shift();
+    if (res && res.coinsAwarded) prize(res.coinsAwarded);
+  }
 }
 
 // O torneio em memória pertence à conta que o criou.
@@ -3833,6 +3863,13 @@ async function createBracketTournament() {
   // Espera também um Piquetes já encerrado: o resultado final dele pode ainda estar na fila.
   const aiTourney = TOURNEY;
   try { await aiTourney.dbReady; await aiTourney.queue; } catch (e) {}
+  // A conta pode ter mudado durante a espera: não cria a chave na sessão de outra pessoa.
+  let luNow = null;
+  try { luNow = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  if (!luNow || (luNow.id ?? null) !== (_lu.id ?? null)) {
+    toast('A conta mudou. Crie a chave de novo.', 'info');
+    return;
+  }
   if (aiTourney.active && !aiTourney.finished) {
     aiTourney.active = false;
     aiTourney.abandoned = true;

@@ -297,6 +297,43 @@ function check(name, ok, detail) {
   await p.unroute('**/api/trpc/tournament.startAI**');
   const nStart2 = sent.filter(s => s.path === 'tournament.startAI').length;
   check('6j. criação adiada não sai depois que a conta muda', deferred.A && deferred.B === null && nStart2 === nStart + 1, { deferred, enviados: nStart2 - nStart });
+  // Falha de rede no envio da rodada 0 (rede cortada uma vez, simulada): o resultado fica
+  // pendente, é reenviado antes da rodada 1 e o torneio termina com prêmio no servidor.
+  await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 2).map(c => c.id); saveP(); startTournament(true); });
+  await settle();
+  let cutOnce = true;
+  await p.route('**/api/trpc/tournament.recordMatchResult**', async route => { if (cutOnce) { cutOnce = false; return route.abort('failed'); } return route.continue(); });
+  const prizeBefore2 = (await prizeToasts()).length;
+  const respBefore2 = responses.length;
+  await p.evaluate(() => playTourneyRound()); await finishShortcut(true); await closeGo();
+  await p.evaluate(() => playTourneyRound()); await finishShortcut(true); await closeGo();
+  await p.waitForFunction(() => (TOURNEY.pending || []).length === 0, null, { timeout: 15000 }).catch(() => {});
+  await settle(); await p.waitForTimeout(1000);
+  await p.unroute('**/api/trpc/tournament.recordMatchResult**');
+  const netResp = responses.slice(respBefore2).map(r => r?.result?.data?.json?.status || r?.error?.json?.message);
+  check('6k. rodada que falhou por rede é reenviada em ordem e o torneio fecha com prêmio', netResp.join(',') === 'active,completed' && (await prizeToasts()).length === prizeBefore2 + 1, { netResp, pending: await p.evaluate(() => TOURNEY.pending) });
+
+  // Chave esperando um envio do Piquetes e troca de conta no meio: a chave não é criada.
+  await p.evaluate(() => { startTournament(true); });
+  await settle();
+  await p.route('**/api/trpc/tournament.recordMatchResult**', async route => { await new Promise(r => setTimeout(r, 1500)); await route.continue(); });
+  await p.evaluate(() => playTourneyRound()); await finishShortcut(true); await closeGo();
+  const nBracket = await p.evaluate(() => 0);
+  let bracketSent = 0;
+  const onReq = r => { if (/tournament\.startBracket/.test(r.url())) bracketSent++; };
+  p.on('request', onReq);
+  await p.evaluate(async () => {
+    const me = localStorage.getItem('truco_local_user');
+    const pr = createBracketTournament();
+    await new Promise(r => setTimeout(r, 300));
+    const u = JSON.parse(me); localStorage.setItem('truco_local_user', JSON.stringify({ ...u, id: (u.id || 0) + 100000 }));
+    await pr;
+    localStorage.setItem('truco_local_user', me);
+  });
+  p.off('request', onReq);
+  await p.unroute('**/api/trpc/tournament.recordMatchResult**');
+  check('6l. chave que esperava o Piquetes não é criada depois que a conta muda', bracketSent === nBracket, { bracketSent });
+  await p.evaluate(() => { TT_P.unlocked = CHARS.slice(0, 3).map(c => c.id); saveP(); });
   check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && startsAfterHome === startsBefore + 1, afterBracket2);
   takeErrs();
 
