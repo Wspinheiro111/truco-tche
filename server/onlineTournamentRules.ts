@@ -71,10 +71,10 @@ export function buildOneVsOneOpeningRound(
 }
 
 /**
- * O confronto de uma partida já jogada: pela sala, ou, para chaves antigas sem sala
- * gravada, pelo par de jogadores (numa eliminatória simples, dois jogadores só se
- * enfrentam uma vez). Não usa só o vencedor: numa nova tentativa, depois de a rodada
- * ter avançado, o vencedor já está no confronto seguinte, que ainda não tem vencedor.
+ * O confronto de uma partida já jogada: pela sala. Só para chaves antigas, gravadas
+ * antes de os confrontos guardarem a sala, procura pelo par de jogadores, e só entre os
+ * confrontos sem sala (numa eliminatória simples, dois jogadores só se enfrentam uma
+ * vez). Um confronto que tem outra sala nunca é escolhido pelo par.
  */
 export function findTournamentMatch(
   rounds: OnlineTournamentMatch[][],
@@ -88,10 +88,84 @@ export function findTournamentMatch(
   }
   for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
     const match = rounds[roundIndex].find(candidate =>
+      !candidate.roomCode &&
       candidate.p2UserId !== null &&
       ((candidate.p1UserId === winnerId && candidate.p2UserId === loserId) ||
         (candidate.p1UserId === loserId && candidate.p2UserId === winnerId)));
     if (match) return { roundIndex, match };
   }
   return null;
+}
+
+export type TournamentBracket = { rounds: OnlineTournamentMatch[][]; currentRound: number };
+
+/**
+ * O que acontece ao aplicar o resultado de uma partida à chave:
+ * - `applied`: o vencedor foi marcado agora (e talvez a rodada fechou);
+ * - `already_applied`: o confronto já tem este mesmo vencedor (nova tentativa legítima);
+ * - `inconsistent`: a chave não permite aplicar com segurança. Quem chama não conclui o
+ *   registro nem avisa sucesso.
+ */
+export type TournamentResultOutcome =
+  | {
+    kind: "applied";
+    bracket: TournamentBracket;
+    roundIndex: number;
+    /** A rodada fechou: vencedores em ordem, e os confrontos com folga avisados agora. */
+    roundClosed: null | { winners: TournamentEntrant[]; byes: OnlineTournamentMatch[] };
+  }
+  | { kind: "already_applied"; roundIndex: number }
+  | { kind: "inconsistent"; reason: string };
+
+function readBracket(raw: string | null | undefined): TournamentBracket | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  const bracket = parsed as Partial<TournamentBracket> | null;
+  if (!bracket || !Array.isArray(bracket.rounds) || !bracket.rounds.every(Array.isArray)) return null;
+  if (!Number.isInteger(bracket.currentRound) || bracket.currentRound! < 0 || bracket.currentRound! >= bracket.rounds.length) return null;
+  return bracket as TournamentBracket;
+}
+
+/**
+ * Aplica o resultado de uma partida à chave (sem gravar nada). Puro: quem chama grava a
+ * chave devolvida na mesma transação que trava a linha do torneio.
+ */
+export function applyTournamentResult(
+  rawBracket: string | null | undefined,
+  roomCode: string,
+  winnerId: number,
+  winnerName: string,
+  loserId: number,
+): TournamentResultOutcome {
+  const bracket = readBracket(rawBracket);
+  if (!bracket) return { kind: "inconsistent", reason: "chave ilegível" };
+  const located = findTournamentMatch(bracket.rounds, roomCode, winnerId, loserId);
+  if (!located) return { kind: "inconsistent", reason: `sala ${roomCode} não está na chave` };
+  const { match, roundIndex } = located;
+  const players = [match.p1UserId, match.p2UserId];
+  if (!players.includes(winnerId) || !players.includes(loserId)) {
+    return { kind: "inconsistent", reason: `jogadores da sala ${roomCode} não conferem com o confronto` };
+  }
+  if (match.winnerId) {
+    if (match.winnerId === winnerId) return { kind: "already_applied", roundIndex };
+    return { kind: "inconsistent", reason: `confronto da sala ${roomCode} já tem outro vencedor (${match.winnerId})` };
+  }
+  if (roundIndex !== bracket.currentRound) {
+    return { kind: "inconsistent", reason: `sala ${roomCode} é da rodada ${roundIndex}, mas a chave está na ${bracket.currentRound}` };
+  }
+  match.winnerId = winnerId;
+  match.winnerName = winnerName;
+  const current = bracket.rounds[roundIndex];
+  const closed = current.every(item => item.winnerId || item.p2UserId === null);
+  if (!closed) return { kind: "applied", bracket, roundIndex, roundClosed: null };
+  return {
+    kind: "applied",
+    bracket,
+    roundIndex,
+    roundClosed: {
+      winners: current.map(item => ({ userId: item.winnerId || item.p1UserId, userName: item.winnerName || item.p1Name })),
+      byes: current.filter(item => item.p2UserId === null && !item.winnerId),
+    },
+  };
 }

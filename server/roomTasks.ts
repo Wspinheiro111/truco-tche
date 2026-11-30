@@ -20,8 +20,12 @@
  * - Tarefas que dependem do estado da mão (próxima mão, tempo esgotado) são descartadas
  *   quando o estado gravado muda. Tarefas duráveis (`durable`, por exemplo o registro do
  *   resultado) nunca são descartadas por isso: elas são idempotentes e conferem no
- *   banco o que já foi feito. Elas também sobrevivem à desistência, com novas
- *   tentativas espaçadas e limitadas.
+ *   banco o que já foi feito. Uma tarefa durável precisa ter a obrigação gravada no
+ *   banco antes de entrar aqui: depois da desistência, quem a conclui é a varredura
+ *   persistente (`onlineResults.ts`), em qualquer instância, e não a memória.
+ * - Cada tarefa com falha tem um dono por vez: a nova tentativa ou a sondagem. Quem
+ *   assume troca a ficha da tarefa; quem perdeu a ficha para depois de cada espera e não
+ *   refaz nem desfaz o que o novo dono fez.
  * - `dispose()` cancela todos os cronômetros, e o que ainda estiver em andamento é
  *   ignorado quando terminar.
  */
@@ -30,9 +34,6 @@ export const ROOM_TASK_RETRY_MS = 3_000;
 export const ROOM_TASK_MAX_FAILURES = 3;
 export const ROOM_HEALTH_PROBE_MS = 15_000;
 export const ROOM_HEALTH_PROBES = 40;
-/** Novas tentativas das tarefas duráveis depois da desistência: 1 por minuto, por 24 h. */
-export const ROOM_DURABLE_RETRY_MS = 60_000;
-export const ROOM_DURABLE_RETRIES = 1_440;
 
 export type RoomTaskHooks = {
   /** Volta a sala ao último estado gravado e reenvia o estado. Não arma cronômetros. */
@@ -64,7 +65,11 @@ export type RoomTaskOptions = {
 };
 
 type Task = () => Promise<unknown>;
-type Entry = { task: Task; options: RoomTaskOptions; mark: unknown };
+/**
+ * `token` identifica o dono atual da tarefa com falha. `running` indica que uma nova
+ * tentativa já está executando a tarefa: a sondagem não a executa ao mesmo tempo.
+ */
+type Entry = { task: Task; options: RoomTaskOptions; mark: unknown; token: number; running: boolean };
 
 export class RoomTaskController {
   failures = 0;
@@ -78,9 +83,7 @@ export class RoomTaskController {
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
   private probing = false;
   private needsResume = false;
-  private durableTimer: ReturnType<typeof setTimeout> | null = null;
-  private durableAttempts = 0;
-  private readonly durableQueue = new Map<string, Entry>();
+  private nextToken = 0;
   /** Muda no `dispose()`: o que estava em andamento antes é ignorado ao terminar. */
   private epoch = 0;
 
@@ -92,7 +95,6 @@ export class RoomTaskController {
       busy: Array.from(this.busy),
       retries: Array.from(this.retries.keys()),
       failing: Array.from(this.failing.keys()),
-      durable: Array.from(this.durableQueue.keys()),
       probeScheduled: this.probeTimer !== null,
       probing: this.probing,
     };
@@ -105,10 +107,22 @@ export class RoomTaskController {
     this.busy.add(label);
     if (this.unavailable) {
       // Em indisponibilidade, quem roda é a sondagem, depois de voltar ao estado gravado.
-      this.failing.set(label, { task, options, mark: this.hooks.version?.() });
+      this.setFailing(label, task, options, this.hooks.version?.());
       return;
     }
     void this.execute(label, task, options);
+  }
+
+  /** Grava a tarefa com falha com uma ficha nova: quem tinha a anterior perde a vez. */
+  private setFailing(label: string, task: Task, options: RoomTaskOptions, mark: unknown): number {
+    const token = ++this.nextToken;
+    this.failing.set(label, { task, options, mark, token, running: false });
+    return token;
+  }
+
+  /** A nova tentativa ainda é dona da tarefa? */
+  private owns(label: string, token: number) {
+    return this.failing.get(label)?.token === token;
   }
 
   /** Cancela tudo o que estava marcado para esta sala (sala apagada). */
@@ -119,22 +133,26 @@ export class RoomTaskController {
     this.busy.clear();
     if (this.probeTimer) clearTimeout(this.probeTimer);
     this.probeTimer = null;
-    if (this.durableTimer) clearTimeout(this.durableTimer);
-    this.durableTimer = null;
-    this.durableQueue.clear();
     this.gaveUp = true;
   }
 
-  private async execute(label: string, task: Task, options: RoomTaskOptions): Promise<void> {
+  /**
+   * Executa a tarefa. `token` é a ficha da nova tentativa que a executa: se a ficha
+   * mudou quando a tarefa termina (a sondagem assumiu ou a tarefa foi refeita), o
+   * resultado desta execução não mexe mais no ciclo.
+   */
+  private async execute(label: string, task: Task, options: RoomTaskOptions, token?: number): Promise<void> {
     const epoch = this.epoch;
     try {
       await task();
     } catch (error) {
       if (epoch !== this.epoch) return;
+      if (token !== undefined && !this.owns(label, token)) return;
       await this.failed(label, task, options, error);
       return;
     }
     if (epoch !== this.epoch) return;
+    if (token !== undefined && !this.owns(label, token)) return;
     this.succeeded(label);
   }
 
@@ -160,7 +178,8 @@ export class RoomTaskController {
     console.error(`[RoomTask] ${this.name}: ${label} falhou (${this.failures}/${ROOM_TASK_MAX_FAILURES}):`, error);
     if (this.unavailable) {
       // Outra tarefa já esgotou o orçamento: a sondagem refaz esta.
-      this.failing.set(label, { task, options, mark: this.failing.get(label)?.mark ?? this.hooks.version?.() });
+      this.setFailing(label, task, options, this.failing.get(label)?.mark ?? this.hooks.version?.());
+      if (!this.probing) this.scheduleProbe();
       return;
     }
     if (this.failures >= ROOM_TASK_MAX_FAILURES && options.onExhausted) {
@@ -174,14 +193,14 @@ export class RoomTaskController {
     const recovered = options.durable ? true : await this.restore(options);
     if (epoch !== this.epoch) return;
     const mark = options.durable ? undefined : this.hooks.version?.();
-    this.failing.set(label, { task, options, mark });
+    const token = this.setFailing(label, task, options, mark);
     // Recalculado depois da espera: outra tarefa pode ter falhado nesse meio tempo.
     if (this.unavailable) return;
     if (this.failures >= ROOM_TASK_MAX_FAILURES) {
       this.enterUnavailable();
       return;
     }
-    this.retries.set(label, setTimeout(() => { void this.retry(label, task, options, recovered); }, ROOM_TASK_RETRY_MS));
+    this.retries.set(label, setTimeout(() => { void this.retry(label, token, recovered); }, ROOM_TASK_RETRY_MS));
   }
 
   /** Volta ao estado gravado. Devolve false se o banco não respondeu. */
@@ -200,12 +219,18 @@ export class RoomTaskController {
     return Boolean(entry && !entry.options.durable && this.hooks.version && this.hooks.version() !== entry.mark);
   }
 
-  private async retry(label: string, task: Task, options: RoomTaskOptions, recovered: boolean) {
+  /**
+   * Nova tentativa, dona da tarefa enquanto tiver a ficha `token`. Depois de cada
+   * espera, confere a ficha de novo: se a sondagem assumiu (e talvez já concluiu e
+   * removeu a tarefa), esta tentativa para sem refazer nada.
+   */
+  private async retry(label: string, token: number, recovered: boolean) {
     const epoch = this.epoch;
-    this.retries.delete(label);
+    if (this.retries.has(label)) this.retries.delete(label);
     // Em indisponibilidade, a tarefa continua ocupada em `failing` e a sondagem a refaz.
-    if (this.gaveUp || this.unavailable) return;
-    if (this.obsolete(this.failing.get(label))) {
+    if (this.gaveUp || this.unavailable || !this.owns(label, token)) return;
+    const entry = this.failing.get(label)!;
+    if (this.obsolete(entry)) {
       // A sala andou (outra jogada, outra instância): a tentativa ficou obsoleta.
       this.dropObsolete(label);
       return;
@@ -213,19 +238,21 @@ export class RoomTaskController {
     // A memória pode ter ficado com o que a tarefa mudou antes de falhar. Sem voltar ao
     // estado gravado, a tarefa não é refeita: ela acharia que já terminou.
     if (!recovered) {
-      const restored = await this.restore(options);
+      const restored = await this.restore(entry.options);
       if (epoch !== this.epoch) return;
+      // A sondagem pode ter assumido durante a espera.
+      if (this.gaveUp || this.unavailable || !this.owns(label, token)) return;
       if (!restored) {
-        await this.failed(label, task, options, new Error("estado gravado indisponível"));
+        await this.failed(label, entry.task, entry.options, new Error("estado gravado indisponível"));
         return;
       }
-      if (this.unavailable) return;
       if (this.obsolete(this.failing.get(label))) {
         this.dropObsolete(label);
         return;
       }
     }
-    void this.execute(label, task, options);
+    entry.running = true;
+    void this.execute(label, entry.task, entry.options, token);
   }
 
   private dropObsolete(label: string) {
@@ -273,8 +300,18 @@ export class RoomTaskController {
     // A sala continua indisponível até a sondagem terminar: uma tarefa marcada no meio
     // dela (por exemplo, o registro do resultado depois do fim) entra na fila e é
     // refeita aqui mesmo.
-    while (healthy && this.failing.size > 0) {
-      const [label, entry] = this.failing.entries().next().value as [string, Entry];
+    while (healthy) {
+      // Tarefas em execução por uma nova tentativa seguem com ela; a sondagem pega as outras.
+      const next = Array.from(this.failing.entries()).find(([, item]) => !item.running);
+      if (!next) break;
+      const [label, entry] = next;
+      // A sondagem assume a tarefa: cancela a nova tentativa marcada e troca a ficha, e
+      // uma nova tentativa que esteja no meio de uma espera para quando acordar.
+      const timer = this.retries.get(label);
+      if (timer) { clearTimeout(timer); this.retries.delete(label); }
+      const token = ++this.nextToken;
+      entry.token = token;
+      entry.running = true;
       if (this.obsolete(entry)) {
         // O estado gravado mudou enquanto a sala estava indisponível (outra instância
         // seguiu a partida): a tarefa antiga não vale mais.
@@ -288,12 +325,15 @@ export class RoomTaskController {
       } catch (error) {
         if (epoch !== this.epoch) return;
         console.error(`[RoomTask] ${this.name}: ${label} falhou de novo na sondagem ${this.probes}:`, error);
+        if (this.owns(label, token)) entry.running = false;
         healthy = false;
         break;
       }
       if (epoch !== this.epoch) return;
-      this.failing.delete(label);
-      this.busy.delete(label);
+      if (this.owns(label, token)) {
+        this.failing.delete(label);
+        this.busy.delete(label);
+      }
     }
     this.probing = false;
     if (healthy) {
@@ -314,47 +354,16 @@ export class RoomTaskController {
 
   private giveUp() {
     console.error(`[RoomTask] ${this.name}: sem recuperação depois de ${this.probes} sondagens; a partida fica no banco para a reconexão.`);
-    const durable = Array.from(this.failing.entries()).filter(([, entry]) => entry.options.durable);
+    const durable = Array.from(this.failing.keys()).filter(label => this.failing.get(label)?.options.durable);
+    this.epoch += 1;
     this.clearRetries();
     this.failing.clear();
     this.busy.clear();
     this.gaveUp = true;
     this.safe("onGiveUp", () => this.hooks.onGiveUp?.());
-    if (durable.length === 0) return;
-    // O resultado não se perde: as tarefas duráveis seguem, espaçadas e limitadas.
-    for (const [label, entry] of durable) this.durableQueue.set(label, entry);
-    console.error(`[RoomTask] ${this.name}: ${durable.map(([label]) => label).join(", ")} seguem pendentes; nova tentativa a cada ${ROOM_DURABLE_RETRY_MS} ms.`);
-    this.scheduleDurable();
-  }
-
-  private scheduleDurable() {
-    if (this.durableTimer || this.durableQueue.size === 0) return;
-    this.durableTimer = setTimeout(() => { void this.runDurable(); }, ROOM_DURABLE_RETRY_MS);
-  }
-
-  private async runDurable() {
-    const epoch = this.epoch;
-    this.durableTimer = null;
-    this.durableAttempts += 1;
-    for (const [label, entry] of Array.from(this.durableQueue.entries())) {
-      try {
-        await entry.task();
-        if (epoch !== this.epoch) return;
-        this.durableQueue.delete(label);
-        console.log(`[RoomTask] ${this.name}: ${label} concluída depois da desistência.`);
-      } catch (error) {
-        if (epoch !== this.epoch) return;
-        console.error(`[RoomTask] ${this.name}: ${label} ainda pendente (${this.durableAttempts}/${ROOM_DURABLE_RETRIES}):`, error);
-        break;
-      }
-    }
-    if (this.durableQueue.size === 0) return;
-    if (this.durableAttempts >= ROOM_DURABLE_RETRIES) {
-      console.error(`[RoomTask] ${this.name}: ${Array.from(this.durableQueue.keys()).join(", ")} não concluídas em ${ROOM_DURABLE_RETRIES} tentativas.`);
-      this.durableQueue.clear();
-      return;
-    }
-    this.scheduleDurable();
+    // A obrigação das tarefas duráveis está gravada no banco: a varredura persistente
+    // conclui, nesta ou em outra instância, sem limite de tentativas.
+    if (durable.length) console.error(`[RoomTask] ${this.name}: ${durable.join(", ")} ficam com a varredura persistente.`);
   }
 
   private safe(hook: string, fn: () => unknown) {
