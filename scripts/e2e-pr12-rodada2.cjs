@@ -1739,6 +1739,122 @@ function check(name, ok, detail) {
     { ai8b, replay8, local8b, db8b }
   );
 
+  // P2-12-R8-01 (rodada 9): a ordem das criações é a ordem das intenções do jogador, mesmo
+  // quando uma delas fica esperando a sincronização do Piquetes anterior. A criação do
+  // Piquetes P0 fica 1,5 s sem chegar ao servidor (simulado, page.route): enquanto isso, o
+  // jogador pede a chave X e depois o Piquetes Y. A espera de X termina depois do pedido de Y.
+  const intentRace = (kind, names) =>
+    p.evaluate(
+      async ([kind, names]) => {
+        const setNames = names => {
+          document.getElementById("bracket-name-input").value = "Torneio Gaúcho";
+          names.forEach((n, i) => {
+            const el = document.getElementById("bp-name-" + i);
+            if (el) el.value = n;
+          });
+        };
+        const sleep = ms => new Promise(r => setTimeout(r, ms));
+        const unsyncedBefore = TOURNEY_UNSYNCED.size;
+        startTournament(true); // P0: a criação fica retida, é a "sincronização em andamento"
+        let pBracket = null;
+        if (kind === "bracket-then-ai") {
+          setNames(names);
+          pBracket = createBracketTournament(); // X, pedida primeiro
+          await sleep(200);
+          startTournament(true); // Y, pedido depois
+        } else {
+          await sleep(100);
+          startTournament(true); // Y, pedido primeiro
+          await sleep(100);
+          setNames(names);
+          pBracket = createBracketTournament(); // X, pedida depois
+        }
+        const y = TOURNEY;
+        await pBracket;
+        await y.dbReady;
+        await sleep(400);
+        return {
+          yActive: !!y.active,
+          yAbandoned: !!y.abandoned,
+          yDbId: y.dbId,
+          yIsCurrent: TOURNEY === y,
+          bracketDbId: BRACKET.dbId,
+          bracketPlayers: (BRACKET.players || []).map(x => x.name),
+          unsyncedDelta: TOURNEY_UNSYNCED.size - unsyncedBefore,
+        };
+      },
+      [kind, names]
+    );
+  const holdFirstAI = async (log) => {
+    let n = 0;
+    await p.route("**/api/trpc/tournament.startAI**", async route => {
+      log.push("piquetes");
+      if (n++ === 0) await new Promise(r => setTimeout(r, 1500));
+      return route.continue();
+    });
+    await p.route("**/api/trpc/tournament.startBracket**", route => {
+      log.push("chave");
+      return route.continue();
+    });
+  };
+  const releaseRoutes = async () => {
+    await p.unroute("**/api/trpc/tournament.startAI**");
+    await p.unroute("**/api/trpc/tournament.startBracket**");
+  };
+
+  // (a) chave X pedida primeiro, Piquetes Y depois: Y é a ação mais recente e fica ativo.
+  await openBracketSetup();
+  const log9a = [];
+  await holdFirstAI(log9a);
+  const r9a = await intentRace("bracket-then-ai", ["Raul", "Rosa"]);
+  await releaseRoutes();
+  const db9a = { active: await activeOf(idA), raul: await rowsLike(idA, "Raul") };
+  check(
+    "6ai. chave pedida antes de um novo Piquetes, ainda esperando a sincronização do anterior: o Piquetes mais recente fica como único ativo e a chave mais antiga não o abandona",
+    r9a.yActive &&
+      !r9a.yAbandoned &&
+      r9a.yIsCurrent &&
+      r9a.yDbId &&
+      r9a.unsyncedDelta === 0 &&
+      (!db9a.active ||
+        (db9a.active.length === 1 &&
+          db9a.active[0].id === r9a.yDbId &&
+          db9a.active[0].type === "ai")),
+    { r9a, log9a, db9a }
+  );
+
+  // (b) ordem inversa: Piquetes Y pedido primeiro, chave X depois: X é a mais recente, fica
+  // ativa e na tela, e o Y é abandonado também aqui. Depois, uma terceira chave Z mostra que
+  // a fila não ficou travada.
+  await openBracketSetup();
+  const log9b = [];
+  await holdFirstAI(log9b);
+  const r9b = await intentRace("ai-then-bracket", ["Saul", "Sara"]);
+  await releaseRoutes();
+  const db9b = { active: await activeOf(idA), saul: await rowsLike(idA, "Saul") };
+  await openBracketSetup();
+  const z9 = await mkBracket(["Tato", "Tina"]);
+  const db9z = { active: await activeOf(idA) };
+  check(
+    "6aj. ordem inversa: Piquetes pedido antes da chave; a chave mais recente fica ativa e na tela, o Piquetes é abandonado aqui e no servidor, e a fila não trava (uma terceira chave é criada)",
+    r9b.bracketDbId &&
+      r9b.bracketPlayers[0] === "Saul" &&
+      !r9b.yActive &&
+      r9b.yAbandoned &&
+      r9b.unsyncedDelta === 0 &&
+      z9.dbId &&
+      z9.dbId !== r9b.bracketDbId &&
+      z9.players[0] === "Tato" &&
+      (!db9b.active ||
+        (db9b.active.length === 1 &&
+          db9b.active[0].id === r9b.bracketDbId &&
+          db9b.active[0].type === "bracket" &&
+          db9b.saul.length === 1 &&
+          db9z.active.length === 1 &&
+          db9z.active[0].id === z9.dbId)),
+    { r9b, log9b, db9b, z9, db9z }
+  );
+
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
   // como pago; quando o armazenamento volta, o prêmio entra uma vez. O aviso confere a
   // conta na hora de aparecer.

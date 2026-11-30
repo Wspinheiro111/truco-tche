@@ -4124,43 +4124,11 @@ async function createBracketTournament() {
     return !!lu && (lu.id ?? null) === ownerId;
   };
 
-  // Criar a chave no servidor abandona o Torneio dos Piquetes ativo deste usuário.
-  // Os resultados pendentes do Piquetes saem antes. Espera também um Piquetes já
-  // encerrado: o resultado final dele pode ainda estar na fila.
-  const aiTourney = TOURNEY;
-  try {
-    await aiTourney.dbReady;
-    await Promise.all([aiTourney.queue, ...[...TOURNEY_UNSYNCED].filter(t => t.ownerId === ownerId).map(t => t.queue)]);
-  } catch (e) {}
-  // A conta pode ter mudado durante a espera: não cria a chave na sessão de outra pessoa.
-  if (!sameOwner()) { toast('A conta mudou. Crie a chave de novo.', 'info'); return; }
-  // Resultado do Piquetes ainda não confirmado pelo servidor: criar a chave agora
-  // abandonaria o torneio no servidor e o resultado se perderia.
-  const stuckAi = unsyncedTourneyOf(ownerId);
-  if (stuckAi) {
-    toast('Um resultado do Torneio dos Piquetes ainda aguarda sincronização. Tente de novo em instantes.', 'info');
-    enqueueTourneyFlush(stuckAi);
-    return;
-  }
-
-  // Generate first round locally
-  const n = players.length;
-  const firstMatches = [];
-  for (let i = 0; i < Math.floor(n / 2); i++) {
-    firstMatches.push({ p1: { ...players[i], av: players[i].avatar }, p2: { ...players[n - 1 - i], av: players[n - 1 - i].avatar }, winner: null, score: null });
-  }
-  let rounds = [{ name: getBracketRoundName(n), matches: firstMatches }];
-  let dbId = null;
-  const mapRounds = rs => rs.map(r => ({
-    ...r,
-    matches: r.matches.map(m => ({
-      ...m,
-      p1: { ...m.p1, av: m.p1.avatar },
-      p2: { ...m.p2, av: m.p2.avatar },
-      winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
-    }))
-  }));
-
+  // A ordem das criações é a ordem das intenções do jogador, e não a ordem em que as esperas
+  // assíncronas terminam. Por isso o número da tentativa (clientSeq, a mesma numeração do
+  // Piquetes) e o lugar na fila da conta são reservados AGORA, antes de qualquer espera.
+  // As esperas abaixo só adiam o envio; depois delas a intenção é revalidada (isLatest).
+  //
   // Identidade desta tentativa de criação: o servidor guarda na chave e reconhece num
   // reenvio. É ela, e não o nome, que diz se uma chave ativa é desta tentativa.
   // Uma criação ainda não confirmada guarda a identidade: tocar em "Tente de novo" com a
@@ -4191,6 +4159,51 @@ async function createBracketTournament() {
   let releaseCreate;
   const myCreate = new Promise(r => { releaseCreate = r; });
   BRACKET_CREATE_CHAIN.set(ownerId, prevCreate.then(() => myCreate));
+
+  // Criar a chave no servidor abandona o Torneio dos Piquetes ativo deste usuário.
+  // Os resultados pendentes do Piquetes saem antes. Espera também um Piquetes já
+  // encerrado: o resultado final dele pode ainda estar na fila. Só espera os torneios que
+  // já existiam quando o jogador pediu esta chave (uid até aqui): um Piquetes pedido depois
+  // entra na fila atrás desta criação e espera por ela, e esperar por ele aqui fecharia um
+  // ciclo entre a fila de criação e a fila de resultados.
+  const aiTourney = TOURNEY;
+  const uidAtIntent = TOURNEY_SEQ;
+  try {
+    await aiTourney.dbReady;
+    await Promise.all([aiTourney.queue, ...[...TOURNEY_UNSYNCED].filter(t => t.ownerId === ownerId && t.uid <= uidAtIntent).map(t => t.queue)]);
+  } catch (e) {}
+  // A conta pode ter mudado durante a espera: não cria a chave na sessão de outra pessoa.
+  // Toda saída antes do envio libera o lugar desta criação na fila da conta.
+  if (!sameOwner()) { releaseCreate(); toast('A conta mudou. Crie a chave de novo.', 'info'); return; }
+  // Resultado do Piquetes ainda não confirmado pelo servidor: criar a chave agora
+  // abandonaria o torneio no servidor e o resultado se perderia.
+  const stuckAi = unsyncedTourneyOf(ownerId);
+  if (stuckAi) {
+    releaseCreate();
+    toast('Um resultado do Torneio dos Piquetes ainda aguarda sincronização. Tente de novo em instantes.', 'info');
+    enqueueTourneyFlush(stuckAi);
+    return;
+  }
+
+  // Generate first round locally
+  const n = players.length;
+  const firstMatches = [];
+  for (let i = 0; i < Math.floor(n / 2); i++) {
+    firstMatches.push({ p1: { ...players[i], av: players[i].avatar }, p2: { ...players[n - 1 - i], av: players[n - 1 - i].avatar }, winner: null, score: null });
+  }
+  let rounds = [{ name: getBracketRoundName(n), matches: firstMatches }];
+  let dbId = null;
+  const mapRounds = rs => rs.map(r => ({
+    ...r,
+    matches: r.matches.map(m => ({
+      ...m,
+      p1: { ...m.p1, av: m.p1.avatar },
+      p2: { ...m.p2, av: m.p2.avatar },
+      winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
+    }))
+  }));
+
+  // Espera as criações pedidas antes desta (a reserva da ordem foi feita acima, na intenção).
   await prevCreate;
   try {
   // Enquanto esperava, a conta mudou ou o jogador já pediu outra chave: esta não é enviada.
