@@ -245,14 +245,14 @@ function saveMatchHistory(entry){
   if(!entry.replay&&TT_G.replay){
     entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char,finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};
   }
-  const h=loadHistory();
+  const h=loadLocalHistory();
   h.unshift(entry);
   if(h.length>30)h.splice(30);
   localStorage.setItem('truco_hist',JSON.stringify(h));
 }
 
 function renderHistory(){
-  const h=loadHistory();
+  const h=loadLocalHistory();
   const body=document.getElementById('history-body');
   if(!h.length){body.innerHTML='<p style="color:var(--txt3);font-style:italic;text-align:center;padding:2rem">Nenhuma partida jogada ainda.</p>';return;}
   body.innerHTML=h.map(e=>{
@@ -272,91 +272,123 @@ function renderHistory(){
   }).join('');
 }
 
+const ESTADOS_BR=[
+  {uf:'AC',nome:'Acre'},{uf:'AL',nome:'Alagoas'},{uf:'AP',nome:'Amapá'},{uf:'AM',nome:'Amazonas'},
+  {uf:'BA',nome:'Bahia'},{uf:'CE',nome:'Ceará'},{uf:'DF',nome:'Distrito Federal'},{uf:'ES',nome:'Espírito Santo'},
+  {uf:'GO',nome:'Goiás'},{uf:'MA',nome:'Maranhão'},{uf:'MT',nome:'Mato Grosso'},{uf:'MS',nome:'Mato Grosso do Sul'},
+  {uf:'MG',nome:'Minas Gerais'},{uf:'PA',nome:'Pará'},{uf:'PB',nome:'Paraíba'},{uf:'PR',nome:'Paraná'},
+  {uf:'PE',nome:'Pernambuco'},{uf:'PI',nome:'Piauí'},{uf:'RJ',nome:'Rio de Janeiro'},{uf:'RN',nome:'Rio Grande do Norte'},
+  {uf:'RS',nome:'Rio Grande do Sul'},{uf:'RO',nome:'Rondônia'},{uf:'RR',nome:'Roraima'},{uf:'SC',nome:'Santa Catarina'},
+  {uf:'SP',nome:'São Paulo'},{uf:'SE',nome:'Sergipe'},{uf:'TO',nome:'Tocantins'}
+];
+
+// Cada chamada de renderRanking() recebe um número; só a mais recente pode desenhar o
+// resultado. Assim uma resposta lenta de um filtro antigo nunca substitui a do filtro atual.
+let _rankingReq = 0;
+
+function _rankingMsg(panel, text, color, withRetry) {
+  panel.innerHTML = '';
+  const box = document.createElement('div');
+  box.style.cssText = 'text-align:center;padding:2rem;color:' + color;
+  const p = document.createElement('div');
+  p.textContent = text;
+  box.appendChild(p);
+  if (withRetry) {
+    const b = document.createElement('button');
+    b.className = 'mb mb-yes';
+    b.style.marginTop = '.8rem';
+    b.textContent = 'Tentar de novo';
+    b.onclick = () => renderRanking();
+    box.appendChild(b);
+  }
+  panel.appendChild(box);
+}
+
 async function renderRanking() {
   const body = document.getElementById('ranking-body');
-  
+  if (!body) return;
+  const reqId = ++_rankingReq;
+
   // Filtros de estado e cidade
   const filterState = window._rankingFilterState || '';
   const filterCity = window._rankingFilterCity || '';
 
-  body.innerHTML = `
-    <div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem">
-      <div style="font-size:.7rem;color:var(--txt3);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.08em">Filtrar por região</div>
-      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
-        <select id="rank-filter-state" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem">
-          <option value="">Todos os estados</option>
-          ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
-        </select>
-        <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${escapeRoomText(filterCity)}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
-        <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
-      </div>
-    </div>
-    <div style="text-align:center;padding:2rem;color:var(--txt3)">
-      <div style="font-size:1.5rem;margin-bottom:.5rem">⏳</div>
-      <div>Carregando ranking...</div>
-    </div>
-  `;
-
-  try {
-    const params = new URLSearchParams();
-    if(filterState) params.append('state', filterState);
-    if(filterCity) params.append('city', filterCity);
-    const ranking = await callTRPC('localAuth.ranking', params.toString() ? { state: filterState || undefined, city: filterCity || undefined } : {});
-
-    if(!ranking || ranking.length === 0) {
-      body.innerHTML += `<div style="text-align:center;padding:2rem;color:var(--txt3)">Nenhum jogador encontrado com esses filtros.</div>`;
-      return;
-    }
-
-    const rows = ranking.map((r, i) => {
-      const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] : `${i+1}º`;
-      return `<tr>
-        <td style="text-align:center;font-size:1.1rem">${medal}</td>
-        <td style="font-weight:600">${escapeRoomText(r.name || 'Anônimo')}</td>
-        <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${escapeRoomText(r.state || '--')} ${r.city ? `/ ${escapeRoomText(r.city)}` : ''}</td>
-        <td style="text-align:center;font-weight:700;color:var(--green)">${r.wins}</td>
-        <td style="text-align:center;color:var(--red)">${r.losses}</td>
-        <td style="text-align:center;color:var(--txt3)">${r.total}</td>
-        <td style="text-align:center;font-weight:700;color:var(--gold-d)">${r.winRate}%</td>
-      </tr>`;
-    }).join('');
-
-    const filterInfo = filterState || filterCity ? `<div style="font-size:.7rem;color:var(--txt3);margin-bottom:.5rem">Filtrado: ${filterState ? ESTADOS_BR.find(e=>e.uf===filterState)?.nome : 'Todos'} ${filterCity ? `/ ${filterCity}` : ''}</div>` : '';
-
+  // O formulário é montado uma vez e fica; só o painel de resultados troca de conteúdo.
+  if (!document.getElementById('rank-results')) {
     body.innerHTML = `
       <div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem">
         <div style="font-size:.7rem;color:var(--txt3);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.08em">Filtrar por região</div>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
           <select id="rank-filter-state" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem">
             <option value="">Todos os estados</option>
-            ${ESTADOS_BR.map(e=>`<option value="${e.uf}" ${filterState===e.uf?'selected':''}>${e.uf} - ${e.nome}</option>`).join('')}
+            ${ESTADOS_BR.map(e=>`<option value="${e.uf}">${e.uf} - ${e.nome}</option>`).join('')}
           </select>
-          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" value="${escapeRoomText(filterCity)}" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
+          <input id="rank-filter-city" type="text" placeholder="Cidade (opcional)" style="flex:1;min-width:120px;padding:.4rem;border:1px solid var(--bdr);border-radius:var(--r);background:var(--bg);color:var(--txt1);font-size:.75rem" />
           <button onclick="applyRankingFilter()" style="padding:.4rem .8rem;background:var(--gold);color:#000;border:none;border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🔍 Filtrar</button>
         </div>
       </div>
-      ${filterInfo}
-      <div style="overflow-x:auto">
-        <table class="rank-table" style="width:100%;border-collapse:collapse">
-          <thead>
-            <tr style="background:var(--surf);border-bottom:2px solid var(--bdr)">
-              <th style="padding:.5rem;text-align:center">#</th>
-              <th style="padding:.5rem;text-align:left">Jogador</th>
-              <th style="padding:.5rem;text-align:center">Região</th>
-              <th style="padding:.5rem;text-align:center">Vitórias</th>
-              <th style="padding:.5rem;text-align:center">Derrotas</th>
-              <th style="padding:.5rem;text-align:center">Total</th>
-              <th style="padding:.5rem;text-align:center">% Vit.</th>
-            </tr>
-          </thead>
-          <tbody>${rows}</tbody>
-        </table>
-      </div>
+      <div id="rank-filter-info" style="font-size:.7rem;color:var(--txt3);margin-bottom:.5rem"></div>
+      <div id="rank-results"></div>
     `;
-  } catch(err) {
-    console.error('Erro ao carregar ranking:', err);
-    body.innerHTML += `<div style="text-align:center;padding:2rem;color:var(--red)">Erro ao carregar ranking. Tente novamente.</div>`;
   }
+  // Valores do filtro entram pelas propriedades do DOM, nunca dentro de HTML.
+  document.getElementById('rank-filter-state').value = filterState;
+  document.getElementById('rank-filter-city').value = filterCity;
+  const info = document.getElementById('rank-filter-info');
+  info.textContent = filterState || filterCity
+    ? 'Filtrado: ' + (filterState ? (ESTADOS_BR.find(e => e.uf === filterState)?.nome || filterState) : 'Todos') + (filterCity ? ' / ' + filterCity : '')
+    : '';
+  const panel = document.getElementById('rank-results');
+  _rankingMsg(panel, '⏳ Carregando ranking...', 'var(--txt3)', false);
+
+  let ranking;
+  try {
+    ranking = await window.trpcQuery('localAuth.ranking', { state: filterState || undefined, city: filterCity || undefined });
+  } catch (err) {
+    if (reqId !== _rankingReq) return;
+    console.error('Erro ao carregar ranking:', err);
+    _rankingMsg(panel, 'Erro ao carregar ranking.', 'var(--red)', true);
+    return;
+  }
+  if (reqId !== _rankingReq) return; // resposta de um filtro antigo: descarta
+
+  if (!Array.isArray(ranking) || ranking.length === 0) {
+    _rankingMsg(panel, filterState || filterCity ? 'Nenhum jogador encontrado com esses filtros.' : 'Ninguém entrou no ranking ainda.', 'var(--txt3)', false);
+    return;
+  }
+
+  const esc = v => escapeRoomText(String(v ?? ''));
+  const rows = ranking.map((r, i) => {
+    const medal = i < 3 ? ['🥇', '🥈', '🥉'][i] : `${i+1}º`;
+    return `<tr>
+      <td style="text-align:center;font-size:1.1rem">${medal}</td>
+      <td style="font-weight:600">${escapeRoomText(r.name || 'Anônimo')}</td>
+      <td style="text-align:center;font-size:.75rem;color:var(--txt3)">${escapeRoomText(r.state || '--')} ${r.city ? `/ ${escapeRoomText(r.city)}` : ''}</td>
+      <td style="text-align:center;font-weight:700;color:var(--green)">${esc(r.wins)}</td>
+      <td style="text-align:center;color:var(--red)">${esc(r.losses)}</td>
+      <td style="text-align:center;color:var(--txt3)">${esc(r.total)}</td>
+      <td style="text-align:center;font-weight:700;color:var(--gold-d)">${esc(r.winRate)}%</td>
+    </tr>`;
+  }).join('');
+
+  panel.innerHTML = `
+    <div style="overflow-x:auto">
+      <table class="rank-table" style="width:100%;border-collapse:collapse">
+        <thead>
+          <tr style="background:var(--surf);border-bottom:2px solid var(--bdr)">
+            <th style="padding:.5rem;text-align:center">#</th>
+            <th style="padding:.5rem;text-align:left">Jogador</th>
+            <th style="padding:.5rem;text-align:center">Região</th>
+            <th style="padding:.5rem;text-align:center">Vitórias</th>
+            <th style="padding:.5rem;text-align:center">Derrotas</th>
+            <th style="padding:.5rem;text-align:center">Total</th>
+            <th style="padding:.5rem;text-align:center">% Vit.</th>
+          </tr>
+        </thead>
+        <tbody>${rows}</tbody>
+      </table>
+    </div>
+  `;
 }
 
 function applyRankingFilter() {
@@ -709,45 +741,35 @@ function endGame(winner){
   // Per-char stats
   addCharStat(TT_G.char.id,hw);
   // --- Tournament hook (AI) ---
-  if (TOURNEY.active) {
-    if (!TOURNEY.results) TOURNEY.results = [];
-    if (!TOURNEY.scores) TOURNEY.scores = [];
+  const tourney = claimTourneyRound();
+  if (tourney) {
     const won = winner === 'hu';
     const scoreStr = TT_G.score.hu + '×' + TT_G.score.ai;
-    TOURNEY.results[TOURNEY.round] = won ? 'win' : 'lose';
-    TOURNEY.scores[TOURNEY.round] = scoreStr;
-    if (won) TOURNEY.wins = (TOURNEY.wins || 0) + 1;
-    else TOURNEY.losses = (TOURNEY.losses || 0) + 1;
-    const roundIdx = TOURNEY.round;
-    TOURNEY.round++;
-    const isOver = TOURNEY.round >= TOURNEY.opponents.length;
-    // Persist match result to server
-    if (TOURNEY.dbId) {
-      const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
-      trpcMutation('tournament.recordMatchResult', {
-        tournamentId: TOURNEY.dbId,
-        result: won ? 'win' : 'lose',
-        score: scoreStr,
-        scorePlayer: TT_G.score.hu,
-        scoreOpponent: TT_G.score.ai,
-        opponentName: TT_G.char.name,
-        opponentAvatar: TT_G.char.av,
-        durationSeconds: dur,
-        roundIndex: roundIdx,
-        matchIndex: 0,
-      }).then(res => {
-        if (res && res.coinsAwarded) {
-          TT_P.coins = (TT_P.coins || 0) + res.coinsAwarded;
-          saveP();
-          setTimeout(() => toast('Torneio finalizado! 🪙 +' + res.coinsAwarded + ' moedas', 'unlock', 4000), 600);
-        }
-      }).catch(e => console.warn('Tournament record error:', e));
-    } else if (isOver) {
-      const bonus = TOURNEY.wins === TOURNEY.opponents.length ? TOURNEY.prizeCoins : Math.floor(TOURNEY.prizeCoins * TOURNEY.wins / TOURNEY.opponents.length);
-      TT_P.coins = (TT_P.coins || 0) + bonus;
-      saveP();
-      setTimeout(() => toast('Torneio finalizado! 🪙 +' + bonus + ' moedas', 'unlock', 4000), 600);
-    }
+    tourney.results[tourney.round] = won ? 'win' : 'lose';
+    tourney.scores[tourney.round] = scoreStr;
+    if (won) tourney.wins = (tourney.wins || 0) + 1;
+    else tourney.losses = (tourney.losses || 0) + 1;
+    const roundIdx = tourney.round;
+    tourney.round++;
+    const isOver = tourney.round >= tourney.opponents.length;
+    // Torneio acabou: sai do estado "ativo" mas guarda o resultado para a tela final.
+    if (isOver) { tourney.active = false; tourney.finished = true; }
+    const payload = {
+      result: won ? 'win' : 'lose',
+      score: scoreStr,
+      scorePlayer: TT_G.score.hu,
+      scoreOpponent: TT_G.score.ai,
+      opponentName: TT_G.char.name,
+      opponentAvatar: TT_G.char.av,
+      durationSeconds: _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined,
+      roundIndex: roundIdx,
+      matchIndex: 0,
+    };
+    // Resultados entram numa lista de pendentes e são enviados em ordem, depois que a
+    // criação do torneio no servidor responde, sempre para o ID da instância que os originou.
+    (tourney.pending = tourney.pending || []).push(payload);
+    TOURNEY_UNSYNCED.add(tourney);
+    enqueueTourneyFlush(tourney);
   }
   // --- Bracket hook ---
   if (BRACKET.currentMatch) {
@@ -1543,7 +1565,7 @@ function showFlorChallenge(){
 function resolveFlor(accept){
   closeModal('m-flor');
   const nextPhase=TT_G.trucoPendEnv?'truco_neg':'playing';
-  const nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
+  let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
@@ -1558,9 +1580,17 @@ function resolveFlor(accept){
     toast(winner==='hu'?`Flor sua! +${pts} 🌸`:`Bagual leva Flor +${pts}`,winner==='hu'?'win':'lose');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   }
+  // Flor cantada em resposta a um Truco: volta para a resposta do Truco, como o Envido
+  // faz em afterEnvido(). Sem isso o jogo ficava em truco_neg sem modal e sem vez da IA.
+  if(nextPhase==='truco_neg'){
+    TT_G.phase='truco_neg';TT_G.turn=nextTurn;renderAll();
+    if(nextTurn==='hu')showTrucoModal();
+    else{bubbleSay('',true);setTimeout(aiRespondTruco,1100);}
+    return;
+  }
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nextTurn==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nextTurn='hu';
-  TT_G.phase=nextPhase==='truco_neg'?'truco_neg':'playing';TT_G.turn=nextTurn;
+  TT_G.phase='playing';TT_G.turn=nextTurn;
   renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
   if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
 }
@@ -2000,7 +2030,11 @@ function hideTips(){
 // ══════════════════════════════════════════════════════════════
 //  MATCH HISTORY
 // ══════════════════════════════════════════════════════════════
-function loadHistory(){try{return JSON.parse(localStorage.getItem('truco_hist')||'[]');}catch(e){return[];}}
+// Histórico local (partidas contra a IA neste aparelho). Não confundir com
+// window.loadHistory(period), que carrega o histórico do servidor na janela da conta.
+// Histórico local: só itens que são objetos (descarta null, números, strings, arrays
+// e JSON corrompido), para que Histórico e Replay nunca leiam campo de algo que não é partida.
+function loadLocalHistory(){try{const h=JSON.parse(localStorage.getItem('truco_hist')||'[]');return Array.isArray(h)?h.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];}catch(e){return[];}}
 // ══════════════════════════════════════════════════════════════
 //  GAME SAVE / RESTORE
 // ══════════════════════════════════════════════════════════════
@@ -2065,7 +2099,41 @@ function ctxSlang(ctx){
 // ══════════════════════════════════════════════════════════════
 //  TOURNAMENT SYSTEM — with tRPC persistence
 // ══════════════════════════════════════════════════════════════
-let TOURNEY = { active: false, round: 0, opponents: [], coins: 0, dbId: null };
+let TOURNEY_SEQ = 0;
+let TOURNEY = { uid: 0, active: false, finished: false, round: 0, opponents: [], coins: 0, dbId: null };
+// Último torneio de cada conta nesta página. Quando outra conta cria um torneio, o da
+// conta anterior continua aqui, com os resultados pendentes, e volta quando ela voltar.
+const TOURNEY_BY_OWNER = new Map();
+function currentLocalUserId() {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  return lu ? (lu.id ?? null) : undefined;
+}
+// Se o torneio em memória é de outra conta e a conta atual tem um torneio nesta página,
+// volta para o dela.
+function restoreTourneyForCurrentUser() {
+  const me = currentLocalUserId();
+  if (me === undefined || TOURNEY.ownerId === me) return;
+  const mine = TOURNEY_BY_OWNER.get(me);
+  if (mine) TOURNEY = mine;
+}
+// Todo torneio que ainda tem resultado a entregar, de qualquer conta, separado do torneio
+// que está na tela. Um torneio sai daqui só quando o servidor confirmou todos os resultados.
+const TOURNEY_UNSYNCED = new Set();
+// Retoma o envio de todos os torneios da conta atual que têm resultado guardado.
+function resumeTourneyQueuesForCurrentUser() {
+  for (const t of [...TOURNEY_UNSYNCED]) {
+    if ((!t.pending || !t.pending.length) && !t.prizeUndelivered) { TOURNEY_UNSYNCED.delete(t); continue; }
+    if (tourneyIsMine(t) && (!t.syncConflict || t.prizeUndelivered)) enqueueTourneyFlush(t);
+  }
+}
+// Algum torneio desta conta tem resultado esperando o servidor por falha temporária?
+function unsyncedTourneyOf(ownerId) {
+  for (const t of TOURNEY_UNSYNCED) {
+    if (t.ownerId === ownerId && t.pending && t.pending.length && !t.syncConflict) return t;
+  }
+  return null;
+}
 let _currentTourneyTab = 'piquetes';
 
 // ── Tab switching ──
@@ -2082,7 +2150,7 @@ function switchTourneyTab(tab) {
 }
 
 // ── Start AI Tournament (Torneio dos Piquetes) ──
-function startTournament() {
+function startTournament(forceNew) {
   const _lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   if (!_lu) {
     window._pendingGameChar = 'tournament';
@@ -2092,19 +2160,123 @@ function startTournament() {
     if (infoEl) { infoEl.textContent = 'Faça login para participar do torneio!'; infoEl.classList.remove('hidden'); }
     return;
   }
+  // Torneio em andamento (inclusive na rodada 0) ou já encerrado: o cartão da Home
+  // reabre a tela dele em vez de criar outro. Só o botão "Novo Torneio" passa forceNew.
+  // Só retoma um torneio do mesmo usuário: trocar de conta sem recarregar a página
+  // não pode reabrir (nem enviar resultados para) o torneio de outra pessoa.
+  const ownerId = _lu.id ?? null;
+  restoreTourneyForCurrentUser();
+  if (!forceNew && (TOURNEY.active || TOURNEY.finished) && TOURNEY.ownerId === ownerId) {
+    renderTournament();
+    show('tournament-scr');
+    switchTourneyTab('piquetes');
+    return;
+  }
+  // Um resultado deste usuário que ainda não chegou ao servidor (a rede falhou) segura o
+  // torneio novo: criar outro agora abandonaria o atual no servidor e o resultado se perderia.
+  const waiting = unsyncedTourneyOf(ownerId);
+  if (waiting && waiting.syncWaiting) {
+    toast('Um resultado do torneio ainda aguarda sincronização. Tente de novo em instantes.', 'info');
+    TOURNEY = waiting;
+    TOURNEY_BY_OWNER.set(ownerId, waiting);
+    enqueueTourneyFlush(waiting);
+    renderTournament();
+    show('tournament-scr');
+    switchTourneyTab('piquetes');
+    return;
+  }
   const pool = CHARS.filter(c => TT_P.unlocked.includes(c.id)).sort((a, b) => a.diff - b.diff);
   if (pool.length < 2) { toast('Desbloqueie mais personagens para o torneio!', 'info'); return; }
   const prizeCoins = pool.length * 100;
-  TOURNEY = { active: true, round: 0, opponents: pool, prizeCoins, wins: 0, losses: 0, results: [], dbId: null };
+  // Cada torneio é uma instância com identidade própria (uid). O ID do servidor e a fila de
+  // resultados ficam nela, então uma resposta atrasada nunca cai em outro torneio.
+  const inst = {
+    uid: ++TOURNEY_SEQ, ownerId, active: true, finished: false, round: 0, opponents: pool, prizeCoins,
+    wins: 0, losses: 0, results: [], scores: [], dbId: null, dbReady: null, queue: Promise.resolve(),
+  };
+  const prev = TOURNEY;
+  TOURNEY = inst;
+  TOURNEY_BY_OWNER.set(ownerId, inst);
 
-  // Persist to server
-  trpcMutation('tournament.startAI', {
-    name: 'Torneio dos Piquetes',
-    opponentIds: pool.map(c => c.id),
-    prizeCoins,
-  }).then(res => {
-    if (res && res.tournamentId) TOURNEY.dbId = res.tournamentId;
-  }).catch(e => console.warn('Tournament persist error:', e));
+  // Criar o Piquetes e criar uma chave abandonam, no servidor, o torneio ativo da conta.
+  // Por isso as duas criações andam na mesma fila por conta (BRACKET_CREATE_CHAIN) e na
+  // mesma numeração do aparelho (BRACKET_CREATE_SEQ): este Piquetes só é enviado depois
+  // que uma chave pedida antes dele teve resposta (ou falhou e foi conferida), e uma chave
+  // mais antiga que ainda chegue ao servidor depois dele é recusada lá, em vez de abandoná-lo.
+  // Ele passa a ser a criação mais recente da conta: uma chave pedida antes e ainda não
+  // enviada não sai mais, e a resposta de uma já enviada não mexe na tela.
+  const attempt = ++BRACKET_CREATE_SEQ;
+  BRACKET_LATEST_ATTEMPT.set(ownerId, attempt);
+  const prevCreate = BRACKET_CREATE_CHAIN.get(ownerId) || Promise.resolve();
+  let releaseCreate;
+  const myCreate = new Promise(r => { releaseCreate = r; });
+  BRACKET_CREATE_CHAIN.set(ownerId, prevCreate.then(() => myCreate));
+
+  // Persist to server. Criar um torneio no servidor abandona o torneio ativo anterior,
+  // então a criação só sai depois que o anterior terminou de ser criado e de enviar
+  // seus resultados pendentes. Assim o servidor fica com este como o torneio ativo.
+  // Espera também todos os torneios desta conta que ainda têm resultado a entregar.
+  const ownUnsynced = [...TOURNEY_UNSYNCED].filter(t => t.ownerId === ownerId && t !== inst);
+  inst.dbReady = Promise.resolve(prev && prev.dbReady)
+    .then(() => Promise.all([prev && prev.queue, ...ownUnsynced.map(t => t.queue)]))
+    .catch(() => {})
+    .then(() => prevCreate)
+    .then(() => {
+      // Um torneio anterior desta conta não conseguiu enviar tudo: não cria o novo no
+      // servidor, porque isso abandonaria o anterior com o resultado ainda pendente.
+      // Volta para o anterior, que segue tentando.
+      const stuck = unsyncedTourneyOf(ownerId);
+      if (stuck && stuck !== inst) {
+        inst.active = false;
+        inst.cancelled = true;
+        if (TOURNEY_BY_OWNER.get(ownerId) === inst) TOURNEY_BY_OWNER.set(ownerId, stuck);
+        if (TOURNEY === inst) {
+          TOURNEY = stuck;
+          toast('Um resultado do torneio ainda aguarda sincronização. Tente de novo em instantes.', 'info');
+          renderTournament();
+        }
+        throw new Error('torneio anterior com resultado pendente');
+      }
+    })
+    .then(() => {
+      // Se a conta mudou enquanto esperava, não cria nada na sessão da conta nova, e este
+      // torneio, que nunca existiu no servidor, é cancelado: quando a dona voltar, o cartão
+      // da Home cria um novo em vez de retomar um torneio sem registro.
+      if (!tourneyIsMine(inst)) {
+        inst.active = false;
+        inst.cancelled = true;
+        if (TOURNEY_BY_OWNER.get(ownerId) === inst) {
+          if (prev && prev.ownerId === ownerId && !prev.cancelled) TOURNEY_BY_OWNER.set(ownerId, prev);
+          else TOURNEY_BY_OWNER.delete(ownerId);
+        }
+        return null;
+      }
+      return trpcMutation('tournament.startAI', {
+        name: 'Torneio dos Piquetes',
+        opponentIds: pool.map(c => c.id),
+        prizeCoins,
+        clientId: BRACKET_CLIENT_ID,
+        clientSeq: attempt,
+      }).catch(e => {
+        // Recusa definitiva (por exemplo, CONFLICT: uma criação mais nova deste aparelho já
+        // foi gravada): este torneio não existe no servidor e deixa de ser retomável aqui.
+        if (tourneySendFailure(e) === 'definitive') {
+          inst.active = false;
+          inst.cancelled = true;
+          if (TOURNEY_BY_OWNER.get(ownerId) === inst) TOURNEY_BY_OWNER.delete(ownerId);
+          if (TOURNEY === inst) {
+            toast('Este torneio foi substituído por uma criação mais recente.', 'info');
+            renderTournament();
+          }
+        }
+        throw e;
+      });
+    })
+    .then(res => {
+      if (res && res.tournamentId) inst.dbId = res.tournamentId;
+    }).catch(e => console.warn('Tournament persist error:', e))
+    // Libera a fila de criações da conta em qualquer desfecho, para ela nunca travar.
+    .finally(() => releaseCreate());
 
   renderTournament();
   show('tournament-scr');
@@ -2114,9 +2286,9 @@ function startTournament() {
 function renderTournament() {
   const body = document.getElementById('tourney-body');
   const t = TOURNEY;
-  if (!t.active) {
+  if ((!t.active && !t.finished) || !tourneyIsMine(t)) {
     body.innerHTML = '<p style="color:var(--txt3);padding:2rem;text-align:center">Nenhum torneio ativo.</p>' +
-      '<button class="mb mb-yes" onclick="startTournament()" style="margin:.5rem auto;display:block">🏆 Iniciar Torneio</button>';
+      '<button class="mb mb-yes" onclick="startTournament(true)" style="margin:.5rem auto;display:block">🏆 Iniciar Torneio</button>';
     return;
   }
   const rounds = t.opponents.map((ch, i) => {
@@ -2152,21 +2324,241 @@ function renderTournament() {
         <span>❌ ${t.losses || 0} derrotas</span>
       </div>
     </div>
+    ${t.syncConflict ? `<div id="tourney-sync-conflict" style="text-align:center;font-size:.75rem;color:var(--red);background:var(--surf);border:1px dashed var(--red-bdr);border-radius:var(--r2);padding:.5rem;margin-bottom:.6rem">⚠️ O servidor não aceitou o resultado da rodada ${Number(t.syncConflict.round) + 1}. Ele ficou guardado neste aparelho e o torneio precisa ser conferido.</div>` : ''}
+    ${t.pending && t.pending.length && t.syncWaiting && !t.syncConflict ?`<div id="tourney-sync-wait" style="text-align:center;font-size:.75rem;color:var(--txt2);background:var(--surf);border:1px dashed var(--gold-bdr);border-radius:var(--r2);padding:.5rem;margin-bottom:.6rem">⏳ Resultado aguardando sincronização com o servidor…</div>` : ''}
     ${rounds}
-    ${isOver ? `<div style="text-align:center;padding:1rem;background:var(--surf);border-radius:var(--r2);border:1.5px solid ${t.wins === t.opponents.length ? 'var(--gold-bdr)' : 'var(--bdr)'}">
+    ${isOver ?`<div style="text-align:center;padding:1rem;background:var(--surf);border-radius:var(--r2);border:1.5px solid ${t.wins === t.opponents.length ? 'var(--gold-bdr)' : 'var(--bdr)'}">
       <div style="font-size:3rem">${t.wins === t.opponents.length ? '🏆' : '🎖️'}</div>
       <div style="font-size:1.1rem;font-weight:700;margin:.3rem 0">${t.wins === t.opponents.length ? 'Campeão do Pago!' : 'Torneio finalizado'}</div>
       <div style="color:var(--txt2);font-size:.8rem">${t.wins} vitórias de ${t.opponents.length}</div>
-      <button onclick="startTournament()" class="mb mb-yes" style="margin-top:.8rem">🔄 Novo Torneio</button>
+      <button onclick="startTournament(true)" class="mb mb-yes" style="margin-top:.8rem">🔄 Novo Torneio</button>
     </div>` : ''}`;
 }
 
+// Envia os resultados pendentes de um torneio, em ordem. Um resultado só sai da lista
+// quando o servidor confirma (resposta com o estado do torneio, inclusive `duplicate`).
+// - Falha temporária (rede, resposta que não é JSON, erro 5xx ou 429 do servidor): o
+//   resultado fica na frente da lista e é reenviado igual (até 6 vezes, com espera
+//   crescente); depois disso fica guardado e volta a sair no login, no evento online ou no
+//   próximo resultado. O servidor nunca recebe a rodada 1 sem a 0.
+// - Sessão expirada (UNAUTHORIZED): para e guarda; sai quando a conta entrar de novo.
+// - Recusa definitiva (conflito de placar, torneio encerrado, sem acesso): para a
+//   sequência, guarda o resultado e avisa que ele precisa ser conferido. Não tenta de novo
+//   sozinho e não descarta.
+const TRANSIENT_TRPC_CODES = ['INTERNAL_SERVER_ERROR', 'TIMEOUT', 'TOO_MANY_REQUESTS', 'SERVICE_UNAVAILABLE', 'BAD_GATEWAY', 'GATEWAY_TIMEOUT'];
+function tourneySendFailure(e) {
+  if (e instanceof TypeError || e instanceof SyntaxError) return 'transient';
+  if (e && e.code === 'UNAUTHORIZED') return 'session';
+  if (e && (TRANSIENT_TRPC_CODES.includes(e.code) || e.httpStatus >= 500 || e.httpStatus === 429)) return 'transient';
+  if (e && !e.code && !e.httpStatus) return 'transient'; // erro sem código: na dúvida, não descarta
+  return 'definitive';
+}
+function enqueueTourneyFlush(t) {
+  t.queue = (t.queue || Promise.resolve()).then(() => flushTourneyResults(t))
+    .catch(e => console.warn('Tournament record error:', e));
+  return t.queue;
+}
+
+async function flushTourneyResults(t) {
+  if (t.dbReady) await t.dbReady;
+  // A conta mudou enquanto os resultados esperavam: não envia na conta nova. Os
+  // resultados ficam guardados e saem quando a dona do torneio voltar.
+  if (!tourneyIsMine(t)) return;
+  // Prêmio confirmado pelo servidor cuja anotação no aparelho falhou: tenta anotar de novo
+  // antes de qualquer outra coisa.
+  if (t.prizeUndelivered) deliverTourneyPrize(t, t.prizeUndelivered.ref, t.prizeUndelivered.coins);
+  if (!t.dbId) {
+    // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
+    t.pending = [];
+    if (t.finished && !t.localPrizeRef) {
+      const total = t.opponents.length;
+      // A chave é fixada uma vez por instância; uma nova tentativa usa a mesma.
+      t.localPrizeRef = 'local-' + Date.now() + '-' + t.uid;
+      deliverTourneyPrize(t, t.localPrizeRef, t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
+    }
+    if (!t.prizeUndelivered) TOURNEY_UNSYNCED.delete(t);
+    return;
+  }
+  if (t.syncConflict) return; // recusa definitiva anterior: espera conferência, não reenvia
+  let retries = 0;
+  try {
+    while (t.pending && t.pending.length) {
+      // Confere a conta antes de cada envio: se mudou, para e guarda o que falta.
+      if (!tourneyIsMine(t)) return;
+      let res;
+      try {
+        res = await trpcMutation('tournament.recordMatchResult', { tournamentId: t.dbId, ...t.pending[0] });
+      } catch (e) {
+        const kind = tourneySendFailure(e);
+        if (kind === 'definitive') {
+          // O servidor recusou este resultado de vez. Para a sequência aqui (as rodadas
+          // seguintes dependem desta) e guarda tudo para conferência.
+          t.syncConflict = { round: t.pending[0].roundIndex, code: e.code, message: e.message };
+          t.syncWaiting = false;
+          console.warn('Tournament record recusado pelo servidor:', e);
+          if (tourneyIsMine(t)) toast('O servidor não aceitou um resultado do torneio. Ele ficou guardado para conferência.', 'info', 5000);
+          return;
+        }
+        // Temporária (ou sessão expirada): fica na frente da lista e é reenviada igual. O
+        // servidor reconhece uma rodada já gravada com o mesmo placar (duplicate).
+        t.syncWaiting = true;
+        refreshTourneyIfShown(t);
+        if (kind === 'session') return;
+        if (++retries > 6) { console.warn('Tournament record: servidor indisponível, resultado mantido', e); return; }
+        await new Promise(r => setTimeout(r, 1000 * 2 ** Math.min(retries - 1, 5)));
+        continue;
+      }
+      // Só uma resposta com o estado do torneio confirma a rodada.
+      if (!res || typeof res !== 'object' || typeof res.currentRound !== 'number' || res.currentRound <= t.pending[0].roundIndex) {
+        t.syncWaiting = true;
+        refreshTourneyIfShown(t);
+        console.warn('Tournament record: resposta sem confirmação, resultado mantido', res);
+        if (++retries > 6) return;
+        await new Promise(r => setTimeout(r, 1000 * 2 ** Math.min(retries - 1, 5)));
+        continue;
+      }
+      retries = 0;
+      t.pending.shift();
+      // O prêmio vem só quando o servidor diz que o torneio terminou. Num reenvio
+      // (duplicate) ele vem de novo, e awardTourneyPrize paga uma única vez por torneio.
+      if (res.status === 'completed' && res.coinsAwarded != null) deliverTourneyPrize(t, 'db-' + t.dbId, res.coinsAwarded);
+    }
+    t.syncWaiting = false;
+    // Com o prêmio ainda sem anotação, o torneio continua na lista dos que têm algo a
+    // entregar, e o login, o evento online ou o próximo resultado tentam de novo.
+    if (!t.prizeUndelivered) TOURNEY_UNSYNCED.delete(t);
+  } finally {
+    refreshTourneyIfShown(t);
+  }
+}
+
+function refreshTourneyIfShown(t) {
+  if (TOURNEY === t && document.getElementById('tourney-body')) renderTournament();
+}
+
+// ── Prêmio do torneio: uma vez por torneio, sempre na conta dona dele ──
+// O prêmio é anotado em localStorage com a conta dona e o torneio. Ele só entra no saldo
+// quando essa conta é a atual; se outra conta entrou enquanto a resposta vinha, ele fica
+// guardado e entra quando a dona voltar. Um torneio já pago nunca paga de novo.
+const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes';
+function readTourneyPrizes() {
+  try {
+    const s = JSON.parse(localStorage.getItem(TOURNEY_PRIZES_KEY) || '{}');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) { return {}; }
+}
+function writeTourneyPrizes(s) {
+  const keys = Object.keys(s);
+  // Guarda no máximo 100 registros; descarta primeiro os já pagos e mais antigos.
+  for (const k of keys) { if (Object.keys(s).length <= 100) break; if (s[k] && s[k].paid) delete s[k]; }
+  try { localStorage.setItem(TOURNEY_PRIZES_KEY, JSON.stringify(s)); } catch (e) { return false; }
+  return true;
+}
+// Anota o prêmio e diz se ele ficou registrado no aparelho: já aplicado ao perfil, já
+// anotado antes, ou gravado agora e conferido por leitura. Devolve false se a anotação falhou.
+function awardTourneyPrize(t, ref, coins) {
+  const key = String(t.ownerId) + ':' + ref;
+  if (currentLocalUserId() === t.ownerId && Array.isArray(TT_P.tourneyPrizesPaid) && TT_P.tourneyPrizesPaid.includes(key)) return true;
+  const store = readTourneyPrizes();
+  if (!store[key]) {
+    store[key] = { owner: t.ownerId, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
+    if (!writeTourneyPrizes(store) || !readTourneyPrizes()[key]) return false;
+  }
+  applyPendingTourneyPrizes();
+  return true;
+}
+// Entrega o prêmio de um torneio confirmado pelo servidor. Se a anotação falha, o torneio
+// guarda uma pendência de entrega (prizeUndelivered) e continua em TOURNEY_UNSYNCED até a
+// anotação passar. A chave db-<id> impede pagar duas vezes, mesmo com confirmação repetida.
+function deliverTourneyPrize(t, ref, coins) {
+  if (awardTourneyPrize(t, ref, coins)) { t.prizeUndelivered = null; return true; }
+  t.prizeUndelivered = { ref, coins };
+  TOURNEY_UNSYNCED.add(t);
+  console.warn('Prêmio do torneio: não foi possível anotar no aparelho; fica pendente.');
+  return false;
+}
+// O saldo (TT_P.coins) e a lista de prêmios já aplicados (TT_P.tourneyPrizesPaid) ficam no
+// mesmo objeto e são gravados juntos, numa única escrita (truco_P5). Se essa escrita falha,
+// nada muda: o saldo e a lista voltam ao que eram e o prêmio continua à espera. Se ela
+// passa e depois a anotação em truco_tourney_prizes não for atualizada, a lista do perfil
+// impede que o prêmio entre de novo.
+function applyPendingTourneyPrizes() {
+  const me = currentLocalUserId();
+  if (me === undefined) return;
+  const store = readTourneyPrizes();
+  const paid = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
+  const keys = [];
+  let total = 0;
+  for (const k of Object.keys(store)) {
+    const p = store[k];
+    if (!p || p.paid || p.owner !== me) continue;
+    if (paid.includes(k)) { p.paid = true; continue; } // já aplicado antes
+    keys.push(k); total += p.coins || 0;
+  }
+  if (keys.length) {
+    const before = { coins: TT_P.coins, list: TT_P.tourneyPrizesPaid };
+    TT_P.coins = (TT_P.coins || 0) + total;
+    TT_P.tourneyPrizesPaid = paid.concat(keys).slice(-200);
+    let saved = false;
+    try {
+      localStorage.setItem('truco_P5', JSON.stringify(TT_P));
+      const back = JSON.parse(localStorage.getItem('truco_P5') || 'null');
+      saved = !!back && keys.every(k => (back.tourneyPrizesPaid || []).includes(k));
+    } catch (e) { saved = false; }
+    if (!saved) {
+      TT_P.coins = before.coins;
+      TT_P.tourneyPrizesPaid = before.list;
+      console.warn('Prêmio do torneio: não foi possível gravar o saldo; fica para a próxima.');
+      return;
+    }
+    keys.forEach(k => { store[k].paid = true; });
+    if (total > 0) {
+      setTimeout(() => { if (currentLocalUserId() === me) toast('Torneio finalizado! 🪙 +' + total + ' moedas', 'unlock', 4000); }, 600);
+    }
+  }
+  writeTourneyPrizes(store);
+}
+// Quando a conta muda (login), entrega o prêmio guardado dela e retoma o envio dos
+// resultados do torneio dela que ficaram esperando.
+function onTourneyAccountChanged() {
+  applyPendingTourneyPrizes();
+  restoreTourneyForCurrentUser();
+  resumeTourneyQueuesForCurrentUser();
+  if (document.getElementById('tourney-body')) renderTournament();
+}
+window.addEventListener('online', () => resumeTourneyQueuesForCurrentUser());
+window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); } catch (e) {} });
+
+// O torneio em memória pertence à conta que o criou.
+function tourneyIsMine(t) {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  return !!lu && (lu.id ?? null) === t.ownerId;
+}
+
 function playTourneyRound() {
-  if (!TOURNEY.active || TOURNEY.round >= TOURNEY.opponents.length) return;
+  if (!TOURNEY.active || TOURNEY.finished || TOURNEY.round >= TOURNEY.opponents.length || !tourneyIsMine(TOURNEY)) return;
   const ch = TOURNEY.opponents[TOURNEY.round];
-  TOURNEY.startScore = { ...P };
+  TOURNEY.startScore = { ...TT_P };
+  const prevGame = TT_G;
   startGame(ch);
+  // Só esta partida, iniciada pelo botão Jogar, pertence ao torneio: guarda de qual
+  // torneio (uid) e de qual rodada ela é. Partidas iniciadas por outros caminhos nascem sem vínculo.
+  if (TT_G !== prevGame) TT_G.tourney = { uid: TOURNEY.uid, round: TOURNEY.round };
   show('game');
+}
+
+// Chamado por endGame(): devolve a instância do torneio se, e só se, a partida que
+// terminou é a rodada esperada de um torneio em andamento. O vínculo é consumido uma vez.
+function claimTourneyRound() {
+  const bind = TT_G && TT_G.tourney;
+  if (!bind) return null;
+  TT_G.tourney = null;
+  const t = TOURNEY;
+  if (!t.active || t.finished || bind.uid !== t.uid || bind.round !== t.round) return null;
+  if (!tourneyIsMine(t)) return null; // outra conta entrou no meio da partida
+  if (t.round >= t.opponents.length || (t.results && t.results[t.round])) return null;
+  return t;
 }
 
 // Hook into endGame for tournament
@@ -3600,7 +3992,7 @@ function openReplayFromGO() {
 }
 
 function openReplayFromHistory(idx) {
-  const h = loadHistory();
+  const h = loadLocalHistory();
   const entry = h[idx];
   if (!entry || !entry.replay) { toast('Replay não disponível para esta partida', 'info'); return; }
   _replayData = entry.replay;
@@ -3683,6 +4075,18 @@ const ___baseAPlay = aiPlay;
 //  BRACKET TOURNAMENT — with tRPC persistence
 // ══════════════════════════════════════════════════════════════
 let BRACKET = { size: 4, name: 'Torneio Gaúcho', rounds: [], players: [], currentMatch: null, dbId: null };
+// Criações de chave enviadas e ainda não confirmadas: intentKey (conta, nome e jogadores)
+// → requestId. Uma entrada só sai quando a chave dela é confirmada.
+const BRACKET_PENDING_CREATES = new Map();
+// Tentativa de criação mais recente de cada conta: só ela atualiza a tela da chave.
+const BRACKET_LATEST_ATTEMPT = new Map();
+let BRACKET_CREATE_SEQ = 0;
+// Fila das criações de chave de cada conta (uma de cada vez, em ordem).
+const BRACKET_CREATE_CHAIN = new Map();
+// Identidade desta página (aparelho) nas criações de chave. Com o número da tentativa
+// (clientSeq), o servidor recusa uma criação mais antiga que chegue depois de uma mais nova.
+const BRACKET_CLIENT_ID = (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+  : 'c-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 
 function setBracketSize(n, el) {
   BRACKET.size = n;
@@ -3713,10 +4117,73 @@ async function createBracketTournament() {
     const pName = nameInput ? nameInput.value.trim() : '';
     players.push({ id: i, name: pName || (i === 0 ? TT_P.name : `Jogador ${i + 1}`), avatar: i === 0 ? '🤠' : '🌄', seed: i });
   }
-  BRACKET.name = name;
-  BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));
-  BRACKET.dbId = null;
-  BRACKET.currentMatch = null;
+  const ownerId = _lu.id ?? null;
+  const sameOwner = () => {
+    let lu = null;
+    try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+    return !!lu && (lu.id ?? null) === ownerId;
+  };
+
+  // A ordem das criações é a ordem das intenções do jogador, e não a ordem em que as esperas
+  // assíncronas terminam. Por isso o número da tentativa (clientSeq, a mesma numeração do
+  // Piquetes) e o lugar na fila da conta são reservados AGORA, antes de qualquer espera.
+  // As esperas abaixo só adiam o envio; depois delas a intenção é revalidada (isLatest).
+  //
+  // Identidade desta tentativa de criação: o servidor guarda na chave e reconhece num
+  // reenvio. É ela, e não o nome, que diz se uma chave ativa é desta tentativa.
+  // Uma criação ainda não confirmada guarda a identidade: tocar em "Tente de novo" com a
+  // mesma chave (mesma conta, nome e jogadores) reenvia a mesma operação, e o servidor
+  // devolve a chave já criada em vez de criar outra.
+  // Cada intenção tem a sua entrada: a criação de outra conta (ou de outra chave) no mesmo
+  // aparelho não apaga a identidade pendente desta.
+  const intentKey = JSON.stringify([ownerId, name, players.map(p => [p.id, p.name, p.avatar, p.seed])]);
+  const requestId = BRACKET_PENDING_CREATES.get(intentKey)
+    || ((window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
+  BRACKET_PENDING_CREATES.set(intentKey, requestId);
+  const clearPending = () => { if (BRACKET_PENDING_CREATES.get(intentKey) === requestId) BRACKET_PENDING_CREATES.delete(intentKey); };
+  // Esta passa a ser a tentativa mais recente da conta. Só ela muda a tela; a resposta de
+  // uma tentativa anterior que chegue depois só confirma e limpa a própria pendência.
+  const attempt = ++BRACKET_CREATE_SEQ;
+  BRACKET_LATEST_ATTEMPT.set(ownerId, attempt);
+  const isLatest = () => BRACKET_LATEST_ATTEMPT.get(ownerId) === attempt;
+  // As criações da mesma conta saem uma de cada vez, na ordem em que o jogador as pediu:
+  // a próxima só é enviada depois que a anterior teve resposta (ou falhou e foi conferida).
+  // Quando a falha deixa o resultado indeterminado (rede caiu, sem resposta), a anterior
+  // ainda pode chegar ao servidor depois. Por isso a ordem também é garantida no servidor:
+  // cada envio leva o aparelho (BRACKET_CLIENT_ID) e o número da tentativa (clientSeq), e o
+  // servidor recusa uma criação mais antiga que outra já gravada deste aparelho. Assim a
+  // fila pode seguir sem travar, e um pedido antigo nunca substitui um mais novo.
+  let refusedDefinitively = null;
+  const prevCreate = BRACKET_CREATE_CHAIN.get(ownerId) || Promise.resolve();
+  let releaseCreate;
+  const myCreate = new Promise(r => { releaseCreate = r; });
+  BRACKET_CREATE_CHAIN.set(ownerId, prevCreate.then(() => myCreate));
+
+  // Criar a chave no servidor abandona o Torneio dos Piquetes ativo deste usuário.
+  // Os resultados pendentes do Piquetes saem antes. Espera também um Piquetes já
+  // encerrado: o resultado final dele pode ainda estar na fila. Só espera os torneios que
+  // já existiam quando o jogador pediu esta chave (uid até aqui): um Piquetes pedido depois
+  // entra na fila atrás desta criação e espera por ela, e esperar por ele aqui fecharia um
+  // ciclo entre a fila de criação e a fila de resultados.
+  const aiTourney = TOURNEY;
+  const uidAtIntent = TOURNEY_SEQ;
+  try {
+    await aiTourney.dbReady;
+    await Promise.all([aiTourney.queue, ...[...TOURNEY_UNSYNCED].filter(t => t.ownerId === ownerId && t.uid <= uidAtIntent).map(t => t.queue)]);
+  } catch (e) {}
+  // A conta pode ter mudado durante a espera: não cria a chave na sessão de outra pessoa.
+  // Toda saída antes do envio libera o lugar desta criação na fila da conta.
+  if (!sameOwner()) { releaseCreate(); toast('A conta mudou. Crie a chave de novo.', 'info'); return; }
+  // Resultado do Piquetes ainda não confirmado pelo servidor: criar a chave agora
+  // abandonaria o torneio no servidor e o resultado se perderia.
+  const stuckAi = unsyncedTourneyOf(ownerId);
+  if (stuckAi) {
+    releaseCreate();
+    toast('Um resultado do Torneio dos Piquetes ainda aguarda sincronização. Tente de novo em instantes.', 'info');
+    enqueueTourneyFlush(stuckAi);
+    return;
+  }
 
   // Generate first round locally
   const n = players.length;
@@ -3724,27 +4191,103 @@ async function createBracketTournament() {
   for (let i = 0; i < Math.floor(n / 2); i++) {
     firstMatches.push({ p1: { ...players[i], av: players[i].avatar }, p2: { ...players[n - 1 - i], av: players[n - 1 - i].avatar }, winner: null, score: null });
   }
-  BRACKET.rounds = [{ name: getBracketRoundName(n), matches: firstMatches }];
+  let rounds = [{ name: getBracketRoundName(n), matches: firstMatches }];
+  let dbId = null;
+  const mapRounds = rs => rs.map(r => ({
+    ...r,
+    matches: r.matches.map(m => ({
+      ...m,
+      p1: { ...m.p1, av: m.p1.avatar },
+      p2: { ...m.p2, av: m.p2.avatar },
+      winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
+    }))
+  }));
 
+  // Espera as criações pedidas antes desta (a reserva da ordem foi feita acima, na intenção).
+  await prevCreate;
+  try {
+  // Enquanto esperava, a conta mudou ou o jogador já pediu outra chave: esta não é enviada.
+  if (!sameOwner() || !isLatest()) return;
   // Persist to server
   try {
-    const res = await trpcMutation('tournament.startBracket', { name, players });
+    const res = await trpcMutation('tournament.startBracket', { name, players, requestId, clientId: BRACKET_CLIENT_ID, clientSeq: attempt });
     if (res && res.tournamentId) {
-      BRACKET.dbId = res.tournamentId;
-      // Sync rounds from server
-      if (res.bracketData && res.bracketData.rounds) {
-        BRACKET.rounds = res.bracketData.rounds.map(r => ({
-          ...r,
-          matches: r.matches.map(m => ({
-            ...m,
-            p1: { ...m.p1, av: m.p1.avatar },
-            p2: { ...m.p2, av: m.p2.avatar },
-            winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
-          }))
-        }));
+      if (res.tournament && res.tournament.status && res.tournament.status !== 'active') {
+        // Reenvio de uma criação que outra chave já substituiu: o servidor devolve a chave
+        // original sem reativá-la, e ela não abre aqui.
+        clearPending();
+        if (sameOwner() && isLatest()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
+        return;
+      }
+      dbId = res.tournamentId;
+      if (res.bracketData && res.bracketData.rounds) rounds = mapRounds(res.bracketData.rounds);
+    }
+  } catch (e) {
+    console.warn('Bracket create error:', e);
+    if (tourneySendFailure(e) === 'definitive') {
+      // Recusa definitiva do servidor (por exemplo, CONFLICT: uma criação mais nova deste
+      // aparelho já foi gravada). Nada foi gravado para esta tentativa e a identidade não
+      // serve mais: sai da lista de pendentes.
+      refusedDefinitively = e;
+      clearPending();
+    } else if (sameOwner()) {
+      // Resultado indeterminado: a resposta pode ter se perdido depois de o servidor criar a
+      // chave. A confirmação passa pelo mesmo pedido idempotente (mesma identidade, mesmo
+      // aparelho, mesma sequência), e não por uma simples leitura: se a chave existe, o
+      // servidor a devolve como `duplicate` e registra nela esta sequência, na mesma
+      // transação; assim um pedido mais antigo ainda no caminho é recusado ao chegar. Se não
+      // existe, este é o pedido mais recente do jogador e ela é criada agora. Se a
+      // confirmação também falhar, a identidade fica guardada para "Tente de novo".
+      try {
+        const res2 = await trpcMutation('tournament.startBracket', { name, players, requestId, clientId: BRACKET_CLIENT_ID, clientSeq: attempt });
+        if (res2 && res2.tournamentId) {
+          if (res2.tournament && res2.tournament.status && res2.tournament.status !== 'active') {
+            clearPending();
+            if (sameOwner() && isLatest()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
+            return;
+          }
+          dbId = res2.tournamentId;
+          if (res2.bracketData && res2.bracketData.rounds) rounds = mapRounds(res2.bracketData.rounds);
+        }
+      } catch (e2) {
+        if (tourneySendFailure(e2) === 'definitive') {
+          refusedDefinitively = e2;
+          clearPending();
+        }
       }
     }
-  } catch (e) { console.warn('Bracket create error:', e); }
+  }
+  } finally {
+    releaseCreate();
+  }
+
+  // Chave confirmada no servidor: o Piquetes ativo foi abandonado lá, e deixa de ser
+  // retomável aqui. Sem confirmação, o Piquetes continua disponível.
+  if (dbId && aiTourney.ownerId === ownerId && aiTourney.active && !aiTourney.finished) {
+    aiTourney.active = false;
+    aiTourney.abandoned = true;
+  }
+  // A conta mudou enquanto a chave era criada: a resposta é da conta anterior e não
+  // aparece na sessão atual.
+  // A identidade só sai da lista quando a chave dela foi confirmada, mesmo que a conta tenha
+  // mudado ou que outra tentativa já esteja na tela.
+  if (dbId) clearPending();
+  if (!sameOwner()) return;
+  // Uma tentativa mais nova da mesma conta já foi iniciada: esta resposta não mexe na tela.
+  if (!isLatest()) return;
+  // Sem confirmação do servidor, a tela fica como estava e a criação aparece como não
+  // confirmada (em vez de abrir uma chave sem ID, ou com o ID de outra).
+  if (!dbId) {
+    if (refusedDefinitively && refusedDefinitively.code === 'CONFLICT') toast('Essa criação foi substituída por uma mais recente.', 'info', 4000);
+    else toast('Não foi possível confirmar a criação da chave. Tente de novo.', 'info', 4000);
+    return;
+  }
+
+  BRACKET.name = name;
+  BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));
+  BRACKET.dbId = dbId;
+  BRACKET.currentMatch = null;
+  BRACKET.rounds = rounds;
 
   document.getElementById('bracket-setup-inner').style.display = 'none';
   document.getElementById('bracket-view-inner').style.display = 'block';
@@ -3910,8 +4453,11 @@ let _obStep = 0;
 
 function startOnboarding() {
   if (localStorage.getItem('truco_ob_done')) return;
+  const overlay = document.getElementById('ob-overlay');
+  if (!overlay) return;
   _obStep = 0;
-  document.getElementById('ob-overlay').classList.remove('hidden');
+  overlay.style.display = '';
+  overlay.classList.remove('hidden');
   showObStep(0);
 }
 
@@ -3934,8 +4480,13 @@ function showObStep(idx) {
     if (el) {
       const r = el.getBoundingClientRect();
       spotlight.style.cssText = `top:${r.top-8}px;left:${r.left-8}px;width:${r.width+16}px;height:${r.height+16}px;`;
-      tip.style.top = (r.bottom + 16) + 'px';
-      tip.style.left = Math.max(8, r.left) + 'px';
+      // A dica fica dentro da tela: abaixo do alvo quando cabe, senão acima dele.
+      tip.style.transform = 'none';
+      const tipBox = tip.getBoundingClientRect();
+      const below = r.bottom + 16;
+      const top = below + tipBox.height <= innerHeight - 8 ? below : Math.max(8, r.top - 16 - tipBox.height);
+      tip.style.top = top + 'px';
+      tip.style.left = Math.max(8, Math.min(r.left, innerWidth - tipBox.width - 8)) + 'px';
     }
   } else {
     spotlight.style.cssText = 'width:0;height:0;box-shadow:none;';
@@ -4274,12 +4825,7 @@ async function renderOnlineHistory() {
       el.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--txt3);font-size:.8rem">Faça login para ver seu histórico online.</div>';
       return;
     }
-    const res = await fetch('/api/trpc/online.matchHistory', {
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' }
-    });
-    const json = await res.json();
-    const matches = json?.result?.data ?? [];
+    const matches = (await window.trpcQuery('online.matchHistory')) ?? [];
     if (!matches.length) {
       el.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--txt3);font-size:.8rem">🌐 Nenhuma partida online registrada ainda.<br><br>Jogue sua primeira partida online!</div>';
       return;
@@ -4323,6 +4869,16 @@ async function renderOnlineHistory() {
 
   // tRPC 11 + superjson: body must be wrapped as {"json": {...}} and
   // query input must be wrapped as ?input={"json":{...}}
+  // Erro tRPC com a mensagem de sempre e, além dela, o código (CONFLICT, BAD_REQUEST,
+  // INTERNAL_SERVER_ERROR...) e o status HTTP, para quem precisa saber se pode tentar de novo.
+  function trpcErrorFrom(error, status) {
+    const e = new Error(error.json?.message || error.message || 'Erro desconhecido');
+    const data = error.json?.data || error.data || {};
+    e.code = data.code || null;
+    e.httpStatus = data.httpStatus || status || null;
+    return e;
+  }
+
   async function trpcMutation(path, input) {
     const body = input !== undefined ? JSON.stringify({ json: input }) : JSON.stringify({ json: {} });
     const res = await fetch(`${TRPC_BASE}/${path}`, {
@@ -4332,10 +4888,7 @@ async function renderOnlineHistory() {
       body,
     });
     const json = await res.json();
-    if (json.error) {
-      const msg = json.error.json?.message || json.error.message || 'Erro desconhecido';
-      throw new Error(msg);
-    }
+    if (json.error) throw trpcErrorFrom(json.error, res.status);
     // superjson response: result.data.json or result.data
     const data = json.result?.data;
     return data?.json !== undefined ? data.json : data;
@@ -4350,10 +4903,7 @@ async function renderOnlineHistory() {
       credentials: 'include',
     });
     const json = await res.json();
-    if (json.error) {
-      const msg = json.error.json?.message || json.error.message || 'Erro desconhecido';
-      throw new Error(msg);
-    }
+    if (json.error) throw trpcErrorFrom(json.error, res.status);
     const data = json.result?.data;
     return data?.json !== undefined ? data.json : data;
   }
@@ -4528,6 +5078,7 @@ async function renderOnlineHistory() {
     if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
     else localStorage.removeItem('truco_local_user');
     updateHomeCTA();
+    if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
   }
 
   function readNewPassword(id, errorId) {
@@ -4934,6 +5485,7 @@ async function renderOnlineHistory() {
     else localStorage.removeItem('truco_local_user');
     updateHomeCTA();
     if (u) updateLoggedScreen();
+    if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
   };
 
 })();

@@ -123,7 +123,7 @@ def check_access(browser, contexts, errors):
 
 
 def check_gauchao(page):
-    # O tutorial da primeira partida depende de #ob-overlay, que não está na marcação atual.
+    # O tutorial da primeira partida é conferido em scripts/e2e-telas-v10.py.
     page.evaluate("localStorage.setItem('truco_ob_done', '1'); show('home')")
     page.locator(".ai-entry").click()
     expect(page.locator("#ai-selection")).to_be_visible()
