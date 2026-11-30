@@ -6,6 +6,9 @@
  *
  *   PIX_SMOKE_DISPOSABLE_DB=1 DATABASE_URL=mysql://... npx tsx scripts/smoke-pix-credito.mts
  *
+ * O estorno segue a política aprovada pelo dono: debitar as Pilas num lançamento de
+ * compensação e, se já foram gastas, deixar o saldo negativo como dívida.
+ *
  * Os casos de concorrência abrem processos separados, cada um com o seu pool de
  * conexões, como duas instâncias do servidor no mesmo banco.
  */
@@ -13,7 +16,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { and, eq } from "drizzle-orm";
 import { pilasBalance, pilasPackages, pilasTransactions, pixPayments, users } from "../drizzle/schema";
-import { getDb, updatePixPaymentStatus, type RemotePixPayment } from "../server/db";
+import { getDb, pixRefundReference, purchaseShopItem, updatePixPaymentStatus, type RemotePixPayment } from "../server/db";
 
 const self = fileURLToPath(import.meta.url);
 const runId = `${Date.now()}`;
@@ -107,14 +110,31 @@ async function main() {
     check(`${name} não credita`, !credited && !row.credited && row.status === "pending" && await balance() === before, { credited, row });
   }
 
-  // Estorno depois do crédito atualiza o status. As Pilas ficam (política pendente do dono).
+  async function refunds(id: string) {
+    return entries(pixRefundReference(id));
+  }
+
+  // Estorno depois do crédito: um lançamento de compensação devolve o saldo ao de antes.
   {
     const id = await newPayment();
+    const before = await balance();
     await updatePixPaymentStatus(remote(id, "approved"));
-    const afterCredit = await balance();
     await updatePixPaymentStatus(remote(id, "refunded"));
     const row = await payment(id);
-    check("estorno depois do crédito", row.status === "refunded" && row.credited && await balance() === afterCredit, { row, balance: await balance() });
+    check("estorno depois do crédito debita uma vez", row.status === "refunded" && await balance() === before && await refunds(id) === 1, { row, balance: await balance(), refunds: await refunds(id) });
+    // Aviso repetido, e chargeback depois do estorno, não debitam de novo.
+    await updatePixPaymentStatus(remote(id, "refunded"));
+    await updatePixPaymentStatus(remote(id, "charged_back"));
+    check("estorno repetido não debita de novo", await balance() === before && await refunds(id) === 1, { balance: await balance(), refunds: await refunds(id) });
+  }
+
+  // Estorno de pagamento nunca creditado só muda o status.
+  {
+    const id = await newPayment();
+    const before = await balance();
+    await updatePixPaymentStatus(remote(id, "refunded"));
+    const row = await payment(id);
+    check("estorno sem crédito não debita", row.status === "refunded" && await balance() === before && await refunds(id) === 0, { row, balance: await balance() });
   }
 
   // Estorno seguido de aprovação atrasada: nada é creditado e o estorno permanece.
@@ -171,8 +191,41 @@ async function main() {
     const startAt = Date.now() + 1500;
     const [approved] = await Promise.all([runWorker(id, "approved", startAt), runWorker(id, "refunded", startAt)]);
     const row = await payment(id);
-    const consistent = row.status === "refunded" && (approved.credited ? await balance() === before + 10 : await balance() === before);
-    check("estorno e aprovação simultâneos", consistent, { approved, row, balance: await balance() });
+    const consistent = row.status === "refunded" && await balance() === before && await refunds(id) === (approved.credited ? 1 : 0);
+    check("estorno e aprovação simultâneos", consistent, { approved, row, balance: await balance(), refunds: await refunds(id) });
+  }
+
+  // Três processos estornando ao mesmo tempo debitam uma vez.
+  {
+    const id = await newPayment();
+    const before = await balance();
+    await updatePixPaymentStatus(remote(id, "approved"));
+    const startAt = Date.now() + 1500;
+    await Promise.all([runWorker(id, "refunded", startAt), runWorker(id, "refunded", startAt), runWorker(id, "charged_back", startAt)]);
+    check("estorno simultâneo em três processos", await balance() === before && await refunds(id) === 1, { balance: await balance(), refunds: await refunds(id) });
+  }
+
+  // Pilas já gastas: o estorno deixa dívida, as compras ficam bloqueadas e o próximo
+  // crédito abate a dívida. Começa de saldo zero para o valor da dívida ser exato.
+  {
+    await db.update(pilasBalance).set({ balance: 0 }).where(eq(pilasBalance.userId, userId));
+    const id = await newPayment();
+    await updatePixPaymentStatus(remote(id, "approved"));
+    await purchaseShopItem(userId, "smoke", `item-${runId}-a`, 8);
+    check("compra antes do estorno", await balance() === 2, { balance: await balance() });
+    await updatePixPaymentStatus(remote(id, "refunded"));
+    check("estorno depois de gastar deixa dívida", await balance() === -8 && await refunds(id) === 1, { balance: await balance(), refunds: await refunds(id) });
+    let blocked = "";
+    try { await purchaseShopItem(userId, "smoke", `item-${runId}-b`, 1); } catch (error: any) { blocked = String(error?.message ?? error); }
+    check("dívida bloqueia compra com Pilas", /insuficiente/.test(blocked) && await balance() === -8, { blocked, balance: await balance() });
+    const next = await newPayment();
+    await updatePixPaymentStatus(remote(next, "approved"));
+    check("novo crédito abate a dívida", await balance() === 2, { balance: await balance() });
+    let stillBlocked = "";
+    try { await purchaseShopItem(userId, "smoke", `item-${runId}-c`, 5); } catch (error: any) { stillBlocked = String(error?.message ?? error); }
+    check("compra acima do saldo continua recusada", /insuficiente/.test(stillBlocked) && await balance() === 2, { stillBlocked, balance: await balance() });
+    await purchaseShopItem(userId, "smoke", `item-${runId}-d`, 2);
+    check("dívida quitada libera compra", await balance() === 0, { balance: await balance() });
   }
 
   console.log(JSON.stringify({ ok: true, runId, results }));

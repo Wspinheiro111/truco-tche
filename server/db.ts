@@ -1482,13 +1482,19 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
   const newStatus = localPixStatus(remote.status);
   if (newStatus === 'pending') return false;
 
+  if (newStatus === 'refunded') {
+    await refundPixPayment(mpPaymentId);
+    return false;
+  }
+
   if (newStatus !== 'approved') {
-    // Um estorno vale também para o que já foi creditado. Recusa e cancelamento só
-    // valem para pagamentos ainda pendentes.
+    // Recusa e cancelamento só valem para pagamentos ainda pendentes.
     const allowed = PIX_ALLOWED_FROM[newStatus];
-    const conditions = [eq(pixPayments.mpPaymentId, mpPaymentId), inArray(pixPayments.status, [...allowed])];
-    if (newStatus !== 'refunded') conditions.push(eq(pixPayments.credited, false));
-    await db.update(pixPayments).set({ status: newStatus }).where(and(...conditions));
+    await db.update(pixPayments).set({ status: newStatus }).where(and(
+      eq(pixPayments.mpPaymentId, mpPaymentId),
+      inArray(pixPayments.status, [...allowed]),
+      eq(pixPayments.credited, false),
+    ));
     return false;
   }
 
@@ -1536,6 +1542,71 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
       balanceAfter: rows[0]?.balance ?? amount,
     });
     return true; // pilas credited
+  });
+}
+
+/** Referência do lançamento de compensação de um estorno no extrato. */
+export const pixRefundReference = (mpPaymentId: string) => `${mpPaymentId}:estorno`;
+
+/**
+ * Estorno de um Pix (política aprovada pelo dono em 2026-11-30: debitar e registrar
+ * dívida). Marca o pagamento como estornado e, se as Pilas já tinham sido creditadas,
+ * debita o mesmo valor num único lançamento de compensação. Se as Pilas já foram
+ * gastas, o saldo fica negativo: esse saldo negativo é a dívida, e o `debitPilas`
+ * recusa qualquer compra enquanto o saldo não cobrir o preço. O próximo crédito
+ * abate a dívida primeiro.
+ *
+ * O registro do pagamento fica travado (`FOR UPDATE`) durante a transação, então
+ * estornos repetidos ou simultâneos, e uma aprovação chegando junto, são tratados um
+ * de cada vez. Devolve true quando debitou.
+ */
+export async function refundPixPayment(mpPaymentId: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+
+  return db.transaction(async tx => {
+    const [locked] = await tx.select().from(pixPayments)
+      .where(eq(pixPayments.mpPaymentId, mpPaymentId))
+      .limit(1)
+      .for('update');
+    if (!locked) return false;
+    // Recusado e cancelado são finais e nunca creditaram: nada a estornar.
+    if (locked.status !== 'pending' && locked.status !== 'approved' && locked.status !== 'refunded') return false;
+    if (locked.status !== 'refunded') {
+      await tx.update(pixPayments).set({ status: 'refunded' }).where(eq(pixPayments.id, locked.id));
+    }
+    if (!locked.credited) return false;
+
+    const reference = pixRefundReference(mpPaymentId);
+    const existing = await tx.select({ id: pilasTransactions.id })
+      .from(pilasTransactions)
+      .where(and(eq(pilasTransactions.userId, locked.userId), eq(pilasTransactions.referenceId, reference)))
+      .limit(1);
+    if (existing.length > 0) return false;
+
+    const amount = locked.pilasToCredit;
+    await tx.update(pilasBalance)
+      .set({ balance: sql`${pilasBalance.balance} - ${amount}` })
+      .where(eq(pilasBalance.userId, locked.userId));
+    const rows = await tx.select({ balance: pilasBalance.balance })
+      .from(pilasBalance)
+      .where(eq(pilasBalance.userId, locked.userId))
+      .limit(1);
+    const balanceAfter = rows[0]?.balance ?? -amount;
+    await tx.insert(pilasTransactions).values({
+      userId: locked.userId,
+      type: 'refund',
+      amount: -amount,
+      description: balanceAfter < 0
+        ? `Estorno do Pix ${mpPaymentId}: ${amount} pilas debitadas, dívida de ${-balanceAfter} pilas`
+        : `Estorno do Pix ${mpPaymentId}: ${amount} pilas debitadas`,
+      referenceId: reference,
+      balanceAfter,
+    });
+    if (balanceAfter < 0) {
+      console.warn(`[Pix] Estorno de ${mpPaymentId} deixou o usuário ${locked.userId} com dívida de ${-balanceAfter} pilas; compras com Pilas bloqueadas até quitar.`);
+    }
+    return true;
   });
 }
 

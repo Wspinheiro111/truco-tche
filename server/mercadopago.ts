@@ -112,13 +112,20 @@ export async function createPixPayment(params: {
 }
 
 /**
- * Check the status of a payment via Mercado Pago API.
+ * Consulta um pagamento. Com `signal`, a consulta usa uma configuração própria, faz uma
+ * tentativa só e é cancelada de verdade quando o sinal dispara (o SDK grava as opções
+ * da chamada na configuração compartilhada, então o sinal não pode ir para ela).
  */
-export async function getPaymentStatus(paymentId: string) {
-  const client = getClient();
+export async function getPaymentStatus(paymentId: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+  const isolated = Boolean(options.signal || options.timeoutMs);
+  if (isolated && !ACCESS_TOKEN) throw new Error("MERCADO_PAGO_ACCESS_TOKEN not configured");
+  const client = isolated ? new MercadoPagoConfig({ accessToken: ACCESS_TOKEN! }) : getClient();
   const payment = new Payment(client);
 
-  const result = await payment.get({ id: paymentId });
+  const requestOptions = isolated
+    ? { ...(options.timeoutMs ? { timeout: options.timeoutMs } : {}), ...(options.signal ? { signal: options.signal } : {}), retries: 1 }
+    : undefined;
+  const result = await payment.get({ id: paymentId, ...(requestOptions ? { requestOptions: requestOptions as never } : {}) });
 
   if (result.id === undefined || result.id === null) {
     throw new Error("Mercado Pago returned a payment without id");

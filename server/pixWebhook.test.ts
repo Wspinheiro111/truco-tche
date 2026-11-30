@@ -1,17 +1,17 @@
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { localPixStatus, pixMismatch, type RemotePixPayment } from "./db";
-import { createMercadoPagoWebhookHandler } from "./pixWebhook";
+import { canonicalPaymentId, createMercadoPagoWebhookHandler } from "./pixWebhook";
 
 // API do Mercado Pago simulada: estes testes não são homologação com o Mercado Pago.
 
 const SECRET = "segredo-de-teste";
 
-function signedRequest(dataId: string, body: unknown = { type: "payment", data: { id: dataId } }, secret = SECRET) {
+function signedRequest(dataId: string, body: unknown = { type: "payment", data: { id: dataId } }, secret = SECRET, query: Record<string, unknown> = {}) {
   const ts = "1700000000";
   const requestId = "req-1";
   const v1 = createHmac("sha256", secret).update(`id:${dataId};request-id:${requestId};ts:${ts};`).digest("hex");
-  return { query: {}, body, headers: { "x-signature": `ts=${ts},v1=${v1}`, "x-request-id": requestId } } as any;
+  return { query, body, headers: { "x-signature": `ts=${ts},v1=${v1}`, "x-request-id": requestId } } as any;
 }
 
 function response() {
@@ -80,7 +80,7 @@ describe("webhook do Mercado Pago", () => {
     const res = response();
     await run(signedRequest("123"), res);
     expect(res.statusCode).toBe(200);
-    expect(deps.getPaymentStatus).toHaveBeenCalledWith("123");
+    expect(deps.getPaymentStatus).toHaveBeenCalledWith("123", expect.objectContaining({ signal: expect.any(AbortSignal), timeoutMs: 50 }));
     expect(deps.updatePixPaymentStatus).toHaveBeenCalledWith(approved);
   });
 
@@ -126,8 +126,71 @@ describe("webhook do Mercado Pago", () => {
     expect(deps.updatePixPaymentStatus).not.toHaveBeenCalled();
   });
 
-  it("responde 500 quando a API não responde a tempo", async () => {
-    const { deps, run } = handler({ getPaymentStatus: vi.fn(() => new Promise<RemotePixPayment>(() => {})) });
+  it("responde 500 quando a API não responde a tempo e cancela a consulta", async () => {
+    let signal: AbortSignal | undefined;
+    let resolveLate: (value: RemotePixPayment) => void = () => {};
+    const { deps, run } = handler({ getPaymentStatus: vi.fn((_id: string, options: { signal: AbortSignal }) => {
+      signal = options.signal;
+      return new Promise<RemotePixPayment>(resolve => { resolveLate = resolve; });
+    }) });
+    const res = response();
+    await run(signedRequest("123"), res);
+    expect(res.statusCode).toBe(500);
+    expect(signal?.aborted).toBe(true);
+    // A resposta que chega depois do prazo não tem efeito.
+    resolveLate(approved);
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(deps.updatePixPaymentStatus).not.toHaveBeenCalled();
+  });
+
+  it("não cancela a consulta que responde dentro do prazo", async () => {
+    let signal: AbortSignal | undefined;
+    const { run } = handler({ getPaymentStatus: vi.fn(async (_id: string, options: { signal: AbortSignal }) => { signal = options.signal; return approved; }) });
+    const res = response();
+    await run(signedRequest("123"), res);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(res.statusCode).toBe(200);
+    expect(signal?.aborted).toBe(false);
+  });
+
+  it("usa o identificador da URL, que é o assinado, quando o corpo não traz outro", async () => {
+    const { deps, run } = handler();
+    const res = response();
+    await run(signedRequest("123", { type: "payment" }, SECRET, { "data.id": "123" }), res);
+    expect(res.statusCode).toBe(200);
+    expect(deps.getPaymentStatus).toHaveBeenCalledWith("123", expect.anything());
+  });
+
+  it("recusa URL e corpo com identificadores diferentes, sem consultar nem gravar", async () => {
+    for (const signedId of ["123", "999"]) {
+      const { deps, run } = handler();
+      const res = response();
+      await run(signedRequest(signedId, { type: "payment", data: { id: "999" } }, SECRET, { "data.id": "123" }), res);
+      expect(res.statusCode).toBe(401);
+      expect(deps.getPaymentStatus).not.toHaveBeenCalled();
+      expect(deps.updatePixPaymentStatus).not.toHaveBeenCalled();
+    }
+  });
+
+  it("sem segredo fora de produção, ainda recusa identificadores divergentes ou inválidos", async () => {
+    delete process.env.MERCADO_PAGO_WEBHOOK_SECRET;
+    for (const req of [
+      { query: { "data.id": "123" }, body: { type: "payment", data: { id: "999" } }, headers: {} },
+      { query: {}, body: { type: "payment", data: { id: "../users/1" } }, headers: {} },
+      { query: {}, body: { type: "payment", data: { id: { nested: true } } }, headers: {} },
+      { query: {}, body: { type: "payment" }, headers: {} },
+    ]) {
+      const { deps, run } = handler();
+      const res = response();
+      await run(req as any, res);
+      expect(res.statusCode).toBe(400);
+      expect(deps.getPaymentStatus).not.toHaveBeenCalled();
+      expect(deps.updatePixPaymentStatus).not.toHaveBeenCalled();
+    }
+  });
+
+  it("responde 500 e não grava quando a API devolve outro pagamento", async () => {
+    const { deps, run } = handler({ getPaymentStatus: vi.fn(async () => ({ ...approved, id: "124" })) });
     const res = response();
     await run(signedRequest("123"), res);
     expect(res.statusCode).toBe(500);
@@ -166,5 +229,20 @@ describe("webhook do Mercado Pago", () => {
     await run(signedRequest("123"), res);
     expect(res.statusCode).toBe(200);
     expect(deps.updatePixPaymentStatus).toHaveBeenCalledWith(divergent);
+  });
+});
+
+describe("canonicalPaymentId", () => {
+  it("aceita URL, corpo ou os dois iguais", () => {
+    expect(canonicalPaymentId({ "data.id": "123" }, {})).toEqual({ id: "123" });
+    expect(canonicalPaymentId({}, { data: { id: 123 } })).toEqual({ id: "123" });
+    expect(canonicalPaymentId({ "data.id": "123" }, { data: { id: 123 } })).toEqual({ id: "123" });
+  });
+  it("recusa divergência, ausência, tipo e formato inválidos", () => {
+    expect(canonicalPaymentId({ "data.id": "123" }, { data: { id: "124" } })).toHaveProperty("error");
+    expect(canonicalPaymentId({}, {})).toHaveProperty("error");
+    expect(canonicalPaymentId({ "data.id": ["1", "2"] }, {})).toHaveProperty("error");
+    expect(canonicalPaymentId({}, { data: { id: "1/../2" } })).toHaveProperty("error");
+    expect(canonicalPaymentId({}, { data: { id: "x".repeat(65) } })).toHaveProperty("error");
   });
 });

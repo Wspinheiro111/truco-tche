@@ -5310,6 +5310,10 @@ function ensureSocket() {
     const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';
     toast(message, 'error', 5000);
   });
+  sio.on('room_recovered', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Partida retomada.';
+    toast(message, 'success', 3500);
+  });
 
   sio.on('turn_timeout', (data) => {
     // Show warning that a player timed out

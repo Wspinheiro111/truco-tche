@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { guardSocketHandlers, normalizeSocketArgs, SocketRequestError } from "./socketGuard";
-import { ROOM_TASK_RETRY_MS, runRoomTask } from "./socketServer";
+import { GameRuleError } from "../shared/gameEngine";
+import { asSocketError, guardSocketHandlers, normalizeSocketArgs, SocketRequestError } from "./socketGuard";
 
 function fakeSocket() {
   const handlers = new Map<string, (...args: any[]) => unknown>();
@@ -34,6 +34,14 @@ describe("dados dos eventos de socket", () => {
     ["join_tournament com id negativo", [{ tournamentId: -1 }]],
     ["create_tournament sem nome", [{ maxPlayers: 8 }]],
     ["auth sem usuário", [{ userName: "x" }]],
+    ["chat_msg sem texto", [{}]],
+    ["chat_msg com texto numérico", [{ msg: 5 }]],
+    ["chat_msg com texto vazio", [{ msg: "   " }]],
+    ["quick_chat com null", [null]],
+    ["quick_chat sem frase", [{}]],
+    ["quick_chat com frase fora da lista", [{ phraseId: 9 }]],
+    ["quick_chat com frase em texto", [{ phraseId: "1" }]],
+    ["chat_history com cursor negativo", [{ after: -1 }]],
   ];
 
   for (const [name, args] of invalid) {
@@ -133,44 +141,52 @@ describe("resposta aos eventos de socket", () => {
   });
 });
 
-describe("tarefas de partida em segundo plano", () => {
-  beforeEach(() => vi.useFakeTimers());
-  afterEach(() => vi.useRealTimers());
-
-  it("registra a falha, restaura o estado e tenta de novo até duas vezes", async () => {
-    const task = vi.fn(async () => { throw new Error("banco fora"); });
-    const recover = vi.fn(async () => {});
-    runRoomTask("teste", task, recover);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(task).toHaveBeenCalledTimes(1);
-    expect(recover).toHaveBeenCalledTimes(1);
-    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
-    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
-    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 3);
-    expect(task).toHaveBeenCalledTimes(3);
-    expect(recover).toHaveBeenCalledTimes(3);
-    expect(console.error).toHaveBeenCalled();
+describe("erros dos handlers", () => {
+  it("leva a recusa por regra do jogo ao jogador, com o código game_rule", async () => {
+    const { socket, fire } = fakeSocket();
+    socket.on("play_card", async () => {
+      try { throw new GameRuleError("Não é sua vez"); } catch (error) { throw asSocketError(error); }
+    });
+    const cb = vi.fn();
+    fire("play_card", { cardId: "1-espadas" }, cb);
+    await flush();
+    expect(cb).toHaveBeenCalledWith({ error: "Não é sua vez", code: "game_rule" });
   });
 
-  it("para de tentar quando a tarefa dá certo", async () => {
-    let calls = 0;
-    const task = vi.fn(async () => { if (++calls === 1) throw new Error("uma vez"); });
-    const recover = vi.fn(async () => {});
-    runRoomTask("teste", task, recover);
-    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 5);
-    expect(task).toHaveBeenCalledTimes(2);
-    expect(recover).toHaveBeenCalledTimes(1);
+  it("emite request_error para a recusa por regra quando não há callback", async () => {
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("call_truco", async () => { throw asSocketError(new GameRuleError("Truco já foi pedido")); });
+    fire("call_truco");
+    await flush();
+    expect(emit).toHaveBeenCalledWith("request_error", { event: "call_truco", code: "game_rule", message: "Truco já foi pedido" });
   });
 
-  it("não deixa promessa rejeitada sem tratamento, nem quando a recuperação falha", async () => {
-    const unhandled = vi.fn();
-    process.on("unhandledRejection", unhandled);
-    runRoomTask("teste", async () => { throw new Error("tarefa"); }, async () => { throw new Error("recuperação"); }, 0);
-    runRoomTask("sem recuperação", () => { throw new Error("síncrono"); });
-    await vi.advanceTimersByTimeAsync(10);
-    vi.useRealTimers();
-    await new Promise(resolve => setTimeout(resolve, 20));
-    process.off("unhandledRejection", unhandled);
-    expect(unhandled).not.toHaveBeenCalled();
+  it("trata como interno o erro do banco relançado pelo handler, com e sem callback", async () => {
+    const dbError = Object.assign(new Error("ER_LOCK_DEADLOCK: Deadlock found"), { code: "ER_LOCK_DEADLOCK", errno: 1213 });
+    const { socket, fire, emit } = fakeSocket();
+    socket.on("play_card", async () => { throw asSocketError(dbError); });
+    const cb = vi.fn();
+    fire("play_card", { cardId: "1-espadas" }, cb);
+    await flush();
+    expect(cb).toHaveBeenCalledWith({ error: "Não foi possível concluir. Tente de novo.", code: "internal_error" });
+    expect(JSON.stringify(cb.mock.calls)).not.toContain("Deadlock");
+    fire("play_card", { cardId: "1-espadas" });
+    await flush();
+    expect(emit).toHaveBeenCalledWith("request_error", { event: "play_card", code: "internal_error", message: "Não foi possível concluir. Tente de novo." });
+  });
+
+  it("não confunde um Error comum com recusa de regra", () => {
+    expect(asSocketError(new Error("Database not available"))).toBeInstanceOf(Error);
+    expect(asSocketError(new Error("Database not available"))).not.toBeInstanceOf(SocketRequestError);
+    expect(asSocketError(new TypeError("x is undefined"))).not.toBeInstanceOf(SocketRequestError);
+  });
+});
+
+describe("handlers do servidor de sockets", () => {
+  it("não devolvem mais a mensagem crua de uma exceção ao jogador", async () => {
+    const { readFile } = await import("node:fs/promises");
+    const source = await readFile(new URL("./socketServer.ts", import.meta.url), "utf8");
+    expect(source).not.toMatch(/error:\s*(e|err|error)\??\.message/);
+    expect(source).toMatch(/throw asSocketError\(/);
   });
 });

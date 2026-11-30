@@ -1,3 +1,4 @@
+import { GameRuleError } from "../shared/gameEngine";
 export type TournamentEntrant = {
   userId: number;
   userName: string;
@@ -49,7 +50,7 @@ export function buildOneVsOneOpeningRound(
   random: () => number = Math.random,
 ): OnlineTournamentMatch[] {
   const capacityError = validateOneVsOneCapacity(entrants.length);
-  if (capacityError) throw new Error(capacityError);
+  if (capacityError) throw new GameRuleError(capacityError);
 
   const shuffled = seededShuffle(entrants, random);
   const matches: OnlineTournamentMatch[] = [];

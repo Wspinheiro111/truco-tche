@@ -1,4 +1,5 @@
 import type { Socket } from "socket.io";
+import { GameRuleError } from "../shared/gameEngine";
 
 /**
  * Erro de dados enviados pelo jogador. A mensagem vai para a tela; os demais erros
@@ -11,6 +12,15 @@ export class SocketRequestError extends Error {
   }
 }
 
+/**
+ * Para usar no `catch` dos handlers: a recusa por regra do jogo segue para o jogador
+ * com o código `game_rule`; qualquer outro erro segue como interno, e o guard responde
+ * com a mensagem genérica.
+ */
+export function asSocketError(error: unknown): unknown {
+  return error instanceof GameRuleError ? new SocketRequestError(error.message, "game_rule") : error;
+}
+
 export type SocketErrorPayload = { event: string; code: string; message: string };
 
 type Validator = (data: Record<string, unknown>) => string | null;
@@ -19,6 +29,9 @@ const isObject = (value: unknown): value is Record<string, unknown> => typeof va
 const text = (field: string, message: string): Validator => data => typeof data[field] === "string" && (data[field] as string).trim() !== "" ? null : message;
 const integer = (field: string, message: string): Validator => data => Number.isSafeInteger(data[field]) && (data[field] as number) > 0 ? null : message;
 const optionalText = (field: string): Validator => data => data[field] === undefined || data[field] === null || typeof data[field] === "string" ? null : `Campo ${field} inválido`;
+const phrase: Validator = data => Number.isInteger(data.phraseId) && (data.phraseId as number) >= 0 && (data.phraseId as number) <= 4 ? null : "Frase inválida";
+const chatText: Validator = data => typeof data.msg === "string" && data.msg.trim() !== "" ? null : "Escreva uma mensagem de até 160 caracteres.";
+const optionalCursor: Validator = data => data.after === undefined || data.after === null || (Number.isSafeInteger(data.after) && (data.after as number) >= 0) ? null : "Campo after inválido";
 const all = (...validators: Validator[]): Validator => data => {
   for (const validate of validators) {
     const error = validate(data);
@@ -48,9 +61,9 @@ const PAYLOADS: Record<string, { required: boolean; validate?: Validator }> = {
   play_card: { required: true, validate: text("cardId", "Carta inválida") },
   call_envido: { required: true, validate: text("action", "Ação inválida") },
   call_flor: { required: true, validate: text("action", "Ação inválida") },
-  chat_msg: { required: true },
-  chat_history: { required: false },
-  quick_chat: { required: true },
+  chat_msg: { required: true, validate: chatText },
+  chat_history: { required: false, validate: optionalCursor },
+  quick_chat: { required: true, validate: phrase },
   spectate: { required: true, validate: text("code", ROOM_CODE) },
   list_rooms: { required: false },
   create_tournament: { required: true, validate: all(text("name", "Informe o nome do torneio"), integer("maxPlayers", "Número de jogadores inválido")) },
