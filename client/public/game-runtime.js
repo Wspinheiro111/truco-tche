@@ -932,7 +932,7 @@ function show(id){
   SFX.click();
 }
 
-function toggleAISection(){
+function openAISelection(){
   // Guard: exige login para jogar
   const _lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   if (!_lu) {
@@ -943,10 +943,10 @@ function toggleAISection(){
     if (infoEl) { infoEl.textContent = 'Faça login para começar a jogar e registrar suas partidas!'; infoEl.classList.remove('hidden'); }
     return;
   }
-  const s=document.getElementById('ai-section');
-  s.style.display=s.style.display==='none'?'block':'none';
-  if(s.style.display==='block')renderChars();
-  SFX.click();
+  show('ai-selection');
+  renderChars();
+  document.getElementById('char-row').scrollTop = 0;
+  document.getElementById('ai-selection-title').focus();
 }
 
 function toast(msg,type='info',dur=3200){
@@ -1081,7 +1081,9 @@ function renderChars(){
     const ok=TT_P.unlocked.includes(ch.id);
     const stat=TT_P.charStats[ch.id]||{wins:0,losses:0};
     const dots=[1,2,3].map(i=>`<div class="dp${i<=ch.diff?' on':''}"></div>`).join('');
-    const btn=document.createElement('div');
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.disabled=!ok;
     btn.className='cc'+(ok?'':' lk');
     btn.innerHTML=`${!ok?`<span class="cc-lock">🔒${ch.need}v</span>`:''}
       <span class="cc-av">${ch.av}</span>
@@ -1200,14 +1202,51 @@ function renderAICards(){
     d.appendChild(img);row.appendChild(d);
   }
 }
+function renderReadableCard(element, card, compact = false) {
+  element.classList.add('readable-card');
+  const src = cimg(card);
+  if (src) {
+    const art = document.createElement('img');
+    art.src = src;
+    art.alt = '';
+    element.appendChild(art);
+  }
+  const caption = document.createElement('span');
+  caption.className = 'card-caption';
+  caption.textContent = `${card.rank === 1 ? 'A' : card.rank} ${compact ? (SUIT_SYMBOLS[card.suit] || card.suit) : card.suit}`;
+  caption.setAttribute('aria-hidden', 'true');
+  element.appendChild(caption);
+  if (!element.hasAttribute('aria-label')) element.setAttribute('aria-label', `${card.rank === 1 ? 'Ás' : card.rank} de ${card.suit}`);
+}
+
 function renderTable(){
   const at=document.getElementById('ai-tbl'), ht=document.getElementById('hu-tbl');
   at.innerHTML='';ht.innerHTML='';
   TT_G.table.forEach(({card,player})=>{
     const d=document.createElement('div');d.className='tc';
-    const img=document.createElement('img');img.src=cimg(card);img.alt='';
-    d.appendChild(img);(player==='ai'?at:ht).appendChild(d);
+    renderReadableCard(d, card, true);
+    (player==='ai'?at:ht).appendChild(d);
   });
+}
+// Cartas jogáveis respondem a clique, Tab, Enter e Espaço.
+function bindPlayableCard(el, playable, onPlay){
+  el.setAttribute('role','button');
+  if(!playable){
+    el.tabIndex=-1;
+    el.setAttribute('aria-disabled','true');
+    el.onclick=null;
+    el.onkeydown=null;
+    return;
+  }
+  el.tabIndex=0;
+  el.removeAttribute('aria-disabled');
+  el.onclick=onPlay;
+  el.onkeydown=e=>{
+    if(e.key!=='Enter'&&e.key!==' '&&e.key!=='Spacebar')return;
+    e.preventDefault();
+    if(e.repeat)return;
+    onPlay();
+  };
 }
 function renderHand(){
   const hand=document.getElementById('p-hand');hand.innerHTML='';
@@ -1218,10 +1257,8 @@ function renderHand(){
     const valTxt=CFG&&CFG.showVals?` · valor de truco: ${card.tv}`:'';
     d.title=`${card.rank} de ${card.suit}${valTxt}`;
     d.setAttribute('aria-label',`${card.rank} de ${card.suit}${isMan(card.rank,card.suit)?' (manilha)':''}${valTxt}`);
-    d.setAttribute('role','button'); 
-    const img=document.createElement('img');img.src=cimg(card);img.alt='';
-    d.appendChild(img);
-    if(can)d.onclick=()=>humanPlay(idx);
+    renderReadableCard(d, card);
+    bindPlayableCard(d, can, ()=>humanPlay(idx));
     hand.appendChild(d);
   });
   document.getElementById('hhint').textContent=can?'Toque para jogar':'';
@@ -4493,51 +4530,17 @@ async function renderOnlineHistory() {
     updateHomeCTA();
   }
 
-  // ─── PIN digit inputs ───
-  function setupPinInputs() {
-    document.querySelectorAll('.la-pin-row').forEach(row => {
-      const digits = row.querySelectorAll('.la-pin-digit');
-      digits.forEach((inp, i) => {
-        inp.addEventListener('input', e => {
-          const v = e.target.value.replace(/\D/g, '');
-          e.target.value = v.slice(0, 1);
-          if (v && i < 5) digits[i + 1].focus();
-          e.target.classList.toggle('filled', !!v);
-        });
-        inp.addEventListener('keydown', e => {
-          if (e.key === 'Backspace' && !inp.value && i > 0) {
-            digits[i - 1].focus();
-            digits[i - 1].value = '';
-            digits[i - 1].classList.remove('filled');
-          }
-        });
-        inp.addEventListener('paste', e => {
-          e.preventDefault();
-          const text = (e.clipboardData || window.clipboardData).getData('text').replace(/\D/g, '').slice(0, 6);
-          text.split('').forEach((ch, j) => {
-            if (digits[j]) {
-              digits[j].value = ch;
-              digits[j].classList.toggle('filled', !!ch);
-            }
-          });
-          if (text.length > 0) digits[Math.min(text.length, 5)].focus();
-        });
-      });
-    });
-  }
-
-  function getPin(rowId) {
-    const digits = document.querySelectorAll(`#${rowId} .la-pin-digit`);
-    let pin = '';
-    digits.forEach(d => pin += d.value);
-    return pin;
-  }
-
-  function clearPin(rowId) {
-    document.querySelectorAll(`#${rowId} .la-pin-digit`).forEach(d => {
-      d.value = '';
-      d.classList.remove('filled');
-    });
+  function readNewPassword(id, errorId) {
+    const password = document.getElementById(id).value;
+    if (password.length < 8 || !password.trim() || new TextEncoder().encode(password).length > 72) {
+      showError(errorId, 'Crie uma senha com pelo menos 8 caracteres e até 72 bytes.');
+      return null;
+    }
+    if (password !== document.getElementById(id + '-confirm').value) {
+      showError(errorId, 'As senhas precisam ser iguais.');
+      return null;
+    }
+    return password;
   }
 
   // ─── Screen switching ───
@@ -4581,22 +4584,24 @@ async function renderOnlineHistory() {
     const phone = document.getElementById('rg-phone')?.value.trim();
     const state = document.getElementById('rg-state')?.value;
     const city = document.getElementById('rg-city')?.value.trim();
-    const pin = getPin('rg-pin-row');
+    const password = readNewPassword('rg-password', 'rg-error');
+    if (password === null) return;
 
     if (!name || name.length < 2) return showError('rg-error', 'Informe seu nome (mínimo 2 caracteres)');
     if (!email || !email.includes('@')) return showError('rg-error', 'Informe um e-mail válido');
-    if (!/^\d{6}$/.test(pin)) return showError('rg-error', 'O PIN deve ter exatamente 6 dígitos numéricos');
 
     const btn = document.getElementById('rg-submit');
     btn.disabled = true; btn.textContent = 'Criando...';
 
     try {
-      const data = await trpcMutation('localAuth.register', { name, email, phone: phone || undefined, state: state || undefined, city: city || undefined, pin });
+      const data = await trpcMutation('localAuth.register', { name, email, phone: phone || undefined, state: state || undefined, city: city || undefined, password });
+      resetSocketSession();
       saveLocalUser(data.user);
       updateLoggedScreen();
       updateHomeCTA();
       if (typeof loadPilasBalance === 'function') loadPilasBalance();
-      clearPin('rg-pin-row');
+      document.getElementById('rg-password').value = '';
+      document.getElementById('rg-password-confirm').value = '';
       // Se havia ação pendente, executa após fechar o modal
       const pendingChar = window._pendingGameChar;
       if (pendingChar) {
@@ -4606,7 +4611,7 @@ async function renderOnlineHistory() {
           if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
-            toggleAISection();
+            openAISelection();
           } else if (pendingChar === 'tournament') {
             startTournament();
           } else {
@@ -4626,22 +4631,23 @@ async function renderOnlineHistory() {
   // ─── Login ───
   window.localLogin = async function() {
     const email = document.getElementById('li-email')?.value.trim();
-    const pin = getPin('li-pin-row');
+    const password = document.getElementById('li-password').value;
 
     if (!email || !email.includes('@')) return showError('li-error', 'Informe um e-mail válido');
-    if (!/^\d{6}$/.test(pin)) return showError('li-error', 'O PIN deve ter exatamente 6 dígitos');
+    if (!password) return showError('li-error', 'Informe sua senha ou PIN.');
 
     const btn = document.getElementById('li-submit');
     btn.disabled = true; btn.textContent = 'Entrando...';
 
     try {
-      const data = await trpcMutation('localAuth.login', { email, pin });
+      const data = await trpcMutation('localAuth.login', { email, password });
+      resetSocketSession();
       saveLocalUser(data.user);
       updateLoggedScreen();
       updateHomeCTA();
       checkAdminAccess();
       if (typeof loadPilasBalance === 'function') loadPilasBalance();
-      clearPin('li-pin-row');
+      document.getElementById('li-password').value = '';
       // Limpar mensagem informativa
       const infoEl = document.getElementById('la-login-info');
       if (infoEl) { infoEl.textContent = ''; infoEl.classList.add('hidden'); }
@@ -4654,7 +4660,7 @@ async function renderOnlineHistory() {
           if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
-            toggleAISection();
+            openAISelection();
           } else if (pendingChar === 'tournament') {
             startTournament();
           } else {
@@ -4671,7 +4677,14 @@ async function renderOnlineHistory() {
     }
   };
 
-  // ─── Forgot PIN ───
+  window.localShowRecoveryRequest = function() {
+    resetToken = null;
+    document.getElementById('la-forgot-step1').style.display = 'block';
+    document.getElementById('la-forgot-step2').style.display = 'none';
+    laShowScreen('la-forgot');
+  };
+
+  // ─── Recuperação de acesso ───
   window.localForgotPin = async function() {
     const email = document.getElementById('fp-email')?.value.trim();
     if (!email || !email.includes('@')) return showError('fp-error', 'Informe um e-mail válido');
@@ -4679,10 +4692,10 @@ async function renderOnlineHistory() {
     const btn = document.querySelector('#la-forgot-step1 .la-btn-primary');
     if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
     try {
-      // Sugestão 1: token is sent via email, not returned in response
-      await trpcMutation('localAuth.forgotPin', { email, origin: window.location.origin });
-      document.getElementById('la-forgot-step1').style.display = 'none';
-      document.getElementById('la-forgot-step2').style.display = 'block';
+      const { message } = await trpcMutation('localAuth.forgotPin', { email });
+      const notice = document.getElementById('fp-notice');
+      notice.textContent = message;
+      notice.classList.remove('hidden');
     } catch (e) {
       showError('fp-error', e.message);
     } finally {
@@ -4690,27 +4703,31 @@ async function renderOnlineHistory() {
     }
   };
 
-  // ─── Reset PIN ───
+  // ─── Redefinir senha ───
   window.localResetPin = async function() {
-    const newPin = getPin('fp-pin-row');
-    if (!/^\d{6}$/.test(newPin)) return showError('fp-error2', 'O PIN deve ter exatamente 6 dígitos');
-    // Sugestão 1: token is read from the input field (pasted from email link)
-    const tokenInput = document.getElementById('fp-token-display')?.value?.trim();
-    if (!tokenInput) return showError('fp-error2', 'Cole o token recebido por e-mail.');
+    if (!resetToken) return showError('fp-error2', 'Abra o link recebido no seu e-mail.');
+    const newPassword = readNewPassword('fp-password', 'fp-error2');
+    if (newPassword === null) return;
 
+    const button = document.getElementById('fp-submit');
+    button.disabled = true;
     try {
-      await trpcMutation('localAuth.resetPin', { resetToken: tokenInput, newPin });
+      await trpcMutation('localAuth.resetPin', { resetToken, newPassword });
       resetToken = null;
       // Fetch profile after reset (auto-login)
       const profile = await trpcQuery('localAuth.profile');
+      resetSocketSession();
       saveLocalUser(profile);
       laShowScreen('la-logged');
       updateLoggedScreen();
-      clearPin('fp-pin-row');
+      document.getElementById('fp-password').value = '';
+      document.getElementById('fp-password-confirm').value = '';
       document.getElementById('la-forgot-step1').style.display = 'block';
       document.getElementById('la-forgot-step2').style.display = 'none';
     } catch (e) {
       showError('fp-error2', e.message);
+    } finally {
+      button.disabled = false;
     }
   };
 
@@ -4718,7 +4735,11 @@ async function renderOnlineHistory() {
   window.localLogout = async function() {
     try {
       await trpcMutation('auth.logout', {});
-    } catch (e) { /* ignore */ }
+    } catch (e) {
+      toast('Não foi possível sair. Tente novamente.', 'warn');
+      return;
+    }
+    resetSocketSession();
     saveLocalUser(null);
     laShowScreen('la-login');
   };
@@ -4871,24 +4892,30 @@ async function renderOnlineHistory() {
     }
   }
 
-  // ─── Init ───
-  document.addEventListener('DOMContentLoaded', () => {
-    setupPinInputs();
+  function initLocalAuth() {
     populateStates();
     updateHomeCTA();
     if (localUser) updateLoggedScreen();
     if (new URLSearchParams(location.search).has('termos')) openLegalScreen();
-    // Verify session with server
-    setTimeout(checkSession, 500);
-  });
 
-  // If DOM already loaded
-  if (document.readyState !== 'loading') {
-    setupPinInputs();
-    populateStates();
-    updateHomeCTA();
-    if (localUser) updateLoggedScreen();
-    setTimeout(checkSession, 500);
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('resetToken')) {
+      resetToken = url.searchParams.get('resetToken');
+      url.searchParams.delete('resetToken');
+      history.replaceState({}, '', url);
+      openModal('m-auth');
+      laShowScreen('la-forgot');
+      document.getElementById('la-forgot-step1').style.display = 'none';
+      document.getElementById('la-forgot-step2').style.display = 'block';
+      document.getElementById('fp-instructions').textContent = 'Crie uma nova senha para acessar sua conta.';
+    }
+    checkSession();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', initLocalAuth, { once: true });
+  } else {
+    queueMicrotask(initLocalAuth);
   }
 
   // Expor globalmente para outros scripts
@@ -5025,7 +5052,7 @@ function recoverWaitingRoom() {
 
 function restorePendingOnlineNegotiation(state) {
   if (!state || state.turn !== state.myRole) return;
-  const callerName = (role) => role === state.myRole ? state.myName : state.opponentName;
+  const callerName = (role) => state.names?.[role] || (role === state.myRole ? state.myName : state.opponentName);
   if (state.phase === 'truco_neg' && !document.getElementById('m-online-truco')) {
     showOnlineTrucoModal({ level: state.trucoLevel, callerName: callerName(state.trucoCaller) });
   }
@@ -5070,6 +5097,22 @@ function waitForAuth(cb) {
   _sioAuthCallbacks.push(cb);
   if (!sio || !sioConnected) ensureSocket();
 }
+function resetSocketSession() {
+  if (sioReconnectTimer) clearTimeout(sioReconnectTimer);
+  sioReconnectTimer = null;
+  stopOnlineStateSync();
+  sio?.disconnect();
+  sio = null;
+  sioConnected = false;
+  sioAuthenticated = false;
+  _sioAuthCallbacks.length = 0;
+  sioGameActive = false;
+  sioGameState = null;
+  sioRoom = null;
+  sioRole = null;
+  sessionStorage.removeItem('truco_active_room');
+}
+
 function ensureSocket() {
   if (sio) {
     if (!sio.connected && !sio.active) sio.connect();
@@ -5192,7 +5235,7 @@ function ensureSocket() {
     const msg = data.result === 'draw' ? 'Empate na rodada!' :
       data.result === myResult ? 'Sua equipe venceu a rodada!' : 'A outra equipe venceu a rodada!';
     toast(msg, data.result === myResult ? 'win' : data.result === 'draw' ? 'info' : 'lose');
-    showOnlineResolvedTrick(data);
+    if (!data.teamGame) showOnlineResolvedTrick(data);
   });
 
   sio.on('hand_winner', (data) => {
@@ -7087,41 +7130,100 @@ function emitOnlineGameplayAction(type, payload, callback) {
   return sio.emit(type, payload, callback);
 }
 
+function renderTeamSeats(state) {
+  const board = document.getElementById('og-team-board');
+  const game = document.getElementById('online-game');
+  board.hidden = !state;
+  game.classList.toggle('team-mode', Boolean(state));
+  if (!state) {
+    delete board.dataset.rendered;
+    return;
+  }
+
+  const seats = document.getElementById('og-team-seats');
+  const resultLabel = document.getElementById('og-team-result');
+  const vira = document.getElementById('og-team-vira');
+  const activeSeat = ['playing', 'truco_neg', 'envido_neg', 'flor_neg'].includes(state.phase) ? state.turn : null;
+  const latestResult = state.lastTrick?.result ?? state.roundWins?.at(-1);
+  // Com a mão encerrada (inclusive quando alguém corre do Truco no meio de uma nova vaza),
+  // a mesa volta a mostrar a última vaza concluída, com o destaque na carta vencedora.
+  const handClosed = ['between_hands', 'game_over'].includes(state.phase);
+  const lastTrickCards = state.lastTrick?.cards || [];
+  const showLastTrick = state.roundWins.length > 0 && lastTrickCards.length > 0 && (!state.table.length || handClosed);
+  const played = showLastTrick ? lastTrickCards : state.table;
+  const cards = new Map(played.map(entry => [entry.player, entry.card]));
+  const participants = [...state.participants].sort((a, b) => a.seat - b.seat);
+  const winner = participants.find(player => player.role === state.lastTrick?.winningPlayer);
+  const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
+  if (board.dataset.rendered === boardKey) return;
+  board.dataset.rendered = boardKey;
+  vira.textContent = state.vira ? `Vira: ${state.vira.rank === 1 ? 'A' : state.vira.rank} ${state.vira.suit}` : '';
+
+  seats.dataset.teamSize = String(state.teamSize);
+  seats.replaceChildren(...participants.map(player => {
+    const seat = document.createElement('article');
+    seat.className = 'og-seat';
+    seat.dataset.seat = player.role;
+    seat.dataset.team = player.team;
+    seat.classList.toggle('is-current', player.role === activeSeat);
+    if (player.role === activeSeat) seat.setAttribute('aria-current', 'true');
+
+    const label = document.createElement('div');
+    label.className = 'og-seat-label';
+    label.textContent = `Equipe ${player.team} · ${player.role === state.myRole ? 'Você' : 'Lugar ' + player.seat}`;
+    const name = document.createElement('strong');
+    name.className = 'og-seat-name';
+    name.textContent = player.userName;
+    name.title = player.userName;
+    if (player.role === activeSeat) name.setAttribute('aria-label', player.userName + ', na vez');
+    const slot = document.createElement('div');
+    slot.className = 'og-seat-card';
+    const card = cards.get(player.role);
+    if (card) {
+      slot.classList.add('tc');
+      slot.classList.toggle('og-winning-card', showLastTrick && player.role === winner?.role);
+      renderReadableCard(slot, card, true);
+    } else if (player.role !== state.myRole && state.cardCounts[player.role] > 0) {
+      const back = document.createElement('img');
+      back.src = CARD_BACK;
+      back.alt = '';
+      slot.appendChild(back);
+    }
+    seat.append(label, name, slot);
+    return seat;
+  }));
+
+  const message = latestResult === 'draw' ? 'Última vaza empatada' :
+    latestResult ? `Equipe ${latestResult} ganhou a última vaza${winner ? ` com ${winner.userName}` : ''}` : '';
+  if (resultLabel.textContent !== message) resultLabel.textContent = message;
+}
+
 function normalizeTeamStateForTable(state) {
   const myTeam = state.team;
   const opponentTeam = myTeam === 'A' ? 'B' : 'A';
-  const participants = Array.isArray(state.participants) ? state.participants : [];
-  const opponentName = participants.filter(player => player.team === opponentTeam).map(player => player.userName).join(' · ') || `Equipe ${opponentTeam}`;
-  const teammateNames = participants.filter(player => player.team === myTeam && player.role !== state.myRole).map(player => player.userName);
   const hasTeamFlor = Object.entries(state.hasFlor || {}).some(([role, hasFlor]) => state.teams?.[role] === myTeam && hasFlor);
-  const table = (state.table || []).map(card => ({ ...card, player: state.teams?.[card.player] === myTeam ? 'p1' : 'p2' }));
-  const resolved = Array.isArray(window._ogResolvedTrick?.cards) ? { ...window._ogResolvedTrick, cards: window._ogResolvedTrick.cards.map(card => ({ ...card, player: state.teams?.[card.player] === myTeam ? 'p1' : 'p2' })) } : null;
-  if (resolved) window._ogResolvedTrick = resolved;
-  const opponentCardCount = participants.filter(player => player.team === opponentTeam).reduce((total, player) => total + Number(state.cardCounts?.[player.role] || 0), 0);
   const isMyTurn = state.turn === state.myRole && state.phase === 'playing';
   return {
     ...state,
     score: { p1: state.score?.[myTeam] || 0, p2: state.score?.[opponentTeam] || 0 },
     myRole: 'p1',
     currentPlayer: isMyTurn ? 'p1' : 'p2',
-    handMano: state.teams?.[state.handMano] === myTeam ? 'p1' : 'p2',
-    myName: teammateNames.length ? `Equipe ${myTeam} · ${state.myName}` : `Equipe ${myTeam} · ${state.myName}`,
-    opponentName: `Equipe ${opponentTeam} · ${opponentName}`,
-    table,
+    myName: `Equipe ${myTeam}`,
+    opponentName: `Equipe ${opponentTeam}`,
     roundWins: (state.roundWins || []).map(result => result === myTeam ? 'p1' : result === opponentTeam ? 'p2' : result),
-    opponentCardCount,
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     canEnvido: isMyTurn && !state.envidoResolved && !state.playedFirst?.[state.turn] && !hasTeamFlor,
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved,
-    teamOriginal: state,
   };
 }
 
 function renderOnlineGame(state) {
-  if (state?.isTeamGame) state = normalizeTeamStateForTable(state);
+  const teamState = state.isTeamGame ? state : null;
+  renderTeamSeats(teamState);
+  if (teamState) state = normalizeTeamStateForTable(state);
   // ── Computed flags (must be first) ──
   const isMyTurn = state.currentPlayer === state.myRole && state.phase === 'playing';
-  const iAmMao = state.handMano === state.myRole;
+  const iAmMao = teamState ? teamState.handMano === teamState.myRole : state.handMano === state.myRole;
   // ── Scores ──
   const myScoreEl = document.getElementById('og-score-me');
   const oppScoreEl = document.getElementById('og-score-opp');
@@ -7169,7 +7271,7 @@ function renderOnlineGame(state) {
       const totalMs = state.turnTimeoutMs;
       const remainingMs = Math.min(totalMs, Math.max(0, state.turnTimeLeftMs ?? totalMs));
       const startTime = Date.now() - (totalMs - remainingMs);
-      turnTimerBar.style.width = '100%';
+      turnTimerBar.style.width = (remainingMs / totalMs * 100) + '%';
       turnTimerBar.classList.remove('urgent');
       window._ogTurnTimerInterval = setInterval(() => {
         const elapsed = Date.now() - startTime;
@@ -7231,7 +7333,10 @@ function renderOnlineGame(state) {
   }
   // ── Phase indicator ──
   const phEl = document.getElementById('og-phase');
-  phEl.textContent = isMyTurn ? '▶ Sua vez' : state.phase === 'playing' ? '⏳ Adversário pensa...' : state.phase;
+  const currentSeat = teamState?.participants.find(player => player.role === teamState.turn);
+  phEl.textContent = isMyTurn ? '▶ Sua vez' : state.phase === 'playing'
+    ? (currentSeat ? `Vez de ${currentSeat.userName}` : '⏳ Adversário pensa...')
+    : ({ truco_neg: 'Pedido de Truco', envido_neg: 'Pedido de Envido', flor_neg: 'Pedido de Flor', between_hands: 'Próxima mão', game_over: 'Fim da partida' }[state.phase] || 'Aguardando');
   phEl.className = 'g-ph ' + (isMyTurn ? 'ph-play' : 'ph-wait');
   // ── Mano label ──
   const manoLabel = document.getElementById('og-mano-label');
@@ -7252,16 +7357,11 @@ function renderOnlineGame(state) {
         d.className = 'hc' + (isMyTurn ? '' : ' dis') + (isManilha ? ' man' : '');
         d.title = card.rank + ' de ' + card.suit;
         d.setAttribute('aria-label', card.rank + ' de ' + card.suit + (isManilha ? ' (manilha)' : ''));
-        d.setAttribute('role', 'button');
-        const img = document.createElement('img');
-        img.src = cimg(card);
-        img.alt = '';
-        d.appendChild(img);
-        if (isMyTurn) {
-          d.onclick = () => {
+        renderReadableCard(d, card);
+        bindPlayableCard(d, isMyTurn, () => {
             // Lock UI: disable all cards until server ACK
             const allCards = handEl.querySelectorAll('.hc');
-            allCards.forEach(c => { c.classList.add('dis'); c.onclick = null; });
+            allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
             emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
               if (res && res.error) {
                 toast(res.error, 'warn');
@@ -7273,8 +7373,7 @@ function renderOnlineGame(state) {
               // On success, server will emit new game_state which re-renders
               syncOnlineStateNow();
             });
-          };
-        }
+        });
         handEl.appendChild(d);
       });
     }
@@ -7296,20 +7395,15 @@ function renderOnlineGame(state) {
   const tableOppEl = document.getElementById('og-table-opp');
   tableMeEl.innerHTML = '';
   tableOppEl.innerHTML = '';
-  const resolvedTrick = (!state.table || state.table.length === 0) ? window._ogResolvedTrick : null;
+  const resolvedTrick = !teamState && (!state.table || state.table.length === 0) ? window._ogResolvedTrick : null;
   const tableCards = state.table && state.table.length ? state.table : (resolvedTrick ? resolvedTrick.cards : []);
-  if (tableCards) {
+  if (!teamState && tableCards) {
     tableCards.forEach(tc => {
       const isMe = tc.player === state.myRole;
       const d = document.createElement('div');
       d.className = 'tc';
       if (resolvedTrick && resolvedTrick.result !== 'draw') d.classList.add(tc.player === resolvedTrick.result ? 'trick-winner' : 'trick-loser');
-      if (tc.card) {
-        const img = document.createElement('img');
-        img.src = cimg(tc.card);
-        img.alt = '';
-        d.appendChild(img);
-      }
+      if (tc.card) renderReadableCard(d, tc.card, true);
       (isMe ? tableMeEl : tableOppEl).appendChild(d);
     });
   }

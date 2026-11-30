@@ -253,6 +253,12 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 
    Esse script executa `drizzle-kit generate` e `drizzle-kit migrate`.
 
+### Acesso com e-mail e senha
+
+O cadastro no jogo usa e-mail e senha. Jogadores já cadastrados podem digitar seu PIN de seis dígitos no campo **Senha ou PIN**. O link de recuperação permite criar uma nova senha para a mesma conta.
+
+Para enviar a recuperação em produção, configure `PUBLIC_APP_URL` com a URL pública do jogo e `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` e `SMTP_FROM` com os dados do provedor de e-mail. Em desenvolvimento, sem SMTP, o link aparece no log local do servidor.
+
 ## Executar em desenvolvimento
 
 Inicie o servidor de desenvolvimento:
@@ -323,6 +329,14 @@ O teste de interface usa sessões Chromium independentes em tamanho de celular. 
 python -m pip install playwright
 playwright install chromium
 BASE_URL=http://localhost:3000 python scripts/e2e-team-browser.py
+```
+
+O teste de duplas e trios também pede Truco no meio da segunda vaza e corre, para conferir que a mesa volta à última vaza concluída com a carta vencedora em destaque. Parte das cartas é jogada com Tab, Enter e Espaço.
+
+O teste de acesso confere cadastro com senha, saída, senha errada, login, a entrada de uma conta antiga com PIN, a autorização e a retirada do WhatsApp, a partida contra o Gauchão e uma partida online 1×1 com reconexão, recusa de Truco e placar final:
+
+```bash
+BASE_URL=http://localhost:3000 python scripts/e2e-acesso-1v1.py
 ```
 
 Para usar um Chromium já instalado, defina `CHROMIUM_PATH` com o caminho do executável.

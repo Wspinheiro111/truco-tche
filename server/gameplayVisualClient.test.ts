@@ -27,6 +27,21 @@ describe("gameplay visual contract", () => {
     expect(html).toContain("Adversário ganhou a vaza");
   });
 
+  it("deixa as cartas jogáveis acessíveis por Tab, Enter e Espaço e tira do foco as que não podem ser jogadas", () => {
+    expect(html).toContain("function bindPlayableCard(el, playable, onPlay)");
+    expect(html).toContain("el.tabIndex=0;");
+    expect(html).toContain("el.tabIndex=-1;");
+    expect(html).toContain("if(e.key!=='Enter'&&e.key!==' '&&e.key!=='Spacebar')return;");
+    expect(html).toContain("bindPlayableCard(d, can, ()=>humanPlay(idx));");
+    expect(html).toContain("bindPlayableCard(d, isMyTurn, () => {");
+    expect(html).toContain("allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });");
+  });
+
+  it("mantém na mesa por assentos a última vaza concluída quando a mão termina no meio de outra vaza", () => {
+    expect(html).toContain("const showLastTrick = state.roundWins.length > 0 && lastTrickCards.length > 0 && (!state.table.length || handClosed);");
+    expect(html).toContain("const played = showLastTrick ? lastTrickCards : state.table;");
+  });
+
   it("reconcilia rapidamente o estado persistido entre instâncias durante a espera e após ações", () => {
     expect(html).toContain("const ONLINE_STATE_SYNC_WAITING_MS = 700");
     expect(html).toContain("const ONLINE_STATE_SYNC_PLAYING_MS = 1200");
