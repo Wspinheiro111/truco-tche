@@ -856,12 +856,46 @@ export async function updateActiveOnlineGame(
 }
 
 /**
+ * Extrai as linhas do resultado de `db.execute` de um SELECT.
+ *
+ * Contrato (driver deste projeto: drizzle-orm/mysql2):
+ * - `[linhas, campos]`: o formato do mysql2. É reconhecido quando o resultado é um
+ *   array de 2 posições cuja primeira posição é um array. Devolve `linhas`.
+ * - `{ rows: [...] }`: formato de outros drivers. Devolve `rows`.
+ * - Um array de objetos (linhas já soltas). Devolve o próprio array.
+ * - Qualquer outra coisa (null, undefined, número, string, objeto sem `rows`,
+ *   ResultSetHeader de um comando que não é SELECT): devolve `[]`.
+ * Itens de linha que não são objetos (null, números, arrays) são descartados,
+ * para que quem consome sempre receba uma lista de objetos.
+ */
+export function executedRows<T = Record<string, unknown>>(result: unknown): T[] {
+  let rows: unknown;
+  if (Array.isArray(result)) {
+    rows = result.length === 2 && Array.isArray(result[0]) ? result[0] : result;
+  } else if (result && typeof result === 'object' && Array.isArray((result as { rows?: unknown }).rows)) {
+    rows = (result as { rows: unknown[] }).rows;
+  } else {
+    return [];
+  }
+  return (rows as unknown[]).filter(
+    (r): r is T => !!r && typeof r === 'object' && !Array.isArray(r),
+  );
+}
+
+/**
  * Sugestão 6: Ranking global inclui todos os usuários (local + OAuth).
  * Sugestão 9: Filtro de cidade usa LOWER() para comparação case-insensitive.
  */
 export async function getRanking(filters?: { state?: string; city?: string }) {
   const db = await getDb();
-  if (!db) return [];
+  if (!db) {
+    // Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking
+    // vazio. Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
+    if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
+      throw new Error("Não foi possível carregar o ranking agora.");
+    }
+    return [];
+  }
 
   try {
     let rawSql = sql`
@@ -869,14 +903,16 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
         u.id, u.name, u.state, u.city,
         COUNT(CASE WHEN m.result = 'win' THEN 1 END) as wins,
         COUNT(CASE WHEN m.result = 'lose' THEN 1 END) as losses,
-        COUNT(*) as total,
-        ROUND(COUNT(CASE WHEN m.result = 'win' THEN 1 END) * 100.0 / COUNT(*), 0) as winRate,
+        COUNT(m.id) as total,
+        ROUND(COUNT(CASE WHEN m.result = 'win' THEN 1 END) * 100.0 / NULLIF(COUNT(m.id), 0), 0) as winRate,
         AVG(m.scorePlayer) as avgScorePlayer,
         AVG(m.scoreOpponent) as avgScoreOpponent
       FROM users u
       LEFT JOIN matches m ON u.id = m.userId
       WHERE u.name IS NOT NULL
     `;
+    // COUNT(m.id) e não COUNT(*): com o LEFT JOIN, quem não tem partidas gera uma linha
+    // com m.* nulo, que COUNT(*) contaria como 1 partida (e o HAVING deixaria passar).
 
     if (filters?.state) {
       rawSql = sql`${rawSql} AND u.state = ${filters.state}`;
@@ -889,10 +925,12 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
     rawSql = sql`${rawSql} GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100`;
 
     const result = await db.execute(rawSql);
-    return Array.isArray(result) ? result : (result as any).rows || [];
+    return executedRows(result);
   } catch (error) {
+    // Falha de consulta vira erro para o cliente (que mostra "tentar de novo"),
+    // em vez de uma lista vazia que pareceria "ninguém jogou ainda".
     console.error('[Database] getRanking error:', error);
-    return [];
+    throw new Error('Não foi possível carregar o ranking agora.');
   }
 }
 

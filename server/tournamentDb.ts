@@ -2,10 +2,10 @@
  * Database helpers for the Tournament system.
  * All tournament persistence lives here — keeps routers thin.
  */
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, like } from "drizzle-orm";
 import { getDb } from "./db";
 import {
-  tournaments, tournamentMatches,
+  users, tournaments, tournamentMatches,
   InsertTournament, InsertTournamentMatch,
   Tournament, TournamentMatch,
 } from "../drizzle/schema";
@@ -37,6 +37,12 @@ export interface BracketData {
   players: BracketPlayer[];
   rounds: BracketRound[];
   currentRoundIdx: number;
+  /** Identidade da tentativa de criação (startBracket), para reconhecer um reenvio. */
+  requestId?: string;
+  /** Aparelho (página) que pediu a criação e a ordem do pedido nele: uma criação mais
+   *  antiga que outra já gravada do mesmo aparelho é recusada (ver startBracketAtomic). */
+  clientId?: string;
+  clientSeq?: number;
 }
 
 // ─── Tournaments CRUD ─────────────────────────────────────────────────────────
@@ -88,6 +94,20 @@ export async function getTournamentHistory(userId: number, limit = 10): Promise<
     .limit(limit);
 }
 
+function progressSet(update: {
+  currentRound?: number; wins?: number; losses?: number;
+  status?: "active" | "completed" | "abandoned"; coinsAwarded?: number; completedAt?: Date;
+}): Record<string, unknown> {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  if (update.currentRound !== undefined) set.currentRound = update.currentRound;
+  if (update.wins !== undefined) set.wins = update.wins;
+  if (update.losses !== undefined) set.losses = update.losses;
+  if (update.status !== undefined) set.status = update.status;
+  if (update.coinsAwarded !== undefined) set.coinsAwarded = update.coinsAwarded;
+  if (update.completedAt !== undefined) set.completedAt = update.completedAt;
+  return set;
+}
+
 /**
  * Updates tournament progress after a match is played.
  */
@@ -107,12 +127,32 @@ export async function updateTournamentProgress(
   if (!db) throw new Error("Database not available");
 
   const set: Record<string, unknown> = { updatedAt: new Date() };
+  if (update.bracketData !== undefined) {
+    // A atualização das rodadas nunca muda a identidade da criação: requestId, clientId e
+    // clientSeq vêm da linha atual, lida com trava na mesma transação da escrita, para que
+    // um reenvio que acabou de registrar uma sequência maior não seja sobrescrito.
+    const bd = update.bracketData;
+    const rest = { ...update, bracketData: undefined };
+    await db.transaction(async (tx) => {
+      const [cur] = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+        .where(eq(tournaments.id, tournamentId)).limit(1).for("update");
+      let curData: BracketData | null = null;
+      try { curData = JSON.parse(cur?.bracketData ?? ""); } catch { /* ignore */ }
+      const merged: BracketData = { ...bd };
+      delete merged.requestId; delete merged.clientId; delete merged.clientSeq;
+      if (curData?.requestId) merged.requestId = curData.requestId;
+      if (curData?.clientId) merged.clientId = curData.clientId;
+      if (typeof curData?.clientSeq === "number") merged.clientSeq = curData.clientSeq;
+      await tx.update(tournaments).set({ ...progressSet(rest), bracketData: JSON.stringify(merged) })
+        .where(eq(tournaments.id, tournamentId));
+    });
+    return;
+  }
   if (update.currentRound !== undefined) set.currentRound = update.currentRound;
   if (update.wins !== undefined) set.wins = update.wins;
   if (update.losses !== undefined) set.losses = update.losses;
   if (update.status !== undefined) set.status = update.status;
   if (update.coinsAwarded !== undefined) set.coinsAwarded = update.coinsAwarded;
-  if (update.bracketData !== undefined) set.bracketData = JSON.stringify(update.bracketData);
   if (update.completedAt !== undefined) set.completedAt = update.completedAt;
 
   await db.update(tournaments).set(set).where(eq(tournaments.id, tournamentId));
@@ -149,6 +189,255 @@ export async function getTournamentMatches(tournamentId: number): Promise<Tourna
   return db.select().from(tournamentMatches)
     .where(eq(tournamentMatches.tournamentId, tournamentId))
     .orderBy(tournamentMatches.roundIndex, tournamentMatches.matchIndex);
+}
+
+// ─── AI tournament: one atomic write per round ────────────────────────────────
+
+export type AiRoundInput = {
+  roundIndex: number;
+  matchIndex?: number;
+  result: "win" | "lose";
+  score: string;
+  scorePlayer?: number | null;
+  scoreOpponent?: number | null;
+  opponentName?: string | null;
+  opponentAvatar?: string | null;
+  durationSeconds?: number | null;
+};
+
+export type AiRoundOutcome = {
+  status: "active" | "completed" | "abandoned";
+  currentRound: number;
+  wins: number;
+  losses: number;
+  totalRounds: number;
+  coinsAwarded: number | null;
+  isChampion: boolean;
+  /** true quando a rodada já estava gravada com o mesmo resultado (reenvio). */
+  duplicate: boolean;
+};
+
+export class AiRoundError extends Error {
+  constructor(public code: "NOT_FOUND" | "FORBIDDEN" | "BAD_REQUEST" | "CONFLICT", message: string) {
+    super(message);
+  }
+}
+
+/**
+ * Grava o resultado de uma rodada do torneio contra a IA numa transação:
+ * trava a linha do torneio (SELECT ... FOR UPDATE), confere dono e rodada,
+ * reconhece um reenvio idêntico da mesma rodada sem gravar nada de novo,
+ * recusa um reenvio com placar diferente, e só então insere a partida e avança
+ * o progresso. Dois envios simultâneos da mesma rodada ficam em fila na trava:
+ * o primeiro grava, o segundo vê a rodada já gravada e volta como `duplicate`.
+ */
+export async function recordAiRound(userId: number, tournamentId: number, input: AiRoundInput): Promise<AiRoundOutcome> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1).for("update");
+    if (!t) throw new AiRoundError("NOT_FOUND", "Torneio não encontrado.");
+    if (t.userId !== userId) throw new AiRoundError("FORBIDDEN", "Acesso negado.");
+    if (t.type !== "ai") throw new AiRoundError("BAD_REQUEST", "Este torneio não é contra a IA.");
+
+    const state = (src: typeof t, duplicate: boolean): AiRoundOutcome => ({
+      status: src.status,
+      currentRound: src.currentRound,
+      wins: src.wins,
+      losses: src.losses,
+      totalRounds: src.totalRounds,
+      coinsAwarded: src.status === "completed" ? src.coinsAwarded ?? 0 : null,
+      isChampion: src.status === "completed" && src.wins === src.totalRounds,
+      duplicate,
+    });
+
+    // Rodada já gravada: reenvio idêntico é reconhecido; placar diferente é conflito.
+    if (input.roundIndex < t.currentRound) {
+      const [prev] = await tx.select().from(tournamentMatches)
+        .where(and(eq(tournamentMatches.tournamentId, t.id), eq(tournamentMatches.roundIndex, input.roundIndex)))
+        .limit(1);
+      if (prev && prev.result === input.result && prev.score === input.score) return state(t, true);
+      throw new AiRoundError("CONFLICT", "Esta rodada do torneio já foi registrada com outro resultado.");
+    }
+    if (t.status !== "active") throw new AiRoundError("BAD_REQUEST", "Este torneio já foi encerrado.");
+    if (input.roundIndex > t.currentRound) throw new AiRoundError("CONFLICT", "Rodada fora de ordem: a anterior ainda não foi registrada.");
+
+    await tx.insert(tournamentMatches).values({
+      tournamentId: t.id,
+      userId,
+      roundIndex: input.roundIndex,
+      matchIndex: input.matchIndex ?? 0,
+      result: input.result,
+      score: input.score,
+      scorePlayer: input.scorePlayer ?? null,
+      scoreOpponent: input.scoreOpponent ?? null,
+      opponentName: input.opponentName ?? null,
+      opponentAvatar: input.opponentAvatar ?? null,
+      durationSeconds: input.durationSeconds ?? null,
+    });
+
+    const isWin = input.result === "win";
+    const wins = t.wins + (isWin ? 1 : 0);
+    const losses = t.losses + (isWin ? 0 : 1);
+    const currentRound = t.currentRound + 1;
+    const isOver = currentRound >= t.totalRounds;
+    const coinsAwarded = isOver ? Math.floor(t.prizeCoins * wins / t.totalRounds) : null;
+    const update = isOver
+      ? { currentRound, wins, losses, status: "completed" as const, coinsAwarded, completedAt: new Date(), updatedAt: new Date() }
+      : { currentRound, wins, losses, updatedAt: new Date() };
+    await tx.update(tournaments).set(update).where(eq(tournaments.id, t.id));
+    return state({ ...t, ...update } as typeof t, false);
+  });
+}
+
+/** A criação chegou depois de outra mais recente do mesmo aparelho: nada foi alterado. */
+export class BracketSupersededError extends Error {
+  constructor(message = "Esta criação de chave foi substituída por uma mais recente.") { super(message); }
+}
+
+type Tx = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
+
+/**
+ * Ordem do aparelho, comum à criação de chave e à do Torneio dos Piquetes: as duas
+ * abandonam o torneio ativo da conta, então andam na mesma numeração (`clientSeq`) do
+ * aparelho (`clientId`). Se a conta já tem um torneio, de qualquer tipo, gravado por este
+ * aparelho com número maior, esta criação é mais antiga e chegou depois: é recusada sem
+ * abandonar nada. Roda dentro da transação, com a linha da conta já travada.
+ */
+async function assertLatestFromClient(tx: Tx, userId: number, clientId: string | undefined, clientSeq: number | undefined, message?: string) {
+  if (!clientId || typeof clientSeq !== "number") return;
+  const sameClient = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+    .where(and(
+      eq(tournaments.userId, userId),
+      like(tournaments.bracketData, `%"clientId":"${clientId}"%`),
+    ))
+    .for("update");
+  for (const c of sameClient) {
+    let data: { clientId?: string; clientSeq?: number } | null = null;
+    try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
+    if (data && data.clientId === clientId && typeof data.clientSeq === "number" && data.clientSeq > clientSeq) {
+      throw new BracketSupersededError(message);
+    }
+  }
+}
+
+/**
+ * Cria um Torneio dos Piquetes numa transação só, serializada por conta, na mesma ordem
+ * do aparelho que a criação de chave (ver assertLatestFromClient): trava a linha do
+ * usuário, recusa uma criação mais antiga que outra já gravada deste aparelho, abandona o
+ * torneio ativo e insere o novo. O aparelho e o número ficam guardados na coluna
+ * `bracketData` do torneio (que o Piquetes não usa para mais nada), para que uma criação
+ * de chave mais antiga que chegue depois seja recusada em vez de abandonar este torneio.
+ */
+export async function startAIAtomic(
+  userId: number,
+  values: Omit<InsertTournament, "userId" | "bracketData">,
+  client?: { clientId?: string; clientSeq?: number }
+): Promise<Tournament> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
+    if (!owner) throw new Error("Usuário não encontrado.");
+    const clientId = client?.clientId;
+    const clientSeq = client?.clientSeq;
+    await assertLatestFromClient(tx, userId, clientId, clientSeq, "Este torneio foi substituído por uma criação mais recente.");
+    await tx.update(tournaments)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(and(eq(tournaments.userId, userId), eq(tournaments.status, "active")));
+    const order = clientId && typeof clientSeq === "number" ? JSON.stringify({ clientId, clientSeq }) : null;
+    const [res] = await tx.insert(tournaments).values({ ...values, userId, bracketData: order }).$returningId();
+    const [created] = res?.id
+      ? await tx.select().from(tournaments).where(eq(tournaments.id, res.id)).limit(1)
+      : [];
+    if (!created) throw new Error("Erro ao criar torneio.");
+    return created;
+  });
+}
+
+export interface StartBracketOutcome {
+  tournament: Tournament;
+  bracketData: BracketData;
+  duplicate: boolean;
+}
+
+/**
+ * Cria uma chave numa transação só, serializada por conta:
+ * 1. trava a linha do usuário (SELECT ... FOR UPDATE), para que duas criações da mesma
+ *    conta não corram ao mesmo tempo;
+ * 2. procura a identidade (`requestId`) entre todas as chaves da conta, ativas ou já
+ *    substituídas; se achar, devolve essa chave como `duplicate` sem mexer em nada,
+ *    nem na chave que está ativa agora;
+ * 3. ordem do aparelho: se a conta já tem uma chave ou um Piquetes gravado do mesmo `clientId` com
+ *    `clientSeq` maior, esta criação é mais antiga que aquela e chegou depois (por exemplo,
+ *    um envio cuja resposta se perdeu). Ela é recusada (BracketSupersededError) sem
+ *    abandonar nada, para que um pedido antigo nunca substitua um mais novo;
+ * 4. só então abandona o torneio ativo e insere a chave nova. Se a inserção falhar,
+ *    o rollback devolve o torneio anterior ao estado ativo.
+ * `hooks.afterAbandon` existe só para o teste de falha entre o abandono e a inserção.
+ */
+export async function startBracketAtomic(
+  userId: number,
+  input: { values: Omit<InsertTournament, "userId" | "bracketData">; bracketData: BracketData },
+  hooks?: { afterAbandon?: () => void | Promise<void> }
+): Promise<StartBracketOutcome> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const requestId = input.bracketData.requestId;
+
+  return db.transaction(async (tx) => {
+    const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
+    if (!owner) throw new Error("Usuário não encontrado.");
+
+    if (requestId) {
+      const candidates = await tx.select().from(tournaments)
+        .where(and(
+          eq(tournaments.userId, userId),
+          eq(tournaments.type, "bracket"),
+          like(tournaments.bracketData, `%"requestId":"${requestId}"%`),
+        ))
+        .orderBy(desc(tournaments.id))
+        .for("update"); // leitura com trava: vê o que outra criação acabou de confirmar
+      for (const c of candidates) {
+        let data: BracketData | null = null;
+        try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
+        if (data && data.requestId === requestId) {
+          // Reenvio confirmado por identidade: registra nesta chave a sequência mais recente
+          // do aparelho, na mesma transação (a linha está travada). Assim um pedido de
+          // sequência intermediária que ainda esteja no caminho é recusado ao chegar.
+          const { clientId: inId, clientSeq: inSeq } = input.bracketData;
+          if (inId && typeof inSeq === "number" && (!data.clientId || data.clientId === inId)
+              && (typeof data.clientSeq !== "number" || inSeq > data.clientSeq)) {
+            data = { ...data, clientId: inId, clientSeq: inSeq };
+            await tx.update(tournaments)
+              .set({ bracketData: JSON.stringify(data), updatedAt: new Date() })
+              .where(eq(tournaments.id, c.id));
+            const [fresh] = await tx.select().from(tournaments).where(eq(tournaments.id, c.id)).limit(1);
+            return { tournament: fresh ?? c, bracketData: data, duplicate: true };
+          }
+          return { tournament: c, bracketData: data, duplicate: true };
+        }
+      }
+    }
+
+    // Ordem do aparelho, contando também os Piquetes criados por ele (ver assertLatestFromClient).
+    await assertLatestFromClient(tx, userId, input.bracketData.clientId, input.bracketData.clientSeq);
+
+    await tx.update(tournaments)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(and(eq(tournaments.userId, userId), eq(tournaments.status, "active")));
+    if (hooks?.afterAbandon) await hooks.afterAbandon();
+
+    const [res] = await tx.insert(tournaments)
+      .values({ ...input.values, userId, bracketData: JSON.stringify(input.bracketData) })
+      .$returningId();
+    const [created] = res?.id
+      ? await tx.select().from(tournaments).where(eq(tournaments.id, res.id)).limit(1)
+      : [];
+    if (!created) throw new Error("Erro ao criar torneio.");
+    return { tournament: created, bracketData: input.bracketData, duplicate: false };
+  });
 }
 
 // ─── Bracket helpers ──────────────────────────────────────────────────────────
