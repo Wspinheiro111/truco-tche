@@ -29,7 +29,9 @@ describe("controlador das tarefas da sala", () => {
     const task = vi.fn(async () => { throw new Error("banco fora"); });
     room.run("turn_timeout", task);
     await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * (ROOM_TASK_MAX_FAILURES - 1));
-    expect(task).toHaveBeenCalledTimes(ROOM_TASK_MAX_FAILURES);
+    // Sem conseguir restaurar o estado gravado, as novas tentativas só tentam restaurar.
+    expect(task).toHaveBeenCalledTimes(1);
+    expect(room.failures).toBe(ROOM_TASK_MAX_FAILURES);
     expect(room.unavailable).toBe(true);
     expect(h.onUnavailable).toHaveBeenCalledTimes(1);
     // Em indisponibilidade, só a sondagem lenta toca no banco.
@@ -38,7 +40,7 @@ describe("controlador das tarefas da sala", () => {
     expect(h.recover.mock.calls.length).toBe(recoverCalls);
     await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS * ROOM_HEALTH_PROBES);
     expect(h.recover.mock.calls.length).toBe(recoverCalls + ROOM_HEALTH_PROBES);
-    expect(task).toHaveBeenCalledTimes(ROOM_TASK_MAX_FAILURES);
+    expect(task).toHaveBeenCalledTimes(1);
     expect(h.onGiveUp).toHaveBeenCalledTimes(1);
     expect(room.gaveUp).toBe(true);
     // Depois de desistir, nada mais roda nem fica marcado.
@@ -114,7 +116,7 @@ describe("controlador das tarefas da sala", () => {
     expect(room.unavailable).toBe(true);
     down = false;
     await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS);
-    expect(task).toHaveBeenCalledTimes(ROOM_TASK_MAX_FAILURES + 1);
+    expect(task).toHaveBeenCalledTimes(2);
     expect(room.unavailable).toBe(false);
     expect(room.failures).toBe(0);
     expect(h.onAvailable).toHaveBeenCalledTimes(1);
@@ -156,6 +158,57 @@ describe("controlador das tarefas da sala", () => {
     process.off("unhandledRejection", unhandled);
     room.dispose();
     expect(unhandled).not.toHaveBeenCalled();
+  });
+
+  it("não refaz a tarefa sobre o estado em memória quando a restauração falhou", async () => {
+    // Simula a próxima mão: a tarefa muda a fase antes de gravar e a gravação falha.
+    const saved = { phase: "between_hands" };
+    const room = { phase: "between_hands" };
+    let dbUp = false;
+    const h = hooks({ recover: vi.fn(async () => { if (!dbUp) throw new Error("banco fora"); room.phase = saved.phase; }) });
+    const controller = new RoomTaskController("sala T", h);
+    const persisted: string[] = [];
+    const deal = vi.fn(async () => {
+      if (room.phase !== "between_hands") return; // já distribuída
+      room.phase = "playing";
+      if (!dbUp) throw new Error("banco fora");
+      saved.phase = "playing";
+      persisted.push("deal");
+    });
+    controller.run("next_hand", deal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(room.phase).toBe("playing"); // memória mudou e não foi gravada
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    // A restauração falhou de novo: a tarefa não roda sobre a memória errada.
+    expect(deal).toHaveBeenCalledTimes(1);
+    expect(controller.failures).toBe(2);
+    dbUp = true;
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(deal).toHaveBeenCalledTimes(2);
+    expect(persisted).toEqual(["deal"]);
+    expect(saved.phase).toBe("playing");
+    expect(controller.failures).toBe(0);
+    expect(h.resume).toHaveBeenCalledTimes(1);
+  });
+
+  it("descarta na sondagem a tarefa antiga quando o estado gravado mudou", async () => {
+    let version = 5;
+    let down = true;
+    const h = hooks({ version: () => version, recover: vi.fn(async () => { if (down) throw new Error("banco fora"); }) });
+    const controller = new RoomTaskController("sala T", h);
+    const timeout = vi.fn(async () => { if (down) throw new Error("banco fora"); });
+    controller.run("turn_timeout", timeout);
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * 4);
+    expect(controller.unavailable).toBe(true);
+    const calls = timeout.mock.calls.length;
+    // Outra instância seguiu a partida enquanto esta estava sem banco.
+    down = false;
+    version = 7;
+    await vi.advanceTimersByTimeAsync(ROOM_HEALTH_PROBE_MS);
+    expect(timeout).toHaveBeenCalledTimes(calls);
+    expect(controller.unavailable).toBe(false);
+    expect(h.onAvailable).toHaveBeenCalledTimes(1);
+    expect(h.resume).toHaveBeenCalledTimes(1);
   });
 
   it("um controlador por sala, e um novo depois da desistência", () => {

@@ -2366,6 +2366,9 @@ function startTurnTimer(io: Server, room: RoomData) {
     if (!room.state
       || ['waiting', 'between_hands', 'game_over'].includes(room.state.phase)
       || room.state.turn !== currentPlayer) return;
+    // Uma tarefa refeita depois de uma falha pode encontrar uma vez nova do mesmo
+    // jogador: só encerra se o prazo dessa vez também venceu.
+    if (Date.now() < room.state.turnStartedAt + TURN_TIMEOUT_MS - 250) return;
 
     console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
 
@@ -2420,7 +2423,7 @@ function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
   return roomTasks(room, `sala ${room.code}`, () => ({
     recover: () => recoverRoomFromSnapshot(io, room),
     resume: () => { if (!room.gameEnded) startTurnTimer(io, room); },
-    version: () => `${room.snapshotVersion}:${room.state?.phase}:${room.state?.turn}`,
+    version: () => room.snapshotVersion,
     onUnavailable: () => {
       clearTurnTimer(room);
       io.to(room.code).emit("game_error", { code: "room_unavailable", message: ROOM_UNAVAILABLE });
@@ -2437,7 +2440,7 @@ function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
 function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
   return roomTasks(room, `mesa ${room.code}`, () => ({
     recover: () => recoverTeamRoomFromSnapshot(io, room),
-    version: () => `${room.snapshotVersion}:${room.state?.phase}:${room.state?.turn}`,
+    version: () => room.snapshotVersion,
     onUnavailable: () => io.to(room.code).emit("game_error", { code: "room_unavailable", message: ROOM_UNAVAILABLE }),
     onAvailable: () => io.to(room.code).emit("room_recovered", { message: "Partida retomada." }),
     onGiveUp: () => io.to(room.code).emit("game_error", { code: "room_gave_up", message: ROOM_GAVE_UP }),

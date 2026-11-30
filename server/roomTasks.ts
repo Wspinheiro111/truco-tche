@@ -21,7 +21,11 @@ export type RoomTaskHooks = {
   recover: () => Promise<unknown>;
   /** Rearma os cronômetros depois que a sala se recuperou. */
   resume?: () => void;
-  /** Marca do estado da sala. Uma nova tentativa é descartada se a marca mudou. */
+  /**
+   * Marca do estado gravado da sala (por exemplo, a versão do snapshot). Uma tentativa,
+   * ou uma tarefa refeita na sondagem, é descartada se a marca mudou desde a falha.
+   * Precisa ser algo que só muda quando uma gravação dá certo.
+   */
   version?: () => unknown;
   onUnavailable?: () => void;
   onAvailable?: () => void;
@@ -45,7 +49,7 @@ export class RoomTaskController {
   probes = 0;
   private readonly running = new Set<string>();
   private readonly retries = new Map<string, ReturnType<typeof setTimeout>>();
-  private readonly failing = new Map<string, { task: Task; options: RoomTaskOptions }>();
+  private readonly failing = new Map<string, { task: Task; options: RoomTaskOptions; mark: unknown }>();
   private probeTimer: ReturnType<typeof setTimeout> | null = null;
   private needsResume = false;
 
@@ -100,10 +104,12 @@ export class RoomTaskController {
 
   private async failed(label: string, task: Task, options: RoomTaskOptions, error: unknown) {
     this.failures += 1;
-    this.failing.set(label, { task, options });
     const exhausted = this.failures >= ROOM_TASK_MAX_FAILURES;
     console.error(`[RoomTask] ${this.name}: ${label} falhou (${this.failures}/${ROOM_TASK_MAX_FAILURES}):`, error);
-    if (this.unavailable) return;
+    if (this.unavailable) {
+      this.failing.set(label, { task, options, mark: this.failing.get(label)?.mark ?? this.hooks.version?.() });
+      return;
+    }
 
     if (exhausted && options.onExhausted) {
       this.failing.delete(label);
@@ -111,31 +117,56 @@ export class RoomTaskController {
       this.safe("onExhausted", options.onExhausted);
       return;
     }
-    try {
-      await (options.recover ?? this.hooks.recover)();
-      if (!options.recover) this.needsResume = true;
-    } catch (recoverError) {
-      console.error(`[RoomTask] ${this.name}: não foi possível restaurar o último estado gravado:`, recoverError);
-    }
+    const recovered = await this.restore(options);
+    this.failing.set(label, { task, options, mark: this.hooks.version?.() });
     if (exhausted) {
       this.enterUnavailable();
       return;
     }
-    const mark = this.hooks.version?.();
-    this.retries.set(label, setTimeout(() => {
-      this.retries.delete(label);
-      if (this.gaveUp || this.unavailable) return;
-      if (this.hooks.version && this.hooks.version() !== mark) {
-        // A sala andou (outra jogada, outra instância): a tentativa ficou obsoleta.
-        this.failing.delete(label);
-        if (this.failing.size === 0) {
-          this.failures = 0;
-          if (this.needsResume) { this.needsResume = false; this.safe("resume", () => this.hooks.resume?.()); }
-        }
-        return;
-      }
-      void this.execute(label, task, options);
-    }, ROOM_TASK_RETRY_MS));
+    this.retries.set(label, setTimeout(() => { void this.retry(label, task, options, recovered); }, ROOM_TASK_RETRY_MS));
+  }
+
+  /** Volta ao estado gravado. Devolve false se o banco não respondeu. */
+  private async restore(options: RoomTaskOptions): Promise<boolean> {
+    try {
+      await (options.recover ?? this.hooks.recover)();
+      if (!options.recover) this.needsResume = true;
+      return true;
+    } catch (recoverError) {
+      console.error(`[RoomTask] ${this.name}: não foi possível restaurar o último estado gravado:`, recoverError);
+      return false;
+    }
+  }
+
+  private async retry(label: string, task: Task, options: RoomTaskOptions, recovered: boolean) {
+    this.retries.delete(label);
+    if (this.gaveUp || this.unavailable) return;
+    const entry = this.failing.get(label);
+    if (this.hooks.version && entry && this.hooks.version() !== entry.mark) {
+      // A sala andou (outra jogada, outra instância): a tentativa ficou obsoleta.
+      this.dropObsolete(label);
+      return;
+    }
+    // A memória pode ter ficado com o que a tarefa mudou antes de falhar. Sem voltar ao
+    // estado gravado, a tarefa não é refeita: ela acharia que já terminou.
+    if (!recovered && !await this.restore(options)) {
+      await this.failed(label, task, options, new Error("estado gravado indisponível"));
+      return;
+    }
+    if (!recovered && this.hooks.version && entry && this.hooks.version() !== entry.mark) {
+      this.dropObsolete(label);
+      return;
+    }
+    void this.execute(label, task, options);
+  }
+
+  private dropObsolete(label: string) {
+    console.log(`[RoomTask] ${this.name}: ${label} descartada, a sala mudou desde a falha.`);
+    this.failing.delete(label);
+    if (this.failing.size === 0) {
+      this.failures = 0;
+      if (this.needsResume) { this.needsResume = false; this.safe("resume", () => this.hooks.resume?.()); }
+    }
   }
 
   private enterUnavailable() {
@@ -167,8 +198,15 @@ export class RoomTaskController {
       // A sala volta a aceitar tarefas já durante a sondagem: uma tarefa refeita aqui
       // pode marcar outra (por exemplo, o registro do resultado depois do fim).
       this.unavailable = false;
-      for (const [label, { task }] of Array.from(this.failing.entries())) {
+      for (const [label, { task, mark }] of Array.from(this.failing.entries())) {
         if (this.running.has(label)) continue;
+        if (this.hooks.version && this.hooks.version() !== mark) {
+          // O estado gravado mudou enquanto a sala estava indisponível (outra instância
+          // seguiu a partida): a tarefa antiga não vale mais.
+          console.log(`[RoomTask] ${this.name}: ${label} descartada na sondagem, a sala mudou desde a falha.`);
+          this.failing.delete(label);
+          continue;
+        }
         this.running.add(label);
         try {
           await task();
