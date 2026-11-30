@@ -856,6 +856,18 @@ export async function updateActiveOnlineGame(
 }
 
 /**
+ * O driver mysql2 devolve `[linhas, campos]` em `db.execute`; outros drivers
+ * devolvem as linhas direto ou em `.rows`. Esta função entrega sempre as linhas.
+ */
+export function executedRows<T = Record<string, unknown>>(result: unknown): T[] {
+  if (Array.isArray(result)) {
+    return (Array.isArray(result[0]) ? result[0] : result) as T[];
+  }
+  const rows = (result as { rows?: unknown } | null)?.rows;
+  return Array.isArray(rows) ? (rows as T[]) : [];
+}
+
+/**
  * Sugestão 6: Ranking global inclui todos os usuários (local + OAuth).
  * Sugestão 9: Filtro de cidade usa LOWER() para comparação case-insensitive.
  */
@@ -889,7 +901,7 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
     rawSql = sql`${rawSql} GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100`;
 
     const result = await db.execute(rawSql);
-    return Array.isArray(result) ? result : (result as any).rows || [];
+    return executedRows(result);
   } catch (error) {
     console.error('[Database] getRanking error:', error);
     return [];

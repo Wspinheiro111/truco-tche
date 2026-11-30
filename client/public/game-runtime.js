@@ -245,14 +245,14 @@ function saveMatchHistory(entry){
   if(!entry.replay&&TT_G.replay){
     entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char,finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};
   }
-  const h=loadHistory();
+  const h=loadLocalHistory();
   h.unshift(entry);
   if(h.length>30)h.splice(30);
   localStorage.setItem('truco_hist',JSON.stringify(h));
 }
 
 function renderHistory(){
-  const h=loadHistory();
+  const h=loadLocalHistory();
   const body=document.getElementById('history-body');
   if(!h.length){body.innerHTML='<p style="color:var(--txt3);font-style:italic;text-align:center;padding:2rem">Nenhuma partida jogada ainda.</p>';return;}
   body.innerHTML=h.map(e=>{
@@ -271,6 +271,16 @@ function renderHistory(){
     </div>`;
   }).join('');
 }
+
+const ESTADOS_BR=[
+  {uf:'AC',nome:'Acre'},{uf:'AL',nome:'Alagoas'},{uf:'AP',nome:'Amapá'},{uf:'AM',nome:'Amazonas'},
+  {uf:'BA',nome:'Bahia'},{uf:'CE',nome:'Ceará'},{uf:'DF',nome:'Distrito Federal'},{uf:'ES',nome:'Espírito Santo'},
+  {uf:'GO',nome:'Goiás'},{uf:'MA',nome:'Maranhão'},{uf:'MT',nome:'Mato Grosso'},{uf:'MS',nome:'Mato Grosso do Sul'},
+  {uf:'MG',nome:'Minas Gerais'},{uf:'PA',nome:'Pará'},{uf:'PB',nome:'Paraíba'},{uf:'PR',nome:'Paraná'},
+  {uf:'PE',nome:'Pernambuco'},{uf:'PI',nome:'Piauí'},{uf:'RJ',nome:'Rio de Janeiro'},{uf:'RN',nome:'Rio Grande do Norte'},
+  {uf:'RS',nome:'Rio Grande do Sul'},{uf:'RO',nome:'Rondônia'},{uf:'RR',nome:'Roraima'},{uf:'SC',nome:'Santa Catarina'},
+  {uf:'SP',nome:'São Paulo'},{uf:'SE',nome:'Sergipe'},{uf:'TO',nome:'Tocantins'}
+];
 
 async function renderRanking() {
   const body = document.getElementById('ranking-body');
@@ -301,7 +311,7 @@ async function renderRanking() {
     const params = new URLSearchParams();
     if(filterState) params.append('state', filterState);
     if(filterCity) params.append('city', filterCity);
-    const ranking = await callTRPC('localAuth.ranking', params.toString() ? { state: filterState || undefined, city: filterCity || undefined } : {});
+    const ranking = await window.trpcQuery('localAuth.ranking', params.toString() ? { state: filterState || undefined, city: filterCity || undefined } : {});
 
     if(!ranking || ranking.length === 0) {
       body.innerHTML += `<div style="text-align:center;padding:2rem;color:var(--txt3)">Nenhum jogador encontrado com esses filtros.</div>`;
@@ -1543,7 +1553,7 @@ function showFlorChallenge(){
 function resolveFlor(accept){
   closeModal('m-flor');
   const nextPhase=TT_G.trucoPendEnv?'truco_neg':'playing';
-  const nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
+  let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
@@ -2000,7 +2010,9 @@ function hideTips(){
 // ══════════════════════════════════════════════════════════════
 //  MATCH HISTORY
 // ══════════════════════════════════════════════════════════════
-function loadHistory(){try{return JSON.parse(localStorage.getItem('truco_hist')||'[]');}catch(e){return[];}}
+// Histórico local (partidas contra a IA neste aparelho). Não confundir com
+// window.loadHistory(period), que carrega o histórico do servidor na janela da conta.
+function loadLocalHistory(){try{const h=JSON.parse(localStorage.getItem('truco_hist')||'[]');return Array.isArray(h)?h:[];}catch(e){return[];}}
 // ══════════════════════════════════════════════════════════════
 //  GAME SAVE / RESTORE
 // ══════════════════════════════════════════════════════════════
@@ -2092,6 +2104,13 @@ function startTournament() {
     if (infoEl) { infoEl.textContent = 'Faça login para participar do torneio!'; infoEl.classList.remove('hidden'); }
     return;
   }
+  // Torneio em andamento: o cartão da Home retoma em vez de zerar o progresso.
+  if (TOURNEY.active && TOURNEY.round > 0 && TOURNEY.round < TOURNEY.opponents.length) {
+    renderTournament();
+    show('tournament-scr');
+    switchTourneyTab('piquetes');
+    return;
+  }
   const pool = CHARS.filter(c => TT_P.unlocked.includes(c.id)).sort((a, b) => a.diff - b.diff);
   if (pool.length < 2) { toast('Desbloqueie mais personagens para o torneio!', 'info'); return; }
   const prizeCoins = pool.length * 100;
@@ -2164,7 +2183,7 @@ function renderTournament() {
 function playTourneyRound() {
   if (!TOURNEY.active || TOURNEY.round >= TOURNEY.opponents.length) return;
   const ch = TOURNEY.opponents[TOURNEY.round];
-  TOURNEY.startScore = { ...P };
+  TOURNEY.startScore = { ...TT_P };
   startGame(ch);
   show('game');
 }
@@ -3600,7 +3619,7 @@ function openReplayFromGO() {
 }
 
 function openReplayFromHistory(idx) {
-  const h = loadHistory();
+  const h = loadLocalHistory();
   const entry = h[idx];
   if (!entry || !entry.replay) { toast('Replay não disponível para esta partida', 'info'); return; }
   _replayData = entry.replay;
@@ -4282,12 +4301,7 @@ async function renderOnlineHistory() {
       el.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--txt3);font-size:.8rem">Faça login para ver seu histórico online.</div>';
       return;
     }
-    const res = await fetch('/api/trpc/online.matchHistory', {
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' }
-    });
-    const json = await res.json();
-    const matches = json?.result?.data ?? [];
+    const matches = (await window.trpcQuery('online.matchHistory')) ?? [];
     if (!matches.length) {
       el.innerHTML = '<div style="text-align:center;padding:2rem;color:var(--txt3);font-size:.8rem">🌐 Nenhuma partida online registrada ainda.<br><br>Jogue sua primeira partida online!</div>';
       return;
