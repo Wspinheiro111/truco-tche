@@ -155,7 +155,8 @@ const bracket = async tid => JSON.parse(await scalar("SELECT bracketData FROM on
 const obligation = async code => JSON.parse(await scalar("SELECT stateJson FROM activeOnlineGames WHERE roomCode = ?", [code])).onlineResult;
 async function settledByB(code, ms = 30000) {
   await until(async () => (await obligation(code))?.pending === false, ms, `B não concluiu a obrigação da sala ${code}`);
-  assert.ok(log("B").includes(`sala ${code}: resultado concluído pela varredura`), "conclusão não veio da varredura de B");
+  // B grava a conclusão no banco e só depois escreve a linha no log: espera a linha também.
+  await until(() => log("B").includes(`sala ${code}: resultado concluído pela varredura`), 5000, "conclusão não veio da varredura de B");
 }
 async function restartA() {
   sockets.splice(0).forEach(socket => socket.disconnect());
