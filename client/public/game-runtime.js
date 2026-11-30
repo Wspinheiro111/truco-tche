@@ -2100,6 +2100,28 @@ function ctxSlang(ctx){
 // ══════════════════════════════════════════════════════════════
 let TOURNEY_SEQ = 0;
 let TOURNEY = { uid: 0, active: false, finished: false, round: 0, opponents: [], coins: 0, dbId: null };
+// Último torneio de cada conta nesta página. Quando outra conta cria um torneio, o da
+// conta anterior continua aqui, com os resultados pendentes, e volta quando ela voltar.
+const TOURNEY_BY_OWNER = new Map();
+function currentLocalUserId() {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  return lu ? (lu.id ?? null) : undefined;
+}
+// Se o torneio em memória é de outra conta e a conta atual tem um torneio nesta página,
+// volta para o dela.
+function restoreTourneyForCurrentUser() {
+  const me = currentLocalUserId();
+  if (me === undefined || TOURNEY.ownerId === me) return;
+  const mine = TOURNEY_BY_OWNER.get(me);
+  if (mine) TOURNEY = mine;
+}
+// Retoma o envio de todos os torneios da conta atual que têm resultado guardado.
+function resumeTourneyQueuesForCurrentUser() {
+  for (const t of TOURNEY_BY_OWNER.values()) {
+    if (t.pending && t.pending.length && tourneyIsMine(t)) enqueueTourneyFlush(t);
+  }
+}
 let _currentTourneyTab = 'piquetes';
 
 // ── Tab switching ──
@@ -2131,6 +2153,7 @@ function startTournament(forceNew) {
   // Só retoma um torneio do mesmo usuário: trocar de conta sem recarregar a página
   // não pode reabrir (nem enviar resultados para) o torneio de outra pessoa.
   const ownerId = _lu.id ?? null;
+  restoreTourneyForCurrentUser();
   if (!forceNew && (TOURNEY.active || TOURNEY.finished) && TOURNEY.ownerId === ownerId) {
     renderTournament();
     show('tournament-scr');
@@ -2158,6 +2181,7 @@ function startTournament(forceNew) {
   };
   const prev = TOURNEY;
   TOURNEY = inst;
+  TOURNEY_BY_OWNER.set(ownerId, inst);
 
   // Persist to server. Criar um torneio no servidor abandona o torneio ativo anterior,
   // então a criação só sai depois que o anterior terminou de ser criado e de enviar
@@ -2172,6 +2196,7 @@ function startTournament(forceNew) {
       if (prev && prev.ownerId === ownerId && prev.pending && prev.pending.length) {
         inst.active = false;
         inst.cancelled = true;
+        if (TOURNEY_BY_OWNER.get(ownerId) === inst) TOURNEY_BY_OWNER.set(ownerId, prev);
         if (TOURNEY === inst) {
           TOURNEY = prev;
           toast('Um resultado do torneio ainda aguarda sincronização. Tente de novo em instantes.', 'info');
@@ -2361,12 +2386,11 @@ function applyPendingTourneyPrizes() {
 // resultados do torneio dela que ficaram esperando.
 function onTourneyAccountChanged() {
   applyPendingTourneyPrizes();
-  if (TOURNEY.pending && TOURNEY.pending.length && tourneyIsMine(TOURNEY)) enqueueTourneyFlush(TOURNEY);
+  restoreTourneyForCurrentUser();
+  resumeTourneyQueuesForCurrentUser();
   if (document.getElementById('tourney-body')) renderTournament();
 }
-window.addEventListener('online', () => {
-  if (TOURNEY.pending && TOURNEY.pending.length && tourneyIsMine(TOURNEY)) enqueueTourneyFlush(TOURNEY);
-});
+window.addEventListener('online', () => resumeTourneyQueuesForCurrentUser());
 window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); } catch (e) {} });
 
 // O torneio em memória pertence à conta que o criou.

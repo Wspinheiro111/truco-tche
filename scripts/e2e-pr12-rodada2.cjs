@@ -918,6 +918,77 @@ function check(name, ok, detail) {
     swap
   );
 
+  // A sai com o resultado final sem enviar (rede fora, simulado), B entra e cria um
+  // Piquetes na mesma página (resposta do servidor simulada, para não mexer na sessão de
+  // A). Quando A volta e a rede volta, o torneio de A reaparece e o resultado sai.
+  await two();
+  await settle();
+  await p.evaluate(() => playTourneyRound());
+  await finishShortcut(true);
+  await settle();
+  await closeGo();
+  await p.route("**/api/trpc/tournament.recordMatchResult**", route =>
+    route.abort("failed")
+  );
+  const prizeBefore5 = (await prizeToasts()).length;
+  const respBefore5 = responses.length;
+  await p.evaluate(() => {
+    window.__A2 = TOURNEY;
+    playTourneyRound();
+  });
+  await finishShortcut(true);
+  await closeGo();
+  await p
+    .waitForFunction(() => __A2.syncWaiting === true, null, { timeout: 5000 })
+    .catch(() => {});
+  await p.route("**/api/trpc/tournament.startAI**", route =>
+    route.fulfill({
+      contentType: "application/json",
+      body: JSON.stringify({
+        result: { data: { json: { tournamentId: 987654321 } } },
+      }),
+    })
+  );
+  const crossB = await p.evaluate(async () => {
+    window.__meA = JSON.parse(localStorage.getItem("truco_local_user"));
+    window.saveLocalUser({
+      ...__meA,
+      id: (__meA.id || 0) + 100000,
+      name: "Outra Conta",
+    });
+    await __A2.queue; // a fila de A para: a conta mudou
+    startTournament(true);
+    await TOURNEY.dbReady;
+    return {
+      bIsNew: TOURNEY !== __A2,
+      bDb: TOURNEY.dbId,
+      aPending: __A2.pending.length,
+    };
+  });
+  await p.unroute("**/api/trpc/tournament.startAI**");
+  await p.unroute("**/api/trpc/tournament.recordMatchResult**");
+  const crossA = await p.evaluate(async () => {
+    window.saveLocalUser(__meA);
+    await new Promise(r => setTimeout(r, 50));
+    await __A2.queue;
+    return { back: TOURNEY === __A2, aPending: __A2.pending.length };
+  });
+  await p.waitForTimeout(800);
+  const crossResp = responses
+    .slice(respBefore5)
+    .map(r => r?.result?.data?.json?.status);
+  check(
+    "6u. resultado de A guardado enquanto B cria um torneio: quando A volta, o torneio dela reaparece e o resultado sai com prêmio",
+    crossB.bIsNew &&
+      crossB.bDb === 987654321 &&
+      crossB.aPending === 1 &&
+      crossA.back &&
+      crossA.aPending === 0 &&
+      crossResp.join(",") === "completed" &&
+      (await prizeToasts()).length === prizeBefore5 + 1,
+    { crossB, crossA, crossResp }
+  );
+
   // Dois resultados na fila e troca de conta durante o primeiro envio: o segundo não sai
   // na sessão da conta nova e continua guardado.
   await p.evaluate(() => {
