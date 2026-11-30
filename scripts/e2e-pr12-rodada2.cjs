@@ -1329,36 +1329,140 @@ function check(name, ok, detail) {
   const lost2 = await mkBracket(["Eva", "Fábio"]);
   await p.unroute("**/api/trpc/tournament.startBracket**");
   await p.unroute("**/api/trpc/tournament.getActive**");
+  // R5-01: antes de A tentar de novo, B entra no mesmo aparelho e cria a própria chave.
+  const loginAs = email =>
+    p.evaluate(
+      async ([email, password]) => {
+        const d = await trpcMutation("localAuth.login", { email, password });
+        window.saveLocalUser(d.user);
+        await new Promise(r => setTimeout(r, 300));
+        return d.user.id;
+      },
+      [email, TEST_PASSWORD]
+    );
+  const openBracketSetup = () =>
+    p.evaluate(() => {
+      show("tournament-scr");
+      switchTourneyTab("bracket");
+      renderBracketPlayerSlots();
+    });
+  const idB = await loginAs(emailB);
+  await openBracketSetup();
+  const bBracket = await mkBracket(["Bia", "Caco"]);
+  const idA = await loginAs(emailA);
+  await openBracketSetup();
   const retry2 = await mkBracket(["Eva", "Fábio"]);
   const sbIds = sent
     .filter(s => s.path === "tournament.startBracket")
     .slice(nSB)
     .map(s => s.input && s.input.requestId);
   let sameIdRows = null;
+  let bRow = null;
   if (process.env.E2E_DATABASE_URL && sbIds[0]) {
     const mysql = require("mysql2/promise");
     const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
     const [rows] = await c.execute(
-      "SELECT id, status FROM tournaments WHERE type = 'bracket' AND bracketData LIKE ?",
+      "SELECT id, status, userId FROM tournaments WHERE type = 'bracket' AND bracketData LIKE ?",
       ['%"requestId":"' + sbIds[0] + '"%']
+    );
+    const [[b]] = await c.execute(
+      "SELECT userId, status FROM tournaments WHERE id = ?",
+      [bBracket.dbId || 0]
     );
     await c.end();
     sameIdRows = rows;
+    bRow = b;
   }
   check(
-    "6ab. resposta da criação e primeira confirmação perdidas: Tente de novo reutiliza a identidade e recupera o primeiro ID (uma chave só)",
+    "6ab. resposta da criação e primeira confirmação perdidas; B cria a própria chave no mesmo aparelho; A tenta de novo com a mesma identidade e recupera o primeiro ID (uma chave só); a de B continua",
     lost2.dbId === lostB.dbId &&
-      sbIds.length === 2 &&
+      sbIds.length === 3 &&
       sbIds[0] &&
-      sbIds[0] === sbIds[1] &&
+      sbIds[0] === sbIds[2] &&
+      sbIds[1] !== sbIds[0] &&
+      bBracket.dbId &&
+      bBracket.players[0] === "Bia" &&
       retry2.dbId &&
       retry2.dbId !== lostB.dbId &&
+      retry2.dbId !== bBracket.dbId &&
       retry2.players[0] === "Eva" &&
       (!sameIdRows ||
         (sameIdRows.length === 1 &&
           sameIdRows[0].id === retry2.dbId &&
-          sameIdRows[0].status === "active")),
-    { lost2, retry2, sbIds, sameIdRows }
+          sameIdRows[0].userId === idA &&
+          sameIdRows[0].status === "active" &&
+          bRow.userId === idB &&
+          bRow.status === "active")),
+    { lost2, bBracket, retry2, sbIds, sameIdRows, bRow }
+  );
+
+  // R5-02: duas criações da mesma conta, X e depois Y. O servidor conclui X e depois Y, mas
+  // a resposta de X é entregue por último (simulado). A tela fica com Y.
+  let releaseX;
+  const xGate = new Promise(r => (releaseX = r));
+  let xServerDone;
+  const xDone = new Promise(r => (xServerDone = r));
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    const isX = (route.request().postData() || "").includes("Xavi");
+    const resp = await route.fetch();
+    if (isX) {
+      xServerDone();
+      await xGate;
+    }
+    return route.fulfill({ response: resp });
+  });
+  const setForm = names =>
+    p.evaluate(names => {
+      document.getElementById("bracket-name-input").value = "Torneio Gaúcho";
+      names.forEach((n, i) => {
+        const el = document.getElementById("bp-name-" + i);
+        if (el) el.value = n;
+      });
+    }, names);
+  await openBracketSetup();
+  await setForm(["Xavi", "Ximena"]);
+  await p.evaluate(() => {
+    window.__px = createBracketTournament();
+  });
+  await xDone;
+  await setForm(["Yago", "Yara"]);
+  const yShown = await p.evaluate(async () => {
+    await createBracketTournament();
+    return { dbId: BRACKET.dbId, players: BRACKET.players.map(x => x.name) };
+  });
+  releaseX();
+  const finalShown = await p.evaluate(async () => {
+    await window.__px;
+    return {
+      dbId: BRACKET.dbId,
+      players: BRACKET.players.map(x => x.name),
+      round0: (BRACKET.rounds[0] && BRACKET.rounds[0].matches || []).map(m => m.p1.name + "-" + m.p2.name),
+      pendingLeft: BRACKET_PENDING_CREATES.size,
+    };
+  });
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  let xyRows = null;
+  if (process.env.E2E_DATABASE_URL) {
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [rows] = await c.execute(
+      "SELECT id, status FROM tournaments WHERE userId = ? AND status = 'active'",
+      [idA]
+    );
+    await c.end();
+    xyRows = rows;
+  }
+  check(
+    "6ad. respostas na ordem Y e depois X: a tela fica com ID, jogadores e rodadas de Y; Y é a única chave ativa no banco",
+    yShown.dbId &&
+      finalShown.dbId === yShown.dbId &&
+      finalShown.players[0] === "Yago" &&
+      finalShown.players[1] === "Yara" &&
+      finalShown.round0.some(m => m.includes("Yago")) &&
+      !finalShown.round0.some(m => m.includes("Xavi")) &&
+      finalShown.pendingLeft === 0 &&
+      (!xyRows || (xyRows.length === 1 && xyRows[0].id === yShown.dbId)),
+    { yShown, finalShown, xyRows }
   );
 
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado

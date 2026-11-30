@@ -4043,8 +4043,12 @@ const ___baseAPlay = aiPlay;
 //  BRACKET TOURNAMENT — with tRPC persistence
 // ══════════════════════════════════════════════════════════════
 let BRACKET = { size: 4, name: 'Torneio Gaúcho', rounds: [], players: [], currentMatch: null, dbId: null };
-// Criação de chave enviada e ainda não confirmada: { intentKey, requestId }.
-let BRACKET_PENDING_CREATE = null;
+// Criações de chave enviadas e ainda não confirmadas: intentKey (conta, nome e jogadores)
+// → requestId. Uma entrada só sai quando a chave dela é confirmada.
+const BRACKET_PENDING_CREATES = new Map();
+// Tentativa de criação mais recente de cada conta: só ela atualiza a tela da chave.
+const BRACKET_LATEST_ATTEMPT = new Map();
+let BRACKET_CREATE_SEQ = 0;
 
 function setBracketSize(n, el) {
   BRACKET.size = n;
@@ -4124,12 +4128,19 @@ async function createBracketTournament() {
   // Uma criação ainda não confirmada guarda a identidade: tocar em "Tente de novo" com a
   // mesma chave (mesma conta, nome e jogadores) reenvia a mesma operação, e o servidor
   // devolve a chave já criada em vez de criar outra.
+  // Cada intenção tem a sua entrada: a criação de outra conta (ou de outra chave) no mesmo
+  // aparelho não apaga a identidade pendente desta.
   const intentKey = JSON.stringify([ownerId, name, players.map(p => [p.id, p.name, p.avatar, p.seed])]);
-  const pendingCreate = BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.intentKey === intentKey ? BRACKET_PENDING_CREATE : null;
-  const requestId = pendingCreate ? pendingCreate.requestId
-    : (window.crypto && crypto.randomUUID) ? crypto.randomUUID()
-    : 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
-  BRACKET_PENDING_CREATE = { intentKey, requestId };
+  const requestId = BRACKET_PENDING_CREATES.get(intentKey)
+    || ((window.crypto && crypto.randomUUID) ? crypto.randomUUID()
+      : 'b-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12));
+  BRACKET_PENDING_CREATES.set(intentKey, requestId);
+  const clearPending = () => { if (BRACKET_PENDING_CREATES.get(intentKey) === requestId) BRACKET_PENDING_CREATES.delete(intentKey); };
+  // Esta passa a ser a tentativa mais recente da conta. Só ela muda a tela; a resposta de
+  // uma tentativa anterior que chegue depois só confirma e limpa a própria pendência.
+  const attempt = ++BRACKET_CREATE_SEQ;
+  BRACKET_LATEST_ATTEMPT.set(ownerId, attempt);
+  const isLatest = () => BRACKET_LATEST_ATTEMPT.get(ownerId) === attempt;
   // Persist to server
   try {
     const res = await trpcMutation('tournament.startBracket', { name, players, requestId });
@@ -4137,8 +4148,8 @@ async function createBracketTournament() {
       if (res.tournament && res.tournament.status && res.tournament.status !== 'active') {
         // Reenvio de uma criação que outra chave já substituiu: o servidor devolve a chave
         // original sem reativá-la, e ela não abre aqui.
-        if (BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.requestId === requestId) BRACKET_PENDING_CREATE = null;
-        if (sameOwner()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
+        clearPending();
+        if (sameOwner() && isLatest()) toast('Essa chave já foi substituída por outra. Monte a chave de novo.', 'info', 4000);
         return;
       }
       dbId = res.tournamentId;
@@ -4168,14 +4179,18 @@ async function createBracketTournament() {
   }
   // A conta mudou enquanto a chave era criada: a resposta é da conta anterior e não
   // aparece na sessão atual.
+  // A identidade só sai da lista quando a chave dela foi confirmada, mesmo que a conta tenha
+  // mudado ou que outra tentativa já esteja na tela.
+  if (dbId) clearPending();
   if (!sameOwner()) return;
+  // Uma tentativa mais nova da mesma conta já foi iniciada: esta resposta não mexe na tela.
+  if (!isLatest()) return;
   // Sem confirmação do servidor, a tela fica como estava e a criação aparece como não
   // confirmada (em vez de abrir uma chave sem ID, ou com o ID de outra).
   if (!dbId) {
     toast('Não foi possível confirmar a criação da chave. Tente de novo.', 'info', 4000);
     return;
   }
-  if (BRACKET_PENDING_CREATE && BRACKET_PENDING_CREATE.requestId === requestId) BRACKET_PENDING_CREATE = null;
 
   BRACKET.name = name;
   BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));
