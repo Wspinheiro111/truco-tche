@@ -5,10 +5,9 @@ import {
   getEnvidoRefusalPoints,
   getFlorBet,
   getFlorRefusalPoints,
-  makeDeckSeeded,
+  makeDeckSecure,
   TRUCO_POINTS,
   TURN_TIMEOUT_MS,
-  randomDeckSeed,
 } from "./gameEngine";
 
 export type Team = "A" | "B";
@@ -125,8 +124,9 @@ export function createTeamGameState(mode: TeamMode, seed = Date.now()): TeamGame
   };
 }
 
-export function dealTeamHand(state: TeamGameState): TeamGameState {
-  const deck = makeDeckSeeded(randomDeckSeed());
+/** `deck` só é passado por testes de regras; as partidas usam makeDeckSecure(). */
+export function dealTeamHand(state: TeamGameState, deck: Card[] = makeDeckSecure()): TeamGameState {
+  deck = [...deck];
   const hands = emptyRecord<Card[]>(state.playerOrder, []);
   const envidoPoints = emptyRecord(state.playerOrder, 0);
   const hasFlor = emptyRecord(state.playerOrder, false);
@@ -297,9 +297,15 @@ export function refuseTeamFlor(state: TeamGameState, responder: TeamPlayer) {
 export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   const hands = Object.fromEntries(state.playerOrder.map(slot => [slot, slot === player ? state.hands[slot] : []]));
   const cardCounts = Object.fromEntries(state.playerOrder.map(slot => [slot, state.hands[slot].length]));
-  // A semente fica só no servidor.
+  // A semente fica só no servidor. Flor e pontos de Envido dos adversários dizem
+  // algo sobre as cartas deles, então só aparecem os da própria equipe até o
+  // Envido ser resolvido.
   const { seed: _seed, ...visible } = state;
-  return { ...visible, hands, cardCounts, myHand: state.hands[player], team: state.teams[player] };
+  const myTeam = state.teams[player];
+  const ownTeam = (slot: TeamPlayer) => state.teams[slot] === myTeam;
+  const hasFlor = Object.fromEntries(state.playerOrder.map(slot => [slot, ownTeam(slot) ? state.hasFlor[slot] : false])) as Record<TeamPlayer, boolean>;
+  const envidoPoints = Object.fromEntries(state.playerOrder.map(slot => [slot, state.envidoResolved || ownTeam(slot) ? state.envidoPoints[slot] : 0])) as Record<TeamPlayer, number>;
+  return { ...visible, hands, cardCounts, hasFlor, envidoPoints, myHand: state.hands[player], team: myTeam };
 }
 
 export function canTeamPlayerAct(state: TeamGameState, player: TeamPlayer) {

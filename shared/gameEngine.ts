@@ -121,15 +121,38 @@ export function makeDeck(): Card[] {
 }
 
 /**
- * Semente nova e imprevisível para cada mão. A semente da partida e o placar são
- * conhecidos pelos jogadores, então não podem decidir o embaralhamento.
+ * Inteiro uniforme em [0, maxExclusive) tirado de crypto.getRandomValues. Valores
+ * acima do maior múltiplo de maxExclusive são descartados para evitar o viés do
+ * resto da divisão.
  */
-export function randomDeckSeed(): number {
+export function secureRandomInt(maxExclusive: number): number {
+  if (!Number.isInteger(maxExclusive) || maxExclusive < 1 || maxExclusive > 0x1_0000_0000) {
+    throw new RangeError("maxExclusive must be an integer between 1 and 2^32");
+  }
+  const limit = Math.floor(0x1_0000_0000 / maxExclusive) * maxExclusive;
   const value = new Uint32Array(1);
-  globalThis.crypto.getRandomValues(value);
-  return (value[0] % 2147483646) + 1;
+  do {
+    globalThis.crypto.getRandomValues(value);
+  } while (value[0] >= limit);
+  return value[0] % maxExclusive;
 }
 
+/**
+ * Baralho das partidas on-line. Cada troca do Fisher-Yates usa um número novo de
+ * crypto.getRandomValues, então não existe semente que um jogador possa deduzir a
+ * partir das cartas que vê. As mãos dadas ficam no estado persistido, e é dele que
+ * a reconexão recupera a mesa.
+ */
+export function makeDeckSecure(): Card[] {
+  const deck = makeDeck();
+  for (let i = deck.length - 1; i > 0; i--) {
+    const j = secureRandomInt(i + 1);
+    [deck[i], deck[j]] = [deck[j], deck[i]];
+  }
+  return deck;
+}
+
+/** Embaralhamento determinístico, só para testes e reprodução de regras. */
 export function makeDeckSeeded(seed: number): Card[] {
   const deck = makeDeck();
   const rng = seededRandom(seed);
@@ -299,8 +322,12 @@ export function createGameState(seed?: number, target?: number): GameState {
 }
 
 // ── Deal a New Hand ──
-export function dealHand(state: GameState): GameState {
-  const deck = makeDeckSeeded(randomDeckSeed());
+/**
+ * `deck` permite que testes de regras usem uma distribuição conhecida. As partidas
+ * reais não passam o parâmetro e recebem um baralho de makeDeckSecure().
+ */
+export function dealHand(state: GameState, deck: Card[] = makeDeckSecure()): GameState {
+  deck = [...deck];
   const p1Hand = deck.splice(0, 3);
   const p2Hand = deck.splice(0, 3);
   const vira = deck.splice(0, 1)[0] ?? null; // carta virada para manilha
@@ -814,7 +841,8 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     envidoCaller: state.envidoCaller,
     envidoResolved: state.envidoResolved,
     envidoPoints: state.envidoResolved ? state.envidoPoints : { p1: 0, p2: 0 },
-    hasFlor: state.hasFlor,
+    // A Flor do adversário só aparece quando ele a canta.
+    hasFlor: { [player]: state.hasFlor[player], [other]: false } as GameState['hasFlor'],
     florChain: state.florChain,
     florBet: state.florBet,
     florCaller: state.florCaller,

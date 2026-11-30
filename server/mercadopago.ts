@@ -120,9 +120,15 @@ export async function getPaymentStatus(paymentId: string) {
 
   const result = await payment.get({ id: paymentId });
 
+  if (result.id === undefined || result.id === null) {
+    throw new Error("Mercado Pago returned a payment without id");
+  }
+
   return {
     id: String(result.id),
     status: result.status ?? "pending",
     statusDetail: result.status_detail ?? "",
+    amount: typeof result.transaction_amount === "number" ? result.transaction_amount : null,
+    currency: result.currency_id ?? null,
   };
 }

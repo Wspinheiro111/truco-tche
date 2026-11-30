@@ -131,7 +131,7 @@ export const pilasRouter = router({
       // Check with Mercado Pago
       try {
         const mpStatus = await getPaymentStatus(input.paymentId);
-        const credited = await updatePixPaymentStatus(input.paymentId, mpStatus.status);
+        const credited = await updatePixPaymentStatus(mpStatus);
 
         return {
           status: mpStatus.status,

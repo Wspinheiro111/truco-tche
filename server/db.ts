@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, matches, InsertMatch, pinResetTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
@@ -1425,39 +1425,92 @@ export async function getPixPaymentByMpId(mpPaymentId: string) {
   return rows[0];
 }
 
+/** Dados do pagamento como o Mercado Pago informa, conferidos antes de creditar. */
+export type RemotePixPayment = {
+  id: string;
+  status: string;
+  /** Valor em reais, como `transaction_amount`. */
+  amount: number | null;
+  currency: string | null;
+};
+
 /**
- * Update Pix payment status and credit pilas if approved.
+ * Estado local que o status do Mercado Pago produz. `charged_back` (contestação) é
+ * tratado como estorno; estados intermediários (`in_process`, `in_mediation`,
+ * `authorized`) continuam pendentes.
  */
-export async function updatePixPaymentStatus(mpPaymentId: string, status: string): Promise<boolean> {
+export function localPixStatus(status: string): 'pending' | 'approved' | 'rejected' | 'cancelled' | 'refunded' {
+  if (status === 'approved') return 'approved';
+  if (status === 'rejected') return 'rejected';
+  if (status === 'cancelled') return 'cancelled';
+  if (status === 'refunded' || status === 'charged_back') return 'refunded';
+  return 'pending';
+}
+
+/**
+ * Estados de onde cada status pode ser gravado. Estorno, recusa e cancelamento são
+ * finais: uma aprovação que chegue atrasada não os desfaz nem credita Pilas.
+ */
+const PIX_ALLOWED_FROM = {
+  approved: ['pending', 'approved'],
+  refunded: ['pending', 'approved'],
+  rejected: ['pending'],
+  cancelled: ['pending'],
+} as const;
+
+/** Motivo para não creditar um pagamento aprovado, ou null se ele confere com o registro local. */
+export function pixMismatch(local: { mpPaymentId: string; amountCents: number }, remote: RemotePixPayment): string | null {
+  if (String(remote.id) !== local.mpPaymentId) return `identificador ${remote.id} diferente de ${local.mpPaymentId}`;
+  if (remote.currency !== 'BRL') return `moeda ${remote.currency ?? 'ausente'}`;
+  if (remote.amount === null || !Number.isFinite(remote.amount)) return 'valor ausente';
+  if (Math.round(remote.amount * 100) !== local.amountCents) return `valor ${remote.amount} diferente de ${local.amountCents / 100}`;
+  return null;
+}
+
+/**
+ * Grava o status que o Mercado Pago informou e, se o pagamento foi aprovado e confere
+ * com o registro local, credita as Pilas uma vez só. Devolve true quando creditou.
+ */
+export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
+  const mpPaymentId = String(remote.id);
   const payment = await getPixPaymentByMpId(mpPaymentId);
   if (!payment) return false;
 
-  // Update status
-  const newStatus = status === 'approved' ? 'approved' :
-                    status === 'rejected' ? 'rejected' :
-                    status === 'cancelled' ? 'cancelled' :
-                    status === 'refunded' ? 'refunded' : 'pending';
+  const newStatus = localPixStatus(remote.status);
+  if (newStatus === 'pending') return false;
 
-  if (status !== 'approved') {
-    // Um estorno vale também para o que já foi creditado; os demais estados não
-    // sobrescrevem um pagamento já aprovado e creditado.
-    const where = newStatus === 'refunded'
-      ? eq(pixPayments.mpPaymentId, mpPaymentId)
-      : and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false));
-    await db.update(pixPayments).set({ status: newStatus as any }).where(where);
+  if (newStatus !== 'approved') {
+    // Um estorno vale também para o que já foi creditado. Recusa e cancelamento só
+    // valem para pagamentos ainda pendentes.
+    const allowed = PIX_ALLOWED_FROM[newStatus];
+    const conditions = [eq(pixPayments.mpPaymentId, mpPaymentId), inArray(pixPayments.status, [...allowed])];
+    if (newStatus !== 'refunded') conditions.push(eq(pixPayments.credited, false));
+    await db.update(pixPayments).set({ status: newStatus }).where(and(...conditions));
+    return false;
+  }
+
+  const mismatch = pixMismatch(payment, remote);
+  if (mismatch) {
+    console.error(`[Pix] Pagamento ${mpPaymentId} aprovado não confere com o registro local (${mismatch}); Pilas não creditadas.`);
     return false;
   }
 
   // Marca o crédito, soma o saldo e grava o extrato numa transação só. Um aviso do
   // Mercado Pago e a consulta do jogador chegando juntos creditam uma vez só, e uma
   // queda no meio desfaz tudo, deixando o pagamento pronto para ser creditado de novo.
+  // A condição de status impede que uma aprovação atrasada credite um pagamento já
+  // estornado, recusado ou cancelado.
   return db.transaction(async tx => {
     const [claimed] = await tx.update(pixPayments)
-      .set({ status: 'approved' as any, credited: true })
-      .where(and(eq(pixPayments.mpPaymentId, mpPaymentId), eq(pixPayments.credited, false)));
+      .set({ status: 'approved', credited: true })
+      .where(and(
+        eq(pixPayments.mpPaymentId, mpPaymentId),
+        eq(pixPayments.credited, false),
+        inArray(pixPayments.status, [...PIX_ALLOWED_FROM.approved]),
+      ));
     if (claimed.affectedRows !== 1) return false;
 
     const amount = payment.pilasToCredit;

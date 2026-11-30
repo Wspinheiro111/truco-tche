@@ -1,0 +1,117 @@
+import type { Socket } from "socket.io";
+
+/**
+ * Erro de dados enviados pelo jogador. A mensagem vai para a tela; os demais erros
+ * são internos e o jogador vê só uma mensagem genérica.
+ */
+export class SocketRequestError extends Error {
+  constructor(message: string, readonly code = "invalid_request") {
+    super(message);
+    this.name = "SocketRequestError";
+  }
+}
+
+export type SocketErrorPayload = { event: string; code: string; message: string };
+
+type Validator = (data: Record<string, unknown>) => string | null;
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+const text = (field: string, message: string): Validator => data => typeof data[field] === "string" && (data[field] as string).trim() !== "" ? null : message;
+const integer = (field: string, message: string): Validator => data => Number.isSafeInteger(data[field]) && (data[field] as number) > 0 ? null : message;
+const optionalText = (field: string): Validator => data => data[field] === undefined || data[field] === null || typeof data[field] === "string" ? null : `Campo ${field} inválido`;
+const all = (...validators: Validator[]): Validator => data => {
+  for (const validate of validators) {
+    const error = validate(data);
+    if (error) return error;
+  }
+  return null;
+};
+
+const ROOM_CODE = "Informe o código da sala";
+const TOURNAMENT = "Torneio inválido";
+
+/**
+ * Formato do primeiro argumento de cada evento. `required` exige um objeto; `optional`
+ * aceita nada, e então o handler recebe `{}`. Eventos fora da lista não são conferidos
+ * aqui (por exemplo `cancel_room`, que aceita só o callback).
+ */
+const PAYLOADS: Record<string, { required: boolean; validate?: Validator }> = {
+  auth: { required: true, validate: integer("userId", "Sessão inválida") },
+  friendship_event: { required: true, validate: integer("targetUserId", "Jogador inválido") },
+  create_in_person_table: { required: false, validate: optionalText("mode") },
+  create_room: { required: false, validate: all(optionalText("mode"), optionalText("stakeTier"), optionalText("region")) },
+  recover_waiting_room: { required: false, validate: optionalText("code") },
+  join_room: { required: true, validate: all(text("code", ROOM_CODE), optionalText("inPersonToken")) },
+  find_match: { required: false, validate: optionalText("mode") },
+  team_play_card: { required: true, validate: text("cardId", "Carta inválida") },
+  team_action: { required: true, validate: all(text("type", "Ação inválida"), optionalText("action")) },
+  play_card: { required: true, validate: text("cardId", "Carta inválida") },
+  call_envido: { required: true, validate: text("action", "Ação inválida") },
+  call_flor: { required: true, validate: text("action", "Ação inválida") },
+  chat_msg: { required: true },
+  chat_history: { required: false },
+  quick_chat: { required: true },
+  spectate: { required: true, validate: text("code", ROOM_CODE) },
+  list_rooms: { required: false },
+  create_tournament: { required: true, validate: all(text("name", "Informe o nome do torneio"), integer("maxPlayers", "Número de jogadores inválido")) },
+  join_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+  start_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+  update_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+  cancel_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+  duplicate_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+  get_tournament_certificate: { required: false },
+  leave_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },
+};
+
+/** Confere e normaliza os argumentos de um evento. Lança SocketRequestError quando são inválidos. */
+export function normalizeSocketArgs(event: string, args: unknown[]): unknown[] {
+  const rule = PAYLOADS[event];
+  if (!rule) return args;
+  // Um evento emitido só com o callback chega com a função no lugar dos dados.
+  const normalized = typeof args[0] === "function" ? [undefined, ...args] : [...args];
+  const data = normalized[0];
+  if (data === undefined || data === null) {
+    if (rule.required) throw new SocketRequestError(rule.validate?.({}) ?? "Requisição inválida");
+    normalized[0] = {};
+    return normalized;
+  }
+  if (!isObject(data)) throw new SocketRequestError("Requisição inválida");
+  const error = rule.validate?.(data);
+  if (error) throw new SocketRequestError(error);
+  return normalized;
+}
+
+/**
+ * Nenhum evento com dados inesperados derruba o processo, e o jogador sempre recebe
+ * uma resposta: pelo callback, uma vez só, ou pelo evento `request_error` quando o
+ * cliente não mandou callback.
+ */
+export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">) {
+  const on = socket.on.bind(socket);
+  socket.on = ((event: string, handler: (...args: any[]) => unknown) => on(event, (...rawArgs: any[]) => {
+    const callback = typeof rawArgs.at(-1) === "function" ? rawArgs.at(-1) as (value: unknown) => void : null;
+    let replied = false;
+    const reply = (value: unknown) => {
+      if (replied) return;
+      replied = true;
+      try { callback?.(value); } catch (error) { console.error(`[Socket] Callback de ${event} falhou:`, error); }
+    };
+    const fail = (error: unknown) => {
+      const payload: SocketErrorPayload = error instanceof SocketRequestError
+        ? { event, code: error.code, message: error.message }
+        : { event, code: "internal_error", message: "Não foi possível concluir. Tente de novo." };
+      if (payload.code === "internal_error") console.error(`[Socket] Erro interno no evento ${event}:`, error);
+      else console.warn(`[Socket] Requisição inválida em ${event}: ${payload.message}`);
+      if (callback && !replied) reply({ error: payload.message, code: payload.code });
+      else if (!callback) socket.emit("request_error", payload);
+    };
+    try {
+      const args = normalizeSocketArgs(event, rawArgs);
+      if (callback) args[args.length - 1] = reply;
+      const result = handler(...args);
+      if (result && typeof (result as Promise<unknown>).catch === "function") (result as Promise<unknown>).catch(fail);
+    } catch (error) {
+      fail(error);
+    }
+  })) as Socket["on"];
+}

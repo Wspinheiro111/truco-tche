@@ -34,17 +34,18 @@ describe("preço da loja", () => {
 describe("eventos de socket", () => {
   it("responde com erro em vez de lançar quando o evento chega sem dados", async () => {
     const handlers = new Map<string, (...args: any[]) => unknown>();
-    const socket = { on: (event: string, handler: (...args: any[]) => unknown) => { handlers.set(event, handler); return socket; } };
+    const socket = { on: (event: string, handler: (...args: any[]) => unknown) => { handlers.set(event, handler); return socket; }, emit: vi.fn() };
     guardSocketHandlers(socket as any);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     (socket as any).on("sync", (data: { code: string }, cb: (v: unknown) => void) => { cb(data.code.toUpperCase()); });
     (socket as any).on("async", async (data: { code: string }) => data.code.toUpperCase());
     const cb = vi.fn();
     expect(() => handlers.get("sync")!(undefined, cb)).not.toThrow();
-    expect(cb).toHaveBeenCalledWith({ error: "Requisição inválida" });
+    expect(cb).toHaveBeenCalledWith({ error: "Não foi possível concluir. Tente de novo.", code: "internal_error" });
     await handlers.get("async")!(undefined);
     await new Promise(r => setTimeout(r, 0));
     expect(error).toHaveBeenCalled();
+    expect(socket.emit).toHaveBeenCalledWith("request_error", { event: "async", code: "internal_error", message: "Não foi possível concluir. Tente de novo." });
     error.mockRestore();
   });
 });
