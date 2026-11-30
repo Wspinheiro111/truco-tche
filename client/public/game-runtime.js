@@ -3813,6 +3813,16 @@ async function createBracketTournament() {
   }
   BRACKET.rounds = [{ name: getBracketRoundName(n), matches: firstMatches }];
 
+  // Criar a chave no servidor abandona o Torneio dos Piquetes ativo deste usuário.
+  // Os resultados pendentes do Piquetes saem antes, e depois ele deixa de ser retomável
+  // (o cartão da Home passa a criar um novo, como o servidor espera).
+  const aiTourney = TOURNEY;
+  if (aiTourney.active && !aiTourney.finished) {
+    try { await aiTourney.dbReady; await aiTourney.queue; } catch (e) {}
+    aiTourney.active = false;
+    aiTourney.abandoned = true;
+  }
+
   // Persist to server
   try {
     const res = await trpcMutation('tournament.startBracket', { name, players });

@@ -239,6 +239,18 @@ function check(name, ok, detail) {
   const wrongRound = await p.evaluate(async (id) => { try { await trpcMutation('tournament.recordMatchResult', { tournamentId: id, result: 'win', score: '12×0', roundIndex: 3, matchIndex: 0 }); return 'aceito'; } catch (e) { return String(e.message || e); } }, AB.B.dbId);
   check('5e. servidor recusa resultado de rodada diferente da atual', /já foi registrada/.test(wrongRound), wrongRound);
   await p.unroute('**/api/trpc/tournament.startAI**');
+
+  // Criar uma chave (bracket) abandona o Piquetes no servidor: o Piquetes local não pode
+  // mais ser retomado, e o cartão da Home cria um novo.
+  const startsBefore = sent.filter(s => s.path === 'tournament.startAI').length;
+  await p.evaluate(async () => { show('tournament-scr'); switchTourneyTab('bracket'); await createBracketTournament(); });
+  await p.waitForTimeout(500);
+  const afterBracket = await T();
+  check('6f. ao criar uma chave, o Piquetes ativo deixa de ser retomável', afterBracket.uid === AB.B.uid && !afterBracket.active && !afterBracket.finished, afterBracket);
+  await homeCard();
+  await settle();
+  const afterBracket2 = await T();
+  check('6g. depois da chave, o cartão da Home cria um Piquetes novo no servidor', afterBracket2.uid !== AB.B.uid && afterBracket2.active && afterBracket2.dbId && afterBracket2.dbId !== AB.B.dbId && sent.filter(s => s.path === 'tournament.startAI').length === startsBefore + 1, afterBracket2);
   takeErrs();
 
   // ── 9. Ranking ──
