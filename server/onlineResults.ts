@@ -24,7 +24,7 @@
  * nova partida não pode reaproveitar o código enquanto essa linha existir (o INSERT do
  * snapshot falha pela chave única), então uma obrigação pendente nunca é sobrescrita.
  */
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import { activeOnlineGames, onlineMatches, onlineRooms } from "../drizzle/schema";
 
@@ -267,13 +267,21 @@ export async function sweepOnlineResults(
 ) {
   const now = options.now ?? Date.now();
   const graceMs = options.graceMs ?? ONLINE_RESULT_GRACE_MS;
+  // O JSON só é lido quando é válido; linhas antigas, sem obrigação, ficam de fora.
+  const json = sql`CASE WHEN JSON_VALID(${activeOnlineGames.stateJson}) THEN ${activeOnlineGames.stateJson} END`;
+  const nextAttemptAt = sql`CAST(COALESCE(JSON_EXTRACT(${json}, '$.onlineResult.nextAttemptAt'), 0) AS UNSIGNED)`;
+  // A espera de cada obrigação é filtrada aqui, antes do LIMIT: obrigações esperando a
+  // próxima tentativa não ocupam o lote. Ordem fixa: a que está pronta há mais tempo
+  // primeiro, e o id desempata.
   const rows = await database.select({ roomCode: activeOnlineGames.roomCode, stateJson: activeOnlineGames.stateJson })
     .from(activeOnlineGames)
     .where(and(
       eq(activeOnlineGames.status, "finished"),
       lt(activeOnlineGames.updatedAt, new Date(now - graceMs)),
-      sql`JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(${activeOnlineGames.stateJson}) THEN ${activeOnlineGames.stateJson} END, '$.onlineResult.pending')) = 'true'`,
+      sql`JSON_UNQUOTE(JSON_EXTRACT(${json}, '$.onlineResult.pending')) = 'true'`,
+      sql`${nextAttemptAt} <= ${now}`,
     ))
+    .orderBy(nextAttemptAt, asc(activeOnlineGames.id))
     .limit(options.limit ?? 50);
   let settled = 0;
   for (const row of rows) {

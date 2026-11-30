@@ -851,7 +851,9 @@ export async function updateActiveOnlineGame(
   if (!db) throw new Error("Database not available");
   const result = await db.update(activeOnlineGames)
     .set({ ...update, version: expectedVersion + 1, updatedAt: new Date() })
-    .where(and(eq(activeOnlineGames.roomCode, roomCode), eq(activeOnlineGames.version, expectedVersion)));
+    // Só partidas em andamento: o snapshot final (com a obrigação do resultado) é imutável
+    // para as gravações do motor do jogo; quem mexe nele depois é só o registro do resultado.
+    .where(and(eq(activeOnlineGames.roomCode, roomCode), eq(activeOnlineGames.version, expectedVersion), eq(activeOnlineGames.status, "active")));
   return result[0].affectedRows === 1;
 }
 

@@ -269,32 +269,48 @@ async function teamRoomFromSnapshot(snapshot: NonNullable<Awaited<ReturnType<typ
 }
 
 /**
- * O JSON do estado a gravar. Com a partida encerrada, leva junto a obrigação do
+ * O JSON do estado a gravar. Com a partida encerrada, leva junto uma obrigação nova do
  * resultado, no mesmo UPDATE que grava o fim: não há momento em que o fim esteja gravado
- * sem a obrigação.
+ * sem a obrigação. A obrigação só entra na memória da sala depois que a gravação deu
+ * certo (`adoptWritten`); uma tentativa que falhou não deixa cópia nenhuma para trás.
  */
 function stateJsonWithResult(
-  room: { state: GameState | TeamGameState | null; resultObligation?: OnlineResultObligation | null; startTime: number },
+  state: GameState | TeamGameState,
   build: () => OnlineResultObligation,
-) {
-  const state = room.state!;
-  if (state.phase !== "game_over" || !state.winner) return JSON.stringify(state);
-  room.resultObligation ??= build();
-  return JSON.stringify({ ...state, [ONLINE_RESULT_KEY]: room.resultObligation });
+): { json: string; obligation: OnlineResultObligation | null } {
+  if (state.phase !== "game_over" || !state.winner) return { json: JSON.stringify(state), obligation: null };
+  const obligation = build();
+  return { json: JSON.stringify({ ...state, [ONLINE_RESULT_KEY]: obligation }), obligation };
 }
 
-/** A gravação falhou pela versão, mas o banco já tem este mesmo fim (outra tentativa gravou). */
-function sameFinishPersisted(latest: { status: string; stateJson: string } | null | undefined, winner: unknown) {
-  if (!latest || latest.status !== "finished" || !winner) return false;
+/**
+ * A gravação do fim não pegou porque a linha já está encerrada. Se o fim gravado é este
+ * mesmo resultado (mesma fase, vencedor e placar, com obrigação), a sala adota o estado e a
+ * obrigação gravados, que são a fonte de verdade, e não grava mais nada. Senão, nada é
+ * adotado e a sala fica sem obrigação em memória.
+ */
+function adoptPersistedFinish(
+  room: { state: GameState | TeamGameState | null; snapshotVersion: number | null; resultObligation?: OnlineResultObligation | null },
+  latest: { status: string; stateJson: string; version: number } | null | undefined,
+): boolean {
+  const state = room.state;
+  if (!latest || latest.status !== "finished" || !state || state.phase !== "game_over" || !state.winner) return false;
   const recorded = readOnlineResult(latest.stateJson);
-  return Boolean(recorded && recorded.obligation.winner === winner);
+  if (!recorded) return false;
+  const persisted = recorded.state as { phase?: string; winner?: string; score?: Record<string, number> };
+  const sameScore = JSON.stringify(persisted.score) === JSON.stringify(state.score);
+  if (persisted.phase !== "game_over" || persisted.winner !== state.winner || !sameScore || recorded.obligation.winner !== state.winner) return false;
+  const { [ONLINE_RESULT_KEY]: _obligation, ...persistedState } = recorded.state;
+  room.state = persistedState as unknown as typeof state;
+  room.resultObligation = recorded.obligation;
+  room.snapshotVersion = latest.version;
+  return true;
 }
 
 async function persistRoomState(room: RoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
   const reconnectAt = eventId === "reconnect:p1" || eventId === "reconnect:p2" ? new Date() : undefined;
-  const persisted = await updateActiveOnlineGame(room.code, room.snapshotVersion, {
-    stateJson: stateJsonWithResult(room, () => newOnlineResultObligation({
+  const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
       kind: "1v1",
       winner: room.state!.winner!,
       isWalkover: room.resultWalkover === true,
@@ -302,7 +318,9 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
       mode: room.mode,
       tournamentId: room.tournamentId,
       score: room.state!.score,
-    })),
+  }));
+  const persisted = await updateActiveOnlineGame(room.code, room.snapshotVersion, {
+    stateJson: final.json,
     turnDeadline: getTurnDeadline(room.state),
     lastEventId: eventId,
     ...(eventId === "reconnect:p1" ? { player1ReconnectedAt: reconnectAt } : {}),
@@ -311,22 +329,21 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   });
   if (persisted) {
     room.snapshotVersion += 1;
+    if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
   const latest = await getActiveOnlineGameByRoom(room.code);
   if (latest?.status === "active") {
     room.state = JSON.parse(latest.stateJson) as GameState;
     room.snapshotVersion = latest.version;
-  } else if (room.state.phase === "game_over" && sameFinishPersisted(latest, room.state.winner)) {
-    room.snapshotVersion = latest!.version;
-    return true;
+    return false;
   }
-  return false;
+  return adoptPersistedFinish(room, latest);
 }
 
 export { guardSocketHandlers };
-/** Para os testes contra o banco (aplicação real da chave, sem socket). */
-export { tournamentBracketApplier };
+/** Para os testes contra o banco (aplicação real da chave e gravação real do snapshot, sem socket). */
+export { tournamentBracketApplier, persistRoomState, persistTeamRoomState, roomFromSnapshot };
 
 // ── Initialize Socket.io ──
 function voiceCue(roomCode: string, version: number, eventId: string | null, level: number) {
@@ -2259,8 +2276,7 @@ function teamNames(room: TeamRoomData): Record<TeamPlayer, string> {
 async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
   const expectedVersion = room.snapshotVersion;
-  const persisted = await updateActiveOnlineGame(room.code, expectedVersion, {
-    stateJson: stateJsonWithResult(room, () => newOnlineResultObligation({
+  const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
       kind: "team",
       winner: room.state!.winner!,
       isWalkover: eventId === "leave_match",
@@ -2268,7 +2284,9 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
       mode: room.mode,
       tournamentId: null,
       score: room.state!.score,
-    })),
+  }));
+  const persisted = await updateActiveOnlineGame(room.code, expectedVersion, {
+    stateJson: final.json,
     turnDeadline: getTurnDeadline(room.state),
     lastEventId: eventId,
     player1ReconnectedAt: undefined,
@@ -2277,15 +2295,15 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
   });
   if (persisted) {
     room.snapshotVersion = Math.max(room.snapshotVersion, expectedVersion + 1);
+    if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
   const latest = await getActiveOnlineGameByRoom(room.code);
-  if (latest?.status === "active" && latest.version >= room.snapshotVersion) { room.state = JSON.parse(latest.stateJson) as TeamGameState; room.snapshotVersion = latest.version; }
-  else if (room.state.phase === "game_over" && sameFinishPersisted(latest, room.state.winner)) {
-    room.snapshotVersion = latest!.version;
-    return true;
+  if (latest?.status === "active") {
+    if (latest.version >= room.snapshotVersion) { room.state = JSON.parse(latest.stateJson) as TeamGameState; room.snapshotVersion = latest.version; }
+    return false;
   }
-  return false;
+  return adoptPersistedFinish(room, latest);
 }
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
