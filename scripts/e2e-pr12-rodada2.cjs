@@ -1620,6 +1620,125 @@ function check(name, ok, detail) {
     { x7, y7, xRetry7, replay7, screen7, db7 }
   );
 
+  // Achado do Codex sobre 98a7ec3: o jogador pede uma chave e, antes de ela ser gravada,
+  // começa um Torneio dos Piquetes. O pedido da chave fica 1,5 s parado antes de chegar ao
+  // servidor (simulado). O Piquetes tem de sair depois da chave, para que ela não o abandone.
+  const activeOf = async userId => {
+    if (!process.env.E2E_DATABASE_URL) return null;
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [act] = await c.execute(
+      "SELECT id, type FROM tournaments WHERE userId = ? AND status = 'active'",
+      [userId]
+    );
+    await c.end();
+    return act;
+  };
+  const rowsLike = async (userId, needle) => {
+    if (!process.env.E2E_DATABASE_URL) return null;
+    const mysql = require("mysql2/promise");
+    const c = await mysql.createConnection(process.env.E2E_DATABASE_URL);
+    const [r] = await c.execute(
+      "SELECT id, status FROM tournaments WHERE userId = ? AND type = 'bracket' AND bracketData LIKE ?",
+      [userId, "%" + needle + "%"]
+    );
+    await c.end();
+    return r;
+  };
+  const aiDuringBracket = (names, waitMs) =>
+    p.evaluate(
+      async ([names, waitMs]) => {
+        document.getElementById("bracket-name-input").value = "Torneio Gaúcho";
+        names.forEach((n, i) => {
+          const el = document.getElementById("bp-name-" + i);
+          if (el) el.value = n;
+        });
+        const pr = createBracketTournament();
+        await new Promise(r => setTimeout(r, waitMs));
+        const before = TOURNEY;
+        startTournament(true);
+        const ai = TOURNEY;
+        await pr;
+        await ai.dbReady;
+        await new Promise(r => setTimeout(r, 300));
+        return {
+          newAi: ai !== before,
+          aiActive: !!ai.active,
+          aiDbId: ai.dbId,
+          current: TOURNEY === ai,
+        };
+      },
+      [names, waitMs]
+    );
+  await openBracketSetup();
+  const order8 = [];
+  await p.route("**/api/trpc/tournament.startBracket**", async route => {
+    await new Promise(r => setTimeout(r, 1500));
+    order8.push("chave");
+    return route.continue();
+  });
+  await p.route("**/api/trpc/tournament.startAI**", route => {
+    order8.push("piquetes");
+    return route.continue();
+  });
+  const ai8 = await aiDuringBracket(["Lia", "Lauro"], 300);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  await p.unroute("**/api/trpc/tournament.startAI**");
+  const db8 = { active: await activeOf(idA), lia: await rowsLike(idA, "Lia") };
+  check(
+    "6ag. Piquetes começado enquanto a criação da chave ainda não chegou ao servidor sai depois dela; o Piquetes fica ativo no servidor e aqui",
+    ai8.newAi &&
+      ai8.aiActive &&
+      ai8.current &&
+      ai8.aiDbId &&
+      JSON.stringify(order8) === JSON.stringify(["chave", "piquetes"]) &&
+      (!db8.active ||
+        (db8.active.length === 1 &&
+          db8.active[0].id === ai8.aiDbId &&
+          db8.active[0].type === "ai" &&
+          db8.lia.length === 1 &&
+          db8.lia[0].status === "abandoned")),
+    { ai8, order8, db8 }
+  );
+
+  // Mesma situação, com resultado indeterminado: o pedido da chave é cortado antes do
+  // servidor e a confirmação também (simulado). A fila segue e o Piquetes é criado. Depois,
+  // o pedido guardado da chave chega ao servidor: ele é mais antigo que o Piquetes, deste
+  // mesmo aparelho, e é recusado sem abandonar o Piquetes.
+  await openBracketSetup();
+  let heldNina = null;
+  await p.route("**/api/trpc/tournament.startBracket**", route => {
+    if (!heldNina) heldNina = { url: route.request().url(), body: route.request().postData() || "" };
+    return route.abort("failed");
+  });
+  const ai8b = await aiDuringBracket(["Nina", "Nico"], 300);
+  await p.unroute("**/api/trpc/tournament.startBracket**");
+  let replay8 = null;
+  if (heldNina) {
+    const r = await p.context().request.post(heldNina.url, {
+      data: heldNina.body,
+      headers: { "content-type": "application/json" },
+    });
+    replay8 = { status: r.status(), body: (await r.text()).slice(0, 200) };
+  }
+  const local8b = await p.evaluate(() => ({ active: !!TOURNEY.active, dbId: TOURNEY.dbId }));
+  const db8b = { active: await activeOf(idA), nina: await rowsLike(idA, "Nina") };
+  check(
+    "6ah. pedido de chave cortado antes do servidor chega depois do Piquetes criado em seguida; é recusado e o Piquetes continua ativo no servidor e aqui",
+    ai8b.newAi &&
+      ai8b.aiDbId &&
+      !!heldNina &&
+      replay8 &&
+      replay8.status === 409 &&
+      local8b.active &&
+      local8b.dbId === ai8b.aiDbId &&
+      (!db8b.active ||
+        (db8b.active.length === 1 &&
+          db8b.active[0].id === ai8b.aiDbId &&
+          db8b.nina.length === 0)),
+    { ai8b, replay8, local8b, db8b }
+  );
+
   // Prêmio: a gravação do saldo falha (simulado) entre o marcador e o saldo. Nada é dado
   // como pago; quando o armazenamento volta, o prêmio entra uma vez. O aviso confere a
   // conta na hora de aparecer.

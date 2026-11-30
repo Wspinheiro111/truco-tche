@@ -2198,6 +2198,20 @@ function startTournament(forceNew) {
   TOURNEY = inst;
   TOURNEY_BY_OWNER.set(ownerId, inst);
 
+  // Criar o Piquetes e criar uma chave abandonam, no servidor, o torneio ativo da conta.
+  // Por isso as duas criações andam na mesma fila por conta (BRACKET_CREATE_CHAIN) e na
+  // mesma numeração do aparelho (BRACKET_CREATE_SEQ): este Piquetes só é enviado depois
+  // que uma chave pedida antes dele teve resposta (ou falhou e foi conferida), e uma chave
+  // mais antiga que ainda chegue ao servidor depois dele é recusada lá, em vez de abandoná-lo.
+  // Ele passa a ser a criação mais recente da conta: uma chave pedida antes e ainda não
+  // enviada não sai mais, e a resposta de uma já enviada não mexe na tela.
+  const attempt = ++BRACKET_CREATE_SEQ;
+  BRACKET_LATEST_ATTEMPT.set(ownerId, attempt);
+  const prevCreate = BRACKET_CREATE_CHAIN.get(ownerId) || Promise.resolve();
+  let releaseCreate;
+  const myCreate = new Promise(r => { releaseCreate = r; });
+  BRACKET_CREATE_CHAIN.set(ownerId, prevCreate.then(() => myCreate));
+
   // Persist to server. Criar um torneio no servidor abandona o torneio ativo anterior,
   // então a criação só sai depois que o anterior terminou de ser criado e de enviar
   // seus resultados pendentes. Assim o servidor fica com este como o torneio ativo.
@@ -2206,6 +2220,7 @@ function startTournament(forceNew) {
   inst.dbReady = Promise.resolve(prev && prev.dbReady)
     .then(() => Promise.all([prev && prev.queue, ...ownUnsynced.map(t => t.queue)]))
     .catch(() => {})
+    .then(() => prevCreate)
     .then(() => {
       // Um torneio anterior desta conta não conseguiu enviar tudo: não cria o novo no
       // servidor, porque isso abandonaria o anterior com o resultado ainda pendente.
@@ -2240,11 +2255,28 @@ function startTournament(forceNew) {
         name: 'Torneio dos Piquetes',
         opponentIds: pool.map(c => c.id),
         prizeCoins,
+        clientId: BRACKET_CLIENT_ID,
+        clientSeq: attempt,
+      }).catch(e => {
+        // Recusa definitiva (por exemplo, CONFLICT: uma criação mais nova deste aparelho já
+        // foi gravada): este torneio não existe no servidor e deixa de ser retomável aqui.
+        if (tourneySendFailure(e) === 'definitive') {
+          inst.active = false;
+          inst.cancelled = true;
+          if (TOURNEY_BY_OWNER.get(ownerId) === inst) TOURNEY_BY_OWNER.delete(ownerId);
+          if (TOURNEY === inst) {
+            toast('Este torneio foi substituído por uma criação mais recente.', 'info');
+            renderTournament();
+          }
+        }
+        throw e;
       });
     })
     .then(res => {
       if (res && res.tournamentId) inst.dbId = res.tournamentId;
-    }).catch(e => console.warn('Tournament persist error:', e));
+    }).catch(e => console.warn('Tournament persist error:', e))
+    // Libera a fila de criações da conta em qualquer desfecho, para ela nunca travar.
+    .finally(() => releaseCreate());
 
   renderTournament();
   show('tournament-scr');

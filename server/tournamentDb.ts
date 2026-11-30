@@ -293,7 +293,67 @@ export async function recordAiRound(userId: number, tournamentId: number, input:
 
 /** A criação chegou depois de outra mais recente do mesmo aparelho: nada foi alterado. */
 export class BracketSupersededError extends Error {
-  constructor() { super("Esta criação de chave foi substituída por uma mais recente."); }
+  constructor(message = "Esta criação de chave foi substituída por uma mais recente.") { super(message); }
+}
+
+type Tx = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>["transaction"]>[0]>[0];
+
+/**
+ * Ordem do aparelho, comum à criação de chave e à do Torneio dos Piquetes: as duas
+ * abandonam o torneio ativo da conta, então andam na mesma numeração (`clientSeq`) do
+ * aparelho (`clientId`). Se a conta já tem um torneio, de qualquer tipo, gravado por este
+ * aparelho com número maior, esta criação é mais antiga e chegou depois: é recusada sem
+ * abandonar nada. Roda dentro da transação, com a linha da conta já travada.
+ */
+async function assertLatestFromClient(tx: Tx, userId: number, clientId: string | undefined, clientSeq: number | undefined, message?: string) {
+  if (!clientId || typeof clientSeq !== "number") return;
+  const sameClient = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+    .where(and(
+      eq(tournaments.userId, userId),
+      like(tournaments.bracketData, `%"clientId":"${clientId}"%`),
+    ))
+    .for("update");
+  for (const c of sameClient) {
+    let data: { clientId?: string; clientSeq?: number } | null = null;
+    try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
+    if (data && data.clientId === clientId && typeof data.clientSeq === "number" && data.clientSeq > clientSeq) {
+      throw new BracketSupersededError(message);
+    }
+  }
+}
+
+/**
+ * Cria um Torneio dos Piquetes numa transação só, serializada por conta, na mesma ordem
+ * do aparelho que a criação de chave (ver assertLatestFromClient): trava a linha do
+ * usuário, recusa uma criação mais antiga que outra já gravada deste aparelho, abandona o
+ * torneio ativo e insere o novo. O aparelho e o número ficam guardados na coluna
+ * `bracketData` do torneio (que o Piquetes não usa para mais nada), para que uma criação
+ * de chave mais antiga que chegue depois seja recusada em vez de abandonar este torneio.
+ */
+export async function startAIAtomic(
+  userId: number,
+  values: Omit<InsertTournament, "userId" | "bracketData">,
+  client?: { clientId?: string; clientSeq?: number }
+): Promise<Tournament> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  return db.transaction(async (tx) => {
+    const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.id, userId)).limit(1).for("update");
+    if (!owner) throw new Error("Usuário não encontrado.");
+    const clientId = client?.clientId;
+    const clientSeq = client?.clientSeq;
+    await assertLatestFromClient(tx, userId, clientId, clientSeq, "Este torneio foi substituído por uma criação mais recente.");
+    await tx.update(tournaments)
+      .set({ status: "abandoned", updatedAt: new Date() })
+      .where(and(eq(tournaments.userId, userId), eq(tournaments.status, "active")));
+    const order = clientId && typeof clientSeq === "number" ? JSON.stringify({ clientId, clientSeq }) : null;
+    const [res] = await tx.insert(tournaments).values({ ...values, userId, bracketData: order }).$returningId();
+    const [created] = res?.id
+      ? await tx.select().from(tournaments).where(eq(tournaments.id, res.id)).limit(1)
+      : [];
+    if (!created) throw new Error("Erro ao criar torneio.");
+    return created;
+  });
 }
 
 export interface StartBracketOutcome {
@@ -309,7 +369,7 @@ export interface StartBracketOutcome {
  * 2. procura a identidade (`requestId`) entre todas as chaves da conta, ativas ou já
  *    substituídas; se achar, devolve essa chave como `duplicate` sem mexer em nada,
  *    nem na chave que está ativa agora;
- * 3. ordem do aparelho: se a conta já tem uma chave gravada do mesmo `clientId` com
+ * 3. ordem do aparelho: se a conta já tem uma chave ou um Piquetes gravado do mesmo `clientId` com
  *    `clientSeq` maior, esta criação é mais antiga que aquela e chegou depois (por exemplo,
  *    um envio cuja resposta se perdeu). Ela é recusada (BracketSupersededError) sem
  *    abandonar nada, para que um pedido antigo nunca substitua um mais novo;
@@ -361,23 +421,8 @@ export async function startBracketAtomic(
       }
     }
 
-    const { clientId, clientSeq } = input.bracketData;
-    if (clientId && typeof clientSeq === "number") {
-      const sameClient = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
-        .where(and(
-          eq(tournaments.userId, userId),
-          eq(tournaments.type, "bracket"),
-          like(tournaments.bracketData, `%"clientId":"${clientId}"%`),
-        ))
-        .for("update");
-      for (const c of sameClient) {
-        let data: BracketData | null = null;
-        try { data = JSON.parse(c.bracketData ?? ""); } catch { /* ignore */ }
-        if (data && data.clientId === clientId && typeof data.clientSeq === "number" && data.clientSeq > clientSeq) {
-          throw new BracketSupersededError();
-        }
-      }
-    }
+    // Ordem do aparelho, contando também os Piquetes criados por ele (ver assertLatestFromClient).
+    await assertLatestFromClient(tx, userId, input.bracketData.clientId, input.bracketData.clientSeq);
 
     await tx.update(tournaments)
       .set({ status: "abandoned", updatedAt: new Date() })

@@ -362,6 +362,37 @@ describe.skipIf(!url)("recordAiRound (MySQL real)", () => {
     expect(JSON.parse(row3.bracketData).rounds[0].matches[0].winner.name).toBe("Sara");
   });
 
+  // ── Achado do Codex sobre 98a7ec3: Piquetes e chave na mesma ordem do aparelho ──
+  it("startAI e startBracket: uma criação de chave mais antiga que chega depois do Piquetes é recusada e não o abandona", async () => {
+    const caller = bracketCaller();
+    const dev = "dev-aparelho-r8-ai1";
+    const ai = await caller.tournament.startAI({ name: "Torneio dos Piquetes", opponentIds: ["a", "b"], prizeCoins: 200, clientId: dev, clientSeq: 5 });
+    await expect(
+      caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Nina", "Nico"), requestId: "req-r8-nina", clientId: dev, clientSeq: 4 })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await activeIds()).toEqual([ai.tournamentId]);
+    expect(await bracketsWith("req-r8-nina")).toHaveLength(0);
+    // Uma chave mais nova do mesmo aparelho cria normalmente (é a ação mais recente).
+    const b = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Nina", "Nico"), requestId: "req-r8-nina", clientId: dev, clientSeq: 6 });
+    expect(await activeIds()).toEqual([b.tournamentId]);
+  });
+
+  it("startAI: um Piquetes mais antigo que chega depois de uma chave mais nova do mesmo aparelho é recusado e não a abandona", async () => {
+    const caller = bracketCaller();
+    const dev = "dev-aparelho-r8-ai2";
+    const b = await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Olga", "Otto"), requestId: "req-r8-olga", clientId: dev, clientSeq: 8 });
+    const [[{ n: before }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    await expect(
+      caller.tournament.startAI({ name: "Torneio dos Piquetes", opponentIds: ["a", "b"], prizeCoins: 200, clientId: dev, clientSeq: 7 })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const [[{ n: after }]] = (await conn.query("SELECT COUNT(*) AS n FROM tournaments WHERE userId = ?", [userId])) as any;
+    expect(Number(after)).toBe(Number(before));
+    expect(await activeIds()).toEqual([b.tournamentId]);
+    // Sem aparelho informado, o startAI continua como antes: abandona o ativo e cria.
+    const ai = await caller.tournament.startAI({ name: "Torneio dos Piquetes", opponentIds: ["a", "b"], prizeCoins: 200 });
+    expect(await activeIds()).toEqual([ai.tournamentId]);
+  });
+
   it("startBracket: a ordem vale por aparelho; outro aparelho da mesma conta não é recusado pela numeração do primeiro", async () => {
     const caller = bracketCaller();
     await caller.tournament.startBracket({ name: "Torneio Gaúcho", players: twoPlayers("Ana", "Bia"), requestId: "req-dev-a-9", clientId: "dev-aparelho-a", clientSeq: 9 });

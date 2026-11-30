@@ -6,11 +6,11 @@ import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
-  createTournament, getTournamentById, getActiveTournament,
+  getTournamentById, getActiveTournament,
   getTournamentHistory, updateTournamentProgress, abandonActiveTournaments, startBracketAtomic,
   saveTournamentMatch, getTournamentMatches,
   generateFirstRound, generateNextRound, isRoundComplete, getBracketChampion,
-  BracketData, BracketPlayer, recordAiRound, AiRoundError, BracketSupersededError,
+  BracketData, BracketPlayer, recordAiRound, AiRoundError, BracketSupersededError, startAIAtomic,
 } from "./tournamentDb";
 
 // ─── Shared schemas ───────────────────────────────────────────────────────────
@@ -34,24 +34,32 @@ export const tournamentRouter = router({
       name: z.string().min(1).max(100).default("Torneio dos Piquetes"),
       opponentIds: z.array(z.string()).min(1).max(20),
       prizeCoins: z.number().int().min(0).default(0),
+      /** Aparelho e ordem do pedido nele, na mesma numeração da criação de chave: uma
+       *  criação mais antiga que outra já gravada do mesmo aparelho é recusada com CONFLICT. */
+      clientId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
+      clientSeq: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER).optional(),
     }))
     .mutation(async ({ input, ctx }) => {
-      await abandonActiveTournaments(ctx.user.id);
-
-      const tournament = await createTournament({
-        userId: ctx.user.id,
-        name: input.name,
-        type: "ai",
-        status: "active",
-        totalRounds: input.opponentIds.length,
-        currentRound: 0,
-        wins: 0,
-        losses: 0,
-        prizeCoins: input.prizeCoins,
-        opponentIds: JSON.stringify(input.opponentIds),
-      });
-
-      if (!tournament) {
+      // Abandono do anterior e inserção numa transação só, serializada por conta e na
+      // ordem do aparelho (ver startAIAtomic).
+      let tournament;
+      try {
+        tournament = await startAIAtomic(ctx.user.id, {
+          name: input.name,
+          type: "ai",
+          status: "active",
+          totalRounds: input.opponentIds.length,
+          currentRound: 0,
+          wins: 0,
+          losses: 0,
+          prizeCoins: input.prizeCoins,
+          opponentIds: JSON.stringify(input.opponentIds),
+        }, { clientId: input.clientId, clientSeq: input.clientSeq });
+      } catch (e) {
+        if (e instanceof BracketSupersededError) {
+          throw new TRPCError({ code: "CONFLICT", message: e.message, cause: { superseded: true } });
+        }
+        console.error("[tournament.startAI]", e);
         throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Erro ao criar torneio." });
       }
 
