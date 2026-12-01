@@ -24,6 +24,7 @@
 //                            problema, ou um contraste que piorou, conta como falha.
 const fs = require('fs');
 const { chromium } = require('playwright');
+const { classify } = require('./lib/comparar-contraste.cjs');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3001/';
 const THEMES = (process.env.TEMAS || 'claro,escuro').split(',').map(s => s.trim()).filter(Boolean);
@@ -37,7 +38,7 @@ function check(id, ok, detail = '', problems = []) {
   results.push({ id, theme: ctx.theme, width: ctx.width, ok: !!ok, detail, problems });
   const tag = `[${ctx.theme} ${ctx.width}px]`;
   console.log(`${ok ? 'OK   ' : 'FALHA'} ${tag} ${id}${detail ? ' — ' + detail : ''}`);
-  for (const p of problems.slice(0, 6)) console.log(`        ${p.ratio.toFixed(2)} < ${p.min} ${p.kind} "${p.text}"`);
+  for (const p of problems.slice(0, 6)) console.log(`        ${p.ratio.toFixed(2)} < ${p.min} ${p.kind} "${p.text.slice(0, 60)}" (${p.el})`);
 }
 
 // Mede o contraste de todo texto visível, campo e placeholder dentro de `rootSelector`.
@@ -65,9 +66,11 @@ function measureContrast(rootSelector) {
   const opacityOf = el => { let op = 1; for (let e = el; e; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity); return op; };
   const minFor = el => { const cs = getComputedStyle(el); const size = parseFloat(cs.fontSize); const bold = parseInt(cs.fontWeight, 10) >= 700; return (size >= 24 || (size >= 18.66 && bold)) ? 3 : 4.5; };
   const visible = el => { const r = el.getBoundingClientRect(); return r.width >= 2 && r.height >= 2 && getComputedStyle(el).visibility !== 'hidden'; };
+  // Identidade estável do elemento: índice da área medida + caminho de filhos até ele.
+  const pathOf = (el, root, ri) => { const parts = []; for (let e = el; e && e !== root; e = e.parentElement) parts.unshift(`${e.tagName.toLowerCase()}:${[...e.parentElement.children].indexOf(e) + 1}`); return [`r${ri}`, ...parts].join('>'); };
   let measured = 0; const problems = [];
   const roots = [...document.querySelectorAll(rootSelector)].filter(r => r.offsetParent || getComputedStyle(r).position === 'fixed');
-  for (const root of roots) {
+  roots.forEach((root, ri) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const seen = new Set();
     while (walker.nextNode()) {
@@ -77,21 +80,21 @@ function measureContrast(rootSelector) {
       const op = opacityOf(el); if (op < .3) continue; // elemento esmaecido de propósito (bloqueado)
       const bg = bgOf(el); const fg = blend({ ...parse(getComputedStyle(el).color), a: op }, bg);
       const v = ratio(fg, bg); const min = minFor(el); measured++;
-      if (v < min) problems.push({ ratio: v, min, text: txt.slice(0, 40), kind: 'texto' });
+      if (v < min) problems.push({ ratio: v, min, text: txt, kind: 'texto', el: pathOf(el, root, ri) });
     }
     root.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea').forEach(el => {
       if (!el.offsetParent || !visible(el)) return;
       const bg = bgOf(el); const label = el.id ? `#${el.id}` : el.name || el.type;
       const v = ratio(blend(parse(getComputedStyle(el).color), bg), bg); measured++;
-      if (v < 4.5) problems.push({ ratio: v, min: 4.5, text: `campo ${label}`, kind: 'campo' });
+      if (v < 4.5) problems.push({ ratio: v, min: 4.5, text: `campo ${label}`, kind: 'campo', el: pathOf(el, root, ri) });
       if (el.placeholder) {
         const ps = getComputedStyle(el, '::placeholder');
         const pc = parse(ps.color); const pop = parseFloat(ps.opacity || '1');
         const pv = ratio(blend({ ...pc, a: pc.a * pop }, bg), bg); measured++;
-        if (pv < 4.5) problems.push({ ratio: pv, min: 4.5, text: `placeholder ${label}`, kind: 'placeholder' });
+        if (pv < 4.5) problems.push({ ratio: pv, min: 4.5, text: `placeholder ${label}`, kind: 'placeholder', el: pathOf(el, root, ri) });
       }
     });
-  }
+  });
   return { roots: roots.length, measured, problems };
 }
 
@@ -292,6 +295,36 @@ const FIXED_STATE = () => {
   TT_G.truLvl = 2; TT_G.truChal = 'ai';
 };
 
+// Nome com caracteres de HTML: rodada vencida pela máquina (caminho real do jogo,
+// checkRound) e rótulo do replay mostram o texto literal, sem criar elementos.
+// Avisos (toast) e fase (setPh) continuam recebendo o nome puro, por textContent.
+async function escapeChecks(page) {
+  const NAME = 'Teste <i>&</i>';
+  const r = await page.evaluate(async NAME => {
+    const saved = { char: TT_G.char, table: TT_G.table, rw: TT_G.rw, hist: TT_G.hist, replay: TT_G.replay };
+    TT_G.char = { ...saved.char, name: NAME };
+    TT_G.hist = []; TT_G.rw = [];
+    TT_G.table = [{ player: 'ai', card: { rank: '7', suit: 'ouros', tv: 13 } }, { player: 'hu', card: { rank: '4', suit: 'copas', tv: 1 } }];
+    checkRound();
+    await new Promise(res => setTimeout(res, 2300)); // checkRound resolve a rodada depois de 1,85 s
+    const hist = document.getElementById('hist');
+    const ph = document.getElementById('g-ph').textContent;
+    const out = { histText: hist.textContent, histInjected: hist.querySelector('i') !== null, ph, rw: [...TT_G.rw] };
+    const events = [{ type: 'card_played', data: { player: 'ai', aiCards: [], huCards: [] }, score: { hu: 0, ai: 0 } }];
+    _replayData = { events, char: TT_G.char, finalScore: { hu: 0, ai: 0 }, hist: [] };
+    renderReplayFrame(0);
+    const info = document.querySelector('.replay-info');
+    out.replayText = info.textContent; out.replayInjected = info.querySelector('i') !== null;
+    Object.assign(TT_G, saved);
+    return out;
+  }, NAME);
+  check('rodada vencida pela máquina: nome literal no histórico, sem criar HTML',
+    r.rw[0] === 'ai' && r.histText.includes(`${NAME} ganhou a rodada.`) && !r.histInjected, `rodadas=${JSON.stringify(r.rw)}; histórico="${r.histText.slice(0, 80)}"`);
+  check('replay: nome literal no rótulo da jogada, sem criar HTML',
+    r.replayText.includes(`${NAME} jogou`) && !r.replayInjected, `"${r.replayText}"`);
+  check('fase da mesa recebe o nome puro (textContent)', r.ph.includes(NAME), `"${r.ph}"`);
+}
+
 // Modais de decisão da partida, abertos pelas funções do jogo, em cada largura.
 async function decisionModals(page) {
   await hideAllModals(page);
@@ -299,6 +332,10 @@ async function decisionModals(page) {
   await contrastCheck(page, 'contraste do Truco (offline)', '#m-truco .sheet', '#m-truco');
   await toastClear(page, 'aviso não cobre os botões do Truco (offline)', '#m-truco');
   await page.evaluate(() => closeModal('m-truco'));
+  await page.evaluate(`(${FIXED_STATE})(); TT_G.envChain = []; TT_G.envBet = 0; TT_G.envPts = { hu: 27, ai: 20 }; openEnvidoPick();`);
+  await contrastCheck(page, 'contraste do Cantar Envido (offline)', '#m-env-pick .sheet', '#m-env-pick');
+  await toastClear(page, 'aviso não cobre os botões do Cantar Envido (offline)', '#m-env-pick');
+  await page.evaluate(() => closeModal('m-env-pick'));
   await page.evaluate(`(${FIXED_STATE})(); showEnvidoReceived('envido', 2);`);
   await contrastCheck(page, 'contraste do Envido (offline)', '#m-envido .sheet', '#m-envido');
   await page.evaluate(() => closeModal('m-envido'));
@@ -372,6 +409,7 @@ async function replayLabel(page) {
     // Partida contra a Prenda (uma vez por tema, na menor largura testada).
     ctx.width = Math.min(...WIDTHS); await page.setViewportSize({ width: ctx.width, height: HEIGHT[ctx.width] || 800 });
     await prendaGame(page);
+    await escapeChecks(page);
 
     // Modais de decisão, tela final e avisos, em cada largura.
     for (const w of WIDTHS) {
@@ -393,19 +431,17 @@ async function replayLabel(page) {
   check('sem erro de JavaScript', pageErrors.length === 0, pageErrors.slice(0, 3).join('; '));
   await browser.close();
 
-  // Comparação com a base.
-  const key = (r, p) => `${r.id}|${r.theme}|${r.width}|${p.kind}|${p.text}`;
-  let regressions = 0; const preexisting = [];
+  // Comparação com a base, elemento por elemento (scripts/lib/comparar-contraste.cjs).
+  let regressions = 0; let preexisting = [];
   if (baseline) {
-    const baseProblems = new Map();
-    for (const r of baseline.results) for (const p of r.problems) baseProblems.set(key(r, p), p.ratio);
-    for (const r of results) {
-      if (r.ok) continue;
-      const own = r.problems.filter(p => { const b = baseProblems.get(key(r, p)); return !(b !== undefined && p.ratio >= b - 0.01); });
-      const pre = r.problems.filter(p => !own.includes(p));
-      pre.forEach(p => preexisting.push({ ...p, id: r.id, theme: r.theme, width: r.width, baseRatio: baseProblems.get(key(r, p)) }));
-      r.regression = own.length > 0 || r.problems.length === 0;
-      if (r.regression) regressions++;
+    const c = classify(baseline.results, results);
+    preexisting = c.preexisting;
+    const reg = new Set(c.regressions.map(r => `${r.id}|${r.theme}|${r.width}`));
+    for (const r of results) if (!r.ok) r.regression = reg.has(`${r.id}|${r.theme}|${r.width}`);
+    regressions = c.regressions.length;
+    for (const r of c.regressions) {
+      console.log(`REGRESSÃO [${r.theme} ${r.width}px] ${r.id}${r.detail ? ' — ' + r.detail : ''}`);
+      for (const p of r.own) console.log(`        ${p.ratio.toFixed(2)} (base ${p.baseRatio == null ? 'sem problema' : p.baseRatio.toFixed(2)}) ${p.kind} "${p.text.slice(0, 60)}" (${p.el})`);
     }
   } else {
     regressions = results.filter(r => !r.ok).length;
@@ -416,8 +452,8 @@ async function replayLabel(page) {
   console.log(`\n${total} verificações, ${total - failed} passaram, ${failed} com problema.`);
   if (notMeasured.length) console.log(`Não medidos (listados acima, com o motivo): ${[...new Set(notMeasured.map(n => n.id))].join(', ')} em ${notMeasured.length} combinações de tema e largura.`);
   if (baseline) {
-    console.log(`Pré-existentes (mesmo texto com contraste igual na base): ${preexisting.length}`);
-    for (const p of preexisting) console.log(`   [${p.theme} ${p.width}px] ${p.id}: ${p.ratio.toFixed(2)} (base ${p.baseRatio.toFixed(2)}) "${p.text}"`);
+    console.log(`Pré-existentes (mesmo elemento e texto, contraste igual ou pior na base): ${preexisting.length}`);
+    for (const p of preexisting) console.log(`   [${p.theme} ${p.width}px] ${p.id}: ${p.ratio.toFixed(2)} (base ${p.baseRatio.toFixed(2)}) "${p.text.slice(0, 60)}" (${p.el})`);
     console.log(`Falhas novas ou que pioraram: ${regressions}`);
   }
   process.exit(regressions ? 1 : 0);

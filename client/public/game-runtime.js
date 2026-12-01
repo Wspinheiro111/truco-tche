@@ -686,7 +686,7 @@ function checkRound(){
     else if(huC.card.tv>aiC.card.tv)winner='hu';
     else winner='draw';
     TT_G.rw.push(winner);
-    const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiName()+' ganhou a rodada.');
+    const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiNameHtml()+' ganhou a rodada.');
     addHist(roundMessage);
     setPh(winner==='draw'?'⚖ Empate na vaza':(winner==='hu'?'🏆 Você ganhou a vaza!':'🏆 '+aiName()+' ganhou a vaza.'),winner==='hu'?'ph-play':'ph-wait');
     if(winner==='hu')SFX.win();else if(winner==='ai')SFX.lose();
