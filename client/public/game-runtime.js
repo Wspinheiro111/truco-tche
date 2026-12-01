@@ -289,6 +289,9 @@ window.addEventListener('storage',e=>{
   if(e.key!=='truco_local_user'&&e.key!==null)return;
   let u=null;try{u=JSON.parse(localStorage.getItem('truco_local_user')||'null');}catch(_){}
   if(((window.localUser&&window.localUser.id)??null)===((u&&u.id)??null))return;
+  // Como no login e na saída desta aba: a conexão em tempo real autenticada como a conta
+  // anterior é encerrada, e a próxima entra como a conta nova.
+  if(typeof resetSocketSession==='function')resetSocketSession();
   if(typeof window.saveLocalUser==='function')window.saveLocalUser(u);
 });
 function onHistoryAccountChanged(){
@@ -831,6 +834,15 @@ function endGame(winner){
     BRACKET.currentMatch = null;
     if (TT_P.advStats) TT_P.advStats.tourneyWins = (TT_P.advStats.tourneyWins || 0) + (isHuWin ? 1 : 0);
     // Persist bracket match result
+    // A gravação, a resposta e a volta para a chave pertencem a esta chave e a esta conta.
+    const bracketRef = BRACKET;
+    const bracketOwner = BRACKET.ownerId;
+    const bracketDbId = BRACKET.dbId;
+    const sameBracket = () => {
+      let lu = null;
+      try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+      return BRACKET === bracketRef && BRACKET.dbId === bracketDbId && !!lu && (lu.id ?? null) === bracketOwner;
+    };
     if (BRACKET.dbId) {
       const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
       trpcMutation('tournament.recordMatchResult', {
@@ -846,6 +858,8 @@ function endGame(winner){
         matchIndex: matchIdx,
         winnerPlayer: { id: winnerPlayer.id, name: winnerPlayer.name, avatar: winnerPlayer.avatar || winnerPlayer.av || '🌄', seed: winnerPlayer.seed || 0 },
       }).then(res => {
+        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): descarta.
+        if (!sameBracket()) return;
         if (res && res.bracketData) {
           // Sync local bracket with server state
           BRACKET.rounds = res.bracketData.rounds.map(r => ({
@@ -863,7 +877,10 @@ function endGame(winner){
         }
       }).catch(e => console.warn('Bracket persist error:', e));
     }
-    setTimeout(() => { closeModal('m-go'); show('tournament-scr'); switchTourneyTab('bracket'); renderBracketInner(); }, 4000);
+    setTimeout(() => {
+      if (!sameBracket()) return;
+      closeModal('m-go'); show('tournament-scr'); switchTourneyTab('bracket'); renderBracketInner();
+    }, 4000);
   }
   // --- Stats + ELO ---
   try{
@@ -4369,6 +4386,10 @@ function onBracketAccountChanged() {
       const el = document.getElementById(id);
       if (el) el.innerHTML = '';
     }
+    // O título e os nomes digitados na montagem também eram da conta anterior.
+    const nameInput = document.getElementById('bracket-name-input');
+    if (nameInput) nameInput.value = '';
+    if (typeof renderBracketPlayerSlots === 'function') renderBracketPlayerSlots();
   }
   const panel = document.getElementById('tourney-panel-bracket');
   if (panel && panel.style.display !== 'none' && !BRACKET.rounds.length) renderBracketInner();
@@ -5776,9 +5797,13 @@ function _sioDoAuth(onAuthenticated) {
   const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
   if (user) {
     sioMyName = user.name || user.email || 'Jogador';
+    const authSocket = sio;
     sio.emit('auth', { userId: user.id, userName: sioMyName }, function(res) {
       if (!res || !res.success) return;
+      // Resposta de uma conexão já encerrada (troca de conta): não vale para a atual.
+      if (sio !== authSocket) return;
       sioAuthenticated = true;
+      sioAuthUserId = user.id ?? null;
       console.log('[SIO] Auth confirmed for', sioMyName);
       // Flush pending callbacks
       var cbs = Array.isArray(_sioAuthCallbacks) ? _sioAuthCallbacks.splice(0) : [];
@@ -5787,7 +5812,15 @@ function _sioDoAuth(onAuthenticated) {
     });
   }
 }
+// Conta com que a conexão em tempo real atual foi autenticada.
+var sioAuthUserId = null;
+function currentSocketUserId() {
+  const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
+  return user ? (user.id ?? null) : null;
+}
 function waitForAuth(cb) {
+  // Conexão autenticada como outra conta: encerra antes de agir, para nada sair em nome dela.
+  if (sio && sioAuthenticated && sioAuthUserId !== currentSocketUserId()) resetSocketSession();
   if (sio && sioConnected && sioAuthenticated) { cb(); return; }
   if (!Array.isArray(_sioAuthCallbacks)) _sioAuthCallbacks = [];
   _sioAuthCallbacks.push(cb);
@@ -5801,7 +5834,10 @@ function resetSocketSession() {
   sio = null;
   sioConnected = false;
   sioAuthenticated = false;
+  sioAuthUserId = null;
   _sioAuthCallbacks.length = 0;
+  awaitingLeftResult = null;
+  leftOnlineResult = null;
   sioGameActive = false;
   sioGameState = null;
   sioRoom = null;
@@ -5940,19 +5976,57 @@ function ensureSocket() {
   });
 
   sio.on('game_over', (data) => {
-    const lateLeftResult = !sioGameActive && !leavingOnlineMatch && leftResultPending();
-    if (!sioGameActive && !leavingOnlineMatch && !lateLeftResult) return;
-    releaseOnlineTable();
-    const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
-    // Quem saiu recebe o resultado depois da confirmação da saída (leaveOnlineMatch).
-    if (leavingOnlineMatch) { leftOnlineResult = { isMe, data }; return; }
-    // Resultado que chegou depois da confirmação da saída: a mesa já foi liberada.
-    if (lateLeftResult) {
-      awaitingLeftResult = null;
-      return showOnlineGameOver(isMe, data, !!data.left && !isMe);
+    // Resultado da mesa que o jogador já deixou: aparece só se ele ainda não entrou em outra
+    // mesa, e nunca encerra a mesa em que ele está agora. Se o servidor informar a sala
+    // (roomCode), vale a sala. Sem ela, com a mesa seguinte já em jogo, o cliente pergunta ao
+    // servidor (sync_game_state) se essa mesa continua ativa antes de encerrá-la.
+    const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
+    const pendingLeft = leftResultPending() ? awaitingLeftResult : null;
+    const finishCurrent = (d) => {
+      const dRoom = d && d.roomCode ? String(d.roomCode) : null;
+      if (dRoom && sioRoom && dRoom !== sioRoom) return;
+      if (!sioGameActive && !leavingOnlineMatch) return;
+      releaseOnlineTable();
+      const isMe = d.winner === (d.teamGame ? sioGameState?.team : sioRole);
+      // Quem saiu recebe o resultado depois da confirmação da saída (leaveOnlineMatch).
+      if (leavingOnlineMatch) { leftOnlineResult = { isMe, data: d }; return; }
+      closeOnlineModal('m-leave-online');
+      showOnlineGameOver(isMe, d);
+    };
+    if (pendingLeft && !leavingOnlineMatch) {
+      const settleLeft = () => {
+        if (awaitingLeftResult !== pendingLeft) return false;
+        awaitingLeftResult = null;
+        if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
+        return true;
+      };
+      const showLeft = () => {
+        if (!settleLeft()) return;
+        const isMeLeft = data.winner === (data.teamGame ? pendingLeft.team : pendingLeft.role);
+        showOnlineGameOver(isMeLeft, data, !!data.left && !isMeLeft);
+      };
+      const inOtherTable = !!sioRoom && sioRoom !== pendingLeft.code;
+      if (eventRoom) {
+        if (eventRoom === pendingLeft.code) { if (inOtherTable) settleLeft(); else showLeft(); return; }
+      } else if (!inOtherTable) {
+        return showLeft();
+      } else if (!sioGameActive) {
+        // Mesa seguinte ainda na sala de espera: o aviso só pode ser da mesa anterior.
+        settleLeft();
+        return;
+      } else {
+        const tableAtCheck = sioRoom;
+        const sock = sio;
+        sock.emit('sync_game_state', {}, (r) => {
+          if (sio !== sock || sioRoom !== tableAtCheck) return;
+          if (r && r.ok) { settleLeft(); return; } // a mesa atual continua: o aviso era da anterior
+          settleLeft();
+          finishCurrent(data);
+        });
+        return;
+      }
     }
-    closeOnlineModal('m-leave-online');
-    showOnlineGameOver(isMe, data);
+    finishCurrent(data);
   });
 
   sio.on('truco_called', (data) => {
@@ -8429,6 +8503,7 @@ let leavingOnlineMatch = false;
 let leftOnlineResult = null;
 // Saída confirmada sem o resultado ainda: o game_over que chegar até este prazo é desta mesa.
 let awaitingLeftResult = null;
+let awaitingLeftTimer = null;
 function leftResultPending() {
   return !!awaitingLeftResult && Date.now() < awaitingLeftResult.until;
 }
@@ -8482,7 +8557,8 @@ function leaveOnlineMatch(button) {
       return;
     }
     // Saída confirmada (ou a partida já acabou): a mesa local é liberada mesmo que o
-    // resultado ainda não tenha chegado.
+    // resultado ainda não tenha chegado. Guarda de qual sala, papel e equipe era a saída.
+    const leftTable = { code: sioRoom, role: sioRole, team: sioGameState?.team };
     releaseOnlineTable();
     closeOnlineModal('m-leave-online');
     document.getElementById('og-chat-panel').hidden = true;
@@ -8494,9 +8570,13 @@ function leaveOnlineMatch(button) {
     // Se o adversário saiu antes ou a partida terminou durante o pedido, vale o resultado dela.
     if (left) return showOnlineGameOver(left.isMe, left.data, confirmed && !!left.data.left && !left.isMe);
     if (!confirmed) return;
-    awaitingLeftResult = { until: Date.now() + 15000 };
-    setTimeout(() => {
-      if (!leftResultPending() || document.getElementById('m-online-gameover')) return;
+    awaitingLeftResult = { ...leftTable, until: Date.now() + 15000 };
+    const waiting = awaitingLeftResult;
+    if (awaitingLeftTimer) clearTimeout(awaitingLeftTimer);
+    awaitingLeftTimer = setTimeout(() => {
+      awaitingLeftTimer = null;
+      // Só avisa se ainda espera o resultado desta mesma saída e não entrou em outra mesa.
+      if (awaitingLeftResult !== waiting || !leftResultPending() || sioRoom || document.getElementById('m-online-gameover')) return;
       toast('Você saiu da mesa. A vitória ficou com o adversário.', 'warn');
     }, 3000);
   });

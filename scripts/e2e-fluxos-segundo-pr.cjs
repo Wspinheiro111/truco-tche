@@ -326,6 +326,9 @@ async function historicoOutraAba(browser) {
   const before = await p1.evaluate(() => document.getElementById('history-body').innerText);
   check('histórico: partida da conta aparece', /Adversário de A/.test(before));
   check('histórico: partida de que a conta não participou não aparece', !/Partida alheia|Fulano/.test(before), before.replace(/\s+/g, ' ').slice(0, 160));
+  // Esta aba já tem a conexão em tempo real autenticada como A.
+  await p1.evaluate(() => { ensureSocket(); });
+  await p1.waitForFunction(() => typeof sioAuthenticated !== 'undefined' && sioAuthenticated, null, { timeout: 15000 }).catch(() => {});
   const p2 = await context.newPage();
   await p2.goto(BASE_URL, { waitUntil: 'networkidle' });
   await p2.waitForFunction(() => typeof window.saveLocalUser === 'function');
@@ -334,6 +337,11 @@ async function historicoOutraAba(browser) {
   const after = await p1.evaluate(() => ({ id: window.localUser && window.localUser.id, text: document.getElementById('history-body').innerText }));
   check('histórico: login em outra aba troca a conta desta aba', after.id === userB.id, `conta ${after.id}, esperada ${userB.id}`);
   check('histórico: login em outra aba tira as partidas da conta anterior', !/Adversário de A/.test(after.text) && !/Partida alheia/.test(after.text), after.text.replace(/\s+/g, ' ').slice(0, 120));
+  // A conexão em tempo real desta aba passa a ser da conta B.
+  await p1.evaluate(() => { ensureSocket(); });
+  await p1.waitForFunction(() => sioAuthenticated, null, { timeout: 15000 }).catch(() => {});
+  const sockName = await p1.evaluate(() => sioMyName);
+  check('outra aba: a conexão em tempo real desta aba passa para a conta nova', sockName === userB.name, `conexão como "${sockName}", esperado "${userB.name}"`);
   await p2.evaluate(() => window.saveLocalUser(null));
   await p1.waitForTimeout(1000);
   const out = await p1.evaluate(() => ({ id: window.localUser, text: document.getElementById('history-body').innerText }));
@@ -446,10 +454,164 @@ async function rotuloPerfil(browser) {
   await context.close();
 }
 
+
+// P1-14-06: login e logout reais em outra aba; a conexão em tempo real desta aba nunca age
+// como a conta anterior.
+async function socketOutraAba(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const open = async label => {
+    const p = await context.newPage();
+    p.on('pageerror', e => jsErrors.push(`${label}: ${e.message}`));
+    await p.goto(BASE_URL, { waitUntil: 'networkidle' });
+    await p.waitForFunction(() => typeof window.saveLocalUser === 'function' && typeof ensureSocket === 'function');
+    return p;
+  };
+  const p1 = await open('aba 1');
+  const userA = await register(p1, 'SockA');
+  await p1.evaluate(() => { ensureSocket(); });
+  await p1.waitForFunction(() => sioAuthenticated, null, { timeout: 15000 });
+  const p2 = await open('aba 2');
+  // Conta B existe e entra na aba 2 pelo login real do servidor.
+  const userB = await register(p2, 'SockB');
+  await loginAs(p2, userA);
+  await loginAs(p2, userB);
+  await p1.waitForTimeout(1000);
+  // Próxima operação da aba 1: criar uma sala. O servidor registra o dono da sala.
+  await p1.evaluate(() => { openOnlineLobby(); socketCreateRoom(); });
+  await p1.waitForFunction(() => !!sioRoom, null, { timeout: 15000 }).catch(() => {});
+  const code = await p1.evaluate(() => sioRoom);
+  // Uma terceira conta lista as salas e lê o nome do dono que o servidor gravou.
+  const p3ctx = await browser.newContext();
+  const p3 = await p3ctx.newPage();
+  await p3.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await p3.waitForFunction(() => typeof window.saveLocalUser === 'function');
+  await register(p3, 'Olheiro');
+  await p3.evaluate(() => { ensureSocket(); });
+  await p3.waitForFunction(() => sioAuthenticated, null, { timeout: 15000 });
+  const host = await p3.evaluate(code => new Promise(res => sio.emit('list_rooms', { mode: 'all', stakeTier: 'all', region: 'all' }, r => {
+    const room = (r && r.rooms || []).find(x => x.code === code);
+    res(room ? room.hostName : null);
+  })), code);
+  check('outra aba (login real): a sala criada na aba 1 fica em nome da conta nova', !!code && host === userB.name, `sala ${code}, dono no servidor "${host}", esperado "${userB.name}"`);
+  await p3ctx.close();
+  // Logout real (encerra a sessão no servidor) na aba 2.
+  await p2.evaluate(() => window.localLogout());
+  await p1.waitForTimeout(1000);
+  const after = await p1.evaluate(() => ({ user: window.localUser, auth: sioAuthenticated, sock: !!sio, room: sioRoom }));
+  check('outra aba (logout real): a aba 1 fica sem conta e sem conexão autenticada', after.user === null && !after.auth && !after.room, JSON.stringify(after));
+  await p1.evaluate(() => socketCreateRoom());
+  await p1.waitForTimeout(3000);
+  const tried = await p1.evaluate(() => ({ room: sioRoom, auth: sioAuthenticated }));
+  check('outra aba (logout real): a aba 1 não cria sala em nome de ninguém', !tried.room && !tried.auth, JSON.stringify(tried));
+  await context.close();
+}
+
+// P2-14-01 residual: a resposta atrasada da rodada de A não muda a chave de B, e o timer
+// não leva a tela de B para a chave. O título digitado por A não fica na montagem de outra conta.
+async function chaveRespostaAtrasada(browser) {
+  const { context, page } = await newPage(browser, 'chave resposta atrasada');
+  const userA = await register(page, 'RodA');
+  await createBracketUI(page, 'Chave de A', 'Alfa');
+  const userB = await register(page, 'RodB');
+  await createBracketUI(page, 'Chave de B', 'Beta');
+  const idB = await page.evaluate(() => BRACKET.dbId);
+  await loginAs(page, userA);
+  await page.waitForFunction(() => /Alfa1/.test(document.getElementById('bracket-main-inner').innerText), null, { timeout: 8000 }).catch(() => {});
+  // A termina uma partida da chave; a resposta do servidor fica retida 6 s.
+  // A gravação chega ao servidor na hora, com a sessão de A; só a resposta fica retida.
+  let gravouA = null;
+  await page.route('**/api/trpc/tournament.recordMatchResult**', async route => {
+    const response = await route.fetch();
+    gravouA = await response.text();
+    await new Promise(r => setTimeout(r, 6000));
+    await route.fulfill({ response });
+  });
+  await page.evaluate(() => { playBracketMatch(0, 0); });
+  await page.waitForTimeout(400);
+  await page.evaluate(() => { window.aiTurn = () => {}; endGame('hu'); });
+  await page.waitForTimeout(300);
+  // B entra e a chave de B é restaurada antes da resposta de A.
+  await loginAs(page, userB);
+  await page.evaluate(() => { switchTourneyTab('bracket'); });
+  await page.waitForFunction(() => /Beta1/.test(document.getElementById('bracket-main-inner').innerText), null, { timeout: 8000 }).catch(() => {});
+  await page.evaluate(() => show('home'));
+  await page.waitForTimeout(8000);
+  const st = await page.evaluate(() => ({
+    id: BRACKET.dbId, owner: BRACKET.ownerId,
+    names: BRACKET.rounds.flatMap(r => r.matches.flatMap(m => [m.p1.name, m.p2.name])).join(','),
+    header: document.getElementById('bracket-header-inner').innerText.replace(/\s+/g, ' '),
+    tourneyOn: document.getElementById('tournament-scr')?.classList.contains('on'),
+    homeOn: document.getElementById('home')?.classList.contains('on'),
+  }));
+  check('resposta atrasada de A: o servidor gravou a rodada de A e devolveu a chave de A', !!gravouA && /Alfa/.test(gravouA) && /bracketData/.test(gravouA), (gravouA || 'sem resposta').slice(0, 160));
+  check('resposta atrasada de A: a chave continua sendo a de B (id, dona e confrontos)', st.id === idB && st.owner === userB.id && /Beta/.test(st.names) && !/Alfa/.test(st.names) && /Chave de B/.test(st.header), JSON.stringify(st));
+  check('resposta atrasada de A: o timer de A não muda a tela de B', st.homeOn && !st.tourneyOn, `início ${st.homeOn}, chave ${st.tourneyOn}`);
+  await page.unroute('**/api/trpc/tournament.recordMatchResult**');
+  // Título digitado por B na montagem não fica para outra conta.
+  await page.evaluate(() => { show('tournament-scr'); switchTourneyTab('bracket'); resetBracket(); document.getElementById('bracket-name-input').value = 'Título de B'; document.getElementById('bp-name-1').value = 'Digitado por B'; });
+  await register(page, 'RodC');
+  await page.waitForTimeout(1500);
+  const form = await page.evaluate(() => ({ title: document.getElementById('bracket-name-input').value, p1: document.getElementById('bp-name-1')?.value || '' }));
+  check('troca de conta: a montagem não guarda o título e os nomes da conta anterior', form.title === '' && form.p1 === '', JSON.stringify(form));
+  await context.close();
+}
+
+// P2-14-05 residual: o resultado atrasado da mesa A não encerra a mesa B.
+async function saidaMesaSeguinte(browser) {
+  for (const stage of ['sala de espera', 'partida iniciada']) {
+    const tag = stage === 'sala de espera' ? 'E' : 'P';
+    const { a, b } = await onlinePair(browser, 'Seg' + tag + 'A', 'Seg' + tag + 'B');
+    await a.page.evaluate(() => {
+      const fns = sio.listeners('game_over');
+      sio.off('game_over');
+      sio.on('game_over', d => setTimeout(() => fns.forEach(f => f(d)), 5000));
+      window.__toasts = [];
+      const t = window.toast;
+      window.toast = function(msg) { window.__toasts.push(String(msg)); return t.apply(this, arguments); };
+    });
+    await a.page.evaluate(() => confirmLeaveOnlineMatch());
+    await a.page.waitForSelector('#m-leave-online');
+    await a.page.click('#m-leave-online .mb-no');
+    await a.page.waitForFunction(() => !document.getElementById('m-leave-online'), null, { timeout: 8000 }).catch(() => {});
+    // Antes do resultado de A chegar, o jogador cria a mesa B.
+    await a.page.evaluate(() => socketCreateRoom());
+    await a.page.waitForFunction(() => !!sioRoom, null, { timeout: 8000 }).catch(() => {});
+    const codeB = await a.page.evaluate(() => sioRoom);
+    let c = null;
+    if (stage === 'partida iniciada') {
+      c = await newPage(browser, 'terceiro');
+      await register(c.page, 'SegTerc');
+      await c.page.reload({ waitUntil: 'networkidle' });
+      await c.page.waitForFunction(() => typeof openOnlineLobby === 'function');
+      await c.page.evaluate(() => openOnlineLobby());
+      await c.page.waitForFunction(() => sioAuthenticated, null, { timeout: 15000 });
+      await c.page.evaluate(code => joinActiveRoom(code), codeB);
+      await a.page.waitForFunction(() => sioGameActive, null, { timeout: 15000 }).catch(() => {});
+    }
+    await a.page.waitForTimeout(6500);
+    const st = await a.page.evaluate(() => ({ room: sioRoom, active: sioGameActive, saved: sessionStorage.getItem('truco_active_room'), toasts: window.__toasts.filter(m => /Você saiu/.test(m)).length, resultOver: !!document.getElementById('m-online-gameover') }));
+    const okRoom = st.room === codeB && st.saved === codeB && (stage === 'sala de espera' ? !st.active : st.active);
+    check(`resultado atrasado de A com a mesa B em ${stage}: B continua (sala, estado)`, okRoom, JSON.stringify({ ...st, codeB }));
+    check(`resultado atrasado de A com a mesa B em ${stage}: nenhum aviso nem resultado de A por cima de B`, st.toasts === 0 && !st.resultOver, `${st.toasts} avisos, resultado aberto: ${st.resultOver}`);
+    if (c) {
+      // B ainda recebe os próprios eventos: o terceiro sai e A vê a vitória em B.
+      await c.page.evaluate(() => confirmLeaveOnlineMatch());
+      await c.page.waitForSelector('#m-leave-online');
+      await c.page.click('#m-leave-online .mb-no');
+      await a.page.waitForTimeout(6500);
+      const end = await a.page.evaluate(() => ({ text: document.getElementById('m-online-gameover')?.innerText.replace(/\s+/g, ' ') || '', active: sioGameActive, room: sioRoom }));
+      check('mesa B continua recebendo os próprios eventos (vitória quando o adversário sai)', /Vitória/.test(end.text) && !end.active && !end.room, JSON.stringify(end));
+      await c.context.close();
+    }
+    await a.context.close(); await b.context.close();
+  }
+}
+
 (async () => {
   const browser = await chromium.launch();
   const all = { tutorialSemConta, chaveRecarregada, saidaDaMesa, historicoSemConta, escapeDoNome,
-    chaveTrocaDeConta, chaveTextoLiteral, historicoOutraAba, saidaConcorrente, saidaSemAviso, rotuloPerfil };
+    chaveTrocaDeConta, chaveTextoLiteral, historicoOutraAba, saidaConcorrente, saidaSemAviso, rotuloPerfil,
+    socketOutraAba, chaveRespostaAtrasada, saidaMesaSeguinte };
   for (const [name, fn] of Object.entries(all)) {
     if (SO && !SO.includes(name)) continue;
     try { await fn(browser); } catch (e) { check(`${name}: erro no teste`, false, e.message.split('\n')[0]); }
