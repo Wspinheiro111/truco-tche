@@ -1,10 +1,11 @@
 // Espaços de patrocinador do Truco Tchê.
 //
-// Três lugares, todos alimentados pelos patrocinadores ativos do painel
+// Dois lugares, alimentados pelos patrocinadores ativos do painel
 // (sponsor.listActive), com exibição e clique contados em sponsor.trackEvent:
-//   1. Computador: carrossel na lateral direita da mesa, trocando a cada 25s.
-//   2. Abertura da mesa: contagem 5, 4, 3, 2, 1 com "Patrocinador desta partida".
-//   3. Celular: banner pequeno entre uma mão e outra, que some sozinho.
+//   1. Início da partida: "Partida patrocinada por …" com contagem 5, 4, 3, 2, 1.
+//      No online o servidor segura o relógio da vez até o fim da contagem.
+//   2. Computador: carrossel na lateral direita da mesa, trocando a cada 25s.
+// Durante a partida não há outro anúncio além do carrossel lateral.
 //
 // Fica num módulo próprio (em vez de mexer no game-runtime.js e no
 // legacyMarkup.ts) para não brigar com o layout novo da mesa: os elementos são
@@ -22,9 +23,7 @@ export type SlotSponsor = {
 
 export const SIDE_CAROUSEL_MS = 25_000;
 export const COUNTDOWN_SECONDS = 5;
-export const HAND_BANNER_MS = 4_000;
 export const SIDE_MIN_WIDTH = 1200;
-export const MOBILE_MAX_WIDTH = 899;
 
 type EventType = "impression" | "click";
 type AnyFn = (...args: any[]) => any;
@@ -35,7 +34,6 @@ declare global {
     trackSponsorEvent?: (sponsorId: number, eventType: EventType) => void;
     show?: AnyFn;
     startGame?: AnyFn;
-    deal?: AnyFn;
     sio?: { on: (event: string, cb: AnyFn) => void } | null;
   }
 }
@@ -157,10 +155,6 @@ function wide(): boolean {
   return window.matchMedia(`(min-width:${SIDE_MIN_WIDTH}px)`).matches;
 }
 
-function narrow(): boolean {
-  return window.matchMedia(`(max-width:${MOBILE_MAX_WIDTH}px)`).matches;
-}
-
 // 1. Carrossel lateral (computador) ───────────────────────────────────────
 
 let sideTimer: ReturnType<typeof setInterval> | null = null;
@@ -269,7 +263,7 @@ function onResize() {
 let openingIdx: number | null = null;
 let cancelCountdown: (() => void) | null = null;
 
-async function showOpeningCountdown(after: () => void): Promise<void> {
+async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECONDS): Promise<void> {
   const list = await loadSponsors();
   if (!list.length) return after();
   cancelCountdown?.();
@@ -285,7 +279,7 @@ async function showOpeningCountdown(after: () => void): Promise<void> {
   box.className = "tt-sp-count-box";
   const ttl = document.createElement("div");
   ttl.className = "tt-sp-count-ttl";
-  ttl.textContent = "Patrocinador desta partida";
+  ttl.textContent = `Partida patrocinada por ${s.name}`;
   const num = document.createElement("div");
   num.className = "tt-sp-count-num";
   const sub = document.createElement("div");
@@ -297,7 +291,7 @@ async function showOpeningCountdown(after: () => void): Promise<void> {
   track(s.id, "impression");
 
   cancelCountdown = runCountdown(
-    COUNTDOWN_SECONDS,
+    seconds,
     n => {
       num.textContent = String(n);
       num.classList.remove("pop");
@@ -312,40 +306,9 @@ async function showOpeningCountdown(after: () => void): Promise<void> {
   );
 }
 
-// 3. Banner do celular entre mãos ─────────────────────────────────────────
-
-let handIdx: number | null = null;
-let handBannerTimer: ReturnType<typeof setTimeout> | null = null;
-
-async function showHandBanner() {
-  if (!narrow() || !isGameScreenOn()) return;
-  const list = await loadSponsors();
-  if (!list.length) return;
-  handIdx = nextIndex(list.length, handIdx);
-  const s = list[handIdx];
-  document.getElementById("tt-sponsor-hand")?.remove();
-  const el = document.createElement("div");
-  el.id = "tt-sponsor-hand";
-  el.className = "tt-sp-hand";
-  const tag = document.createElement("span");
-  tag.className = "tt-sp-hand-tag";
-  tag.textContent = "Patrocínio";
-  const close = document.createElement("button");
-  close.type = "button";
-  close.className = "tt-sp-hand-x";
-  close.setAttribute("aria-label", "Fechar anúncio");
-  close.textContent = "×";
-  close.addEventListener("click", () => el.remove());
-  el.append(sponsorMedia(s, "tt-sp-hand-card"), tag, close);
-  document.body.appendChild(el);
-  track(s.id, "impression");
-  if (handBannerTimer) clearTimeout(handBannerTimer);
-  handBannerTimer = setTimeout(() => el.remove(), HAND_BANNER_MS);
-}
-
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
-function wrapGlobal(name: "show" | "startGame" | "deal", make: (orig: AnyFn) => AnyFn) {
+function wrapGlobal(name: "show" | "startGame", make: (orig: AnyFn) => AnyFn) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
   const wrapped = make(orig) as AnyFn & { __ttSponsor?: boolean };
@@ -353,24 +316,22 @@ function wrapGlobal(name: "show" | "startGame" | "deal", make: (orig: AnyFn) => 
   window[name] = wrapped;
 }
 
-let dealsThisGame = 0;
 const hookedSockets = new WeakSet<object>();
-let lastOnlinePhase: string | null = null;
+
+/** Segundos da contagem mandados pelo servidor (0 = sem patrocinador). */
+export function countdownSecondsFrom(data: unknown): number {
+  const ms = Number((data as { sponsorCountdownMs?: unknown } | null)?.sponsorCountdownMs);
+  return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
+}
 
 function hookSocket() {
   const sio = window.sio;
   if (!sio || typeof sio.on !== "function" || hookedSockets.has(sio)) return;
   hookedSockets.add(sio);
-  // Mesa online abriu: contagem por cima (o servidor segue no ritmo dele).
-  sio.on("game_started", () => {
-    lastOnlinePhase = null;
-    void showOpeningCountdown(() => {});
-  });
-  // Fim de mão online: banner do celular.
-  sio.on("game_state", (data: { phase?: string } | null) => {
-    const phase = data?.phase ?? null;
-    if (phase === "between_hands" && lastOnlinePhase !== "between_hands") void showHandBanner();
-    lastOnlinePhase = phase;
+  // Mesa online abriu: o servidor diz quanto tempo segura a primeira vez.
+  sio.on("game_started", (data: unknown) => {
+    const seconds = countdownSecondsFrom(data);
+    if (seconds > 0) void showOpeningCountdown(() => {}, seconds);
   });
 }
 
@@ -383,7 +344,6 @@ export function installSponsorSlots(): void {
   wrapGlobal("show", orig => function (this: unknown, ...args: unknown[]) {
     const r = orig.apply(this, args);
     refreshSide();
-    if (!isGameScreenOn()) document.getElementById("tt-sponsor-hand")?.remove();
     return r;
   });
 
@@ -396,15 +356,7 @@ export function installSponsorSlots(): void {
       logged = false;
     }
     if (!logged) return orig.apply(this, args); // o runtime pede login
-    dealsThisGame = 0;
     void showOpeningCountdown(() => orig.apply(this, args));
-  });
-
-  // Cada mão nova depois da primeira = intervalo entre mãos.
-  wrapGlobal("deal", orig => function (this: unknown, ...args: unknown[]) {
-    dealsThisGame += 1;
-    if (dealsThisGame > 1) void showHandBanner();
-    return orig.apply(this, args);
   });
 
   hookSocket();
@@ -422,6 +374,6 @@ function addPanelHint() {
   hint.id = "tt-sp-form-hint";
   hint.className = "tt-sp-form-hint";
   hint.textContent =
-    "Basta a imagem e o link. Todo patrocinador ativo entra no carrossel lateral do computador, na contagem de abertura da mesa e no banner do celular entre as mãos. O clique abre o link numa aba nova.";
+    "Basta a imagem e o link. Todo patrocinador ativo entra na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. O clique abre o link numa aba nova.";
   form.insertAdjacentElement("afterend", hint);
 }

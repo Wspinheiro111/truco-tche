@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   COUNTDOWN_SECONDS,
+  countdownSecondsFrom,
   SIDE_CAROUSEL_MS,
   nextIndex,
   runCountdown,
@@ -71,5 +72,12 @@ describe("espaços de patrocinador", () => {
     expect(sideHasRoom(panel, [box(260, 90, 930, 460)])).toBe(true);
     expect(sideHasRoom(panel, [box(1110, 380, 120, 130)])).toBe(false);
     expect(sideHasRoom(panel, [box(1300, 400, 0, 0)])).toBe(true);
+  });
+
+  it("online só mostra a contagem quando o servidor segura o início", () => {
+    expect(countdownSecondsFrom({ sponsorCountdownMs: 5000 })).toBe(5);
+    expect(countdownSecondsFrom({ sponsorCountdownMs: 0 })).toBe(0);
+    expect(countdownSecondsFrom({ names: {} })).toBe(0);
+    expect(countdownSecondsFrom(null)).toBe(0);
   });
 });

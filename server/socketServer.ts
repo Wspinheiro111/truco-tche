@@ -24,6 +24,7 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
+import { holdFirstTurn, sponsorCountdownMs } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -2218,7 +2219,9 @@ async function startGame(io: Server, code: string) {
   // multiple games start simultaneously. crypto.randomInt is Node 14.10+.
   const seed = randomInt(2147483646) + 1; // range [1, 2^31-2]
   let state = createGameState(seed);
-  state = dealHand(state);
+  // Com patrocinador ativo, a primeira vez só começa depois da contagem de 5s.
+  const countdownMs = await sponsorCountdownMs();
+  state = holdFirstTurn(dealHand(state), countdownMs);
   room.state = state;
   room.startTime = Date.now();
 
@@ -2242,10 +2245,10 @@ async function startGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceGameStarted(io, room);
+  announceGameStarted(io, room, countdownMs);
 }
 
-function announceGameStarted(io: Server, room: RoomData) {
+function announceGameStarted(io: Server, room: RoomData, sponsorCountdownMs = 0) {
   const code = room.code;
   playersInGame += 2; // Atomic counter: 2 players entered an active game
 
@@ -2256,6 +2259,7 @@ function announceGameStarted(io: Server, room: RoomData) {
   io.to(code).emit("game_started", {
     names: room.nameMap,
     mode: room.mode,
+    sponsorCountdownMs,
   });
   // Pequeno delay para garantir que o cliente processou o game_started e
   // mostrou a tela antes de receber o estado do jogo.
@@ -2384,7 +2388,8 @@ async function startTeamGame(io: Server, code: string) {
     return;
   }
   const seed = randomInt(2147483646) + 1;
-  room.state = dealTeamHand(createTeamGameState(room.mode, seed));
+  const countdownMs = await sponsorCountdownMs();
+  room.state = holdFirstTurn(dealTeamHand(createTeamGameState(room.mode, seed)), countdownMs);
   room.startTime = Date.now();
   try {
     const snapshot = await createActiveOnlineGame({
@@ -2406,13 +2411,13 @@ async function startTeamGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceTeamGameStarted(io, room);
+  announceTeamGameStarted(io, room, countdownMs);
 }
 
-function announceTeamGameStarted(io: Server, room: TeamRoomData) {
+function announceTeamGameStarted(io: Server, room: TeamRoomData, sponsorCountdownMs = 0) {
   const code = room.code;
   playersInGame += room.maxPlayers;
-  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()) });
+  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), sponsorCountdownMs });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 

@@ -21,7 +21,7 @@ a.tt-sp-side-card{cursor:pointer}
 .tt-sp-dots span{width:6px;height:6px;border-radius:50%;background:rgba(240,185,58,.3)}
 .tt-sp-dots span.on{background:#f0b93a}
 
-/* 2. Contagem na abertura da mesa */
+/* 2. Contagem no início da partida */
 .tt-sp-count{
   position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
   background:radial-gradient(circle at 50% 40%,#1f5a3a 0%,#0f2f1f 60%,#08170f 100%);
@@ -42,26 +42,9 @@ a.tt-sp-side-card{cursor:pointer}
 .tt-sp-count-num.pop{animation:ttSpPop .35s ease}
 .tt-sp-count-sub{color:#e8dcc4;font-size:.85rem;opacity:.85}
 
-/* 3. Banner do celular entre mãos — pequeno, em cima, some sozinho */
-.tt-sp-hand{
-  position:fixed;left:50%;top:calc(.4rem + env(safe-area-inset-top));transform:translateX(-50%);z-index:60;
-  width:min(250px,calc(100% - 140px));height:48px;display:flex;align-items:center;gap:.4rem;padding:.3rem 2rem .3rem .3rem;
-  border-radius:12px;background:rgba(30,18,10,.95);border:2px solid #7b4c2c;box-shadow:0 8px 18px rgba(0,0,0,.45);
-  animation:ttSpDrop .35s ease;font-family:system-ui,sans-serif;
-}
-@media (min-width:900px){.tt-sp-hand{display:none}}
-.tt-sp-hand-card{flex:1;height:100%;display:flex;align-items:center;justify-content:center;border-radius:8px;overflow:hidden;background:#140c06}
-.tt-sp-hand-card img,.tt-sp-hand-card video{max-width:100%;max-height:100%;object-fit:contain}
-.tt-sp-hand-tag{position:absolute;left:.55rem;bottom:-.55rem;font-size:.55rem;font-weight:700;color:#2a1a10;background:#f0b93a;border-radius:999px;padding:0 .4rem}
-.tt-sp-hand-x{
-  position:absolute;right:.25rem;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;
-  border:0;background:rgba(255,255,255,.12);color:#e8dcc4;font-size:1.1rem;line-height:1;cursor:pointer;
-}
-
 /* Painel: aviso no formulário */
 .tt-sp-form-hint{margin:-.2rem 0 .7rem;font-size:.75rem;line-height:1.4;color:#5c4a38;text-align:left}
 
 @keyframes ttSpFade{from{opacity:0}to{opacity:1}}
 @keyframes ttSpPop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
-@keyframes ttSpDrop{from{opacity:0;transform:translate(-50%,-12px)}to{opacity:1;transform:translate(-50%,0)}}
-@media (prefers-reduced-motion:reduce){.tt-sp-side-card,.tt-sp-count-num.pop,.tt-sp-hand{animation:none}}
+@media (prefers-reduced-motion:reduce){.tt-sp-side-card,.tt-sp-count-num.pop{animation:none}}
