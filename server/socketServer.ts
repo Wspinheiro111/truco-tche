@@ -24,7 +24,8 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { holdFirstTurn, sponsorCountdownMs } from "./sponsorCountdown";
+import { gateUntilRelease, holdUntil, pickOpeningSponsor, releaseInfo } from "./sponsorCountdown";
+import type { PublicSponsor } from "./sponsorRules";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -440,6 +441,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
   io.on("connection", (socket: Socket) => {
     console.log(`[Socket] Connected: ${socket.id}`);
     guardSocketHandlers(socket);
+    // Contagem do patrocinador: nenhuma jogada antes da hora de liberação gravada na partida.
+    gateUntilRelease(socket, () => {
+      const code = socketToRoom.get(socket.id);
+      if (!code) return null;
+      return rooms.get(code)?.state ?? teamRooms.get(code)?.state ?? null;
+    });
     // Send current stats to new connection
     setTimeout(() => {
       const totalOnline = getTotalOnlinePlayers(socketToUser.values());
@@ -2035,6 +2042,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         roomCode: resolvedRoomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs,
+        ...releaseInfo(room.state),
         reconnected: true,
       });
       startTurnTimer(io, room);
@@ -2103,6 +2111,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         roomCode: snapshot.roomCode,
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs: Math.max(0, (room.state.turnStartedAt + room.state.turnTimeoutMs) - Date.now()),
+        ...releaseInfo(room.state),
         synchronized: true,
       });
       startTurnTimer(io, room);
@@ -2220,8 +2229,9 @@ async function startGame(io: Server, code: string) {
   const seed = randomInt(2147483646) + 1; // range [1, 2^31-2]
   let state = createGameState(seed);
   // Com patrocinador ativo, a primeira vez só começa depois da contagem de 5s.
-  const countdownMs = await sponsorCountdownMs();
-  state = holdFirstTurn(dealHand(state), countdownMs);
+  // Com patrocinador valendo, a primeira vez só é liberada depois da contagem.
+  const opening = await pickOpeningSponsor();
+  state = holdUntil(dealHand(state), opening);
   room.state = state;
   room.startTime = Date.now();
 
@@ -2245,10 +2255,16 @@ async function startGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceGameStarted(io, room, countdownMs);
+  announceGameStarted(io, room, opening?.sponsor ?? null);
 }
 
-function announceGameStarted(io: Server, room: RoomData, sponsorCountdownMs = 0) {
+/** Patrocinador e hora de liberação que vão no game_started (nada sem patrocinador). */
+function openingPayload(state: GameState | TeamGameState | null, sponsor: PublicSponsor | null) {
+  const info = releaseInfo(state);
+  return sponsor && "sponsorReleaseAt" in info ? { sponsor, ...info } : {};
+}
+
+function announceGameStarted(io: Server, room: RoomData, sponsor: PublicSponsor | null = null) {
   const code = room.code;
   playersInGame += 2; // Atomic counter: 2 players entered an active game
 
@@ -2259,7 +2275,7 @@ function announceGameStarted(io: Server, room: RoomData, sponsorCountdownMs = 0)
   io.to(code).emit("game_started", {
     names: room.nameMap,
     mode: room.mode,
-    sponsorCountdownMs,
+    ...openingPayload(room.state, sponsor),
   });
   // Pequeno delay para garantir que o cliente processou o game_started e
   // mostrou a tela antes de receber o estado do jogo.
@@ -2360,6 +2376,7 @@ function emitTeamGameState(io: Server, room: TeamRoomData,
       roomCode: room.code,
       turnTimeoutMs: room.state.turnTimeoutMs,
       turnTimeLeftMs,
+      ...releaseInfo(room.state),
     });
   }
 }
@@ -2388,8 +2405,8 @@ async function startTeamGame(io: Server, code: string) {
     return;
   }
   const seed = randomInt(2147483646) + 1;
-  const countdownMs = await sponsorCountdownMs();
-  room.state = holdFirstTurn(dealTeamHand(createTeamGameState(room.mode, seed)), countdownMs);
+  const opening = await pickOpeningSponsor();
+  room.state = holdUntil(dealTeamHand(createTeamGameState(room.mode, seed)), opening);
   room.startTime = Date.now();
   try {
     const snapshot = await createActiveOnlineGame({
@@ -2411,13 +2428,13 @@ async function startTeamGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceTeamGameStarted(io, room, countdownMs);
+  announceTeamGameStarted(io, room, opening?.sponsor ?? null);
 }
 
-function announceTeamGameStarted(io: Server, room: TeamRoomData, sponsorCountdownMs = 0) {
+function announceTeamGameStarted(io: Server, room: TeamRoomData, sponsor: PublicSponsor | null = null) {
   const code = room.code;
   playersInGame += room.maxPlayers;
-  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), sponsorCountdownMs });
+  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), ...openingPayload(room.state, sponsor) });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 
@@ -2653,6 +2670,7 @@ function emitGameState(io: Server, room: RoomData) {
     ...p1Actions,
     turnTimeoutMs: TURN_TIMEOUT_MS,
     turnTimeLeftMs: turnTimeLeft,
+    ...releaseInfo(room.state),
   });
   io.to(room.playerMap.p2).emit("game_state", {
     ...p2View,
@@ -2664,6 +2682,7 @@ function emitGameState(io: Server, room: RoomData) {
     ...p2Actions,
     turnTimeoutMs: TURN_TIMEOUT_MS,
     turnTimeLeftMs: turnTimeLeft,
+    ...releaseInfo(room.state),
   });
 
   // Spectators get limited view

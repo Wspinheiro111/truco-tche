@@ -3,35 +3,125 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const listActiveSponsors = vi.fn();
 vi.mock("./db", () => ({ listActiveSponsors: () => listActiveSponsors() }));
 
-import { holdFirstTurn, resetSponsorCountdownCache, SPONSOR_COUNTDOWN_MS, sponsorCountdownMs, sponsorsRunningOn } from "./sponsorCountdown";
+import { guardSocketHandlers } from "./socketGuard";
+import {
+  BEFORE_RELEASE_MESSAGE,
+  GAME_ACTION_EVENTS,
+  SPONSOR_COUNTDOWN_MS,
+  gateUntilRelease,
+  holdUntil,
+  isBeforeRelease,
+  pickOpeningSponsor,
+  releaseInfo,
+  resetSponsorCountdownCache,
+} from "./sponsorCountdown";
 
-describe("contagem do patrocinador no início da partida online", () => {
+/** Socket de mentira: guarda os handlers e deixa disparar eventos como o cliente. */
+function fakeSocket() {
+  const handlers = new Map<string, (...args: any[]) => unknown>();
+  const emitted: Array<[string, unknown]> = [];
+  const socket = {
+    on(event: string, handler: (...args: any[]) => unknown) {
+      handlers.set(event, handler);
+      return socket;
+    },
+    emit(event: string, payload: unknown) {
+      emitted.push([event, payload]);
+      return true;
+    },
+  };
+  const fire = (event: string, ...args: unknown[]) =>
+    new Promise<unknown>(resolve => {
+      handlers.get(event)!(...args, resolve);
+      setTimeout(() => resolve("sem resposta"), 20);
+    });
+  return { socket, fire, emitted };
+}
+
+const sponsor = { id: 7, name: "Erva-Mate Pampa", mediaUrl: "https://cdn/a.png", plan: "ouro" as const };
+
+describe("liberação da partida patrocinada (servidor)", () => {
   beforeEach(() => {
     resetSponsorCountdownCache();
     listActiveSponsors.mockReset();
   });
 
-  it("segura a primeira vez por 5 segundos", () => {
+  it("marca a liberação no estado e empurra o relógio da primeira vez", () => {
     const state = { turnStartedAt: 1_000, phase: "playing" };
-    expect(holdFirstTurn(state, SPONSOR_COUNTDOWN_MS)).toEqual({ turnStartedAt: 6_000, phase: "playing" });
-    expect(holdFirstTurn(state, 0)).toBe(state);
+    const held = holdUntil(state, { releaseAt: 6_000, sponsor });
+    expect(held).toMatchObject({ turnStartedAt: 6_000, sponsorReleaseAt: 6_000, sponsorId: 7, phase: "playing" });
+    expect(holdUntil(state, null)).toBe(state);
+    expect(isBeforeRelease(held, 5_999)).toBe(true);
+    expect(isBeforeRelease(held, 6_000)).toBe(false);
+    expect(isBeforeRelease(state, 0)).toBe(false);
   });
 
-  it("conta 5s só quando há patrocinador valendo hoje", async () => {
-    listActiveSponsors.mockResolvedValue([{ startDate: "2026-12-10", endDate: null }]);
-    expect(await sponsorCountdownMs(Date.parse("2026-12-01T12:00:00Z"))).toBe(0);
+  it("recusa toda jogada antes da liberação, em 1x1 e duplas, e libera depois", async () => {
+    let now = 1_000;
+    const state = holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor });
+    const { socket, fire } = fakeSocket();
+    guardSocketHandlers(socket as never);
+    gateUntilRelease(socket, () => state, () => now);
+    const ran: string[] = [];
+    for (const event of GAME_ACTION_EVENTS) socket.on(event, async (_data: unknown, cb: (v: unknown) => void) => { ran.push(event); cb({ ok: true }); });
+    socket.on("leave_match", async (_data: unknown, cb: (v: unknown) => void) => { ran.push("leave_match"); cb({ ok: true }); });
+    socket.on("chat_msg", async (_data: unknown, cb: (v: unknown) => void) => { ran.push("chat_msg"); cb({ ok: true }); });
+
+    for (const event of GAME_ACTION_EVENTS) {
+      const data = event.includes("card") ? { cardId: "1-espadas" } : event === "team_action" ? { type: "call_truco" } : { action: "envido" };
+      expect(await fire(event, data)).toEqual({ error: BEFORE_RELEASE_MESSAGE, code: "match_not_started" });
+    }
+    expect(ran).toEqual([]);
+    // Sair e conversar continuam livres durante a contagem.
+    expect(await fire("leave_match", {})).toEqual({ ok: true });
+    expect(await fire("chat_msg", { msg: "bah" })).toEqual({ ok: true });
+
+    now = 6_000;
+    expect(await fire("play_card", { cardId: "1-espadas" })).toEqual({ ok: true });
+    expect(await fire("team_action", { type: "call_truco" })).toEqual({ ok: true });
+    expect(ran).toEqual(["leave_match", "chat_msg", "play_card", "team_action"]);
+  });
+
+  it("game_started e game_state levam a hora de liberação só durante a contagem", () => {
+    const state = holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor });
+    expect(releaseInfo(state, 2_000)).toEqual({ sponsorReleaseAt: 6_000, sponsorId: 7, serverNow: 2_000 });
+    expect(releaseInfo(state, 6_000)).toEqual({ serverNow: 6_000 });
+  });
+
+  it("sem patrocinador valendo, nada de contagem nem espera", async () => {
+    listActiveSponsors.mockResolvedValue([{ ...sponsor, startDate: "2099-01-01", endDate: null }]);
+    expect(await pickOpeningSponsor(Date.parse("2026-12-01T15:00:00Z"))).toBeNull();
     resetSponsorCountdownCache();
-    listActiveSponsors.mockResolvedValue([{ startDate: null, endDate: "2026-12-31" }]);
-    expect(await sponsorCountdownMs(Date.parse("2026-12-01T12:00:00Z"))).toBe(5_000);
-  });
-
-  it("sem banco a partida começa na hora", async () => {
     listActiveSponsors.mockRejectedValue(new Error("Database not available"));
-    expect(await sponsorCountdownMs()).toBe(0);
+    expect(await pickOpeningSponsor()).toBeNull();
   });
 
-  it("respeita início e fim da campanha", () => {
-    const list = [{ startDate: "2026-11-01", endDate: "2026-11-30" }, { startDate: "2026-12-01", endDate: null }];
-    expect(sponsorsRunningOn(list, "2026-12-01")).toEqual([list[1]]);
+  it("escolhe quem aparece no servidor, com peso 3/2/1 e sem vantagem para o primeiro da lista", async () => {
+    listActiveSponsors.mockResolvedValue([
+      { id: 3, name: "C", mediaUrl: "https://cdn/c.png", plan: "bronze", startDate: null, endDate: null },
+      { id: 2, name: "B", mediaUrl: "https://cdn/b.png", plan: "prata", startDate: null, endDate: null },
+      { id: 1, name: "A", mediaUrl: "https://cdn/a.png", plan: "ouro", startDate: null, endDate: null },
+    ]);
+    const now = Date.parse("2026-12-01T15:00:00Z");
+    const picks: number[] = [];
+    for (let i = 0; i < 600; i++) {
+      const opening = await pickOpeningSponsor(now);
+      expect(opening!.releaseAt).toBe(now + SPONSOR_COUNTDOWN_MS);
+      expect(Object.keys(opening!.sponsor).sort()).toEqual(["id", "linkUrl", "mediaType", "mediaUrl", "name", "plan"]);
+      picks.push(opening!.sponsor.id);
+    }
+    const count = (id: number) => picks.filter(p => p === id).length;
+    expect([count(1), count(2), count(3)]).toEqual([300, 200, 100]);
+    // Em toda janela de 6 partidas: 3 ouro, 2 prata, 1 bronze.
+    for (let i = 0; i + 6 <= 600; i += 6) {
+      const w = picks.slice(i, i + 6);
+      expect([w.filter(p => p === 1).length, w.filter(p => p === 2).length, w.filter(p => p === 3).length]).toEqual([3, 2, 1]);
+    }
+  });
+
+  it("campanha que termina hoje no horário de Brasília ainda vale à noite (UTC já virou o dia)", async () => {
+    listActiveSponsors.mockResolvedValue([{ ...sponsor, startDate: null, endDate: "2026-12-01" }]);
+    // 01/12 às 22h em Brasília = 02/12 01h em UTC.
+    expect(await pickOpeningSponsor(Date.parse("2026-12-02T01:00:00Z"))).not.toBeNull();
   });
 });

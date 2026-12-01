@@ -15,10 +15,38 @@ function loadExternalScript(src: string): Promise<void> {
   return promise;
 }
 
+type SocketLike = { on: (event: string, cb: (...args: any[]) => void) => unknown };
+const createdSockets: SocketLike[] = [];
+const socketHooks: Array<(socket: SocketLike) => void> = [];
+
+/**
+ * Chama `hook` para cada socket criado pelo jogo, na hora da criação (e para os que
+ * já existem). Assim um ouvinte nunca perde o primeiro evento da conexão.
+ */
+export function onSocketCreated(hook: (socket: SocketLike) => void): void {
+  socketHooks.push(hook);
+  for (const socket of createdSockets) hook(socket);
+}
+
+function withSocketHooks(factory: (...args: unknown[]) => SocketLike) {
+  const wrapped = function (this: unknown, ...args: unknown[]) {
+    const socket = factory.apply(this, args);
+    if (socket && typeof socket.on === "function") {
+      createdSockets.push(socket);
+      for (const hook of socketHooks) {
+        try { hook(socket); } catch (error) { console.warn("[Socket] Gancho falhou", error); }
+      }
+    }
+    return socket;
+  };
+  // O runtime usa io.Manager e afins: mantém as propriedades da fábrica original.
+  return Object.assign(wrapped, factory);
+}
+
 export async function prepareSocketIo(): Promise<void> {
   if (typeof window._sioFn === "function") return;
   await loadExternalScript("/api/socketio/socket.io.js");
-  window._sioFn = typeof window.io === "function" ? window.io : null;
+  window._sioFn = typeof window.io === "function" ? withSocketHooks(window.io as (...args: unknown[]) => SocketLike) : null;
   window._sioClientReady = Boolean(window._sioFn);
 }
 

@@ -8,7 +8,7 @@
   font-family:system-ui,sans-serif;
 }
 .tt-sp-side.on{display:block}
-.tt-sp-side.measuring{visibility:hidden}
+.tt-sp-side.blocked{visibility:hidden;pointer-events:none}
 @media (max-width:1199px){.tt-sp-side{display:none!important}}
 .tt-sp-side-ttl{
   font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1rem;color:#f0b93a;margin-bottom:.5rem;letter-spacing:.02em;

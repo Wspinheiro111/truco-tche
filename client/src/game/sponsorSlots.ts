@@ -3,7 +3,9 @@
 // Dois lugares, alimentados pelos patrocinadores ativos do painel
 // (sponsor.listActive), com exibição e clique contados em sponsor.trackEvent:
 //   1. Início da partida: "Partida patrocinada por …" com contagem 5, 4, 3, 2, 1.
-//      No online o servidor segura o relógio da vez até o fim da contagem.
+//      Contra o computador, as cartas só são dadas depois do 1. No online quem
+//      manda é o servidor: ele escolhe o patrocinador, marca a hora de liberação e
+//      recusa jogadas antes dela; aqui só se mostra a contagem até essa hora.
 //   2. Computador: carrossel na lateral direita da mesa, trocando a cada 25s.
 // Durante a partida não há outro anúncio além do carrossel lateral.
 //
@@ -12,6 +14,7 @@
 // criados aqui e o runtime legado só é "envolvido" pelas funções globais.
 
 import "./sponsorSlots.css";
+import { onSocketCreated } from "./socket";
 
 export type SlotSponsor = {
   id: number;
@@ -24,38 +27,56 @@ export type SlotSponsor = {
 
 /** Quantas vezes cada plano aparece a cada volta do rodízio. */
 export const PLAN_WEIGHT = { ouro: 3, prata: 2, bronze: 1 } as const;
+const weightOf = (s: { plan?: string | null }) => PLAN_WEIGHT[(s.plan as keyof typeof PLAN_WEIGHT) ?? "bronze"] ?? 1;
 
 /**
  * Rodízio com peso pelo plano, intercalado: ouro A, prata B, bronze C
  * vira A, B, C, A, B, A (A aparece 3x, B 2x, C 1x por volta).
  */
 export function weightedOrder<T extends { plan?: string | null }>(list: T[]): T[] {
-  const w = (s: T) => PLAN_WEIGHT[(s.plan as keyof typeof PLAN_WEIGHT) ?? "bronze"] ?? 1;
-  const rounds = Math.max(0, ...list.map(w));
+  const rounds = Math.max(0, ...list.map(weightOf));
   const out: T[] = [];
-  for (let r = 0; r < rounds; r++) for (const s of list) if (w(s) > r) out.push(s);
+  for (let r = 0; r < rounds; r++) for (const s of list) if (weightOf(s) > r) out.push(s);
   return out;
+}
+
+/**
+ * Sorteio ponderado: cada patrocinador tem chance proporcional ao plano (3/2/1),
+ * em qualquer navegador e já na primeira partida. A ordem da lista não pesa.
+ */
+export function weightedPick<T extends { plan?: string | null }>(list: T[], random: () => number = Math.random): T | null {
+  const total = list.reduce((acc, s) => acc + weightOf(s), 0);
+  if (!total) return null;
+  let r = random() * total;
+  for (const s of list) {
+    r -= weightOf(s);
+    if (r < 0) return s;
+  }
+  return list[list.length - 1];
 }
 
 export const SIDE_CAROUSEL_MS = 25_000;
 export const COUNTDOWN_SECONDS = 5;
 export const SIDE_MIN_WIDTH = 1200;
+/** Mesmo prazo do servidor: patrocinador desativado ou vencido sai em até 30s. */
+export const SPONSOR_CACHE_MS = 30_000;
 
 type EventType = "impression" | "click";
 type AnyFn = (...args: any[]) => any;
 
 declare global {
   interface Window {
-    loadSponsorsForGame?: () => Promise<SlotSponsor[]>;
     trackSponsorEvent?: (sponsorId: number, eventType: EventType) => void;
     show?: AnyFn;
     startGame?: AnyFn;
+    deal?: AnyFn;
+    renderOnlineGame?: AnyFn;
     renderSponsorBanner?: AnyFn;
     trpcMutation?: AnyFn;
     trpcQuery?: AnyFn;
     openSponsorForm?: AnyFn;
     loadAdminSponsors?: AnyFn;
-    sio?: { on: (event: string, cb: AnyFn) => void } | null;
+    sioGameState?: unknown;
   }
 }
 
@@ -77,46 +98,92 @@ export function usableSponsors(list: unknown): SlotSponsor[] {
   );
 }
 
-/** Rodízio: devolve o próximo índice depois de `last` (começa no 0). */
-export function nextIndex(length: number, last: number | null): number {
-  if (length <= 0) return -1;
-  if (last === null || last < 0) return 0;
-  return (last + 1) % length;
-}
+type Timers = { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: any) => void; now: () => number };
+const realTimers: Timers = {
+  setTimeout: (fn, ms) => setTimeout(fn, ms),
+  clearTimeout: id => clearTimeout(id),
+  now: () => Date.now(),
+};
 
 /**
- * Contagem regressiva com relógio injetável (para teste).
- * Chama onTick(5..1) e depois onDone uma única vez. Devolve um cancelador.
+ * Contagem até um horário: chama onTick(5..1) conforme o relógio e onDone uma vez
+ * quando chega a hora. Devolve um cancelador que NÃO chama onDone: cancelar não
+ * começa partida nenhuma.
  */
-export function runCountdown(
-  seconds: number,
-  onTick: (n: number) => void,
-  onDone: () => void,
-  timers: { setTimeout: (fn: () => void, ms: number) => unknown; clearTimeout: (id: any) => void } = {
-    setTimeout: (fn, ms) => setTimeout(fn, ms),
-    clearTimeout: id => clearTimeout(id),
-  },
-): () => void {
-  let left = Math.max(0, Math.floor(seconds));
+export function runCountdown(durationMs: number, onTick: (n: number) => void, onDone: () => void, timers: Timers = realTimers): () => void {
+  const endAt = timers.now() + Math.max(0, durationMs);
   let handle: unknown = null;
-  let finished = false;
-  const finish = () => {
-    if (finished) return;
-    finished = true;
-    onDone();
-  };
+  let over = false;
+  let shown = 0;
   const step = () => {
-    if (finished) return;
-    if (left <= 0) return finish();
-    onTick(left);
-    left -= 1;
-    handle = timers.setTimeout(step, 1000);
+    if (over) return;
+    const remaining = endAt - timers.now();
+    if (remaining <= 0) {
+      over = true;
+      onDone();
+      return;
+    }
+    const n = Math.ceil(remaining / 1000);
+    if (n !== shown) {
+      shown = n;
+      onTick(n);
+    }
+    handle = timers.setTimeout(step, Math.max(16, remaining - (n - 1) * 1000));
   };
   step();
   return () => {
+    over = true;
     if (handle !== null) timers.clearTimeout(handle);
-    finish();
   };
+}
+
+/**
+ * Quanto falta para a liberação, no relógio deste aparelho. O servidor manda a hora
+ * de liberação e a hora dele no envio; a diferença corrige relógio adiantado ou
+ * atrasado. Evento atrasado conta só o que sobra, nunca uma contagem cheia de novo.
+ */
+export function remainingUntilRelease(data: unknown, now: number): number {
+  const d = data as { sponsorReleaseAt?: unknown; serverNow?: unknown } | null;
+  const releaseAt = Number(d?.sponsorReleaseAt);
+  const serverNow = Number(d?.serverNow);
+  if (!Number.isFinite(releaseAt) || !Number.isFinite(serverNow)) return 0;
+  return Math.max(0, Math.min(COUNTDOWN_SECONDS * 1000, releaseAt - serverNow));
+}
+
+// ─── Lista de patrocinadores (com prazo) ──────────────────────────────────
+
+let sponsorCache: { at: number; list: SlotSponsor[] } | null = null;
+let sponsorFetch: Promise<SlotSponsor[]> | null = null;
+
+/** Painel salvou ou apagou: a próxima leitura busca de novo. */
+export function invalidateSponsors(): void {
+  sponsorCache = null;
+}
+
+function refreshSponsors(): Promise<SlotSponsor[]> {
+  if (sponsorFetch) return sponsorFetch;
+  sponsorFetch = (async () => {
+    try {
+      const list = usableSponsors(await window.trpcQuery?.("sponsor.listActive"));
+      sponsorCache = { at: Date.now(), list };
+      return list;
+    } catch {
+      return []; // sem lista nova, nada de anúncio velho
+    } finally {
+      sponsorFetch = null;
+    }
+  })();
+  return sponsorFetch;
+}
+
+/** Lista dentro do prazo, sem esperar rede; null se estiver velha. */
+function freshSponsors(): SlotSponsor[] | null {
+  return sponsorCache && Date.now() - sponsorCache.at < SPONSOR_CACHE_MS ? sponsorCache.list : null;
+}
+
+function getSponsors(): Promise<SlotSponsor[]> {
+  const fresh = freshSponsors();
+  return fresh ? Promise.resolve(fresh) : refreshSponsors();
 }
 
 // ─── DOM ──────────────────────────────────────────────────────────────────
@@ -126,14 +193,6 @@ function track(id: number, type: EventType) {
     window.trackSponsorEvent?.(id, type);
   } catch {
     /* métrica não pode derrubar o jogo */
-  }
-}
-
-async function loadSponsors(): Promise<SlotSponsor[]> {
-  try {
-    return usableSponsors(await window.loadSponsorsForGame?.());
-  } catch {
-    return [];
   }
 }
 
@@ -168,31 +227,148 @@ function sponsorMedia(s: SlotSponsor, className: string): HTMLElement {
   return wrap;
 }
 
-function isGameScreenOn(): boolean {
-  return !!document.querySelector("#game.on, #online-game.on");
+const activeScreen = () => document.querySelector<HTMLElement>("#game.on, #online-game.on");
+const wide = () => window.matchMedia(`(min-width:${SIDE_MIN_WIDTH}px)`).matches;
+
+// 1. Contagem no início da partida ────────────────────────────────────────
+
+type Opening = { id: number; screen: "game" | "online-game"; cancel: () => void };
+let opening: Opening | null = null;
+let openingSeq = 0;
+
+export function isCountdownOpen(): boolean {
+  return !!opening;
 }
 
-function wide(): boolean {
-  return window.matchMedia(`(min-width:${SIDE_MIN_WIDTH}px)`).matches;
+/** Fecha a contagem aberta sem começar a partida. */
+function cancelOpening() {
+  if (!opening) return;
+  opening.cancel();
+  opening = null;
+  document.getElementById("tt-sponsor-countdown")?.remove();
+  refreshSide();
 }
 
-// 1. Carrossel lateral (computador) ───────────────────────────────────────
+/**
+ * Abre a tela "Partida patrocinada por …" até `durationMs`. `onDone` só roda se
+ * esta abertura ainda for a atual quando a contagem terminar.
+ */
+function openCountdown(s: SlotSponsor | null, durationMs: number, screen: Opening["screen"], onDone: () => void, countImpression = true) {
+  cancelOpening();
+  const id = ++openingSeq;
 
-let sideTimer: ReturnType<typeof setInterval> | null = null;
-let sideIdx: number | null = null;
+  const ov = document.createElement("div");
+  ov.id = "tt-sponsor-countdown";
+  ov.className = "tt-sp-count";
+  ov.setAttribute("role", "dialog");
+  ov.setAttribute("aria-live", "polite");
+  const box = document.createElement("div");
+  box.className = "tt-sp-count-box";
+  const ttl = document.createElement("div");
+  ttl.className = "tt-sp-count-ttl";
+  ttl.textContent = s ? `Partida patrocinada por ${s.name}` : "Partida patrocinada";
+  const num = document.createElement("div");
+  num.className = "tt-sp-count-num";
+  const sub = document.createElement("div");
+  sub.className = "tt-sp-count-sub";
+  sub.textContent = "A partida começa em instantes";
+  box.append(ttl);
+  if (s) box.append(sponsorMedia(s, "tt-sp-count-card"));
+  box.append(num, sub);
+  ov.appendChild(box);
+  document.body.appendChild(ov);
+  if (s && countImpression && !document.hidden) track(s.id, "impression");
 
-function sideEl(): HTMLElement {
-  let el = document.getElementById("tt-sponsor-side");
-  if (!el) {
-    el = document.createElement("aside");
-    el.id = "tt-sponsor-side";
-    el.className = "tt-sp-side";
-    el.setAttribute("aria-label", "Patrocinadores");
-    el.innerHTML = '<div class="tt-sp-side-ttl">Patrocinadores</div><div class="tt-sp-side-slot"></div><div class="tt-sp-dots"></div>';
-    document.body.appendChild(el);
-  }
-  return el;
+  const cancel = runCountdown(
+    durationMs,
+    n => {
+      num.textContent = String(n);
+      num.classList.remove("pop");
+      void num.offsetWidth;
+      num.classList.add("pop");
+    },
+    () => {
+      if (opening?.id !== id) return; // abertura antiga: não faz nada
+      opening = null;
+      ov.remove();
+      onDone();
+      refreshSide();
+    },
+  );
+  opening = { id, screen, cancel };
 }
+
+// Contra o computador: a partida (TT_G) é criada na hora, como sempre, e só a
+// distribuição das cartas espera o fim da contagem. Quem confere TT_G logo
+// depois de startGame (o torneio local, por exemplo) continua funcionando.
+let openingArmed = false;
+
+function startGameWrapper(orig: AnyFn) {
+  return function (this: unknown, ...args: unknown[]) {
+    cancelOpening(); // partida nova substitui qualquer contagem anterior
+    openingArmed = true;
+    try {
+      return orig.apply(this, args);
+    } finally {
+      openingArmed = false;
+    }
+  };
+}
+
+function dealWrapper(orig: AnyFn) {
+  return function (this: unknown, ...args: unknown[]) {
+    if (!openingArmed) return orig.apply(this, args);
+    openingArmed = false; // só a primeira mão da partida
+    const list = freshSponsors();
+    if (!list) void refreshSponsors(); // lista velha: sem espera agora, fresca na próxima
+    const s = list ? weightedPick(list) : null;
+    if (!s) return orig.apply(this, args); // sem patrocinador, sem espera
+    const self = this;
+    openCountdown(s, COUNTDOWN_SECONDS * 1000, "game", () => {
+      if (document.getElementById("game")?.classList.contains("on")) orig.apply(self, args);
+    });
+  };
+}
+
+// Online: o servidor decide. Ouvinte posto na criação do socket, então o
+// primeiro evento da conexão nunca se perde.
+function onlineOpening(data: unknown) {
+  const d = data as { sponsor?: unknown; sponsorId?: unknown } | null;
+  const remaining = remainingUntilRelease(data, Date.now());
+  if (remaining < 300) return;
+  const sent = usableSponsors(d?.sponsor ? [d.sponsor] : [])[0];
+  const id = Number(d?.sponsorId);
+  const s = sent ?? sponsorCache?.list.find(x => x.id === id) ?? null;
+  openCountdown(s, remaining, "online-game", () => {}, !!sent);
+}
+
+function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) => unknown }) {
+  socket.on("game_started", (data: unknown) => onlineOpening(data));
+  // Reconexão ou sincronização durante a contagem: mostra só o que falta.
+  socket.on("game_state", (data: unknown) => {
+    if (!opening && (data as { sponsorReleaseAt?: unknown } | null)?.sponsorReleaseAt) onlineOpening(data);
+  });
+}
+
+/**
+ * Barra de tempo online: durante a contagem ela fica escondida e, na liberação,
+ * aparece cheia (30s), no ritmo do servidor.
+ */
+function renderOnlineWrapper(orig: AnyFn) {
+  return function (this: unknown, ...args: unknown[]) {
+    const state = args[0] as { sponsorReleaseAt?: number; turnTimeoutMs?: number } | null;
+    const remaining = remainingUntilRelease(state, Date.now());
+    if (!state || remaining <= 0) return orig.apply(this, args);
+    const r = orig.apply(this, [{ ...state, turnTimeoutMs: 0 }, ...args.slice(1)]);
+    const self = this;
+    setTimeout(() => {
+      if (window.sioGameState === state) orig.apply(self, [{ ...state, turnTimeLeftMs: state.turnTimeoutMs }, ...args.slice(1)]);
+    }, remaining);
+    return r;
+  };
+}
+
+// 2. Carrossel lateral (computador) ───────────────────────────────────────
 
 /** Peças da mesa que o carrossel nunca pode cobrir. */
 const TABLE_PARTS =
@@ -212,9 +388,38 @@ export function sideHasRoom(
   );
 }
 
-function sideFits(el: HTMLElement): boolean {
-  const screen = document.querySelector<HTMLElement>("#game.on, #online-game.on");
-  if (!screen) return false;
+type Side = {
+  gen: number;
+  el: HTMLElement;
+  list: SlotSponsor[];
+  unique: SlotSponsor[];
+  idx: number;
+  timer: ReturnType<typeof setInterval> | null;
+  observer: MutationObserver | null;
+  visible: boolean;
+};
+
+let side: Side | null = null;
+let sideGen = 0;
+let sideStarting = false;
+
+function sideEl(): HTMLElement {
+  let el = document.getElementById("tt-sponsor-side");
+  if (!el) {
+    el = document.createElement("aside");
+    el.id = "tt-sponsor-side";
+    el.className = "tt-sp-side";
+    el.setAttribute("aria-label", "Patrocinadores");
+    el.innerHTML = '<div class="tt-sp-side-ttl">Patrocinadores</div><div class="tt-sp-side-slot"></div><div class="tt-sp-dots"></div>';
+    document.body.appendChild(el);
+  }
+  return el;
+}
+
+/** O painel pode aparecer agora? Mede no lugar, invisível, sem mexer no layout. */
+function sideCanShow(el: HTMLElement): boolean {
+  const screen = activeScreen();
+  if (!screen || !wide() || opening || document.hidden) return false;
   const panel = el.getBoundingClientRect();
   const parts = Array.from(screen.querySelectorAll<HTMLElement>(TABLE_PARTS))
     .filter(p => !el.contains(p))
@@ -222,141 +427,114 @@ function sideFits(el: HTMLElement): boolean {
   return sideHasRoom(panel, parts);
 }
 
+function renderSlide(st: Side) {
+  const s = st.list[st.idx];
+  st.el.querySelector(".tt-sp-side-slot")!.replaceChildren(sponsorMedia(s, "tt-sp-side-card"));
+  st.el.querySelector(".tt-sp-dots")!.replaceChildren(
+    ...st.unique.map(u => {
+      const d = document.createElement("span");
+      if (u.id === s.id) d.className = "on";
+      return d;
+    }),
+  );
+}
+
+/** Mostra ou esconde conforme o espaço; conta exibição só quando aparece de fato. */
+function evaluateSide(countIfVisible: boolean) {
+  const st = side;
+  if (!st) return;
+  const can = sideCanShow(st.el);
+  st.el.classList.toggle("blocked", !can);
+  if (can && (!st.visible || countIfVisible)) track(st.list[st.idx].id, "impression");
+  st.visible = can;
+}
+
 function stopSide() {
-  if (sideTimer) clearInterval(sideTimer);
-  sideTimer = null;
-  document.getElementById("tt-sponsor-side")?.classList.remove("on");
+  sideGen++;
+  if (side) {
+    if (side.timer) clearInterval(side.timer);
+    side.observer?.disconnect();
+    side.el.classList.remove("on", "blocked");
+  }
+  side = null;
 }
 
 async function startSide() {
-  if (!isGameScreenOn() || !wide()) return stopSide();
-  if (sideTimer) return; // já rodando
-  const unique = await loadSponsors();
+  if (side || sideStarting) return; // um carrossel só, nunca dois relógios
+  if (!activeScreen() || !wide()) return;
+  sideStarting = true;
+  const gen = ++sideGen;
+  let unique: SlotSponsor[] = [];
+  try {
+    unique = await getSponsors();
+  } finally {
+    sideStarting = false;
+  }
+  const screen = activeScreen();
+  if (gen !== sideGen || side || !unique.length || !screen || !wide()) return;
+
   const list = weightedOrder(unique);
-  if (!list.length || !isGameScreenOn() || !wide()) return stopSide();
   const el = sideEl();
-  const slot = el.querySelector<HTMLElement>(".tt-sp-side-slot")!;
-  const dots = el.querySelector<HTMLElement>(".tt-sp-dots")!;
-  const showAt = (i: number) => {
-    sideIdx = i;
-    const s = list[i];
-    slot.replaceChildren(sponsorMedia(s, "tt-sp-side-card"));
-    dots.replaceChildren(
-      ...unique.map(u => {
-        const d = document.createElement("span");
-        if (u.id === s.id) d.className = "on";
-        return d;
-      }),
-    );
-    track(s.id, "impression");
-  };
-  // Mede com o painel no lugar (invisível) antes de mostrar.
-  el.classList.add("on", "measuring");
-  const fits = sideFits(el);
-  el.classList.remove("measuring");
-  if (!fits) return stopSide();
-  showAt(nextIndex(list.length, sideIdx));
-  sideTimer = setInterval(() => {
-    if (!isGameScreenOn() || !wide()) return stopSide();
-    el.classList.add("measuring");
-    const stillFits = sideFits(el);
-    el.classList.remove("measuring");
-    if (!stillFits) return stopSide();
-    if (list.length > 1) showAt(nextIndex(list.length, sideIdx));
+  // Começa num ponto sorteado: nenhum patrocinador sai sempre na frente.
+  const st: Side = { gen, el, list, unique, idx: Math.floor(Math.random() * list.length), timer: null, observer: null, visible: false };
+  side = st;
+  renderSlide(st);
+  el.classList.add("on", "blocked");
+  evaluateSide(false);
+
+  st.timer = setInterval(() => {
+    if (side !== st) return;
+    if (!activeScreen() || !wide()) return stopSide();
+    const fresh = freshSponsors();
+    if (fresh && fresh.map(s => s.id + (s.plan ?? "")).join() !== st.unique.map(s => s.id + (s.plan ?? "")).join()) {
+      // Painel mudou (desativou, venceu, trocou plano): recomeça com a lista nova.
+      stopSide();
+      void startSide();
+      return;
+    }
+    if (!fresh) void refreshSponsors();
+    st.idx = (st.idx + 1) % st.list.length;
+    renderSlide(st);
+    evaluateSide(true);
   }, SIDE_CAROUSEL_MS);
+
+  // A mesa muda o tempo todo (cartas, vazas, botões, Truco/Envido/Flor):
+  // confere o espaço a cada mudança, uma vez por quadro.
+  let queued = false;
+  st.observer = new MutationObserver(() => {
+    if (queued) return;
+    queued = true;
+    requestAnimationFrame(() => {
+      queued = false;
+      if (side === st) evaluateSide(false);
+    });
+  });
+  st.observer.observe(screen, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
 }
 
 function refreshSide() {
-  if (isGameScreenOn() && wide()) void startSide();
-  else stopSide();
+  if (!activeScreen() || !wide()) return stopSide();
+  if (side) evaluateSide(false);
+  else void startSide();
 }
 
 let resizeTimer: ReturnType<typeof setTimeout> | null = null;
 function onResize() {
   if (resizeTimer) clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    stopSide();
-    refreshSide();
-  }, 300);
-}
-
-// 2. Contagem na abertura da mesa ─────────────────────────────────────────
-
-let openingIdx: number | null = null;
-let cancelCountdown: (() => void) | null = null;
-
-async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECONDS): Promise<void> {
-  const list = weightedOrder(await loadSponsors());
-  if (!list.length) return after();
-  cancelCountdown?.();
-  openingIdx = nextIndex(list.length, openingIdx);
-  const s = list[openingIdx];
-
-  const ov = document.createElement("div");
-  ov.id = "tt-sponsor-countdown";
-  ov.className = "tt-sp-count";
-  ov.setAttribute("role", "dialog");
-  ov.setAttribute("aria-live", "polite");
-  const box = document.createElement("div");
-  box.className = "tt-sp-count-box";
-  const ttl = document.createElement("div");
-  ttl.className = "tt-sp-count-ttl";
-  ttl.textContent = `Partida patrocinada por ${s.name}`;
-  const num = document.createElement("div");
-  num.className = "tt-sp-count-num";
-  const sub = document.createElement("div");
-  sub.className = "tt-sp-count-sub";
-  sub.textContent = "A partida começa em instantes";
-  box.append(ttl, sponsorMedia(s, "tt-sp-count-card"), num, sub);
-  ov.appendChild(box);
-  document.body.appendChild(ov);
-  track(s.id, "impression");
-
-  cancelCountdown = runCountdown(
-    seconds,
-    n => {
-      num.textContent = String(n);
-      num.classList.remove("pop");
-      void num.offsetWidth;
-      num.classList.add("pop");
-    },
-    () => {
-      cancelCountdown = null;
-      ov.remove();
-      after();
-    },
-  );
+  resizeTimer = setTimeout(refreshSide, 150);
 }
 
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
 function wrapGlobal(
-  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "openSponsorForm" | "loadAdminSponsors",
-  make: (orig: AnyFn) => AnyFn) {
+  name: "show" | "startGame" | "deal" | "renderOnlineGame" | "renderSponsorBanner" | "trpcMutation" | "openSponsorForm" | "loadAdminSponsors",
+  make: (orig: AnyFn) => AnyFn,
+) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
   const wrapped = make(orig) as AnyFn & { __ttSponsor?: boolean };
   wrapped.__ttSponsor = true;
   window[name] = wrapped;
-}
-
-const hookedSockets = new WeakSet<object>();
-
-/** Segundos da contagem mandados pelo servidor (0 = sem patrocinador). */
-export function countdownSecondsFrom(data: unknown): number {
-  const ms = Number((data as { sponsorCountdownMs?: unknown } | null)?.sponsorCountdownMs);
-  return Number.isFinite(ms) && ms > 0 ? Math.round(ms / 1000) : 0;
-}
-
-function hookSocket() {
-  const sio = window.sio;
-  if (!sio || typeof sio.on !== "function" || hookedSockets.has(sio)) return;
-  hookedSockets.add(sio);
-  // Mesa online abriu: o servidor diz quanto tempo segura a primeira vez.
-  sio.on("game_started", (data: unknown) => {
-    const seconds = countdownSecondsFrom(data);
-    if (seconds > 0) void showOpeningCountdown(() => {}, seconds);
-  });
 }
 
 let installed = false;
@@ -367,21 +545,14 @@ export function installSponsorSlots(): void {
 
   wrapGlobal("show", orig => function (this: unknown, ...args: unknown[]) {
     const r = orig.apply(this, args);
+    // Saiu da tela da partida durante a contagem: fecha sem começar nada.
+    if (opening && args[0] !== opening.screen) cancelOpening();
     refreshSide();
     return r;
   });
-
-  // Mesa contra o computador: a contagem vem antes, depois começa a partida.
-  wrapGlobal("startGame", orig => function (this: unknown, ...args: unknown[]) {
-    let logged = false;
-    try {
-      logged = !!JSON.parse(localStorage.getItem("truco_local_user") || "null");
-    } catch {
-      logged = false;
-    }
-    if (!logged) return orig.apply(this, args); // o runtime pede login
-    void showOpeningCountdown(() => orig.apply(this, args));
-  });
+  wrapGlobal("startGame", startGameWrapper);
+  wrapGlobal("deal", dealWrapper);
+  wrapGlobal("renderOnlineGame", renderOnlineWrapper);
 
   // Faixas antigas da mesa (topo, rodapé e lateral do online): saíram (W9).
   // Durante a partida só fica o carrossel lateral; nada é desenhado nem contado.
@@ -393,10 +564,28 @@ export function installSponsorSlots(): void {
     }
   });
 
-  installPanelFields();
+  // Teclado não joga por baixo da contagem (1/2/3, T, E, F, Enter, Esc).
+  window.addEventListener(
+    "keydown",
+    e => {
+      if (opening && opening.screen === "game") {
+        e.stopImmediatePropagation();
+        e.preventDefault();
+      }
+    },
+    true,
+  );
 
-  hookSocket();
-  setInterval(hookSocket, 2000);
+  installPanelFields();
+  onSocketCreated(hookSocket);
+  void refreshSponsors();
+  setInterval(() => {
+    if (!document.hidden) void refreshSponsors();
+  }, SPONSOR_CACHE_MS - 5_000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) void refreshSponsors();
+    refreshSide();
+  });
   window.addEventListener("resize", onResize);
   addPanelHint();
   refreshSide();
@@ -440,10 +629,22 @@ export function formatCentsBrl(cents: number | null | undefined): string {
 
 /** CNPJ 00.000.000/0000-00 ou CPF 000.000.000-00 a partir dos dígitos. */
 export function formatDocument(value: string | null | undefined): string {
-  const d = String(value ?? "").replace(/\D/g, "");
-  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
-  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  const d = normalizeDocument(String(value ?? ""));
+  // CNPJ, também o alfanumérico (letras nas 12 primeiras posições).
+  if (/^[0-9A-Z]{12}\d{2}$/.test(d)) return d.replace(/^(.{2})(.{3})(.{3})(.{4})(.{2})$/, "$1.$2.$3/$4-$5");
+  if (/^\d{11}$/.test(d)) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
   return d;
+}
+
+/** Tira pontuação e passa letras para maiúsculas (mesma regra do servidor). */
+export function normalizeDocument(value: string): string {
+  return value.replace(/[^0-9a-zA-Z]/g, "").toUpperCase();
+}
+
+/** Data de hoje (AAAA-MM-DD) no horário de Brasília, mesmo critério do servidor. */
+export function brToday(now: number | Date = Date.now()): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
+    .format(typeof now === "number" ? new Date(now) : now);
 }
 
 /** Dias até a data de fim (AAAA-MM-DD), contando de hoje. */
@@ -526,7 +727,7 @@ function addPanelFields() {
       field("Plano", select("sf-plan", [["bronze", "Bronze (1x)"], ["prata", "Prata (2x)"], ["ouro", "Ouro (3x)"]])),
     ),
     grid(
-      field("CNPJ ou CPF", textInput("sf-document", { placeholder: "Para nota ou recibo", max: 18, mode: "numeric" })),
+      field("CNPJ ou CPF", textInput("sf-document", { placeholder: "Para nota ou recibo", max: 18 })),
       field("Pagamento", select("sf-payment", [["pendente", "Pendente"], ["pago", "Pago"]])),
     ),
     field("Contato (nome)", textInput("sf-contact-name", { max: 200 })),
@@ -560,8 +761,8 @@ function fillPanelFields(s: PanelSponsor | undefined) {
 export function readPanelFields(get: (id: string) => string): { data?: Record<string, unknown>; error?: string } {
   const cents = parseBrlToCents(get("sf-value"));
   if (Number.isNaN(cents)) return { error: "Valor do patrocínio inválido. Use, por exemplo, 1.500,00" };
-  const doc = get("sf-document").replace(/\D/g, "");
-  if (doc && doc.length !== 11 && doc.length !== 14) return { error: "CNPJ ou CPF incompleto" };
+  const doc = normalizeDocument(get("sf-document"));
+  if (doc && !/^\d{11}$/.test(doc) && !/^[0-9A-Z]{12}\d{2}$/.test(doc)) return { error: "CNPJ ou CPF incompleto" };
   const email = get("sf-contact-email");
   if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "E-mail do contato inválido" };
   const plan = get("sf-plan");
@@ -590,6 +791,16 @@ export function expiringSoon<T extends { endDate?: string | null; active?: boole
 }
 
 
+/** Total de cliques por patrocinador; null quando as métricas não vieram. */
+export function clicksFromMetrics(rows: unknown): Map<number, number> | null {
+  if (!Array.isArray(rows)) return null;
+  const clicks = new Map<number, number>();
+  for (const r of rows as Array<{ sponsorId: number; eventType: string; total: number }>) {
+    if (r?.eventType === "click") clicks.set(r.sponsorId, Number(r.total) || 0);
+  }
+  return clicks;
+}
+
 function brDate(iso: string) {
   const [y, m, d] = iso.split("-");
   return `${d}/${m}/${y}`;
@@ -598,7 +809,7 @@ function brDate(iso: string) {
 async function annotateAdminList() {
   const list = document.getElementById("admin-sponsor-list");
   if (!list) return;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = brToday();
   let lastAdminList: PanelSponsor[] = [];
   try {
     lastAdminList = ((await window.trpcQuery?.("sponsor.listAll")) as PanelSponsor[] | undefined) ?? [];
@@ -607,13 +818,8 @@ async function annotateAdminList() {
   }
 
   // Cliques de sempre, por patrocinador (a aba Métricas já soma por período).
-  const clicks = new Map<number, number>();
-  try {
-    const rows = (await window.trpcQuery?.("sponsor.metrics")) as Array<{ sponsorId: number; eventType: string; total: number }> | undefined;
-    for (const r of rows ?? []) if (r.eventType === "click") clicks.set(r.sponsorId, Number(r.total) || 0);
-  } catch {
-    /* sem métricas, segue sem o número */
-  }
+  // Se a consulta falhar, a linha diz "indisponível", e não zero.
+  const clicks = clicksFromMetrics(await window.trpcQuery?.("sponsor.metrics").then((r: unknown) => r, () => null));
 
   for (const s of lastAdminList) {
     const btn = list.querySelector(`button[onclick="editSponsor(${s.id})"]`);
@@ -629,7 +835,7 @@ async function annotateAdminList() {
       plan,
       s.sponsorshipValueCents != null ? `R$ ${formatCentsBrl(s.sponsorshipValueCents)}` : "",
       s.paymentStatus === "pago" ? "Pago" : "Pagamento pendente",
-      `${(clicks.get(s.id) ?? 0).toLocaleString("pt-BR")} cliques`,
+      clicks ? `${(clicks.get(s.id) ?? 0).toLocaleString("pt-BR")} cliques` : "cliques indisponíveis",
       s.contactName ? `Contato: ${s.contactName}` : "",
     ].filter(Boolean);
     extra.textContent = parts.join(" • ");
@@ -674,12 +880,18 @@ function installPanelFields() {
   // Salvar: manda os dados internos junto com o resto do cadastro.
   wrapGlobal("trpcMutation", orig => function (this: unknown, ...args: unknown[]) {
     const [path, payload] = args as [string, Record<string, unknown> | undefined];
-    if ((path === "sponsor.create" || path === "sponsor.update") && payload && document.getElementById("tt-sp-extra")) {
+    const formOpen = !!document.getElementById("tt-sp-extra") && !document.getElementById("m-sponsor-form")?.classList.contains("hidden");
+    if ((path === "sponsor.create" || path === "sponsor.update") && payload && formOpen) {
       const { data, error } = readPanelFields(val);
       if (error) return Promise.reject(new Error(error));
       args = [path, { ...payload, ...data }, ...args.slice(2)];
     }
-    return orig.apply(this, args);
+    const r = orig.apply(this, args);
+    // Mudou patrocinador: o jogo deste aparelho busca a lista de novo.
+    if (typeof path === "string" && path.startsWith("sponsor.") && path !== "sponsor.trackEvent") {
+      Promise.resolve(r).then(invalidateSponsors, () => {});
+    }
+    return r;
   });
 
   // Lista do painel: completa cada linha e avisa o que vence.
