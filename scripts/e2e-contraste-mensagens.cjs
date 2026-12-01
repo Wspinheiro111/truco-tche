@@ -197,15 +197,18 @@ async function scanModals(page) {
 // Avisos e guia sobre os modais online, em cada largura.
 async function overlays(page) {
   await hideAllModals(page);
-  // Truco online (o mesmo modal que o jogo cria ao receber o pedido).
-  await page.evaluate(() => showOnlineTrucoModal({ level: 2 }));
-  await contrastCheck(page, 'contraste do Truco online', '#m-online-truco .sheet', '#m-online-truco');
-  await toastClear(page, 'aviso não cobre os botões do Truco (online)', '#m-online-truco');
+  // Truco online: faixa na mesa e resposta na barra de jogadas (o mesmo caminho que o jogo usa ao receber o pedido).
+  await page.evaluate(() => { showOnlineLayoutPreview(); showOnlineTrucoModal({ level: 2 }); });
+  await contrastCheck(page, 'contraste do Truco online', '#m-online-truco', '#m-online-truco');
+  await contrastCheck(page, 'contraste dos botões do Truco online', '#og-action-bar', '#og-action-bar');
+  await toastClear(page, 'aviso não cobre os botões do Truco (online)', '#og-action-bar');
+  await page.evaluate(() => closeOnlineModal('m-online-truco'));
   // Guia da primeira partida: some com o modal aberto e volta ao fechar.
+  await page.evaluate(() => showOnlineEnvidoModal({ action: 'envido', bet: 2, callerName: 'Adversário' }));
   await page.evaluate(() => { localStorage.removeItem('truco_ob_done'); startOnboarding(); });
   await page.waitForTimeout(200);
   const obWith = await page.evaluate(() => { const o = document.getElementById('ob-overlay'); return o ? getComputedStyle(o).display : 'ausente'; });
-  await page.evaluate(() => closeOnlineModal('m-online-truco'));
+  await page.evaluate(() => closeOnlineModal('m-online-envido'));
   await page.waitForTimeout(200);
   const obAfter = await page.evaluate(() => { const o = document.getElementById('ob-overlay'); return o ? getComputedStyle(o).display : 'ausente'; });
   check('guia escondido com modal aberto e de volta ao fechar', obWith === 'none' && obAfter !== 'none' && obAfter !== 'ausente', `com modal: ${obWith}; depois: ${obAfter}`);

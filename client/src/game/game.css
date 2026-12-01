@@ -2398,3 +2398,26 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #online-game.team-mode .og-seat-avatar{width:48px;height:48px}
 @media (max-height:760px){#online-game.team-mode .og-seat-label{display:none}}
 @media (min-width:900px){#online-game.team-mode .og-mesa{min-height:0}}
+
+/* online: faixa do Truco e vazas lado a lado */
+#online-game .og-call{
+  position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:12;max-width:92%;
+  display:flex;align-items:center;gap:.5rem;background:rgba(10,30,18,.9);color:var(--g2-cream);
+  border-radius:999px;padding:.45rem 1.1rem;font-weight:800;font-size:1rem;white-space:nowrap;
+  box-shadow:0 6px 16px rgba(0,0,0,.35);animation:fadeUp .2s ease;
+}
+#online-game .og-call b{color:var(--g2-gold)}
+#online-game.team-mode .og-call{top:50%;transform:translate(-50%,-50%)}
+#online-game .g2-won{display:flex;gap:.7rem;align-items:flex-start}
+#online-game .g2-won:empty{display:none}
+#online-game .g2-trick{display:flex;flex-direction:column;align-items:center;gap:.3rem}
+#online-game .g2-pair{display:flex;gap:.3rem}
+#online-game .g2-mini{display:flex;flex-direction:column;align-items:center;gap:.15rem}
+#online-game .g2-mini .tc{width:clamp(40px,10.5vw,58px);height:auto;aspect-ratio:2/3;border:2px solid transparent;border-radius:6px;box-shadow:0 3px 8px rgba(0,0,0,.35);animation:none;transform:none}
+#online-game .g2-mini.win .tc{border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.35),0 3px 8px rgba(0,0,0,.35)}
+#online-game .g2-mini:not(.win) .tc{opacity:.85}
+#online-game .g2-mini-lbl{font-size:.62rem;font-weight:700;color:#cfe3d3;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#online-game .g2-trick-tag{font-size:.7rem;font-weight:800;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.15rem .6rem;white-space:nowrap}
+#online-game .og-won-team{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;pointer-events:none}
+#online-game:not(.team-mode) .og-won-team{display:none}
+#online-game .og-action-btns .sb-yes{background:#2b6a42;color:var(--g2-cream)}
