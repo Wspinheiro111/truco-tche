@@ -27,6 +27,35 @@ VIEW = """() => {
 }"""
 
 
+# Guarda, logo depois de cada resultado de vaza, as etiquetas do histórico das vazas
+# ("1ª vaza: nossa"). Sem esperar a próxima sincronização: nas duplas e trios o servidor
+# manda o estado antes do resultado, e o histórico tem de estar certo assim que ele chega.
+TAG_HOOK = """() => {
+    if (!window.sio || window.__tagHook === window.sio) return;
+    window.__tagHook = window.sio;
+    window.__tagsAfterResult = window.__tagsAfterResult || [];
+    window.sio.on('round_result', d => setTimeout(() => {
+        window.__tagsAfterResult.push({n: (d.roundWins || []).length, room: window.sioGameState?.roomCode,
+            hand: window.sioGameState?.handMano,
+            tags: [...document.querySelectorAll('#og-won-team .g2-trick-tag')].map(t => t.textContent)});
+    }, 0));
+}"""
+TRUCO_BAR = """() => [...document.querySelectorAll('#og-actions button')].map(b => b.getAttribute('aria-label'))"""
+
+
+def check_trick_tags(page, label, reloaded_hand=None):
+    """Cada resultado: a última etiqueta é a vaza que acabou, com o número certo, em ordem.
+    Fora da mão em que a página recarregou, todas as vazas da mão aparecem."""
+    records = page.evaluate("window.__tagsAfterResult || []")
+    for rec in records:
+        nums = [int(t.split("ª")[0]) for t in rec["tags"]]
+        assert nums and nums[-1] == rec["n"], f"{label}: vaza {rec['n']} sem a etiqueta certa logo após o resultado: {rec}"
+        assert nums == sorted(set(nums)), f"{label}: etiquetas fora de ordem: {rec}"
+        if reloaded_hand is None or (rec["room"], rec["hand"]) != reloaded_hand:
+            assert nums == list(range(1, rec["n"] + 1)), f"{label}: faltam vazas da mão no histórico: {rec}"
+    return records
+
+
 def open_player(browser, mode, seat, contexts, errors):
     context = browser.new_context(
         viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True,
@@ -74,9 +103,16 @@ def run_table(browser, count, contexts, errors):
         assert state["team"] == ("A" if seat % 2 else "B")
         expect(page.locator("#home-active-rooms")).to_be_hidden()
         expect(page.locator("#og-team-seats .og-seat:visible")).to_have_count(count)
-        expect(page.locator(f"[data-seat='p{seat}'] .og-seat-label")).to_contain_text("Você")
+        expect(page.locator(f"[data-seat='p{seat}'] .og-seat-label")).to_contain_text("Tu")
         expect(page.locator("#og-team-seats .og-seat[aria-current=true]")).to_have_attribute("data-seat", "p1")
-        expect(page.locator("#og-my-hand .card-caption:visible")).to_have_count(3)
+        # A arte da carta mostra o valor; o nome acessível fica em cada carta da mão.
+        expect(page.locator("#og-my-hand .hc[aria-label]")).to_have_count(3)
+        page.wait_for_function("Array.from(document.querySelectorAll('#og-my-hand .hc img')).filter(img => img.naturalWidth > 0).length === 3")
+        expect(page.locator("#og-my-hand .card-caption:visible")).to_have_count(0)
+        # Quem é mão chega ao leitor de tela pelo nome do assento.
+        mano = page.evaluate("sioGameState.handMano")
+        expect(page.locator(f"#og-team-seats [data-seat='{mano}'] .og-seat-name .og-sr-only")).to_contain_text("é a mão")
+        page.evaluate(TAG_HOOK)
         for locator in ("#og-team-board", "#og-my-hand"):
             assert page.locator(locator).evaluate("el => el.getBoundingClientRect().right <= innerWidth + 1 && el.getBoundingClientRect().left >= 0")
 
@@ -95,13 +131,17 @@ def run_table(browser, count, contexts, errors):
         raise AssertionError(f"p{count} não recuperou o estado de equipe em {TIMEOUT // 1000}s") from error
     assert last.evaluate(VIEW) == before, f"{mode}: estado diferente após recarregar p{count}"
     expect(last.locator("#online-game")).to_be_visible()
-    expect(last.locator("#og-team-seats [data-seat=p1] .card-caption")).to_be_visible(timeout=TIMEOUT)
+    expect(last.locator("#og-team-seats [data-seat=p1] .og-seat-card.tc img")).to_be_visible(timeout=TIMEOUT)
+    last.evaluate(TAG_HOOK)
     expect(last.locator("#og-team-seats .og-seat[aria-current=true]")).to_have_attribute("data-seat", "p2")
     print(f"{mode} — assento p{count} recuperou mão, turno, placar e carta na mesa", flush=True)
 
     first_trick_checked = False
     refuse_checked = False
     keyboard_checked = False
+    renumber_checked = False
+    renumber_page = renumber_hand = None
+    drop_checked = False
     moves = 0
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
@@ -112,7 +152,37 @@ def run_table(browser, count, contexts, errors):
         if not state or state["phase"] != "playing":
             host.wait_for_timeout(50)
             continue
+        for page in pages:
+            page.evaluate(TAG_HOOK)
         actor = pages[int(state["turn"][1:]) - 1]
+        if refuse_checked and renumber_page is None and len(state["rounds"]) == 1 and not state["cards"]:
+            # Recarrega um assento depois da 1ª vaza: a vaza seguinte tem de aparecer como 2ª.
+            renumber_page = next(p for p in pages[1:] if p is not actor)
+            renumber_hand = (state["room"], host.evaluate("sioGameState.handMano"))
+            renumber_page.reload(wait_until="domcontentloaded")
+            renumber_page.wait_for_function("window.sioGameState?.isTeamGame && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            renumber_page.evaluate(TAG_HOOK)
+            print(f"{mode} — recarregou um assento depois da 1ª vaza para conferir a numeração da 2ª", flush=True)
+            continue
+        if renumber_checked and not drop_checked and len(state["rounds"]) == 1 and not state["cards"]:
+            # A conexão de um assento cai e volta sozinha, sem recarregar, no meio da mesma
+            # mão: o histórico passa pela retomada e a 1ª vaza continua lá.
+            dropped = next(p for p in pages[1:] if p is not actor and p is not renumber_page)
+            tag_js = "[...document.querySelectorAll('#og-won-team .g2-trick-tag')].map(t => t.textContent)"
+            tags_before = dropped.evaluate(tag_js)
+            assert tags_before and tags_before[0].startswith("1ª vaza"), f"{mode}: antes da queda, a 1ª vaza deveria estar no histórico: {tags_before}"
+            dropped.evaluate("""() => {
+                window.__reconSeen = false;
+                window.sio.on('game_state', d => { if (d.reconnected) window.__reconSeen = true; });
+                window.sio.io.engine.close();
+            }""")
+            dropped.wait_for_function("window.__reconSeen && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            dropped.wait_for_timeout(300)
+            tags_after = dropped.evaluate(tag_js)
+            assert tags_after == tags_before, f"{mode}: depois da reconexão na mesma mão o histórico mudou: {tags_before} -> {tags_after}"
+            print(f"{mode} — a conexão de um assento caiu e voltou no meio da mão; o histórico ficou igual: {tags_after}", flush=True)
+            drop_checked = True
+            continue
         # Uma vez por mesa: com a segunda vaza já começada, pede Truco e o adversário corre.
         # O destaque deve ficar na carta vencedora da última vaza concluída.
         if (not refuse_checked and state["truco"] == 1 and state["rounds"] and state["rounds"][-1] != "draw"
@@ -121,7 +191,11 @@ def run_table(browser, count, contexts, errors):
             actor.locator("#og-actions .sb-truco").click()
             host.wait_for_function("sioGameState.phase === 'truco_neg'")
             responder = pages[int(host.evaluate(VIEW)["turn"][1:]) - 1]
-            responder.locator("#m-online-truco").get_by_role("button", name="Correr").click()
+            expect(responder.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
+            responder.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
+            bar = responder.evaluate(TRUCO_BAR)
+            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"{mode}: barra do Truco: {bar}"
+            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
             seen = host.wait_for_function("""() => {
                 const s = window.sioGameState;
                 if (!s || !['between_hands', 'game_over'].includes(s.phase)) return null;
@@ -141,7 +215,8 @@ def run_table(browser, count, contexts, errors):
             actor.locator("#og-actions .sb-truco").click()
             host.wait_for_function("sioGameState.phase === 'truco_neg'")
             responder = pages[int(host.evaluate(VIEW)["turn"][1:]) - 1]
-            responder.locator("#m-online-truco").get_by_role("button", name="Aceitar").click()
+            responder.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
+            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Aceitar")).click()
             host.wait_for_function("sioGameState.phase === 'playing' && sioGameState.trucoLevel === 2")
         playable = actor.locator("#og-my-hand .hc:not(.dis)")
         if not keyboard_checked and playable.count() >= 2:
@@ -163,6 +238,14 @@ def run_table(browser, count, contexts, errors):
         else:
             playable.first.click()
         host.wait_for_function("prior => sioGameState.phase !== 'playing' || JSON.stringify(sioGameState.table.map(t => t.card.id)) !== JSON.stringify(prior)", arg=state["cards"])
+        if renumber_page is not None and not renumber_checked:
+            recs = [r for r in renumber_page.evaluate("window.__tagsAfterResult || []")
+                    if (r["room"], r["hand"]) == renumber_hand and r["n"] == 2]
+            if recs:
+                assert len(recs[0]["tags"]) == 1 and recs[0]["tags"][0].startswith("2ª vaza"), \
+                    f"{mode}: depois de recarregar, a 2ª vaza deveria aparecer sozinha como 2ª: {recs[0]}"
+                print(f"{mode} — depois de recarregar, a vaza seguinte apareceu como \"{recs[0]['tags'][0]}\"", flush=True)
+                renumber_checked = True
         if not first_trick_checked and host.evaluate(VIEW)["rounds"]:
             expect(host.locator("#og-team-seats .og-seat-card.tc:visible")).to_have_count(count)
             expect(host.locator("#og-team-result")).to_contain_text(re.compile("última vaza", re.I))
@@ -176,6 +259,12 @@ def run_table(browser, count, contexts, errors):
     assert first_trick_checked, "A primeira vaza deve aparecer nos assentos"
     assert refuse_checked, "A recusa de Truco depois de uma nova vaza deve ser conferida"
     assert keyboard_checked, "As cartas devem responder ao teclado"
+    assert renumber_checked, "A numeração da 2ª vaza depois de recarregar deve ser conferida"
+    assert drop_checked, "A queda e volta da conexão no meio da mão deve ser conferida"
+    for seat, page in enumerate(pages, 1):
+        recs = check_trick_tags(page, f"{mode} p{seat}", renumber_hand if page is renumber_page else None)
+        assert recs, f"{mode} p{seat}: nenhum resultado de vaza registrado"
+    print(f"{mode} — histórico das vazas certo logo após cada resultado nos {count} assentos", flush=True)
     assert final["phase"] == "game_over" and max(final["score"].values()) >= 24, final
     winner = max(final["score"], key=final["score"].get)
     for page in pages:

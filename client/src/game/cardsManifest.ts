@@ -1,53 +1,55 @@
 export type CardSuit = "Ouros" | "Bastos" | "Espadas" | "Copas";
 
+// Baralho gaúcho do Truco Tchê, servido de client/public/cartas.
+// 10 = prenda, 11 = gaúcho a cavalo, 12 = patrão.
 const CARD_PATHS: Record<CardSuit, Record<number, string>> = {
   "Ouros": {
-    "1": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-1.jpg",
-    "2": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-2.jpg",
-    "3": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-3.jpg",
-    "4": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-4.jpg",
-    "5": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-5.jpg",
-    "6": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-6.jpg",
-    "7": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-7.jpg",
-    "10": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-10.jpg",
-    "11": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-11.jpg",
-    "12": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/ouros-12.jpg"
+    "1": "/cartas/ouros-1.jpg",
+    "2": "/cartas/ouros-2.jpg",
+    "3": "/cartas/ouros-3.jpg",
+    "4": "/cartas/ouros-4.jpg",
+    "5": "/cartas/ouros-5.jpg",
+    "6": "/cartas/ouros-6.jpg",
+    "7": "/cartas/ouros-7.jpg",
+    "10": "/cartas/ouros-10.jpg",
+    "11": "/cartas/ouros-11.jpg",
+    "12": "/cartas/ouros-12.jpg"
   },
   "Bastos": {
-    "1": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-1.jpg",
-    "2": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-2.jpg",
-    "3": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-3.jpg",
-    "4": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-4.jpg",
-    "5": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-5.jpg",
-    "6": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-6.jpg",
-    "7": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-7.jpg",
-    "10": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-10.jpg",
-    "11": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-11.jpg",
-    "12": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/bastos-12.jpg"
+    "1": "/cartas/bastos-1.jpg",
+    "2": "/cartas/bastos-2.jpg",
+    "3": "/cartas/bastos-3.jpg",
+    "4": "/cartas/bastos-4.jpg",
+    "5": "/cartas/bastos-5.jpg",
+    "6": "/cartas/bastos-6.jpg",
+    "7": "/cartas/bastos-7.jpg",
+    "10": "/cartas/bastos-10.jpg",
+    "11": "/cartas/bastos-11.jpg",
+    "12": "/cartas/bastos-12.jpg"
   },
   "Espadas": {
-    "1": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-1.jpg",
-    "2": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-2.jpg",
-    "3": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-3.jpg",
-    "4": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-4.jpg",
-    "5": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-5.jpg",
-    "6": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-6.jpg",
-    "7": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-7.jpg",
-    "10": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-10.jpg",
-    "11": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-11.jpg",
-    "12": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/espadas-12.jpg"
+    "1": "/cartas/espadas-1.jpg",
+    "2": "/cartas/espadas-2.jpg",
+    "3": "/cartas/espadas-3.jpg",
+    "4": "/cartas/espadas-4.jpg",
+    "5": "/cartas/espadas-5.jpg",
+    "6": "/cartas/espadas-6.jpg",
+    "7": "/cartas/espadas-7.jpg",
+    "10": "/cartas/espadas-10.jpg",
+    "11": "/cartas/espadas-11.jpg",
+    "12": "/cartas/espadas-12.jpg"
   },
   "Copas": {
-    "1": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-1.jpg",
-    "2": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-2.jpg",
-    "3": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-3.jpg",
-    "4": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-4.jpg",
-    "5": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-5.jpg",
-    "6": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-6.jpg",
-    "7": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-7.jpg",
-    "10": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-10.jpg",
-    "11": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-11.jpg",
-    "12": "https://d2xsxph8kpxj0f.cloudfront.net/310519663158668192/CUt9vR7PFfxqb8MoERpcpk/truco-tche/cards/copas-12.jpg"
+    "1": "/cartas/copas-1.jpg",
+    "2": "/cartas/copas-2.jpg",
+    "3": "/cartas/copas-3.jpg",
+    "4": "/cartas/copas-4.jpg",
+    "5": "/cartas/copas-5.jpg",
+    "6": "/cartas/copas-6.jpg",
+    "7": "/cartas/copas-7.jpg",
+    "10": "/cartas/copas-10.jpg",
+    "11": "/cartas/copas-11.jpg",
+    "12": "/cartas/copas-12.jpg"
   }
 };
 

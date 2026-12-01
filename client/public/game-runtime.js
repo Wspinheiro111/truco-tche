@@ -657,7 +657,7 @@ function deal(){
   const thisMano=TT_G.mano;
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,table:[],rw:[],
+    target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,
@@ -736,6 +736,7 @@ function checkRound(){
     else if(huC.card.tv>aiC.card.tv)winner='hu';
     else winner='draw';
     TT_G.rw.push(winner);
+    TT_G.done=(TT_G.done||[]).concat([{ai:aiC.card,hu:huC.card,w:winner}]);
     const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiNameHtml()+' ganhou a rodada.');
     addHist(roundMessage);
     setPh(winner==='draw'?'⚖ Empate na vaza':(winner==='hu'?'🏆 Você ganhou a vaza!':'🏆 '+aiName()+' ganhou a vaza.'),winner==='hu'?'ph-play':'ph-wait');
@@ -1297,6 +1298,8 @@ function renderReadableCard(element, card, compact = false) {
   const src = cimg(card);
   if (src) {
     const art = document.createElement('img');
+    // Se a imagem não carregar, a carta volta a mostrar o valor e o naipe em texto.
+    art.addEventListener('error', () => element.classList.add('card-img-failed'), { once: true });
     art.src = src;
     art.alt = '';
     element.appendChild(art);
@@ -1316,6 +1319,41 @@ function renderTable(){
     const d=document.createElement('div');d.className='tc';
     renderReadableCard(d, card, true);
     (player==='ai'?at:ht).appendChild(d);
+  });
+  // Lugar da tua carta: tracejado com "Tua vez" (ou "Tu decide" quando cantaram pra ti)
+  if(!TT_G.table.some(t=>t.player==='hu')&&TT_G.pHand.length){
+    const slot=document.createElement('div');
+    const mine=TT_G.turn==='hu'&&['playing','truco_neg','envido_neg','flor_neg'].includes(TT_G.phase);
+    slot.className='g2-slot'+(mine?' on':'');
+    slot.setAttribute('aria-hidden','true');
+    slot.innerHTML=mine?(TT_G.phase==='playing'?'Tua<br>vez':'Tu<br>decide'):'';
+    ht.appendChild(slot);
+  }
+}
+// Linha embaixo do placar: mão, vaza, até quantos pontos e quanto vale a mão agora.
+function renderGameInfo(){
+  const el=document.getElementById('g2-info');if(!el||!TT_G)return;
+  const vaza=Math.min((TT_G.rw||[]).length+1,3);
+  const vale=TT_TP[TT_G.truLvl]||1;
+  el.innerHTML=`Mão ${TT_G.handNo||1} · ${vaza}ª vaza · jogo de <b>${TT_G.target} pontos</b> · a mão vale <b>${vale}</b>`;
+}
+// Vazas já jogadas, uma carta ao lado da outra, a vencedora com borda dourada.
+function renderWonTricks(){
+  const el=document.getElementById('g2-won');if(!el||!TT_G)return;
+  el.innerHTML='';
+  (TT_G.done||[]).forEach((v,i)=>{
+    const box=document.createElement('div');box.className='g2-trick';
+    const pair=document.createElement('div');pair.className='g2-pair';
+    [['hu','Tu'],['ai',aiName()]].forEach(([p,nm])=>{
+      const c=document.createElement('div');c.className='g2-mini'+(v.w===p?' win':'');
+      const card=document.createElement('div');card.className='tc';
+      renderReadableCard(card,v[p],true);
+      const lb=document.createElement('span');lb.className='g2-mini-lbl';lb.textContent=nm;
+      c.append(card,lb);pair.appendChild(c);
+    });
+    const tag=document.createElement('div');tag.className='g2-trick-tag';
+    tag.textContent=`${i+1}ª vaza: `+(v.w==='hu'?'tua':v.w==='ai'?aiName():'empate');
+    box.append(pair,tag);el.appendChild(box);
   });
 }
 // Cartas jogáveis respondem a clique, Tab, Enter e Espaço.
@@ -1353,13 +1391,37 @@ function renderHand(){
   });
   document.getElementById('hhint').textContent=can?'Toque para jogar':'';
 }
+// Botão da barra de jogadas: nome em cima e o que vale embaixo.
+function sideBtn(cls,onclick,title,sub){
+  return `<button class="sb ${cls}" onclick="${onclick}"><span class="sb-t">${title}</span><span class="sb-s">${sub}</span></button>`;
+}
+// O adversário cantou Truco (ou subiu) e a resposta é tua.
+function trucoAnswerOpen(){
+  return TT_G&&TT_G.phase==='truco_neg'&&TT_G.truChal==='ai'&&TT_G.turn==='hu'&&!TT_G._trucoAnswered;
+}
+function hideTrucoCall(){
+  const el=document.getElementById('g2-call');if(el){el.classList.add('hidden');el.innerHTML='';}
+}
 function renderSideBtns(){
   const sa=document.getElementById('sbtns');sa.innerHTML='';
+  if(trucoAnswerOpen()){
+    const lvl=TT_G.truLvl;
+    const fuga=lvl===2?1:TT_TP[lvl-1];
+    const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
+    const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!anyoneHasFlor&&TT_G.florChal===null;
+    const btns=[sideBtn('sb-yes','acceptTruco()','Aceitar','vale '+TT_TP[lvl])];
+    if(lvl<4)btns.push(sideBtn('sb-truco','humanRaiseTruco('+(lvl+1)+')',TT_TN[lvl+1],'vale '+TT_TP[lvl+1]));
+    if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
+    btns.push(sideBtn('sb-fold','refuseTruco()','Correr','perde '+fuga));
+    sa.innerHTML=btns.join('');
+    return;
+  }
+  hideTrucoCall();
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
   const btns=[];
   if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
-    const nm={2:'Truco',3:'Retruco',4:'Vale 4'}[TT_G.truLvl+1];
-    btns.push(`<button class="sb sb-truco" onclick="humanTruco()">🔥 ${nm}</button>`);
+    const lvl=TT_G.truLvl+1;
+    btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
   }
   // REGRA: Envido e Flor SÓ na 1ª rodada
   // No truco gaúcho, a flor SUBSTITUI o envido. Se qualquer jogador tem flor,
@@ -1367,13 +1429,13 @@ function renderSideBtns(){
   const isFirstRound=TT_G.rw.length===0;
   const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
   const canEnv=isFirstRound&&!TT_G.pfirst.hu&&!TT_G.envRes&&!anyoneHasFlor&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu';
-  if(canEnv)btns.push(`<button class="sb sb-envido" onclick="openEnvidoPick()">🎯 Envido</button>`);
-  // Flor: só o jogador que tem flor pode pedir, e apenas se ainda não foi chamada
-  if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(`<button class="sb sb-flor" onclick="humanFlor('flor')">🌸 Flor!</button>`);
-  btns.push(`<button class="sb sb-fold" onclick="humanFold()">🏳 Correr</button>`);
+  if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
+  // Flor: só aparece pra quem tem flor e enquanto não foi chamada
+  if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
+  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde 1'));
   sa.innerHTML=btns.join('');
 }
-function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderSideBtns();}
+function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderWonTricks();renderGameInfo();renderSideBtns();}
 
 // ══════════════════════════════════════════════════════════════
 //  HUMAN ACTIONS
@@ -1414,6 +1476,7 @@ function humanEnvido(action){
   TT_G.envChain.push(action);TT_G.envBet=newBet;
   TT_G.envChal='hu';TT_G.lastEnvChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='envido_neg';
   addHist(`Você cantou ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  renderSideBtns();
   showEnvidoReceived(action,newBet);
   setTimeout(aiRespondEnvido,1700);
 }
@@ -1446,33 +1509,18 @@ function humanFold(){
 function showTrucoModal(){
   SFX.truco();
   const lvl=TT_G.truLvl;
-  document.getElementById('mt-ttl').textContent=TT_TN[lvl]+'!';
-  const fuga=lvl===2?1:TT_TP[lvl-1];
-  document.getElementById('mt-stakes').innerHTML=`<strong>${TT_TP[lvl]} pontos</strong> em jogo · Recusar custa ${fuga}pt`;
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
-  const canRaise=TT_G.truChal==='ai'&&lvl<4;
-  // No truco gaúcho, flor substitui envido — bloquear se qualquer jogador tem flor
-  const anyoneHasFlor2=TT_G.hFlor.hu||TT_G.hFlor.ai;
-  const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!anyoneHasFlor2&&TT_G.florChal===null;
-  let html=`<div class="mb-row">
-    <button class="mb mb-yes" onclick="acceptTruco()">Quero!</button>
-    <button class="mb mb-no" onclick="refuseTruco()">Correr (${fuga}pt)</button>
-  </div>`;
-  if(canRaise)html+=`<button class="mb mb-raise" onclick="humanRaiseTruco(${lvl+1})">⬆ ${TT_TN[lvl+1]}!</button>`;
-  if(canEnv){
-    html+=`<hr class="divider"><div class="sec-mini">Pedir Envido antes de responder:</div>
-    <div class="mb-row">
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('envido')">Envido<span class="mb-note">2pts aceito · 1pt recusado</span></button>
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('real_envido')">Real Env.<span class="mb-note">3pts aceito · 1pt recusado</span></button>
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('falta_envido')">Falta Env.<span class="mb-note">${falta}pts aceito · 1pt recusado</span></button>
-    </div>`;
+  TT_G._trucoAnswered=false;
+  const call=document.getElementById('g2-call');
+  if(call){
+    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
+    call.classList.remove('hidden');
   }
-  document.getElementById('mt-btns').innerHTML=html;
-  openModal('m-truco');setPh('🔥 '+TT_TN[lvl],'ph-truco');
+  renderTable();renderGameInfo();renderSideBtns();
+  setPh('🔥 '+TT_TN[lvl],'ph-truco');
 }
 
 function acceptTruco(){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();
   closeModal('m-truco');SFX.click();
   addHist(`Você aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_TN[TT_G.truLvl]} aceito! 🔥`,'info');
   let nt=TT_G.truChal;
@@ -1484,6 +1532,7 @@ function acceptTruco(){
 }
 
 function refuseTruco(){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
@@ -1494,6 +1543,7 @@ function refuseTruco(){
 }
 
 function humanRaiseTruco(lvl){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.truco();
   TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);setTimeout(aiRespondTruco,1500);
@@ -1583,6 +1633,7 @@ function humanCounter(action){
   addHist(`Você subiu para ${action.replace(/_/g,' ')}! (${newBet}pts)`);
   SFX.envido();
   // Mostrar modal de espera enquanto a IA decide
+  renderSideBtns();
   showEnvidoReceived(action,newBet);
   setTimeout(aiRespondEnvido,1700);
 }
@@ -5895,6 +5946,7 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    markOnlineTrickGap();
     console.warn('[SIO] Disconnected:', reason);
     if (reason === 'io server disconnect') {
       console.log('[SIO] Server forced disconnect, attempting to reconnect...');
@@ -5934,6 +5986,7 @@ function ensureSocket() {
   // ── Game Events ──
   sio.on('game_started', (data) => {
     sioGameActive = true;
+    resetOnlineTrickHistory();
     scheduleOnlineStateSync();
     // Parar countdown da sala
     stopRoomCountdown();
@@ -5964,6 +6017,7 @@ function ensureSocket() {
       restorePendingOnlineNegotiation(data);
     }
     window._ogOpponentPresence = 'online';
+    syncOnlineTrickHistory(data);
     sioGameState = data;
     if (data && Array.isArray(data.roundWins) && data.roundWins.length === 0 && window._ogResolvedTrick) {
       clearOnlineResolvedTrick();
@@ -5975,6 +6029,10 @@ function ensureSocket() {
   });
 
   sio.on('round_result', (data) => {
+    rememberOnlineTrick(data, sioGameState);
+    // O servidor manda o estado antes do resultado da vaza: nas duplas e trios a vaza
+    // nova entra no histórico agora, sem redesenhar a mesa (o tempo da jogada segue).
+    if (data.teamGame && sioGameState && sioGameState.isTeamGame) renderOnlineDoneTricks(sioGameState, sioGameState);
     // Flash round result
     const myResult = data.teamGame ? sioGameState?.team : sioRole;
     const msg = data.result === 'draw' ? 'Empate na rodada!' :
@@ -7849,6 +7907,153 @@ function renderTournamentBracket(data) {
 const SUIT_SYMBOLS = { Espadas: '🗡️', Bastos: '🪵', Copas: '🏆', Ouros: '🪙', espadas: '🗡️', bastos: '🪵', copas: '🏆', ouros: '🪙' };
 const CARD_VALUES_DISPLAY = { 1:'A', 2:'2', 3:'3', 4:'4', 5:'5', 6:'6', 7:'7', 10:'S', 11:'C', 12:'R' };
 window._ogResolvedTrick = window._ogResolvedTrick || null;
+// Vazas já jogadas na mão atual, guardadas aqui conforme o servidor avisa cada uma.
+// Cada vaza guarda o próprio número e as vazas anteriores como estavam: depois de
+// recarregar, a 2ª continua sendo a 2ª. O histórico fica preso à mão: à sala, ao lugar
+// na mesa, a quem é mão e à vira. Como quem é mão e a vira podem se repetir em outra
+// mão, o histórico só sobrevive a uma retomada (reconexão ou sincronização) quando dá
+// para confirmar que é a mesma mão: o placar não mudou (toda mão vale ao menos um ponto)
+// e as vazas conferem com as do servidor. Na dúvida, o histórico é descartado; nunca se
+// inventa vaza.
+window._ogDoneTricks = (window._ogDoneTricks && !Array.isArray(window._ogDoneTricks)) ? window._ogDoneTricks : { key: '', tricks: [] };
+
+function onlineTrickCardId(card) {
+  return card ? `${card.rank}|${String(card.suit || '').toLowerCase()}` : '';
+}
+
+function onlineTrickHandKey(state) {
+  if (!state) return '';
+  return [state.roomCode || '', state.myRole || '', state.handMano || '', onlineTrickCardId(state.vira)].join('|');
+}
+
+function onlineTrickScore(state) {
+  const score = state && state.score && typeof state.score === 'object' ? state.score : {};
+  return Object.keys(score).sort().map(side => `${side}:${score[side]}`).join(',');
+}
+
+function onlineTrickStore(key) {
+  let store = window._ogDoneTricks;
+  if (!store || Array.isArray(store) || store.key !== key) {
+    store = window._ogDoneTricks = { key, tricks: [], seen: null, gap: false };
+  }
+  return store;
+}
+
+// A conexão caiu: o que vier depois é uma retomada e precisa ser confirmado.
+function markOnlineTrickGap() {
+  const store = window._ogDoneTricks;
+  if (store && !Array.isArray(store)) store.gap = true;
+}
+
+function resetOnlineTrickHistory() {
+  window._ogDoneTricks = { key: '', tricks: [], seen: null, gap: false };
+}
+
+const sameRoundWinsPrefix = (a, b) => a.slice(0, Math.min(a.length, b.length)).every((result, index) => result === b[index]);
+
+// Chamado a cada estado recebido do servidor, antes de desenhar a mesa.
+function syncOnlineTrickHistory(state) {
+  if (!state) return;
+  const store = onlineTrickStore(onlineTrickHandKey(state));
+  const roundWins = (Array.isArray(state.roundWins) ? state.roundWins : []).map(String);
+  const score = onlineTrickScore(state);
+  const recovering = Boolean(state.reconnected || state.synchronized || store.gap);
+  if (!roundWins.length) {
+    store.tricks = [];
+  } else if (store.tricks.length) {
+    // Ao vivo, cada mudança chega na ordem e o placar pode mudar dentro da mão (ao fim
+    // dela). Numa retomada pode ter faltado estado no meio: só é a mesma mão se o placar
+    // for o mesmo do último estado visto.
+    const seen = store.seen;
+    const sameHand = Boolean(seen) && sameRoundWinsPrefix(seen.roundWins, roundWins) && (!recovering || seen.score === score);
+    if (!sameHand) store.tricks = [];
+  }
+  store.seen = { roundWins, score };
+  store.gap = false;
+}
+
+function rememberOnlineTrick(data, state) {
+  if (!data || !Array.isArray(data.cards) || !data.cards.length) return null;
+  const roundWins = Array.isArray(data.roundWins) ? data.roundWins.map(String) : [];
+  const store = onlineTrickStore(onlineTrickHandKey(state || sioGameState));
+  const number = roundWins.length || ((store.tricks[store.tricks.length - 1]?.number || 0) + 1);
+  store.tricks = store.tricks.filter(trick => trick.number < number);
+  store.tricks.push({
+    number,
+    before: roundWins.slice(0, number - 1).join(','),
+    cards: data.cards, result: String(data.result), teamGame: Boolean(data.teamGame),
+  });
+  return store.tricks[store.tricks.length - 1];
+}
+
+// Vazas da mão atual que conferem com o estado do servidor. Uma vaza guardada precisa ter
+// as vazas anteriores e o próprio resultado iguais aos do servidor, e nenhuma carta dela
+// pode estar na mão, na vira ou numa vaza em andamento (num mesmo baralho as cartas não se
+// repetem). Nas duplas, a última vaza ainda confere com a que o servidor manda. Se alguma
+// vaza não confere, o histórico é de outra mão e é todo descartado.
+function onlineTricksForState(state) {
+  const roundWins = (state && Array.isArray(state.roundWins) ? state.roundWins : []).map(String);
+  const store = onlineTrickStore(onlineTrickHandKey(state));
+  if (!roundWins.length) { store.tricks = []; return []; }
+  const taken = new Set([...(Array.isArray(state.myHand) ? state.myHand : []), state.vira].filter(Boolean).map(onlineTrickCardId));
+  // Ao fim da mão a mesa ainda mostra a última vaza; no meio dela, a mesa é a vaza seguinte.
+  if (state.phase !== 'between_hands' && state.phase !== 'game_over') {
+    (Array.isArray(state.table) ? state.table : []).forEach(entry => taken.add(onlineTrickCardId(entry && entry.card)));
+  }
+  const last = state.lastTrick && Array.isArray(state.lastTrick.cards) ? state.lastTrick : null;
+  const cardsOf = cards => cards.map(entry => onlineTrickCardId(entry && entry.card)).sort().join(',');
+  const shown = store.tricks.filter(trick => trick.number <= roundWins.length);
+  const consistent = shown.every(trick =>
+    trick.before === roundWins.slice(0, trick.number - 1).join(',')
+    && trick.result === roundWins[trick.number - 1]
+    && trick.cards.every(entry => !taken.has(onlineTrickCardId(entry && entry.card)))
+    && (!last || trick.number !== roundWins.length || (String(last.result) === trick.result && cardsOf(last.cards) === cardsOf(trick.cards))));
+  if (!consistent) { store.tricks = []; return []; }
+  return shown.sort((a, b) => a.number - b.number);
+}
+
+// Vazas já jogadas lado a lado, pequenas, com a carta vencedora marcada.
+function renderOnlineDoneTricks(state, teamState) {
+  const target = document.getElementById(teamState ? 'og-won-team' : 'og-won');
+  const other = document.getElementById(teamState ? 'og-won' : 'og-won-team');
+  if (other) { other.replaceChildren(); delete other.dataset.key; }
+  const tricks = onlineTricksForState(teamState || state);
+  if (!target) return;
+  const key = JSON.stringify([teamState ? 'team' : 'duo', onlineTrickHandKey(teamState || state), tricks]);
+  if (target.dataset.key === key) return;
+  target.dataset.key = key;
+  const nameOf = role => {
+    if (teamState) return teamState.participants?.find(p => p.role === role)?.userName || '';
+    return role === state.myRole ? 'Tu' : (state.opponentName || 'Adversário');
+  };
+  target.replaceChildren(...tricks.map(trick => {
+    const box = document.createElement('div'); box.className = 'g2-trick';
+    const pair = document.createElement('div'); pair.className = 'g2-pair';
+    let entries = trick.cards;
+    if (teamState) {
+      // Nas duplas, só a carta que levou a vaza.
+      const winners = trick.cards.filter(entry => entry.team === trick.result);
+      entries = winners.length ? [winners.reduce((best, entry) => ((entry.card?.tv ?? 0) > (best.card?.tv ?? 0) ? entry : best))] : [];
+    } else {
+      entries = [...trick.cards].sort((a, b) => (a.player === state.myRole ? -1 : b.player === state.myRole ? 1 : 0));
+    }
+    entries.forEach(entry => {
+      const mini = document.createElement('div');
+      const won = teamState ? true : entry.player === trick.result;
+      mini.className = 'g2-mini' + (won ? ' win' : '');
+      const card = document.createElement('div'); card.className = 'tc';
+      if (entry.card) renderReadableCard(card, entry.card, true);
+      const label = document.createElement('span'); label.className = 'g2-mini-lbl'; label.textContent = nameOf(entry.player);
+      mini.append(card, label);
+      pair.appendChild(mini);
+    });
+    const myTeam = teamState ? teamState.team : state.myRole;
+    const who = trick.result === 'draw' ? 'empate' : trick.result === myTeam ? (teamState ? 'nossa' : 'tua') : (teamState ? 'deles' : (state.opponentName || 'Adversário'));
+    const tag = document.createElement('div'); tag.className = 'g2-trick-tag'; tag.textContent = `${trick.number}ª vaza: ${who}`;
+    box.append(pair, tag);
+    return box;
+  }));
+}
 window._ogResolvedTrickTimer = window._ogResolvedTrickTimer || null;
 
 function clearOnlineResolvedTrick() {
@@ -7916,6 +8121,9 @@ function renderTeamSeats(state) {
   const game = document.getElementById('online-game');
   board.hidden = !state;
   game.classList.toggle('team-mode', Boolean(state));
+  // O relógio da jogada mora no assento da vez nas duplas; volta pro lugar antes de redesenhar.
+  const turnTimer = document.getElementById('og-turn-timer');
+  if (turnTimer && board.contains(turnTimer)) game.insertBefore(turnTimer, game.querySelector('.og-opp-strip'));
   if (!state) {
     delete board.dataset.rendered;
     return;
@@ -7935,28 +8143,54 @@ function renderTeamSeats(state) {
   const cards = new Map(played.map(entry => [entry.player, entry.card]));
   const participants = [...state.participants].sort((a, b) => a.seat - b.seat);
   const winner = participants.find(player => player.role === state.lastTrick?.winningPlayer);
-  const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
+  const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, state.handMano, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
   if (board.dataset.rendered === boardKey) return;
   board.dataset.rendered = boardKey;
   vira.textContent = state.vira ? `Vira: ${state.vira.rank === 1 ? 'A' : state.vira.rank} ${state.vira.suit}` : '';
 
   seats.dataset.teamSize = String(state.teamSize);
+  // Tu embaixo; os outros em volta da mesa, na ordem em que jogam (o próximo à tua direita).
+  const me = participants.find(player => player.role === state.myRole);
+  const total = participants.length;
+  const positions = total === 4 ? ['bottom', 'right', 'top', 'left'] : ['bottom', 'right', 'top-right', 'top', 'top-left', 'left'];
   seats.replaceChildren(...participants.map(player => {
     const seat = document.createElement('article');
     seat.className = 'og-seat';
     seat.dataset.seat = player.role;
     seat.dataset.team = player.team;
+    const offset = me ? ((player.seat - me.seat) % total + total) % total : 0;
+    seat.dataset.pos = positions[offset] || 'top';
+    seat.classList.toggle('is-me', player.role === state.myRole);
+    seat.classList.toggle('is-partner', player.role !== state.myRole && player.team === state.team);
     seat.classList.toggle('is-current', player.role === activeSeat);
     if (player.role === activeSeat) seat.setAttribute('aria-current', 'true');
 
+    const avatar = document.createElement('div');
+    avatar.className = 'og-seat-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = (player.userName || '?').trim().charAt(0).toUpperCase();
+    if (player.role === state.handMano) {
+      const mao = document.createElement('span');
+      mao.className = 'og-seat-mao';
+      mao.textContent = 'mão';
+      avatar.appendChild(mao);
+    }
     const label = document.createElement('div');
     label.className = 'og-seat-label';
-    label.textContent = `Equipe ${player.team} · ${player.role === state.myRole ? 'Você' : 'Lugar ' + player.seat}`;
+    label.textContent = player.role === state.myRole ? 'Tu'
+      : player.team === state.team ? 'teu parceiro' : `Equipe ${player.team}`;
     const name = document.createElement('strong');
     name.className = 'og-seat-name';
     name.textContent = player.userName;
     name.title = player.userName;
-    if (player.role === activeSeat) name.setAttribute('aria-label', player.userName + ', na vez');
+    // O selo "mão" fica no avatar, que o leitor de tela pula; o nome diz quem é mão e quem joga.
+    const spoken = [player.role === state.handMano ? 'é a mão' : '', player.role === activeSeat ? 'na vez' : ''].filter(Boolean);
+    if (spoken.length) {
+      const extra = document.createElement('span');
+      extra.className = 'og-sr-only';
+      extra.textContent = ', ' + spoken.join(', ');
+      name.appendChild(extra);
+    }
     const slot = document.createElement('div');
     slot.className = 'og-seat-card';
     const card = cards.get(player.role);
@@ -7965,12 +8199,20 @@ function renderTeamSeats(state) {
       slot.classList.toggle('og-winning-card', showLastTrick && player.role === winner?.role);
       renderReadableCard(slot, card, true);
     } else if (player.role !== state.myRole && state.cardCounts[player.role] > 0) {
-      const back = document.createElement('img');
-      back.src = CARD_BACK;
-      back.alt = '';
-      slot.appendChild(back);
+      // Verso igual ao das outras mesas: uma carta virada para cada carta na mão.
+      slot.classList.add('og-seat-backs');
+      slot.setAttribute('aria-label', `${state.cardCounts[player.role]} ${state.cardCounts[player.role] === 1 ? 'carta' : 'cartas'} na mão`);
+      for (let i = 0; i < state.cardCounts[player.role]; i++) {
+        const back = document.createElement('div');
+        back.className = 'ai-bk';
+        const img = document.createElement('img');
+        img.src = CARD_BACK;
+        img.alt = '';
+        back.appendChild(img);
+        slot.appendChild(back);
+      }
     }
-    seat.append(label, name, slot);
+    seat.append(avatar, name, label, slot);
     return seat;
   }));
 
@@ -7998,9 +8240,18 @@ function normalizeTeamStateForTable(state) {
   };
 }
 
+// Nome da jogada em cima e o que ela vale embaixo, igual à mesa contra o computador.
+function setOnlineBtnLabel(button, title, sub) {
+  const t = document.createElement('span'); t.className = 'sb-t'; t.textContent = title;
+  const s = document.createElement('span'); s.className = 'sb-s'; s.textContent = sub;
+  button.replaceChildren(t, s);
+  button.setAttribute('aria-label', `${title}, ${sub}`);
+}
+
 function renderOnlineGame(state) {
   const teamState = state.isTeamGame ? state : null;
   renderTeamSeats(teamState);
+  renderOnlineDoneTricks(state, teamState);
   if (teamState) state = normalizeTeamStateForTable(state);
   // ── Computed flags (must be first) ──
   const isMyTurn = state.currentPlayer === state.myRole && state.phase === 'playing';
@@ -8067,10 +8318,15 @@ function renderOnlineGame(state) {
       turnTimerEl.style.display = 'none';
       if (window._ogTurnTimerInterval) { clearInterval(window._ogTurnTimerInterval); window._ogTurnTimerInterval = null; }
     }
+    // Nas duplas a barrinha fica embaixo do jogador da vez.
+    const currentSeatEl = teamState ? document.querySelector('#og-team-seats .og-seat.is-current') : null;
+    if (currentSeatEl && turnTimerEl.parentElement !== currentSeatEl) currentSeatEl.appendChild(turnTimerEl);
   }
   // ── Opponent name strip ──
   const oppNameStrip = document.getElementById('og-opp-name-strip');
   if (oppNameStrip) oppNameStrip.textContent = state.opponentName || 'Adversário';
+  const oppTableLabel = document.getElementById('og-fz-opp-lbl');
+  if (oppTableLabel) oppTableLabel.textContent = state.opponentName || 'Adversário';
   // ── Vira card ──
   const viraWrap = document.getElementById('og-vira-wrap');
   const viraCard = document.getElementById('og-vira-card');
@@ -8203,20 +8459,27 @@ function renderOnlineGame(state) {
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
   const showActions = !resolvedTrick && isMyTurn;
-  const actionsKey = showActions
-    ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor])
-    : '';
+  // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
+  const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
+  const trucoCall = document.getElementById('m-online-truco');
+  const actionsKey = trucoCall
+    ? 'truco:' + trucoCall.dataset.level
+    : showActions
+      ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
+      : '';
   // Updates with the same actions must preserve focus and the target of a tap.
   if (actionsEl.dataset.actionsKey === actionsKey) return;
   actionsEl.dataset.actionsKey = actionsKey;
   actionsEl.replaceChildren();
-  if (showActions) {
+  if (trucoCall) {
+    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level));
+  } else if (showActions) {
     // Truco button
     if (state.canTruco) {
       const trucoBtn = document.createElement('button');
       trucoBtn.className = 'sb sb-truco';
-      const tLvl = state.trucoLevel || 1;
-      trucoBtn.textContent = tLvl <= 1 ? '🔥 Truco' : tLvl === 2 ? '🔥 Retruco' : '💀 Vale 4';
+      const nextLvl = Math.min((state.trucoLevel || 1) + 1, 4);
+      setOnlineBtnLabel(trucoBtn, TT_TN[nextLvl], 'vale ' + TT_TP[nextLvl]);
       trucoBtn.onclick = () => emitOnlineGameplayAction('call_truco', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8227,7 +8490,7 @@ function renderOnlineGame(state) {
     if (state.canEnvido) {
       const envidoBtn = document.createElement('button');
       envidoBtn.className = 'sb sb-envido';
-      envidoBtn.textContent = '🎯 Envido';
+      setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
       envidoBtn.onclick = openOnlineEnvidoPicker;
       actionsEl.appendChild(envidoBtn);
     }
@@ -8235,7 +8498,7 @@ function renderOnlineGame(state) {
     if (state.canFlor) {
       const florBtn = document.createElement('button');
       florBtn.className = 'sb sb-flor';
-      florBtn.textContent = '🌸 Flor';
+      setOnlineBtnLabel(florBtn, 'Flor', 'tens ' + myHandPts);
       florBtn.onclick = () => emitOnlineGameplayAction('call_flor', { action: 'flor' }, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8246,7 +8509,7 @@ function renderOnlineGame(state) {
     if (!state.isTeamGame) {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'sb sb-fold';
-      foldBtn.textContent = '🏳 Correr';
+      setOnlineBtnLabel(foldBtn, 'Correr', 'perde 1');
       foldBtn.onclick = () => sio.emit('fold_hand', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8313,31 +8576,50 @@ if (new URLSearchParams(window.location.search).has('layoutAudit')) {
 }
 
 // ── Modals for Truco/Envido/Flor challenges ──
+// Pedido de Truco recebido no online: faixa na mesa e resposta na barra de baixo,
+// igual à mesa contra o computador. A faixa guarda o id antigo da janela para que
+// fechar, restaurar e responder continuem passando pelo mesmo caminho.
 function showOnlineTrucoModal(data) {
   const { level } = data;
   const name = TT_TN[level];
   const points = TT_TP[level];
   const previousPoints = TT_TP[level - 1];
-  const nextName = TT_TN[level + 1];
   if (!name || !previousPoints) return;
   const current = document.getElementById('m-online-truco');
   if (current?.dataset.level === String(level)) return;
   current?.remove();
 
-  document.body.insertAdjacentHTML('beforeend', `
-    <div class="modal" id="m-online-truco" role="dialog" aria-modal="true"
-      aria-labelledby="online-truco-title" data-level="${level}">
-      <div class="sheet online-truco-sheet">
-        <div class="sh-ttl" id="online-truco-title">${name}</div>
-        <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
-        <div class="sh-stakes"><strong>${points} pontos</strong> em jogo · Correr concede ${previousPoints} ${previousPoints === 1 ? 'ponto' : 'pontos'}</div>
-        <div class="mbtns">
-          <button type="button" class="mb mb-yes" onclick="respondToOnlineBid('m-online-truco', 'accept_truco')">Aceitar</button>
-          ${nextName ? `<button type="button" class="mb mb-raise" onclick="respondToOnlineBid('m-online-truco', 'raise_truco')">Pedir ${nextName} · ${TT_TP[level + 1]} pontos</button>` : ''}
-          <button type="button" class="mb mb-no" onclick="respondToOnlineBid('m-online-truco', 'refuse_truco')">Correr</button>
-        </div>
-      </div>
-    </div>`);
+  const banner = document.createElement('div');
+  banner.id = 'm-online-truco';
+  banner.className = 'og-call';
+  banner.dataset.level = String(level);
+  banner.setAttribute('role', 'status');
+  banner.setAttribute('aria-live', 'assertive');
+  const text = document.createElement('span');
+  const strong = document.createElement('b');
+  strong.textContent = name + '!';
+  text.append(`${data.callerName || 'Adversário'} cantou `, strong, ` Vale ${points}`);
+  banner.appendChild(text);
+  (document.querySelector('#online-game .og-mesa') || document.body).appendChild(banner);
+  if (sioGameState) renderOnlineGame(sioGameState);
+}
+
+// Botões da resposta ao Truco na barra do online.
+function renderOnlineTrucoAnswer(actionsEl, level) {
+  const nextName = TT_TN[level + 1];
+  // Correr do Truco entrega 1; do Retruco e do Vale Quatro, o nível anterior.
+  const refusePoints = level === 2 ? 1 : TT_TP[level - 1];
+  const make = (cls, title, sub, action) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sb ' + cls;
+    setOnlineBtnLabel(button, title, sub);
+    button.onclick = () => respondToOnlineBid('m-online-truco', action);
+    return button;
+  };
+  actionsEl.append(make('sb-yes', 'Aceitar', 'vale ' + TT_TP[level], 'accept_truco'));
+  if (nextName) actionsEl.append(make('sb-truco', nextName, 'vale ' + TT_TP[level + 1], 'raise_truco'));
+  actionsEl.append(make('sb-fold', 'Correr', 'perde ' + refusePoints, 'refuse_truco'));
 }
 
 function respondToOnlineBid(modalId, action, payload = {}) {
@@ -8346,11 +8628,16 @@ function respondToOnlineBid(modalId, action, payload = {}) {
     toast('Aguarde a reconexão para responder.', 'warn');
     return;
   }
-  const buttons = modal.querySelectorAll('button');
+  // A resposta ao Truco fica na barra de jogadas, fora da faixa.
+  const buttons = modalId === 'm-online-truco'
+    ? document.querySelectorAll('#og-actions button')
+    : modal.querySelectorAll('button');
   buttons.forEach(button => { button.disabled = true; });
   emitOnlineGameplayAction(action, payload, result => {
-    if (result?.ok) modal.remove();
-    else {
+    if (result?.ok) {
+      modal.remove();
+      if (modalId === 'm-online-truco' && sioGameState) renderOnlineGame(sioGameState);
+    } else {
       buttons.forEach(button => { button.disabled = false; });
       toast(result?.error || 'Não foi possível responder. Tente novamente.', 'warn');
     }
@@ -8394,6 +8681,8 @@ function showOnlineSideBid(kind, title, data, raise = null) {
 function closeOnlineModal(id) {
   const el = document.getElementById(id);
   if (el) el.remove();
+  // Sem a faixa do Truco, a barra volta às jogadas normais.
+  if (el && id === 'm-online-truco' && sioGameState) renderOnlineGame(sioGameState);
 }
 
 function showOnlineGameOver(isWin, data, youLeft = false) {

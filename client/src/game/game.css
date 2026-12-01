@@ -2120,6 +2120,13 @@ body:has(.modal:not(.hidden)) .toast {
   top: calc(1.1rem + env(safe-area-inset-top, 0px));
   bottom: auto;
 }
+/* Nas mesas novas a barra de jogadas (e a resposta ao Truco) fica embaixo: o aviso vai
+   para o topo também durante a partida, contra o Gauchão e no online. */
+body:has(#game.g2.on) .toast,
+body:has(#online-game.on) .toast {
+  top: calc(1.1rem + env(safe-area-inset-top, 0px));
+  bottom: auto;
+}
 
 /* O guia da primeira partida espera atrás de um pedido de Truco, Envido ou Flor:
    enquanto o modal está aberto, o balão e o escurecimento somem e voltam depois. */
@@ -2128,3 +2135,439 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 /* Aviso de ação irreversível: vermelho escuro na folha clara, claro na folha escura. */
 .sh-warn { color: var(--red); }
 .dark .sh-warn { color: #ff8080; }
+
+/* ══════════════════════════════════════════════════════════════
+   MESA NOVA (prévia aprovada pelo W9, 01/12)
+   Placar em pílula, mesa de feltro com o rival em cima, vazas
+   já jogadas lado a lado, "Tua vez" tracejado, mão embaixo e
+   botões que dizem quanto vale cada jogada.
+══════════════════════════════════════════════════════════════ */
+/* nas mesas novas a arte da carta já mostra o valor; a legenda volta se a imagem falhar */
+:is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed) .card-caption{display:none}
+:is(#game.g2,#online-game) .readable-card.card-img-failed img{display:none}
+.og-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+#game.g2{
+  --g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-gold-d:#a8781a;--g2-rust:#e07a5f;
+  --g2-ink:#2a1a0e;--g2-muted:#d8c3a0;--g2-wood:#5c3720;--g2-felt-in:#2a7049;--g2-felt-out:#123c25;
+  background:
+    repeating-linear-gradient(90deg,rgba(0,0,0,.18) 0 2px,transparent 2px 80px),
+    linear-gradient(180deg,#3d2718 0%,#2b1a0f 100%);
+  color:var(--g2-cream);
+}
+#game.g2 .g2-hdr{
+  background:none;border:0;backdrop-filter:none;
+  flex-direction:column;justify-content:center;gap:.3rem;padding:.55rem .7rem .25rem;
+}
+#game.g2 .g2-score{
+  display:inline-flex;align-items:baseline;gap:.55rem;
+  background:#4a2c17;border:2px solid #8a6a3c;border-radius:16px;
+  padding:.2rem 1.3rem;box-shadow:0 4px 12px rgba(0,0,0,.35);
+}
+#game.g2 .g2-score-name{font-size:1rem;font-weight:800;color:var(--g2-cream);letter-spacing:0;text-transform:none}
+#game.g2 .g2-score-x{color:var(--g2-muted);font-weight:700}
+#game.g2 .g-snum,#game.g2 .g-snum.ai,#game.g2 .g-snum.hu{
+  font-family:Georgia,'Times New Roman',serif;font-size:2.1rem;color:var(--g2-gold);text-shadow:none;
+}
+#game.g2 .g2-info{font-size:.8rem;color:var(--g2-muted);text-align:center}
+#game.g2 .g2-info b{color:var(--g2-gold)}
+#game.g2 .timer-bar{background:rgba(0,0,0,.25);margin:0 auto;width:min(920px,94%);border-radius:3px}
+#game.g2 .timer-fill{background:var(--g2-gold)}
+
+#game.g2 .g2-felt-wrap{padding:.45rem .55rem;min-height:0}
+#game.g2 .g2-felt{
+  width:min(940px,100%);height:100%;max-height:600px;
+  background:radial-gradient(ellipse at 50% 42%,var(--g2-felt-in) 0%,#1d5536 55%,var(--g2-felt-out) 100%);
+  border:0;border-radius:34px;
+  box-shadow:inset 0 0 50px rgba(0,0,0,.35),0 10px 26px rgba(0,0,0,.45);
+  flex-direction:column;align-items:stretch;justify-content:space-between;gap:.35rem;padding:.8rem .7rem .7rem;
+}
+#game.g2 .g2-felt::before{border-radius:inherit}
+
+/* rival no alto da mesa */
+#game.g2 .g2-opp{background:none;border:0;padding:0;gap:.45rem;align-items:center;flex:none;width:auto;min-height:0}
+#game.g2 .opp-top{display:flex;align-items:center;justify-content:center;gap:.7rem;flex-wrap:wrap}
+#game.g2 .opp-identity{display:flex;align-items:center;gap:.55rem}
+#game.g2 .opp-av{
+  width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:1.9rem;
+  background:#f6e9cc;border:3px solid var(--g2-gold);box-shadow:0 3px 8px rgba(0,0,0,.35);filter:none;
+}
+#game.g2 .g2-opp-line{display:flex;align-items:center;gap:.4rem}
+#game.g2 .opp-nm{font-size:1.08rem;font-weight:800;color:var(--g2-cream)}
+#game.g2 .opp-sb{font-size:.74rem;color:var(--g2-muted);font-style:normal}
+#game.g2 .mano-badge{background:var(--g2-gold);color:#3a2606;border:0;font-weight:900;font-size:.68rem;padding:.08rem .5rem;margin:0}
+#game.g2 .bubble{
+  background:var(--g2-cream);color:var(--g2-ink);border:0;border-radius:14px;
+  font-style:normal;font-weight:700;font-size:.8rem;max-width:220px;padding:.4rem .8rem;
+  box-shadow:0 3px 8px rgba(0,0,0,.25);backdrop-filter:none;
+}
+#game.g2 .ai-bks{gap:.35rem}
+#game.g2 .ai-bk{width:40px;height:60px;border-radius:6px;border:2px solid var(--g2-cream)}
+
+/* faixa quando o rival canta */
+#game.g2 .g2-call{
+  align-self:center;display:flex;align-items:center;gap:.55rem;
+  background:rgba(10,30,18,.88);color:var(--g2-cream);border-radius:999px;
+  padding:.45rem 1.1rem .45rem .5rem;font-weight:800;font-size:1rem;box-shadow:0 6px 16px rgba(0,0,0,.35);
+  animation:fadeUp .2s ease;
+}
+#game.g2 .g2-call b{color:var(--g2-gold)}
+#game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;color:var(--g2-ink);border:2px solid var(--g2-gold);font-size:1.25rem}
+
+/* centro da mesa */
+#game.g2 .g2-play{flex:1;min-height:7rem;display:flex;align-items:center;justify-content:center;gap:clamp(.6rem,3vw,1.6rem);container-type:size}
+/* cartas jogadas cabem no espaço do meio: o nome embaixo nunca encosta nas bolinhas */
+#game.g2 .g2-vazas{margin-top:.15rem}
+#game.g2 .g2-play .fz{gap:.4rem}
+#game.g2 .g2-play .fz-cards{min-height:0;gap:.4rem}
+#game.g2 .g2-play .fz-lbl{
+  font-size:.78rem;font-weight:800;letter-spacing:0;text-transform:none;color:var(--g2-cream);
+  background:rgba(10,30,18,.85);border-radius:999px;padding:.2rem .8rem;
+}
+#game.g2 .fz-cards:empty+.fz-lbl,
+#game.g2 .fz-cards:has(.g2-slot)+.fz-lbl{display:none}
+#game.g2 .g2-play .tc{
+  width:clamp(78px,22vw,124px);height:auto;aspect-ratio:2/3;border:0;border-radius:9px;
+  box-shadow:0 8px 18px rgba(0,0,0,.4);
+}
+#game.g2 .g2-play .tc,#game.g2 .g2-play .g2-slot{width:min(clamp(78px,22vw,124px),calc((100cqh - 2.8rem) * .6667))}
+#game.g2 .g2-play .fz-ai .tc{transform:rotate(-3deg)}
+#game.g2 .g2-slot{
+  width:clamp(78px,22vw,124px);aspect-ratio:2/3;border-radius:14px;
+  border:3px dashed rgba(242,185,56,.35);display:grid;place-items:center;text-align:center;
+  font-weight:900;font-size:clamp(.95rem,3.6vw,1.25rem);line-height:1.15;color:var(--g2-gold);
+}
+#game.g2 .g2-play .g2-slot{font-size:min(clamp(.95rem,3.6vw,1.25rem),calc((100cqh - 2.8rem) * .13))}
+#game.g2 .g2-slot.on{border-color:var(--g2-gold);background:rgba(242,185,56,.12);box-shadow:0 0 18px rgba(242,185,56,.18)}
+
+/* vazas já jogadas: lado a lado, pequenas, sem uma tapar a outra */
+#game.g2 .g2-won{display:flex;gap:.7rem;align-items:flex-start}
+#game.g2 .g2-won:empty{display:none}
+#game.g2 .g2-trick{display:flex;flex-direction:column;align-items:center;gap:.3rem}
+#game.g2 .g2-pair{display:flex;gap:.3rem}
+#game.g2 .g2-mini{display:flex;flex-direction:column;align-items:center;gap:.15rem}
+#game.g2 .g2-mini .tc{width:clamp(40px,10.5vw,58px);height:auto;aspect-ratio:2/3;border:2px solid transparent;border-radius:6px;transform:none;box-shadow:0 3px 8px rgba(0,0,0,.35);animation:none}
+#game.g2 .g2-mini.win .tc{border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.35),0 3px 8px rgba(0,0,0,.35)}
+#game.g2 .g2-mini:not(.win) .tc{opacity:.85}
+#game.g2 .g2-mini-lbl{font-size:.62rem;font-weight:700;color:#cfe3d3;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#game.g2 .g2-trick-tag{font-size:.7rem;font-weight:800;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.15rem .6rem;white-space:nowrap}
+
+/* bolinhas das vazas */
+#game.g2 .g2-vazas{display:flex;align-items:center;justify-content:center;gap:.6rem;flex-wrap:wrap}
+#game.g2 .g-pips{margin:0;gap:7px}
+#game.g2 .pip{width:14px;height:14px;background:transparent;border:2.5px solid var(--g2-cream)}
+#game.g2 .pip.hu{background:var(--g2-gold);border-color:var(--g2-gold);box-shadow:none}
+#game.g2 .pip.ai{background:var(--g2-rust);border-color:var(--g2-rust);box-shadow:none}
+#game.g2 .pip.dr{background:var(--g2-cream);border-color:var(--g2-cream);box-shadow:none}
+#game.g2 .g-ph{margin:0;font-size:.68rem}
+
+/* mão do jogador */
+#game.g2 .player-area{background:none;border:0;backdrop-filter:none;padding:.2rem .5rem .1rem;gap:.25rem}
+#game.g2 .player-status{min-height:1.1rem}
+#game.g2 .hand{gap:clamp(.4rem,2vw,.9rem)}
+#game.g2 .hc{
+  width:clamp(84px,27vw,150px);height:auto;aspect-ratio:2/3;border-radius:10px;border:2px solid transparent;
+  box-shadow:0 8px 18px rgba(0,0,0,.45);
+}
+#game.g2 .hc:nth-child(1){transform:rotate(-4deg)}
+#game.g2 .hc:nth-child(3){transform:rotate(4deg)}
+#game.g2 .hc:hover:not(.dis){transform:translateY(-14px)}
+#game.g2 #p-hand .hc:not(.dis){border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.3),0 8px 18px rgba(0,0,0,.45)}
+
+/* barra de jogadas: o mesmo jeito no celular e no computador */
+#game.g2 .g2-btns{
+  position:static;flex-direction:row;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.6rem;
+  width:min(760px,100%);margin:0 auto;padding:.45rem .7rem calc(.7rem + env(safe-area-inset-bottom));
+}
+#game.g2 .g2-btns:empty{display:none}
+#game.g2 .g2-btns .sb{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;
+  min-height:64px;padding:.45rem .3rem;border-radius:18px;border:3px solid transparent;
+  backdrop-filter:none;animation:none;white-space:normal;letter-spacing:0;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);transform:none;
+}
+#game.g2 .g2-btns .sb:hover{transform:translateY(-1px);filter:brightness(1.06)}
+#game.g2 .g2-btns .sb:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+#game.g2 .sb-t{font-family:Georgia,'Times New Roman',serif;font-size:clamp(1.05rem,4.6vw,1.35rem);font-weight:900;line-height:1.05}
+#game.g2 .sb-s{font-size:clamp(.72rem,3vw,.85rem);font-weight:700;opacity:.92}
+#game.g2 .sb-truco{background:var(--g2-gold);color:var(--g2-ink)}
+#game.g2 .sb-yes{background:#2b6a42;color:var(--g2-cream)}
+#game.g2 .sb-envido{background:#123726;border-color:#4fd18b;color:#4fd18b}
+#game.g2 .sb-envido .sb-s{color:var(--g2-cream)}
+#game.g2 .sb-flor{background:#3a1430;border-color:#e879a8;color:#f3a6c8}
+#game.g2 .sb-fold{background:#1c110a;border-color:#8a6a3c;color:var(--g2-cream);font-size:inherit}
+#game.g2 .sb-fold .sb-s{color:var(--g2-rust)}
+
+@media (min-width:900px){
+  #game.g2 .g2-felt{
+    border:12px solid var(--g2-wood);border-radius:190px/170px;padding:1.1rem 3rem 1rem;
+    box-shadow:inset 0 0 60px rgba(0,0,0,.35),0 0 0 3px #7b4c2c,0 16px 30px rgba(0,0,0,.5);
+  }
+  #game.g2 .g2-play .tc,#game.g2 .g2-slot{width:clamp(84px,7.6vw,112px)}
+  #game.g2 .g2-play .tc,#game.g2 .g2-play .g2-slot{width:min(clamp(84px,7.6vw,112px),calc((100cqh - 2.8rem) * .6667))}
+  #game.g2 .hc{width:clamp(104px,9vw,140px)}
+  #game.g2 .g2-score-name{font-size:1.1rem}
+}
+/* computador com pouca altura: a mão e as costas do rival encolhem antes das cartas da mesa */
+@media (min-width:900px) and (max-height:880px){
+  #game.g2 .hc{width:clamp(90px,calc(18vh - 34px),130px)}
+  #game.g2 .ai-bk{width:34px;height:51px}
+  #game.g2 .g2-felt{padding-top:.7rem;padding-bottom:.6rem}
+}
+@media (max-height:700px){
+  #game.g2 .hc{width:clamp(70px,22vw,120px)}
+  #game.g2 .opp-av{width:42px;height:42px;font-size:1.5rem}
+  #game.g2 .g2-btns .sb{min-height:54px}
+}
+#game.g2 .hidden{display:none!important}
+@media (orientation:landscape) and (min-width:700px){
+  #game.g2{flex-direction:column;flex-wrap:nowrap}
+  #game.g2 .opp-area,#game.g2 .felt-wrap,#game.g2 .player-area{width:auto;min-width:0;border:0;order:0}
+  #game.g2 .felt-wrap{flex:1}
+  #game.g2 .player-area{flex:none}
+}
+@media (max-width:600px){
+  #game.g2 .opp-top{flex-direction:column;gap:.4rem}
+  #game.g2 .bubble{max-width:90%}
+}
+#game.g2 .hist-toggle{bottom:7px;right:.6rem}
+
+/* Telas baixas (celular pequeno, celular deitado, notebook com tela baixa): o rival vira uma
+   linha só, a fala ocupa uma linha, e a mão encolhe antes das cartas da mesa, para nada da
+   mesa ficar embaixo da mão nem dos botões. */
+@media (max-height:760px){
+  #game.g2 .g2-felt{gap:.25rem;padding-top:.5rem;padding-bottom:.45rem}
+  #game.g2 .g2-opp{flex-direction:row;justify-content:center;align-items:center;gap:.7rem;flex-wrap:nowrap}
+  #game.g2 .opp-top{flex-direction:row;flex-wrap:nowrap;gap:.5rem;min-width:0}
+  #game.g2 .opp-av{width:38px;height:38px;font-size:1.35rem}
+  #game.g2 .opp-sb{display:none}
+  #game.g2 .bubble{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(40vw,240px);font-size:.72rem;padding:.25rem .6rem}
+  #game.g2 .ai-bk{width:30px;height:45px}
+  #game.g2 .g2-call{font-size:.86rem;padding:.3rem .9rem .3rem .4rem}
+  #game.g2 .g2-call-av{width:28px;height:28px;font-size:1.05rem}
+  #game.g2 .g2-play{min-height:5rem}
+  #game.g2 .g2-info{font-size:.72rem}
+  #game.g2 .hc{width:min(clamp(70px,22vw,120px),calc(16vh - 6px))}
+  #game.g2 .g2-btns .sb{min-height:50px}
+}
+@media (max-height:760px){
+  /* a faixa do Truco fica por cima do nome do rival (ela já diz quem cantou) e deixa a altura
+     para as cartas da mesa; o nome embaixo das cartas fica mais baixo */
+  #game.g2 .g2-felt{position:relative}
+  #game.g2 .g2-call{position:absolute;top:.45rem;left:50%;transform:translateX(-50%);z-index:5;margin:0;max-width:94%;white-space:nowrap}
+  #game.g2 .g2-felt:has(.g2-call:not(.hidden)) .opp-top{visibility:hidden}
+  #game.g2 .g2-play .fz-lbl{font-size:.7rem;padding:.1rem .6rem}
+  #game.g2 .g2-play .fz{gap:.25rem}
+  #game.g2 .g2-play .tc,#game.g2 .g2-play .g2-slot{width:min(clamp(78px,22vw,124px),calc((100cqh - 2.1rem) * .6667))}
+  #game.g2 .g2-play .g2-slot{font-size:min(1.1rem,calc((100cqh - 2.1rem) * .13))}
+  #game.g2 .hc{width:min(clamp(70px,22vw,120px),calc(14vh - 4px))}
+  #game.g2 .g2-opp{padding:0;min-height:0}
+  #game.g2 .g2-btns{padding-top:.3rem;padding-bottom:calc(.4rem + env(safe-area-inset-bottom))}
+  #game.g2 .g2-btns .sb{min-height:46px;padding:.25rem .3rem}
+  #game.g2 .sb-t{font-size:clamp(.95rem,4vw,1.1rem)}
+  #game.g2 .sb-s{font-size:.72rem}
+}
+@media (max-height:760px) and (min-width:900px){
+  #game.g2 .g2-felt{padding:.55rem 3rem .45rem}
+}
+@media (max-height:760px) and (max-width:600px){
+  #game.g2 .opp-top{flex-direction:column;gap:.2rem;align-items:flex-start}
+  #game.g2 .bubble{max-width:46vw}
+}
+@media (max-height:460px){
+  #game.g2 .bubble,#game.g2 .g2-info{display:none}
+  #game.g2 .g2-hdr{padding-top:.25rem}
+  #game.g2 .g-snum,#game.g2 .g-snum.ai,#game.g2 .g-snum.hu{font-size:1.5rem}
+  #game.g2 .hc{width:calc(20vh - 4px)}
+  #game.g2 .g2-btns .sb{min-height:42px;padding:.25rem .3rem}
+  #game.g2 .g2-btns{padding-top:.25rem;padding-bottom:.35rem}
+}
+
+/* ── Mesa online (1x1 e duplas) no mesmo jeito da mesa nova ── */
+#online-game{--g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-rust:#e07a5f;--g2-ink:#2a1a0e;--g2-muted:#d8c3a0;--g2-wood:#5c3720}
+#online-game .og-mesa-wrap{padding:.45rem .55rem}
+#online-game .og-mesa{
+  width:min(940px,100%);height:100%;max-height:560px;min-height:180px;
+  background:radial-gradient(ellipse at 50% 42%,#2a7049 0%,#1d5536 55%,#123c25 100%);
+  border:0;border-radius:34px;box-shadow:inset 0 0 50px rgba(0,0,0,.35),0 10px 26px rgba(0,0,0,.45);
+}
+#online-game .og-mesa::before{border-radius:inherit}
+#online-game .og-mesa-inner .tc{width:clamp(78px,20vw,116px);height:auto;aspect-ratio:2/3;border:0;border-radius:9px}
+/* as cartas da mesa cabem no espaço que sobra: o nome em cima nunca fica embaixo da faixa do Truco */
+#online-game:not(.team-mode) .og-mesa-inner{container-type:size}
+#online-game:not(.team-mode) .og-mesa-inner .fz .tc{width:min(clamp(78px,20vw,116px),calc((100cqh - 2.8rem) * .6667))}
+/* no 1x1 a faixa entra no fluxo, em cima: quebra a linha com nome comprido e empurra as cartas */
+#online-game:not(.team-mode) .og-mesa:has(.og-call){flex-direction:column;gap:.4rem}
+#online-game:not(.team-mode) .og-mesa:has(.og-call) .og-call{position:relative;top:auto;left:auto;transform:none;flex:none;max-width:100%;order:-1}
+#online-game:not(.team-mode) .og-mesa:has(.og-call) .og-mesa-inner{flex:1;min-height:0;height:auto}
+#online-game .fz-lbl{font-size:.74rem;font-weight:800;letter-spacing:0;text-transform:none;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.18rem .7rem}
+@media (min-width:900px){
+  #online-game .og-mesa{border:12px solid var(--g2-wood);border-radius:190px/170px;box-shadow:inset 0 0 60px rgba(0,0,0,.35),0 0 0 3px #7b4c2c,0 16px 30px rgba(0,0,0,.5)}
+}
+
+/* barra de jogadas embaixo, igual à do computador */
+#online-game .og-action-bar{
+  position:static;transform:none;width:min(760px,100%);margin:0 auto;background:none;border:0;box-shadow:none;border-radius:0;
+  padding:.45rem .7rem calc(.7rem + env(safe-area-inset-bottom));
+}
+#online-game .og-action-btns{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.6rem;max-width:none}
+#online-game .og-action-btns:empty{display:none}
+#online-game .og-action-btns .sb{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;width:auto;min-width:0;
+  min-height:64px;padding:.45rem .3rem;border-radius:18px;border:3px solid transparent;backdrop-filter:none;animation:none;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);transform:none;letter-spacing:0;white-space:normal;
+}
+#online-game .og-action-btns .sb:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+#online-game .sb-t{font-family:Georgia,'Times New Roman',serif;font-size:clamp(1.05rem,4.6vw,1.35rem);font-weight:900;line-height:1.05}
+#online-game .sb-s{font-family:system-ui,sans-serif;font-size:clamp(.72rem,3vw,.85rem);font-weight:700;opacity:.92}
+#online-game .og-action-btns .sb-truco{background:var(--g2-gold);color:var(--g2-ink)}
+#online-game .og-action-btns .sb-envido{background:#123726;border-color:#4fd18b;color:#4fd18b}
+#online-game .og-action-btns .sb-envido .sb-s{color:var(--g2-cream)}
+#online-game .og-action-btns .sb-flor{background:#3a1430;border-color:#e879a8;color:#f3a6c8}
+#online-game .og-action-btns .sb-fold{background:#1c110a;border-color:#8a6a3c;color:var(--g2-cream)}
+#online-game .og-action-btns .sb-fold .sb-s{color:var(--g2-rust)}
+#m-online-truco .mb .mb-note{display:block;font-size:.78rem;font-weight:700;opacity:.85}
+
+/* duplas: cada um no seu lugar em volta da mesa */
+#online-game.team-mode .og-mesa{max-height:none;min-height:min(560px,62vh)}
+#online-game.team-mode .og-team-board{background:none;border:0;padding:.6rem;width:100%;height:100%}
+#online-game.team-mode .og-team-seats,
+#online-game.team-mode .og-team-seats[data-team-size="3"]{
+  display:grid;height:100%;gap:.4rem;align-items:center;justify-items:center;
+  grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr auto;
+  grid-template-areas:"top-left top top-right" "left center right" ". bottom .";
+}
+#online-game.team-mode .og-team-seats[data-team-size="2"]{grid-template-areas:". top ." "left center right" ". bottom ."}
+#online-game.team-mode .og-seat{
+  grid-area:var(--area,top);background:none;border:0;box-shadow:none;padding:.2rem;min-width:0;
+  display:flex;flex-direction:column;align-items:center;gap:.15rem;position:relative;
+}
+#online-game.team-mode .og-seat[data-pos="top"]{--area:top}
+#online-game.team-mode .og-seat[data-pos="left"]{--area:left}
+#online-game.team-mode .og-seat[data-pos="right"]{--area:right}
+#online-game.team-mode .og-seat[data-pos="bottom"]{--area:bottom}
+#online-game.team-mode .og-seat[data-pos="top-left"]{--area:top-left}
+#online-game.team-mode .og-seat[data-pos="top-right"]{--area:top-right}
+#online-game.team-mode .og-seat-avatar{
+  position:relative;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;
+  background:#f6e9cc;color:#2a1a0e;font:900 1.4rem/1 Georgia,serif;border:4px solid var(--g2-rust);box-shadow:0 3px 8px rgba(0,0,0,.35);
+}
+#online-game.team-mode .og-seat.is-me .og-seat-avatar,
+#online-game.team-mode .og-seat.is-partner .og-seat-avatar{border-color:#4fd18b}
+#online-game.team-mode .og-seat.is-current .og-seat-avatar{border-color:var(--g2-gold);box-shadow:0 0 0 4px rgba(242,185,56,.35),0 0 22px rgba(242,185,56,.75)}
+#online-game.team-mode .og-seat-mao{
+  position:absolute;top:-8px;right:-18px;background:var(--g2-gold);color:#3a2606;border-radius:999px;
+  font:900 .62rem/1 system-ui,sans-serif;padding:.22rem .45rem;box-shadow:0 2px 6px rgba(0,0,0,.35);
+}
+#online-game.team-mode .og-seat-name{font-size:.95rem;font-weight:800;color:var(--g2-cream);max-width:120px}
+#online-game.team-mode .og-seat-label{font-size:.72rem;color:var(--g2-muted);text-transform:none;letter-spacing:0}
+#online-game.team-mode .og-seat.is-current .og-seat-name{color:var(--g2-gold)}
+#online-game.team-mode .og-seat-card{width:clamp(52px,15vw,84px);height:auto;aspect-ratio:2/3;border:0;background:none;margin-top:.2rem}
+#online-game.team-mode .og-seat-card:empty{display:none}
+#online-game.team-mode .og-seat-card img{width:100%;height:100%;object-fit:cover;border-radius:7px;border:2px solid var(--g2-cream)}
+#online-game.team-mode .og-seat-card.tc{border-radius:8px;box-shadow:0 6px 14px rgba(0,0,0,.4)}
+#online-game.team-mode .og-seat.is-me .og-seat-card:not(.tc){display:none}
+#online-game.team-mode .og-seat .og-turn-timer{display:block;width:76px;height:7px;margin-top:.25rem;border-radius:4px;background:rgba(0,0,0,.4);overflow:hidden}
+#online-game.team-mode .og-seat .og-turn-timer-bar{height:100%;background:var(--g2-gold);border-radius:4px}
+#online-game.team-mode .og-team-summary{color:var(--g2-cream);font-size:.75rem}
+#online-game .fz:has(.fz-cards:empty) .fz-lbl{display:none}
+#online-game.team-mode .og-mesa{min-height:min(470px,56vh)}
+#online-game.team-mode .og-seat-backs{width:auto;aspect-ratio:auto;display:flex;gap:.25rem}
+#online-game.team-mode .og-seat-backs .ai-bk{width:30px;height:45px;border-radius:5px;border:2px solid var(--g2-cream)}
+#online-game.team-mode .og-seat-avatar{width:48px;height:48px}
+@media (max-height:760px){#online-game.team-mode .og-seat-label{display:none}}
+@media (min-width:900px){#online-game.team-mode .og-mesa{min-height:0}}
+/* A mesa das duplas e trios cabe entre o placar e a mão: os assentos encolhem com a altura
+   da mesa (avatar, carta jogada e costas), em vez de empurrar a mão e os botões para fora. */
+#online-game.team-mode .og-mesa-wrap{min-height:0}
+#online-game.team-mode .og-mesa{min-height:0;height:100%}
+#online-game.team-mode .og-team-board{container-type:size;min-height:0}
+#online-game.team-mode .og-seat-avatar{width:min(54px,8cqh);height:min(54px,8cqh);font-size:min(1.4rem,3.8cqh)}
+#online-game.team-mode .og-seat-card{width:min(clamp(52px,15vw,84px),9cqh)}
+#online-game.team-mode .og-seat-backs{width:auto}
+#online-game.team-mode .og-seat-backs .ai-bk{width:min(30px,4.6cqh);height:min(45px,7cqh)}
+/* mesmo que a mesa fique justa, a mão fica por cima dela e sempre recebe o toque */
+#online-game.team-mode .og-mesa-wrap{position:relative;z-index:0}
+#online-game.team-mode .og-my-area{position:relative;z-index:1}
+
+/* online: faixa do Truco e vazas lado a lado */
+#online-game .og-call{
+  position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:12;max-width:92%;
+  display:flex;align-items:center;gap:.5rem;background:rgba(10,30,18,.9);color:var(--g2-cream);
+  border-radius:22px;padding:.45rem 1.1rem;font-weight:800;font-size:1rem;white-space:normal;
+  text-align:center;line-height:1.25;overflow-wrap:anywhere;width:max-content;
+  box-shadow:0 6px 16px rgba(0,0,0,.35);animation:fadeUp .2s ease;
+}
+#online-game .og-call b{color:var(--g2-gold)}
+#online-game.team-mode .og-call{top:50%;transform:translate(-50%,-50%)}
+#online-game .g2-won{display:flex;gap:.7rem;align-items:flex-start}
+#online-game .g2-won:empty{display:none}
+#online-game .g2-trick{display:flex;flex-direction:column;align-items:center;gap:.3rem}
+#online-game .g2-pair{display:flex;gap:.3rem}
+#online-game .g2-mini{display:flex;flex-direction:column;align-items:center;gap:.15rem}
+#online-game .g2-mini .tc{width:clamp(40px,10.5vw,58px);height:auto;aspect-ratio:2/3;border:2px solid transparent;border-radius:6px;box-shadow:0 3px 8px rgba(0,0,0,.35);animation:none;transform:none}
+#online-game .g2-mini.win .tc{border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.35),0 3px 8px rgba(0,0,0,.35)}
+#online-game .g2-mini:not(.win) .tc{opacity:.85}
+#online-game .g2-mini-lbl{font-size:.62rem;font-weight:700;color:#cfe3d3;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#online-game .g2-trick-tag{font-size:.7rem;font-weight:800;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.15rem .6rem;white-space:nowrap}
+#online-game .og-won-team{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;pointer-events:none}
+#online-game:not(.team-mode) .og-won-team{display:none}
+#online-game .og-action-btns .sb-yes{background:#2b6a42;color:var(--g2-cream)}
+
+/* nome comprido não estica a mesa: rótulos e etiquetas das vazas cortam com reticências */
+:is(#game.g2,#online-game) .g2-trick-tag,:is(#game.g2,#online-game) .fz-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(#game.g2,#online-game) .g2-trick-tag{max-width:min(48vw,220px)}
+:is(#game.g2,#online-game) .fz-lbl{max-width:min(34vw,200px)}
+#online-game .og-call{font-size:clamp(.82rem,3.4vw,1rem)}
+
+/* As vazas já jogadas também cabem no espaço do meio da mesa (carta, nome e etiqueta). */
+#game.g2 .g2-play .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),calc((100cqh - 3.4rem) * .6667))}
+#online-game:not(.team-mode) .og-mesa-inner .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),calc((100cqh - 3.4rem) * .6667))}
+
+/* Online em tela baixa (celular pequeno): mão, botões e assentos mais justos, para a mesa
+   das duplas e trios caber sem passar por cima da mão. */
+@media (max-height:700px){
+  #online-game .og-my-area .hc{width:min(clamp(54px,18vw,82px),calc(14vh - 4px));height:auto}
+  #online-game .og-action-bar .sb{min-height:50px}
+  #online-game.team-mode .og-seat{gap:0;padding:.1rem}
+  #online-game.team-mode .og-seat-name{font-size:.78rem}
+  #online-game.team-mode .og-team-board{padding:.3rem}
+}
+
+/* Celular deitado (pouca altura): a mesa fica à esquerda e a mão com os botões à direita,
+   em vez de empilhar tudo numa altura de 390 px. */
+@media (orientation:landscape) and (max-height:500px){
+  #game.g2.on{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,34%);
+    grid-template-rows:auto auto auto minmax(0,1fr) auto auto;
+    grid-template-areas:"hdr hdr" "sp sp" "timer timer" "felt hand" "felt btns" "hist hist";
+  }
+  #game.g2 > .g2-hdr{grid-area:hdr}
+  #game.g2 > .sponsor-top{grid-area:sp}
+  #game.g2 > .timer-bar{grid-area:timer}
+  #game.g2 > .felt-wrap{grid-area:felt;min-height:0;width:auto}
+  #game.g2 > .player-area{grid-area:hand;align-self:end;min-height:0;width:auto}
+  #game.g2 > .g2-btns{grid-area:btns;width:100%;padding-left:.4rem;padding-right:.4rem}
+  #game.g2 > .hist-wrap{grid-area:hist}
+  #game.g2 > .sponsor-bottom{display:none}
+  #game.g2 .hc{width:min(26vh,96px)}
+  #game.g2 .g2-btns .sb-t{font-size:.95rem}
+
+  #online-game.on{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,34%);
+    grid-template-rows:auto auto auto auto minmax(0,1fr) auto;
+    grid-template-areas:"hdr hdr" "tools tools" "timer timer" "opp hand" "mesa hand" "mesa btns";
+  }
+  #online-game > .og-hdr{grid-area:hdr}
+  #online-game > .og-table-tools{grid-area:tools}
+  #online-game > .og-turn-timer{grid-area:timer}
+  #online-game > .og-opp-strip{grid-area:opp}
+  #online-game > .og-mesa-wrap{grid-area:mesa;min-height:0}
+  #online-game > .og-my-area{grid-area:hand;align-self:end;min-height:0}
+  #online-game > .og-action-bar{grid-area:btns;width:100%}
+  #online-game.on.team-mode{grid-template-areas:"hdr hdr" "tools tools" "timer timer" "mesa hand" "mesa hand" "mesa btns"}
+  #online-game .og-my-area .hc{width:min(26vh,96px);height:auto}
+}
+/* Nas duplas e trios, a vaza ganha no meio da mesa encolhe junto com a mesa. */
+#online-game.team-mode #og-won-team .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),9cqh)}
+@media (max-height:760px){#online-game.team-mode #og-won-team .g2-mini-lbl{display:none}}
