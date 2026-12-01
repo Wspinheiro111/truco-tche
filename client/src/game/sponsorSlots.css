@@ -1,0 +1,67 @@
+/* Espaços de patrocinador (sponsorSlots.ts) — tudo com prefixo tt-sp- */
+
+/* 1. Carrossel lateral — só no computador, à direita da mesa */
+.tt-sp-side{
+  display:none;position:fixed;right:16px;top:50%;transform:translateY(-50%);z-index:40;
+  width:clamp(170px,14vw,230px);padding:.7rem .7rem .55rem;border-radius:14px;
+  background:rgba(30,18,10,.92);border:2px solid #7b4c2c;box-shadow:0 10px 24px rgba(0,0,0,.45);
+  font-family:system-ui,sans-serif;
+}
+.tt-sp-side.on{display:block}
+.tt-sp-side.measuring{visibility:hidden}
+@media (max-width:1199px){.tt-sp-side{display:none!important}}
+.tt-sp-side-ttl{
+  font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1rem;color:#f0b93a;margin-bottom:.5rem;letter-spacing:.02em;
+}
+.tt-sp-side-slot{aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:#140c06}
+.tt-sp-side-card{display:flex;width:100%;height:100%;align-items:center;justify-content:center;animation:ttSpFade .6s ease}
+a.tt-sp-side-card{cursor:pointer}
+.tt-sp-side-card img,.tt-sp-side-card video{width:100%;height:100%;object-fit:contain}
+.tt-sp-dots{display:flex;justify-content:center;gap:5px;margin-top:.5rem;min-height:6px}
+.tt-sp-dots span{width:6px;height:6px;border-radius:50%;background:rgba(240,185,58,.3)}
+.tt-sp-dots span.on{background:#f0b93a}
+
+/* 2. Contagem na abertura da mesa */
+.tt-sp-count{
+  position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 50% 40%,#1f5a3a 0%,#0f2f1f 60%,#08170f 100%);
+  font-family:system-ui,sans-serif;padding:1rem;
+}
+.tt-sp-count-box{
+  width:min(420px,100%);text-align:center;padding:1.3rem 1.2rem 1.1rem;border-radius:22px;
+  background:rgba(30,18,10,.94);border:3px solid #7b4c2c;box-shadow:0 18px 40px rgba(0,0,0,.55);
+}
+.tt-sp-count-ttl{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:clamp(1.15rem,5vw,1.5rem);color:#f0b93a;margin-bottom:.9rem}
+.tt-sp-count-card{display:flex;align-items:center;justify-content:center;aspect-ratio:16/10;border-radius:14px;overflow:hidden;background:#140c06}
+.tt-sp-count-card img,.tt-sp-count-card video{width:100%;height:100%;object-fit:contain}
+.tt-sp-count-num{
+  margin:1rem auto .3rem;width:74px;height:74px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:2.6rem;color:#2a1a10;background:#f0b93a;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);
+}
+.tt-sp-count-num.pop{animation:ttSpPop .35s ease}
+.tt-sp-count-sub{color:#e8dcc4;font-size:.85rem;opacity:.85}
+
+/* 3. Banner do celular entre mãos — pequeno, em cima, some sozinho */
+.tt-sp-hand{
+  position:fixed;left:50%;top:calc(.4rem + env(safe-area-inset-top));transform:translateX(-50%);z-index:60;
+  width:min(250px,calc(100% - 140px));height:48px;display:flex;align-items:center;gap:.4rem;padding:.3rem 2rem .3rem .3rem;
+  border-radius:12px;background:rgba(30,18,10,.95);border:2px solid #7b4c2c;box-shadow:0 8px 18px rgba(0,0,0,.45);
+  animation:ttSpDrop .35s ease;font-family:system-ui,sans-serif;
+}
+@media (min-width:900px){.tt-sp-hand{display:none}}
+.tt-sp-hand-card{flex:1;height:100%;display:flex;align-items:center;justify-content:center;border-radius:8px;overflow:hidden;background:#140c06}
+.tt-sp-hand-card img,.tt-sp-hand-card video{max-width:100%;max-height:100%;object-fit:contain}
+.tt-sp-hand-tag{position:absolute;left:.55rem;bottom:-.55rem;font-size:.55rem;font-weight:700;color:#2a1a10;background:#f0b93a;border-radius:999px;padding:0 .4rem}
+.tt-sp-hand-x{
+  position:absolute;right:.25rem;top:50%;transform:translateY(-50%);width:26px;height:26px;border-radius:50%;
+  border:0;background:rgba(255,255,255,.12);color:#e8dcc4;font-size:1.1rem;line-height:1;cursor:pointer;
+}
+
+/* Painel: aviso no formulário */
+.tt-sp-form-hint{margin:-.2rem 0 .7rem;font-size:.72rem;line-height:1.35;color:#aaa;text-align:left}
+
+@keyframes ttSpFade{from{opacity:0}to{opacity:1}}
+@keyframes ttSpPop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
+@keyframes ttSpDrop{from{opacity:0;transform:translate(-50%,-12px)}to{opacity:1;transform:translate(-50%,0)}}
+@media (prefers-reduced-motion:reduce){.tt-sp-side-card,.tt-sp-count-num.pop,.tt-sp-hand{animation:none}}
