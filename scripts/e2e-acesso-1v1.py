@@ -24,6 +24,36 @@ VIEW = """() => {
 }"""
 
 
+# Guarda, logo depois de cada resultado de vaza, as etiquetas do histórico das vazas
+# ("1ª vaza: tua"). Sem esperar a próxima sincronização: o histórico tem de estar certo
+# no mesmo instante em que o resultado chega.
+TAG_HOOK = """() => {
+    if (!window.sio || window.__tagHook === window.sio) return;
+    window.__tagHook = window.sio;
+    window.__tagsAfterResult = window.__tagsAfterResult || [];
+    window.sio.on('round_result', d => setTimeout(() => {
+        const sel = d.teamGame ? '#og-won-team' : '#og-won';
+        window.__tagsAfterResult.push({n: (d.roundWins || []).length, room: window.sioGameState?.roomCode,
+            hand: window.sioGameState?.handMano, reloads: window.__reloads || 0,
+            tags: [...document.querySelectorAll(sel + ' .g2-trick-tag')].map(t => t.textContent)});
+    }, 0));
+}"""
+TRUCO_BAR = """() => [...document.querySelectorAll('#og-actions button')].map(b => b.getAttribute('aria-label'))"""
+
+
+def check_trick_tags(page, label, reloaded_hand=None):
+    """Cada resultado de vaza: a última etiqueta é a vaza que acabou, com o número certo,
+    e as etiquetas vêm em ordem. Na página que não recarregou, todas as vazas da mão aparecem."""
+    records = page.evaluate("window.__tagsAfterResult || []")
+    for rec in records:
+        nums = [int(t.split("ª")[0]) for t in rec["tags"]]
+        assert nums and nums[-1] == rec["n"], f"{label}: vaza {rec['n']} sem a etiqueta certa logo após o resultado: {rec}"
+        assert nums == sorted(set(nums)), f"{label}: etiquetas fora de ordem: {rec}"
+        if reloaded_hand is None or (rec["room"], rec["hand"]) != reloaded_hand:
+            assert nums == list(range(1, rec["n"] + 1)), f"{label}: faltam vazas da mão no histórico: {rec}"
+    return records
+
+
 def new_page(browser, contexts, errors, label):
     context = browser.new_context(viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True,
                                   extra_http_headers={"X-Forwarded-Proto": "https"})
@@ -163,12 +193,15 @@ def check_online_1v1(browser, contexts, errors):
     print(f"1v1 — sala {room} criada e aceita, os dois receberam três cartas", flush=True)
 
     reconnected = refuse_checked = keyboard_checked = False
+    renumber_checked = False
+    renumber_page = renumber_hand = None
     reloaded_role = None
     moves = 0
     by_role = {}
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
         for page in pages:
+            page.evaluate(TAG_HOOK)
             view = page.evaluate(VIEW)
             if view:
                 by_role[view["role"]] = page
@@ -201,11 +234,28 @@ def check_online_1v1(browser, contexts, errors):
         if not refuse_checked and state["truco"] == 1 and state["rounds"]:
             before = state["score"]
             actor.locator("#og-actions .sb-truco").click()
-            other.locator("#m-online-truco").get_by_role("button", name="Correr").click()
+            # A faixa aparece na mesa e a resposta fica na barra de baixo, com o valor de cada uma.
+            expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
+            other.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
+            bar = other.evaluate(TRUCO_BAR)
+            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco: {bar}"
+            other.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
             host.wait_for_function("prior => { const s = window.sioGameState; return s && (s.score.p1 + s.score.p2) === prior; }",
                                    arg=before["p1"] + before["p2"] + 1)
             print(f"1v1 — correu do Truco na vaza {len(state['rounds']) + 1}: placar {host.evaluate(VIEW)['score']}", flush=True)
             refuse_checked = True
+            continue
+
+        if refuse_checked and not renumber_checked and renumber_page is None and len(state["rounds"]) == 1 and not state["cards"]:
+            # Recarrega depois da 1ª vaza: a vaza seguinte tem de aparecer como 2ª.
+            renumber_page = other
+            renumber_hand = (state["room"], host.evaluate("sioGameState.handMano"))
+            other.reload(wait_until="domcontentloaded")
+            ready(other)
+            other.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            other.evaluate("window.__reloads = 1")
+            other.evaluate(TAG_HOOK)
+            print("1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª", flush=True)
             continue
 
         playable = actor.locator("#og-my-hand .hc:not(.dis)")
@@ -226,11 +276,24 @@ def check_online_1v1(browser, contexts, errors):
             actor.keyboard.press("Enter" if moves % 3 == 1 else " ")
         host.wait_for_function("prior => { const s = window.sioGameState; return !s || s.phase !== 'playing' || JSON.stringify((s.table || []).map(t => t.card.id)) !== JSON.stringify(prior) || (s.roundWins || []).length !== %d; }" % len(state["rounds"]),
                                arg=state["cards"])
+        if renumber_page is not None and not renumber_checked:
+            recs = [r for r in renumber_page.evaluate("window.__tagsAfterResult || []")
+                    if (r["room"], r["hand"]) == renumber_hand and r["n"] == 2]
+            if recs:
+                assert recs[0]["tags"] == [t for t in recs[0]["tags"] if t.startswith("2ª vaza")] and len(recs[0]["tags"]) == 1, \
+                    f"1v1: depois de recarregar, a 2ª vaza deveria aparecer sozinha como 2ª: {recs[0]}"
+                print(f"1v1 — depois de recarregar, a vaza seguinte apareceu como \"{recs[0]['tags'][0]}\"", flush=True)
+                renumber_checked = True
     else:
         raise AssertionError("1v1: tempo esgotado antes do fim da partida")
 
     final = host.evaluate(VIEW)
-    assert reconnected and refuse_checked and keyboard_checked, (reconnected, refuse_checked, keyboard_checked)
+    assert reconnected and refuse_checked and keyboard_checked and renumber_checked, (reconnected, refuse_checked, keyboard_checked, renumber_checked)
+    for page in pages:
+        role = page.evaluate("sioGameState?.myRole")
+        recs = check_trick_tags(page, f"1v1 {role}", renumber_hand if page is renumber_page else None)
+        assert recs, f"1v1 {role}: nenhum resultado de vaza registrado"
+        print(f"1v1 — {role}: {len(recs)} vazas conferidas no histórico logo após o resultado", flush=True)
     assert final["phase"] == "game_over" and max(final["score"].values()) >= 12, final
     winner = max(final["score"], key=final["score"].get)
     for page in pages:

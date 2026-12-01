@@ -5,8 +5,10 @@
 //  - erro de cadastro legível (sem JSON);
 //  - nome do personagem nas mensagens da mesa, na confirmação de correr, na Flor,
 //    no histórico e no replay (nenhum "bagual", sem diferenciar maiúsculas);
-//  - avisos (toast) que não cobrem os botões de decisão dos modais de Truco
-//    (offline e online) e das telas finais (offline e online);
+//  - avisos (toast) que não cobrem os botões de decisão do Truco (offline e online,
+//    na barra de baixo) e das telas finais (offline e online);
+//  - faixa do Truco e barra de resposta (offline e online) com os botões certos para
+//    Truco, Retruco e Vale Quatro, e a faixa online cabendo com nome comprido;
 //  - guia da primeira partida escondido com modal aberto e de volta depois.
 // Roda nos temas claro e escuro e nas larguras 1280, 320, 390 e 430 px.
 // Cria uma conta de teste descartável por tema (@teste.invalid).
@@ -129,6 +131,45 @@ async function toastClear(page, id, modalSelector) {
     `${r.buttons.length} botões (${r.buttons.join(', ')}); aviso termina em ${Math.round(r.toastBottom)}px, folha começa em ${Math.round(r.sheetTop)}px${r.hits.length ? '; cobre: ' + r.hits.join(', ') : ''}`);
 }
 
+// Respostas esperadas na barra quando o adversário canta: Aceitar, a subida (se houver)
+// e Correr, com o valor de cada uma. Correr do Truco dá 1; do Retruco e do Vale Quatro,
+// o nível anterior.
+const TRUCO_BAR = {
+  2: ['Aceitar vale 2', 'Retruco vale 3', 'Correr perde 1'],
+  3: ['Aceitar vale 3', 'Vale Quatro vale 4', 'Correr perde 2'],
+  4: ['Aceitar vale 4', 'Correr perde 3'],
+};
+const barLabels = (page, sel) => page.evaluate(sel => [...document.querySelectorAll(sel)].filter(b => b.offsetParent)
+  .map(b => [b.querySelector('.sb-t'), b.querySelector('.sb-s')].map(x => (x ? x.textContent : '').trim()).filter(Boolean).join(' ')), sel);
+const sameList = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+// Estado online coerente de negociação do Truco: o adversário (p2) cantou no nível
+// pedido e a resposta é minha (p1). Fica em sioGameState, como numa partida real.
+const ONLINE_TRUCO_STATE = (level, opponentName) => ({
+  phase: 'truco_neg', turn: 'p1', currentPlayer: 'p1', myRole: 'p1', roomCode: 'E2E1',
+  myName: 'Teste', opponentName, myHand: [
+    { id: 'e2e-7', rank: 7, suit: 'Espadas', tv: 12, ev: 7 }, { id: 'e2e-4', rank: 4, suit: 'Copas', tv: 1, ev: 4 }],
+  opponentCardCount: 2, table: [], roundWins: ['p2'], score: { p1: 4, p2: 3 }, target: 12,
+  mano: 'p1', handMano: 'p2', trucoLevel: level, trucoCaller: 'p2', lastTrucoCaller: 'p2',
+  envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: true, envidoPoints: { p1: 0, p2: 0 },
+  hasFlor: { p1: false, p2: false }, florChain: [], florBet: 0, florCaller: null, playedFirst: { p1: true, p2: true },
+  canTruco: false, canEnvido: false, canFlor: false, turnStartedAt: Date.now(), turnTimeoutMs: 30000, turnTimeLeftMs: 25000,
+});
+
+async function openOnlineTruco(page, level, opponentName = 'Adversário') {
+  await page.evaluate(({ st, level }) => {
+    document.getElementById('m-online-truco')?.remove();
+    show('online-game');
+    sioGameState = st; renderOnlineGame(st);
+    showOnlineTrucoModal({ level, callerName: st.opponentName });
+  }, { st: ONLINE_TRUCO_STATE(level, opponentName), level });
+  await page.waitForTimeout(250);
+}
+
+async function closeOnlineTruco(page) {
+  await page.evaluate(() => { closeOnlineModal('m-online-truco'); sioGameState = null; });
+}
+
 async function register(page, tag) {
   await hideAllModals(page);
   await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /Criar conta/.test(x.textContent)); b && b.click(); });
@@ -198,11 +239,29 @@ async function scanModals(page) {
 async function overlays(page) {
   await hideAllModals(page);
   // Truco online: faixa na mesa e resposta na barra de jogadas (o mesmo caminho que o jogo usa ao receber o pedido).
-  await page.evaluate(() => { showOnlineLayoutPreview(); showOnlineTrucoModal({ level: 2 }); });
-  await contrastCheck(page, 'contraste do Truco online', '#m-online-truco', '#m-online-truco');
-  await contrastCheck(page, 'contraste dos botões do Truco online', '#og-action-bar', '#og-action-bar');
-  await toastClear(page, 'aviso não cobre os botões do Truco (online)', '#og-action-bar');
-  await page.evaluate(() => closeOnlineModal('m-online-truco'));
+  for (const level of [2, 3, 4]) {
+    await openOnlineTruco(page, level);
+    const labels = await barLabels(page, '#og-actions button');
+    const ok = sameList(labels, TRUCO_BAR[level]);
+    check(`barra do Truco online, nível ${level}: ${TRUCO_BAR[level].join(', ')}`, ok, labels.join(' | ') || 'nenhum botão');
+    // Só mede o contraste com os botões certos na tela.
+    if (ok && level === 2) {
+      await contrastCheck(page, 'contraste do Truco online', '#m-online-truco', '#m-online-truco');
+      await contrastCheck(page, 'contraste dos botões do Truco online', '#og-action-bar', '#og-action-bar');
+      await toastClear(page, 'aviso não cobre os botões do Truco (online)', '#og-action-bar');
+    }
+    await closeOnlineTruco(page);
+  }
+  // Nome comprido: a faixa quebra a linha e fica dentro da mesa, sem cobrir a barra.
+  await openOnlineTruco(page, 3, 'Gaudério Fulano de Tal dos Pampas de Cima da Serra');
+  const fit = await page.evaluate(() => {
+    const b = document.getElementById('m-online-truco').getBoundingClientRect();
+    const m = document.querySelector('#online-game .og-mesa').getBoundingClientRect();
+    const bar = document.getElementById('og-action-bar').getBoundingClientRect();
+    return { inside: b.left >= m.left - 1 && b.right <= m.right + 1 && b.top >= m.top - 1 && b.bottom <= m.bottom + 1, overBar: b.bottom > bar.top + 1, w: Math.round(b.width), mw: Math.round(m.width) };
+  });
+  check('faixa do Truco online com nome comprido cabe na mesa', fit.inside && !fit.overBar, `faixa ${fit.w}px, mesa ${fit.mw}px`);
+  await closeOnlineTruco(page);
   // Guia da primeira partida: some com o modal aberto e volta ao fechar.
   await page.evaluate(() => showOnlineEnvidoModal({ action: 'envido', bet: 2, callerName: 'Adversário' }));
   await page.evaluate(() => { localStorage.removeItem('truco_ob_done'); startOnboarding(); });
@@ -238,7 +297,8 @@ async function prendaGame(page) {
     const prenda = window.__TRUCO_OFFLINE_GAME.CHARS.find(c => c.id === 'prenda');
     startGame(prenda); show('game');
   });
-  const answer = () => page.locator('#m-truco .mb, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
+  // O Truco agora se responde na barra de baixo (Aceitar); Envido e Flor seguem em janela.
+  const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
   const t0 = Date.now();
   while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 4) {
     await answer();
@@ -331,10 +391,21 @@ async function escapeChecks(page) {
 // Modais de decisão da partida, abertos pelas funções do jogo, em cada largura.
 async function decisionModals(page) {
   await hideAllModals(page);
-  await page.evaluate(`(${FIXED_STATE})(); showTrucoModal();`);
-  await contrastCheck(page, 'contraste do Truco (offline)', '#m-truco .sheet', '#m-truco');
-  await toastClear(page, 'aviso não cobre os botões do Truco (offline)', '#m-truco');
-  await page.evaluate(() => closeModal('m-truco'));
+  // Truco contra a máquina: faixa na mesa e resposta na barra, sem janela.
+  for (const level of [2, 3, 4]) {
+    await page.evaluate(`(${FIXED_STATE})(); TT_G.phase = 'truco_neg'; TT_G.turn = 'hu'; TT_G.truLvl = ${level}; TT_G.truChal = 'ai'; show('game'); showTrucoModal();`);
+    await page.waitForTimeout(250);
+    const labels = await barLabels(page, '#sbtns button');
+    const ok = sameList(labels, TRUCO_BAR[level]);
+    const call = await page.evaluate(() => { const c = document.getElementById('g2-call'); return c && !c.classList.contains('hidden') ? c.textContent.replace(/\s+/g, ' ').trim() : ''; });
+    check(`barra do Truco (offline), nível ${level}: ${TRUCO_BAR[level].join(', ')}`, ok && /cantou/.test(call), `${labels.join(' | ') || 'nenhum botão'}; faixa: "${call}"`);
+    if (ok && level === 2) {
+      await contrastCheck(page, 'contraste do Truco (offline)', '#g2-call');
+      await contrastCheck(page, 'contraste dos botões do Truco (offline)', '#sbtns');
+      await toastClear(page, 'aviso não cobre os botões do Truco (offline)', '#sbtns');
+    }
+    await page.evaluate(() => { TT_G._trucoAnswered = true; hideTrucoCall(); TT_G.phase = 'teste'; renderSideBtns(); });
+  }
   await page.evaluate(`(${FIXED_STATE})(); TT_G.envChain = []; TT_G.envBet = 0; TT_G.envPts = { hu: 27, ai: 20 }; openEnvidoPick();`);
   await contrastCheck(page, 'contraste do Cantar Envido (offline)', '#m-env-pick .sheet', '#m-env-pick');
   await toastClear(page, 'aviso não cobre os botões do Cantar Envido (offline)', '#m-env-pick');

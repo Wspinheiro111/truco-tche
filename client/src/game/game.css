@@ -2120,6 +2120,13 @@ body:has(.modal:not(.hidden)) .toast {
   top: calc(1.1rem + env(safe-area-inset-top, 0px));
   bottom: auto;
 }
+/* Nas mesas novas a barra de jogadas (e a resposta ao Truco) fica embaixo: o aviso vai
+   para o topo também durante a partida, contra o Gauchão e no online. */
+body:has(#game.g2.on) .toast,
+body:has(#online-game.on) .toast {
+  top: calc(1.1rem + env(safe-area-inset-top, 0px));
+  bottom: auto;
+}
 
 /* O guia da primeira partida espera atrás de um pedido de Truco, Envido ou Flor:
    enquanto o modal está aberto, o balão e o escurecimento somem e voltam depois. */
@@ -2135,7 +2142,10 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
    já jogadas lado a lado, "Tua vez" tracejado, mão embaixo e
    botões que dizem quanto vale cada jogada.
 ══════════════════════════════════════════════════════════════ */
-.readable-card:has(img) .card-caption{display:none}
+/* nas mesas novas a arte da carta já mostra o valor; a legenda volta se a imagem falhar */
+:is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed) .card-caption{display:none}
+:is(#game.g2,#online-game) .readable-card.card-img-failed img{display:none}
+.og-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 
 #game.g2{
   --g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-gold-d:#a8781a;--g2-rust:#e07a5f;
@@ -2175,7 +2185,7 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #game.g2 .g2-felt::before{border-radius:inherit}
 
 /* rival no alto da mesa */
-#game.g2 .g2-opp{background:none;border:0;padding:0;gap:.45rem;align-items:center}
+#game.g2 .g2-opp{background:none;border:0;padding:0;gap:.45rem;align-items:center;flex:none;width:auto;min-height:0}
 #game.g2 .opp-top{display:flex;align-items:center;justify-content:center;gap:.7rem;flex-wrap:wrap}
 #game.g2 .opp-identity{display:flex;align-items:center;gap:.55rem}
 #game.g2 .opp-av{
@@ -2202,7 +2212,7 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   animation:fadeUp .2s ease;
 }
 #game.g2 .g2-call b{color:var(--g2-gold)}
-#game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;border:2px solid var(--g2-gold);font-size:1.25rem}
+#game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;color:var(--g2-ink);border:2px solid var(--g2-gold);font-size:1.25rem}
 
 /* centro da mesa */
 #game.g2 .g2-play{flex:1;min-height:7rem;display:flex;align-items:center;justify-content:center;gap:clamp(.6rem,3vw,1.6rem);container-type:size}
@@ -2322,6 +2332,57 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 }
 #game.g2 .hist-toggle{bottom:7px;right:.6rem}
 
+/* Telas baixas (celular pequeno, celular deitado, notebook com tela baixa): o rival vira uma
+   linha só, a fala ocupa uma linha, e a mão encolhe antes das cartas da mesa, para nada da
+   mesa ficar embaixo da mão nem dos botões. */
+@media (max-height:760px){
+  #game.g2 .g2-felt{gap:.25rem;padding-top:.5rem;padding-bottom:.45rem}
+  #game.g2 .g2-opp{flex-direction:row;justify-content:center;align-items:center;gap:.7rem;flex-wrap:nowrap}
+  #game.g2 .opp-top{flex-direction:row;flex-wrap:nowrap;gap:.5rem;min-width:0}
+  #game.g2 .opp-av{width:38px;height:38px;font-size:1.35rem}
+  #game.g2 .opp-sb{display:none}
+  #game.g2 .bubble{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:min(40vw,240px);font-size:.72rem;padding:.25rem .6rem}
+  #game.g2 .ai-bk{width:30px;height:45px}
+  #game.g2 .g2-call{font-size:.86rem;padding:.3rem .9rem .3rem .4rem}
+  #game.g2 .g2-call-av{width:28px;height:28px;font-size:1.05rem}
+  #game.g2 .g2-play{min-height:5rem}
+  #game.g2 .g2-info{font-size:.72rem}
+  #game.g2 .hc{width:min(clamp(70px,22vw,120px),calc(16vh - 6px))}
+  #game.g2 .g2-btns .sb{min-height:50px}
+}
+@media (max-height:760px){
+  /* a faixa do Truco fica por cima do nome do rival (ela já diz quem cantou) e deixa a altura
+     para as cartas da mesa; o nome embaixo das cartas fica mais baixo */
+  #game.g2 .g2-felt{position:relative}
+  #game.g2 .g2-call{position:absolute;top:.45rem;left:50%;transform:translateX(-50%);z-index:5;margin:0;max-width:94%;white-space:nowrap}
+  #game.g2 .g2-felt:has(.g2-call:not(.hidden)) .opp-top{visibility:hidden}
+  #game.g2 .g2-play .fz-lbl{font-size:.7rem;padding:.1rem .6rem}
+  #game.g2 .g2-play .fz{gap:.25rem}
+  #game.g2 .g2-play .tc,#game.g2 .g2-play .g2-slot{width:min(clamp(78px,22vw,124px),calc((100cqh - 2.1rem) * .6667))}
+  #game.g2 .g2-play .g2-slot{font-size:min(1.1rem,calc((100cqh - 2.1rem) * .13))}
+  #game.g2 .hc{width:min(clamp(70px,22vw,120px),calc(14vh - 4px))}
+  #game.g2 .g2-opp{padding:0;min-height:0}
+  #game.g2 .g2-btns{padding-top:.3rem;padding-bottom:calc(.4rem + env(safe-area-inset-bottom))}
+  #game.g2 .g2-btns .sb{min-height:46px;padding:.25rem .3rem}
+  #game.g2 .sb-t{font-size:clamp(.95rem,4vw,1.1rem)}
+  #game.g2 .sb-s{font-size:.72rem}
+}
+@media (max-height:760px) and (min-width:900px){
+  #game.g2 .g2-felt{padding:.55rem 3rem .45rem}
+}
+@media (max-height:760px) and (max-width:600px){
+  #game.g2 .opp-top{flex-direction:column;gap:.2rem;align-items:flex-start}
+  #game.g2 .bubble{max-width:46vw}
+}
+@media (max-height:460px){
+  #game.g2 .bubble,#game.g2 .g2-info{display:none}
+  #game.g2 .g2-hdr{padding-top:.25rem}
+  #game.g2 .g-snum,#game.g2 .g-snum.ai,#game.g2 .g-snum.hu{font-size:1.5rem}
+  #game.g2 .hc{width:calc(20vh - 4px)}
+  #game.g2 .g2-btns .sb{min-height:42px;padding:.25rem .3rem}
+  #game.g2 .g2-btns{padding-top:.25rem;padding-bottom:.35rem}
+}
+
 /* ── Mesa online (1x1 e duplas) no mesmo jeito da mesa nova ── */
 #online-game{--g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-rust:#e07a5f;--g2-ink:#2a1a0e;--g2-muted:#d8c3a0;--g2-wood:#5c3720}
 #online-game .og-mesa-wrap{padding:.45rem .55rem}
@@ -2335,7 +2396,10 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 /* as cartas da mesa cabem no espaço que sobra: o nome em cima nunca fica embaixo da faixa do Truco */
 #online-game:not(.team-mode) .og-mesa-inner{container-type:size}
 #online-game:not(.team-mode) .og-mesa-inner .fz .tc{width:min(clamp(78px,20vw,116px),calc((100cqh - 2.8rem) * .6667))}
-#online-game:not(.team-mode) .og-mesa:has(.og-call) .og-mesa-inner{padding-top:3.2rem}
+/* no 1x1 a faixa entra no fluxo, em cima: quebra a linha com nome comprido e empurra as cartas */
+#online-game:not(.team-mode) .og-mesa:has(.og-call){flex-direction:column;gap:.4rem}
+#online-game:not(.team-mode) .og-mesa:has(.og-call) .og-call{position:relative;top:auto;left:auto;transform:none;flex:none;max-width:100%;order:-1}
+#online-game:not(.team-mode) .og-mesa:has(.og-call) .og-mesa-inner{flex:1;min-height:0;height:auto}
 #online-game .fz-lbl{font-size:.74rem;font-weight:800;letter-spacing:0;text-transform:none;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.18rem .7rem}
 @media (min-width:900px){
   #online-game .og-mesa{border:12px solid var(--g2-wood);border-radius:190px/170px;box-shadow:inset 0 0 60px rgba(0,0,0,.35),0 0 0 3px #7b4c2c,0 16px 30px rgba(0,0,0,.5)}
@@ -2413,12 +2477,22 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #online-game.team-mode .og-seat-avatar{width:48px;height:48px}
 @media (max-height:760px){#online-game.team-mode .og-seat-label{display:none}}
 @media (min-width:900px){#online-game.team-mode .og-mesa{min-height:0}}
+/* A mesa das duplas e trios cabe entre o placar e a mão: os assentos encolhem com a altura
+   da mesa (avatar, carta jogada e costas), em vez de empurrar a mão e os botões para fora. */
+#online-game.team-mode .og-mesa-wrap{min-height:0}
+#online-game.team-mode .og-mesa{min-height:0;height:100%}
+#online-game.team-mode .og-team-board{container-type:size;min-height:0}
+#online-game.team-mode .og-seat-avatar{width:min(54px,11cqh);height:min(54px,11cqh);font-size:min(1.4rem,5cqh)}
+#online-game.team-mode .og-seat-card{width:min(clamp(52px,15vw,84px),11cqh)}
+#online-game.team-mode .og-seat-backs{width:auto}
+#online-game.team-mode .og-seat-backs .ai-bk{width:min(30px,6cqh);height:min(45px,9cqh)}
 
 /* online: faixa do Truco e vazas lado a lado */
 #online-game .og-call{
   position:absolute;top:12px;left:50%;transform:translateX(-50%);z-index:12;max-width:92%;
   display:flex;align-items:center;gap:.5rem;background:rgba(10,30,18,.9);color:var(--g2-cream);
-  border-radius:999px;padding:.45rem 1.1rem;font-weight:800;font-size:1rem;white-space:nowrap;
+  border-radius:22px;padding:.45rem 1.1rem;font-weight:800;font-size:1rem;white-space:normal;
+  text-align:center;line-height:1.25;overflow-wrap:anywhere;width:max-content;
   box-shadow:0 6px 16px rgba(0,0,0,.35);animation:fadeUp .2s ease;
 }
 #online-game .og-call b{color:var(--g2-gold)}
@@ -2436,3 +2510,61 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #online-game .og-won-team{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);z-index:2;pointer-events:none}
 #online-game:not(.team-mode) .og-won-team{display:none}
 #online-game .og-action-btns .sb-yes{background:#2b6a42;color:var(--g2-cream)}
+
+/* nome comprido não estica a mesa: rótulos e etiquetas das vazas cortam com reticências */
+:is(#game.g2,#online-game) .g2-trick-tag,:is(#game.g2,#online-game) .fz-lbl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+:is(#game.g2,#online-game) .g2-trick-tag{max-width:min(48vw,220px)}
+:is(#game.g2,#online-game) .fz-lbl{max-width:min(34vw,200px)}
+#online-game .og-call{font-size:clamp(.82rem,3.4vw,1rem)}
+
+/* As vazas já jogadas também cabem no espaço do meio da mesa (carta, nome e etiqueta). */
+#game.g2 .g2-play .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),calc((100cqh - 3.4rem) * .6667))}
+#online-game:not(.team-mode) .og-mesa-inner .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),calc((100cqh - 3.4rem) * .6667))}
+
+/* Online em tela baixa (celular pequeno): mão, botões e assentos mais justos, para a mesa
+   das duplas e trios caber sem passar por cima da mão. */
+@media (max-height:700px){
+  #online-game .og-my-area .hc{width:min(clamp(54px,18vw,82px),calc(14vh - 4px));height:auto}
+  #online-game .og-action-bar .sb{min-height:50px}
+  #online-game.team-mode .og-seat{gap:0;padding:.1rem}
+  #online-game.team-mode .og-seat-name{font-size:.78rem}
+  #online-game.team-mode .og-team-board{padding:.3rem}
+}
+
+/* Celular deitado (pouca altura): a mesa fica à esquerda e a mão com os botões à direita,
+   em vez de empilhar tudo numa altura de 390 px. */
+@media (orientation:landscape) and (max-height:500px){
+  #game.g2.on{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,34%);
+    grid-template-rows:auto auto auto minmax(0,1fr) auto auto;
+    grid-template-areas:"hdr hdr" "sp sp" "timer timer" "felt hand" "felt btns" "hist hist";
+  }
+  #game.g2 > .g2-hdr{grid-area:hdr}
+  #game.g2 > .sponsor-top{grid-area:sp}
+  #game.g2 > .timer-bar{grid-area:timer}
+  #game.g2 > .felt-wrap{grid-area:felt;min-height:0;width:auto}
+  #game.g2 > .player-area{grid-area:hand;align-self:end;min-height:0;width:auto}
+  #game.g2 > .g2-btns{grid-area:btns;width:100%;padding-left:.4rem;padding-right:.4rem}
+  #game.g2 > .hist-wrap{grid-area:hist}
+  #game.g2 > .sponsor-bottom{display:none}
+  #game.g2 .hc{width:min(26vh,96px)}
+  #game.g2 .g2-btns .sb-t{font-size:.95rem}
+
+  #online-game.on{
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(220px,34%);
+    grid-template-rows:auto auto auto auto minmax(0,1fr) auto;
+    grid-template-areas:"hdr hdr" "tools tools" "timer timer" "opp hand" "mesa hand" "mesa btns";
+  }
+  #online-game > .og-hdr{grid-area:hdr}
+  #online-game > .og-table-tools{grid-area:tools}
+  #online-game > .og-turn-timer{grid-area:timer}
+  #online-game > .og-opp-strip{grid-area:opp}
+  #online-game > .og-mesa-wrap{grid-area:mesa;min-height:0}
+  #online-game > .og-my-area{grid-area:hand;align-self:end;min-height:0}
+  #online-game > .og-action-bar{grid-area:btns;width:100%}
+  #online-game.on.team-mode{grid-template-areas:"hdr hdr" "tools tools" "timer timer" "mesa hand" "mesa hand" "mesa btns"}
+  #online-game .og-my-area .hc{width:min(26vh,96px);height:auto}
+}
+/* Nas duplas e trios, a vaza ganha no meio da mesa encolhe junto com a mesa. */
+#online-game.team-mode #og-won-team .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),9cqh)}
+@media (max-height:760px){#online-game.team-mode #og-won-team .g2-mini-lbl{display:none}}

@@ -1,24 +1,23 @@
-import { readdir, readFile, writeFile } from "node:fs/promises";
+// As 40 cartas do Truco Tchê ficam no próprio site, em client/public/cartas, e o
+// manifesto (client/src/game/cardsManifest.ts) aponta para /cartas/{naipe}-{número}.jpg.
+// Este script antes enviava as cartas para o armazenamento externo e reescrevia o
+// manifesto com endereços do CloudFront. Isso não é mais feito: agora ele só confere
+// que as 40 cartas existem e que o manifesto aponta para elas. Não envia nem grava nada.
+//
+// Para trocar uma carta: substitua o arquivo em client/public/cartas com o mesmo nome
+// e rode este script (pnpm tsx scripts/upload-truco-cards.ts).
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { storagePut } from "../server/storage";
 
-const root = "/home/ubuntu/truco-tche-manus";
-const sourceDir = "/home/ubuntu/webdev-static-assets/truco-tche-cards";
-const outputPath = join(root, "client/src/game/cardsManifest.ts");
-const suitNames: Record<string, string> = { ouros: "Ouros", bastos: "Bastos", espadas: "Espadas", copas: "Copas" };
-const files = (await readdir(sourceDir)).filter(file => file.endsWith(".jpg")).sort();
-if (files.length !== 40) throw new Error(`Esperadas 40 cartas, encontradas ${files.length}`);
-
-const manifest: Record<string, Record<number, string>> = { Ouros: {}, Bastos: {}, Espadas: {}, Copas: {} };
-for (const file of files) {
-  const match = file.match(/^(ouros|bastos|espadas|copas)-(\d+)\.jpg$/);
-  if (!match) throw new Error(`Nome de carta inválido: ${file}`);
-  const [, rawSuit, rawRank] = match;
-  const data = await readFile(join(sourceDir, file));
-  const { url } = await storagePut(`truco-tche/cards/${file}`, data, "image/jpeg");
-  manifest[suitNames[rawSuit]][Number(rawRank)] = url;
+const root = process.cwd();
+const cardsDir = join(root, "client/public/cartas");
+const manifest = readFileSync(join(root, "client/src/game/cardsManifest.ts"), "utf8");
+const suits = ["ouros", "bastos", "espadas", "copas"];
+const ranks = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+const missing: string[] = [];
+for (const suit of suits) for (const rank of ranks) {
+  if (!existsSync(join(cardsDir, `${suit}-${rank}.jpg`))) missing.push(`${suit}-${rank}.jpg`);
 }
-
-const source = `export type CardSuit = "Ouros" | "Bastos" | "Espadas" | "Copas";\n\nconst CARD_PATHS: Record<CardSuit, Record<number, string>> = ${JSON.stringify(manifest, null, 2)};\n\nexport const CARD_URLS: Record<CardSuit, Record<number, string>> = Object.fromEntries(\n  Object.entries(CARD_PATHS).map(([suit, ranks]) => [suit, Object.fromEntries(Object.entries(ranks).map(([rank, path]) => [Number(rank), typeof window === "undefined" ? path : new URL(path, window.location.origin).href]))])\n) as Record<CardSuit, Record<number, string>>;\n\nexport default CARD_URLS;\n`;
-await writeFile(outputPath, source, "utf8");
-console.log(JSON.stringify({ cardCount: files.length, outputPath }));
+if (missing.length) throw new Error(`Faltam cartas em client/public/cartas: ${missing.join(", ")}`);
+if (/cloudfront|https?:\/\//i.test(manifest)) throw new Error("O manifesto das cartas aponta para fora do site; ele deve usar /cartas/...");
+console.log(JSON.stringify({ cardCount: suits.length * ranks.length, cardsDir, manifest: "ok" }));

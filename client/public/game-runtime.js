@@ -1298,6 +1298,8 @@ function renderReadableCard(element, card, compact = false) {
   const src = cimg(card);
   if (src) {
     const art = document.createElement('img');
+    // Se a imagem não carregar, a carta volta a mostrar o valor e o naipe em texto.
+    art.addEventListener('error', () => element.classList.add('card-img-failed'), { once: true });
     art.src = src;
     art.alt = '';
     element.appendChild(art);
@@ -1510,7 +1512,7 @@ function showTrucoModal(){
   TT_G._trucoAnswered=false;
   const call=document.getElementById('g2-call');
   if(call){
-    call.innerHTML=`<span class="g2-call-av">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
+    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
     call.classList.remove('hidden');
   }
   renderTable();renderGameInfo();renderSideBtns();
@@ -6024,7 +6026,10 @@ function ensureSocket() {
   });
 
   sio.on('round_result', (data) => {
-    rememberOnlineTrick(data);
+    rememberOnlineTrick(data, sioGameState);
+    // O servidor manda o estado antes do resultado da vaza: nas duplas e trios a vaza
+    // nova entra no histórico agora, sem redesenhar a mesa (o tempo da jogada segue).
+    if (data.teamGame && sioGameState && sioGameState.isTeamGame) renderOnlineDoneTricks(sioGameState, sioGameState);
     // Flash round result
     const myResult = data.teamGame ? sioGameState?.team : sioRole;
     const msg = data.result === 'draw' ? 'Empate na rodada!' :
@@ -7900,32 +7905,65 @@ const SUIT_SYMBOLS = { Espadas: '🗡️', Bastos: '🪵', Copas: '🏆', Ouros:
 const CARD_VALUES_DISPLAY = { 1:'A', 2:'2', 3:'3', 4:'4', 5:'5', 6:'6', 7:'7', 10:'S', 11:'C', 12:'R' };
 window._ogResolvedTrick = window._ogResolvedTrick || null;
 // Vazas já jogadas na mão atual, guardadas aqui conforme o servidor avisa cada uma.
-window._ogDoneTricks = window._ogDoneTricks || [];
+// Ficam presas à sala e à mão (quem é mão) e cada uma guarda o próprio número e as vazas
+// anteriores como estavam: depois de recarregar, a 2ª continua sendo a 2ª, e nada de uma
+// mesa ou mão passa para outra.
+window._ogDoneTricks = (window._ogDoneTricks && !Array.isArray(window._ogDoneTricks)) ? window._ogDoneTricks : { key: '', tricks: [] };
 
-function rememberOnlineTrick(data) {
-  if (!data || !Array.isArray(data.cards) || !data.cards.length) return;
-  const index = Array.isArray(data.roundWins) && data.roundWins.length ? data.roundWins.length - 1 : window._ogDoneTricks.length;
-  window._ogDoneTricks = window._ogDoneTricks.slice(0, index);
-  window._ogDoneTricks[index] = { cards: data.cards, result: data.result, teamGame: Boolean(data.teamGame) };
+function onlineTrickHandKey(state) {
+  if (!state) return '';
+  return [state.roomCode || '', state.handMano || ''].join('|');
+}
+
+function onlineTrickStore(key) {
+  let store = window._ogDoneTricks;
+  if (!store || Array.isArray(store) || store.key !== key) {
+    store = window._ogDoneTricks = { key, tricks: [] };
+  }
+  return store;
+}
+
+function rememberOnlineTrick(data, state) {
+  if (!data || !Array.isArray(data.cards) || !data.cards.length) return null;
+  const roundWins = Array.isArray(data.roundWins) ? data.roundWins.map(String) : [];
+  const store = onlineTrickStore(onlineTrickHandKey(state || sioGameState));
+  const number = roundWins.length || ((store.tricks[store.tricks.length - 1]?.number || 0) + 1);
+  store.tricks = store.tricks.filter(trick => trick.number < number);
+  store.tricks.push({
+    number,
+    before: roundWins.slice(0, number - 1).join(','),
+    cards: data.cards, result: data.result, teamGame: Boolean(data.teamGame),
+  });
+  return store.tricks[store.tricks.length - 1];
+}
+
+// Vazas da mão atual que conferem com o estado: número dentro das vazas já jogadas e as
+// vazas anteriores iguais às que estavam quando ela foi guardada.
+function onlineTricksForState(state) {
+  const roundWins = (state && Array.isArray(state.roundWins) ? state.roundWins : []).map(String);
+  const key = onlineTrickHandKey(state);
+  const store = onlineTrickStore(key);
+  if (!roundWins.length) { store.tricks = []; return []; }
+  return store.tricks
+    .filter(trick => trick.number <= roundWins.length && trick.before === roundWins.slice(0, trick.number - 1).join(','))
+    .sort((a, b) => a.number - b.number);
 }
 
 // Vazas já jogadas lado a lado, pequenas, com a carta vencedora marcada.
 function renderOnlineDoneTricks(state, teamState) {
-  const roundWins = (teamState ? teamState.roundWins : state.roundWins) || [];
-  if (!roundWins.length) window._ogDoneTricks = [];
   const target = document.getElementById(teamState ? 'og-won-team' : 'og-won');
   const other = document.getElementById(teamState ? 'og-won' : 'og-won-team');
-  if (other) other.replaceChildren();
+  if (other) { other.replaceChildren(); delete other.dataset.key; }
+  const tricks = onlineTricksForState(teamState || state);
   if (!target) return;
-  const tricks = window._ogDoneTricks.slice(0, roundWins.length).filter(Boolean);
-  const key = JSON.stringify([teamState ? 'team' : 'duo', tricks]);
+  const key = JSON.stringify([teamState ? 'team' : 'duo', onlineTrickHandKey(teamState || state), tricks]);
   if (target.dataset.key === key) return;
   target.dataset.key = key;
   const nameOf = role => {
     if (teamState) return teamState.participants?.find(p => p.role === role)?.userName || '';
     return role === state.myRole ? 'Tu' : (state.opponentName || 'Adversário');
   };
-  target.replaceChildren(...tricks.map((trick, i) => {
+  target.replaceChildren(...tricks.map(trick => {
     const box = document.createElement('div'); box.className = 'g2-trick';
     const pair = document.createElement('div'); pair.className = 'g2-pair';
     let entries = trick.cards;
@@ -7948,7 +7986,7 @@ function renderOnlineDoneTricks(state, teamState) {
     });
     const myTeam = teamState ? teamState.team : state.myRole;
     const who = trick.result === 'draw' ? 'empate' : trick.result === myTeam ? (teamState ? 'nossa' : 'tua') : (teamState ? 'deles' : (state.opponentName || 'Adversário'));
-    const tag = document.createElement('div'); tag.className = 'g2-trick-tag'; tag.textContent = `${i + 1}ª vaza: ${who}`;
+    const tag = document.createElement('div'); tag.className = 'g2-trick-tag'; tag.textContent = `${trick.number}ª vaza: ${who}`;
     box.append(pair, tag);
     return box;
   }));
@@ -8082,7 +8120,14 @@ function renderTeamSeats(state) {
     name.className = 'og-seat-name';
     name.textContent = player.userName;
     name.title = player.userName;
-    if (player.role === activeSeat) name.setAttribute('aria-label', player.userName + ', na vez');
+    // O selo "mão" fica no avatar, que o leitor de tela pula; o nome diz quem é mão e quem joga.
+    const spoken = [player.role === state.handMano ? 'é a mão' : '', player.role === activeSeat ? 'na vez' : ''].filter(Boolean);
+    if (spoken.length) {
+      const extra = document.createElement('span');
+      extra.className = 'og-sr-only';
+      extra.textContent = ', ' + spoken.join(', ');
+      name.appendChild(extra);
+    }
     const slot = document.createElement('div');
     slot.className = 'og-seat-card';
     const card = cards.get(player.role);
