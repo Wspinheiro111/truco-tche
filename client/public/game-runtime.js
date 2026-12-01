@@ -5723,6 +5723,7 @@ function tryRejoinGame() {
   sio.emit('reconnect_game', {}, (res) => {
     if (res && res.success) {
       sioRoom = res.roomCode;
+      noteOnlineTableEntered();
       sioRole = res.role;
       sioGameActive = true;
       showConnectionBanner('connected', '✅ Reconectado! Retomando partida...');
@@ -5769,6 +5770,7 @@ function recoverWaitingRoom() {
   sio.emit('recover_waiting_room', {}, (res) => {
     if (!res?.found) return;
     sioRoom = res.code;
+    noteOnlineTableEntered();
     sioRole = 'p1';
     sessionStorage.setItem('truco_active_room', res.code);
     scheduleOnlineStateSync();
@@ -5953,7 +5955,7 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
-    if (data.roomCode) sioRoom = data.roomCode;
+    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
     if (data?.isTeamGame && sioGameState?.roomCode === data.roomCode && data.version < sioGameState.version) return;
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
@@ -5988,8 +5990,9 @@ function ensureSocket() {
 
   const onGameOver = (data) => {
     // A conexão usada na mesa deixada é aposentada quando a saída é confirmada sem o resultado
-    // (retireSocketForLeftTable). O que chega por ela só pode ser dessa mesa: aparece se o
-    // jogador não entrou em outra mesa, e nunca encerra a mesa atual, que usa outra conexão.
+    // (retireSocketForLeftTable). O que chega por ela só pode ser dessa mesa, e só aparece se o
+    // jogador não entrou em outra mesa desde a saída: ao entrar, noteOnlineTableEntered encerra
+    // a espera, mesmo que a mesa nova já tenha terminado quando o resultado antigo chegar.
     if (thisSock !== sio) {
       const pending = awaitingLeftResult;
       if (!pending || pending.sock !== thisSock) return;
@@ -6194,6 +6197,7 @@ function ensureSocket() {
   });
   sio.on('match_found', (data) => {
     sioRoom = data.code;
+    noteOnlineTableEntered();
     sioRole = data.role === 'host' ? 'p1' : 'p2';
     sioOpponentName = data.opponentName;
     sioInQueue = false;
@@ -6246,7 +6250,7 @@ function ensureSocket() {
           if (qs) qs.style.display = 'none';
           return;
         }
-        if (res.matched) { sioRoom = res.code; show('online-game'); }
+        if (res.matched) { sioRoom = res.code; noteOnlineTableEntered(); show('online-game'); }
         // se res.queued, continua aguardando match_found normalmente
       });
     }, 150);
@@ -6810,6 +6814,7 @@ function joinHomeActiveRoom(code) {
 
 function finishRoomJoin(code, res) {
   sioRoom = code;
+  noteOnlineTableEntered();
   sessionStorage.setItem('truco_active_room', code);
   sioRole = 'p2';
   scheduleOnlineStateSync();
@@ -6859,6 +6864,7 @@ function socketCreateRoom(privateInviteeId, privateInviteeName) {
     if (res.error) { toast(res.error, 'warn'); return; }
     setOnlineLobbyMode('waiting');
     sioRoom = res.code;
+    noteOnlineTableEntered();
     sessionStorage.setItem('truco_active_room', res.code);
     sioRole = 'p1';
     scheduleOnlineStateSync();
@@ -7067,6 +7073,7 @@ function toggleMatchmaking() {
       if (res.error) { toast(res.error, 'warn'); return; }
       if (res.matched) {
         sioRoom = res.code;
+        noteOnlineTableEntered();
         show('online-game');
       } else {
         sioInQueue = true;
@@ -8503,6 +8510,14 @@ function dropRetiredSocket() {
   retiredSocket = null;
   old.off();
   old.disconnect();
+}
+// O jogador entrou em outra mesa: o resultado pendente da mesa deixada não aparece mais, nem
+// quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
+function noteOnlineTableEntered() {
+  if (!awaitingLeftResult) return;
+  awaitingLeftResult = null;
+  if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
+  dropRetiredSocket();
 }
 // Aposenta a conexão da mesa deixada: ela fica só com o ouvinte do resultado por 15 s e
 // depois é fechada. A mesa seguinte usa uma conexão nova, então nada da anterior a alcança.

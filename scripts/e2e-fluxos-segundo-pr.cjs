@@ -556,6 +556,74 @@ async function chaveRespostaAtrasada(browser) {
   await context.close();
 }
 
+// P2-14-05, rodada 5: a mesa seguinte termina antes de o resultado de A chegar. O resultado
+// de B fica intacto (aberto ou já fechado) e nada de A aparece. Cobre criar a mesa B e entrar
+// numa mesa que já existe.
+async function saidaMesaSeguinteTerminada(browser) {
+  const cases = [
+    { name: 'mesa criada, resultado de B aberto', tag: 'CA', join: false, closeB: false },
+    { name: 'mesa criada, resultado de B fechado', tag: 'CF', join: false, closeB: true },
+    { name: 'mesa existente, resultado de B aberto', tag: 'JA', join: true, closeB: false },
+    { name: 'mesa existente, resultado de B fechado', tag: 'JF', join: true, closeB: true },
+  ];
+  const DELAY = 12000; // dentro dos 15 s em que a conexão de A fica aberta
+  for (const k of cases) {
+    const { a, b } = await onlinePair(browser, 'Fim' + k.tag + 'A', 'Fim' + k.tag + 'B');
+    // O terceiro jogador já está no lobby, autenticado.
+    const c = await newPage(browser, 'terceiro');
+    await register(c.page, 'FimTerc');
+    await c.page.reload({ waitUntil: 'networkidle' });
+    await c.page.waitForFunction(() => typeof openOnlineLobby === 'function');
+    await c.page.evaluate(() => openOnlineLobby());
+    await c.page.waitForFunction(() => sioAuthenticated, null, { timeout: 15000 });
+    let codeB = null;
+    if (k.join) {
+      await c.page.evaluate(() => socketCreateRoom());
+      await c.page.waitForFunction(() => !!sioRoom, null, { timeout: 8000 });
+      codeB = await c.page.evaluate(() => sioRoom);
+    }
+    await a.page.evaluate((delay) => {
+      const fns = sio.listeners('game_over');
+      sio.off('game_over');
+      window.__aDelivered = false;
+      sio.on('game_over', d => setTimeout(() => { fns.forEach(f => f(d)); window.__aDelivered = true; }, delay));
+      window.__toasts = [];
+      const t = window.toast;
+      window.toast = function(msg) { window.__toasts.push(String(msg)); return t.apply(this, arguments); };
+    }, DELAY);
+    const t0 = Date.now();
+    await a.page.evaluate(() => confirmLeaveOnlineMatch());
+    await a.page.waitForSelector('#m-leave-online');
+    await a.page.click('#m-leave-online .mb-no');
+    await a.page.waitForFunction(() => !document.getElementById('m-leave-online'), null, { timeout: 8000 }).catch(() => {});
+    if (k.join) {
+      await a.page.evaluate(code => joinActiveRoom(code), codeB);
+    } else {
+      await a.page.evaluate(() => socketCreateRoom());
+      await a.page.waitForFunction(() => !!sioRoom, null, { timeout: 8000 }).catch(() => {});
+      codeB = await a.page.evaluate(() => sioRoom);
+      await c.page.evaluate(code => joinActiveRoom(code), codeB);
+    }
+    await a.page.waitForFunction(() => sioGameActive, null, { timeout: 15000 }).catch(() => {});
+    // O terceiro sai de B antes de o resultado de A ser entregue.
+    await c.page.evaluate(() => confirmLeaveOnlineMatch());
+    await c.page.waitForSelector('#m-leave-online');
+    await c.page.click('#m-leave-online .mb-no');
+    await a.page.waitForFunction(() => /Vitória/.test(document.getElementById('m-online-gameover')?.innerText || ''), null, { timeout: 8000 }).catch(() => {});
+    const bResult = await a.page.evaluate(() => document.getElementById('m-online-gameover')?.innerText.replace(/\s+/g, ' ') || '');
+    const beforeDelivery = await a.page.evaluate(() => window.__aDelivered);
+    if (k.closeB) await a.page.evaluate(() => closeOnlineModal('m-online-gameover'));
+    // Espera a entrega do resultado de A.
+    await a.page.waitForFunction(() => window.__aDelivered, null, { timeout: DELAY + 5000 }).catch(() => {});
+    await a.page.waitForTimeout(1200);
+    const st = await a.page.evaluate(() => ({ delivered: window.__aDelivered, text: document.getElementById('m-online-gameover')?.innerText.replace(/\s+/g, ' ') || '', toasts: window.__toasts.filter(m => /Você saiu/.test(m)).length }));
+    check(`B termina antes do resultado de A (${k.name}): B terminou com a vitória antes da entrega`, /Vitória/.test(bResult) && beforeDelivery === false && Date.now() - t0 < 15000 + DELAY, `B: "${bResult}", entregue antes: ${beforeDelivery}`);
+    const ok = k.closeB ? st.text === '' : (/Vitória/.test(st.text) && !/Derrota|Você saiu/.test(st.text));
+    check(`B termina antes do resultado de A (${k.name}): depois da entrega de A, ${k.closeB ? 'nenhum resultado reaparece' : 'o resultado de B continua'} e não há aviso de A`, st.delivered && ok && st.toasts === 0, JSON.stringify(st));
+    await c.context.close(); await a.context.close(); await b.context.close();
+  }
+}
+
 // P3 da rodada 3: título e nomes digitados na montagem, sem chave criada, somem no logout real.
 async function rascunhoLogout(browser) {
   const { context, page } = await newPage(browser, 'rascunho logout');
@@ -653,7 +721,7 @@ async function saidaMesaSeguinte(browser) {
   const browser = await chromium.launch();
   const all = { tutorialSemConta, chaveRecarregada, saidaDaMesa, historicoSemConta, escapeDoNome,
     chaveTrocaDeConta, chaveTextoLiteral, historicoOutraAba, saidaConcorrente, saidaSemAviso, rotuloPerfil,
-    socketOutraAba, chaveRespostaAtrasada, rascunhoLogout, saidaMesaSeguinte };
+    socketOutraAba, chaveRespostaAtrasada, rascunhoLogout, saidaMesaSeguinte, saidaMesaSeguinteTerminada };
   for (const [name, fn] of Object.entries(all)) {
     if (SO && !SO.includes(name)) continue;
     try { await fn(browser); } catch (e) { check(`${name}: erro no teste`, false, e.message.split('\n')[0]); }
