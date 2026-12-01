@@ -360,18 +360,14 @@ export function installSponsorSlots(): void {
     void showOpeningCountdown(() => orig.apply(this, args));
   });
 
-  // Faixa de rodapé da mesa: saiu (W9). Não desenha nem conta exibição.
-  wrapGlobal("renderSponsorBanner", orig => function (this: unknown, ...args: unknown[]) {
-    const [containerId, , position] = args as [string, unknown, string];
-    if (position === "bottom") {
-      const el = document.getElementById(containerId);
-      if (el) {
-        el.style.display = "none";
-        el.replaceChildren();
-      }
-      return;
+  // Faixas antigas da mesa (topo, rodapé e lateral do online): saíram (W9).
+  // Durante a partida só fica o carrossel lateral; nada é desenhado nem contado.
+  wrapGlobal("renderSponsorBanner", () => function (...args: unknown[]) {
+    const el = document.getElementById(String(args[0] ?? ""));
+    if (el) {
+      el.style.display = "none";
+      el.replaceChildren();
     }
-    return orig.apply(this, args);
   });
 
   hookSocket();
@@ -383,12 +379,17 @@ export function installSponsorSlots(): void {
 
 /** Aviso no formulário do painel: onde o patrocinador vai aparecer. */
 function addPanelHint() {
+  // "Posição" e "Duração" só serviam às faixas antigas, que saíram.
+  for (const id of ["sf-position", "sf-duration"]) {
+    const label = document.getElementById(id)?.closest("label");
+    if (label) label.style.display = "none";
+  }
   const form = document.querySelector("#m-sponsor-form .sh-ttl");
   if (!form || document.getElementById("tt-sp-form-hint")) return;
   const hint = document.createElement("p");
   hint.id = "tt-sp-form-hint";
   hint.className = "tt-sp-form-hint";
   hint.textContent =
-    "Basta a imagem e o link. Todo patrocinador ativo entra na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. Em Posição, \"Em cima\" também mostra na faixa do topo da mesa; \"Embaixo\" não mostra faixa nenhuma. O clique abre o link numa aba nova.";
+    "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. O clique abre o link numa aba nova.";
   form.insertAdjacentElement("afterend", hint);
 }
