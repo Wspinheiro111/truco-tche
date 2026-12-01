@@ -1,0 +1,72 @@
+PASSOU  tutorial: botão encontrado
+PASSOU  tutorial sem conta: abre o login
+PASSOU  tutorial sem conta: não abre a mesa vazia — tela da mesa fechada
+PASSOU  chave: criada e salva no servidor —  Chave de Teste 4 participantes · ☁️ salvo 
+PASSOU  chave: continua na tela depois de recarregar — id antes 148, depois 148; tela block
+PASSOU  chave: mesmos nomes e confrontos
+PASSOU  chave: conta sem chave ativa fica na montagem — tela none
+PASSOU  saída: partida online começou — sala FKVV
+PASSOU  saída: quem sai vê o resultado — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saída: quem sai fica no lobby atrás do resultado
+PASSOU  saída: adversário vê a vitória — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  histórico: partida online de quem saiu aparece — 🌐 Fica dmrq 01/12, 10:14 · Online · 1V1 0×0 Derrota
+PASSOU  histórico: partidas contra a máquina na mesma lista — 🤠 Partida local de teste 01/12, 09:14 · 3min · Contra a máquina 12×5 Vitória
+PASSOU  histórico: mais recente primeiro — online,ai
+PASSOU  histórico: resposta de outra conta é descartada — 0 partidas online na tela
+PASSOU  histórico: ao sair da conta, as partidas online somem — 0 online
+PASSOU  histórico sem conta: convida a entrar para ver as online — Entre na sua conta para ver também as partidas online. Nenhuma partida jogada ainda.
+PASSOU  escape: aiCallTruco mostra o nome literal — Teste <i>&</i> cantou Truco!
+PASSOU  escape: aiCallEnvido mostra o nome literal — Teste <i>&</i> cantou envido! (2pts)
+PASSOU  troca de conta: chave de A criada
+PASSOU  troca de conta: a chave de A sai ao entrar B (sem recarregar) — tela none, rodadas 0
+PASSOU  troca de conta: ao voltar para A, a chave de A volta —  Chave de A 4 participantes · ☁️ salvo 
+PASSOU  troca de conta com busca pendente: aparece a chave de B, não a de A — tela block;  Chave de B 4 participantes · ☁️ salvo 
+PASSOU  chave criada: nomes como texto literal — 0 elementos criados pelos nomes
+PASSOU  chave restaurada: nomes como texto literal — 0 elementos criados pelos nomes
+PASSOU  histórico: partida da conta aparece
+PASSOU  histórico: partida de que a conta não participou não aparece — 🌐 Adversário de A 01/12, 10:14 · 5min · Online · 1V1 12×4 Vitória
+PASSOU  histórico: login em outra aba troca a conta desta aba — conta 2884, esperada 2884
+PASSOU  histórico: login em outra aba tira as partidas da conta anterior — Nenhuma partida jogada ainda.
+PASSOU  outra aba: a conexão em tempo real desta aba passa para a conta nova — conexão como "AbaB uofj", esperado "AbaB uofj"
+PASSOU  histórico: saída em outra aba deixa esta aba sem conta
+PASSOU  saídas (simultânea): os dois pedidos de saída foram enviados — A 1, B 1
+PASSOU  saídas (simultânea): um vê vitória e o outro derrota — A: 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby | B: 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (simultânea): quem venceu não lê "Você saiu" — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (simultânea): quem perdeu lê que saiu — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (simultânea): nenhum aviso de falha na saída depois do fim
+PASSOU  saídas (lenta): os dois pedidos de saída foram enviados — A 1, B 1
+PASSOU  saídas (lenta): um vê vitória e o outro derrota — A: 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby | B: 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (lenta): quem venceu não lê "Você saiu" — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (lenta): quem perdeu lê que saiu — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (lenta): nenhum aviso de falha na saída depois do fim
+PASSOU  saída com resultado que atrasa: mesa liberada logo após a confirmação — {"active":false,"room":null,"saved":null,"lobby":true}
+PASSOU  saída com resultado que atrasa: o resultado aparece quando chega — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saída com resultado que não chega: mesa liberada logo após a confirmação — {"active":false,"room":null,"saved":null,"lobby":true}
+PASSOU  saída sem resultado: aviso de que saiu — 
+  🏆
+  Conquista!
+  
+ | 🏆 | Conquista! |  | Você saiu da mesa. A vitória ficou com o adversário.
+PASSOU  perfil: botão do Histórico diz "Histórico", não "Hist. vs IA" — Histórico / 📋 Histórico / 🌐 Hist. Online / ← Voltar
+PASSOU  outra aba (login real): a sala criada na aba 1 fica em nome da conta nova — sala FQV5, dono no servidor "SockB jgh4", esperado "SockB jgh4"
+PASSOU  outra aba (logout real): a aba 1 fica sem conta e sem conexão autenticada — {"user":null,"auth":false,"sock":false,"room":null}
+PASSOU  outra aba (logout real): a aba 1 não cria sala em nome de ninguém — {"room":null,"auth":false}
+PASSOU  resposta atrasada de A: o servidor gravou a rodada de A e devolveu a chave de A — {"result":{"data":{"json":{"status":"active","bracketData":{"players":[{"id":0,"name":"Alfa0","avatar":"🤠","seed":0},{"id":1,"name":"Alfa1","avatar":"🌄","seed
+PASSOU  resposta atrasada de A: a chave continua sendo a de B (id, dona e confrontos) — {"id":156,"owner":3013,"names":"Beta0,Beta3,Beta1,Beta2","header":" Chave de B 4 participantes · ☁️ salvo ","tourneyOn":false,"homeOn":true}
+PASSOU  resposta atrasada de A: o timer de A não muda a tela de B — início true, chave false
+PASSOU  troca de conta: a montagem não guarda o título e os nomes da conta anterior — {"title":"","p1":""}
+FALHOU  logout com rascunho da chave: título e nomes digitados somem, ainda sem conta — {"before":{"owner":null,"rounds":0},"user":null,"title":"Título do rascunho","p1":""}
+PASSOU  resultado atrasado de A com a mesa B em sala de espera: B continua (sala, estado) — {"room":"F9GX","active":false,"saved":"F9GX","toasts":0,"resultOver":false,"syncCalls":0,"codeB":"F9GX"}
+PASSOU  resultado atrasado de A com a mesa B em sala de espera: nenhum aviso nem resultado de A por cima de B — 0 avisos, resultado aberto: false
+PASSOU  resultado atrasado de A com a mesa B em partida iniciada: B continua (sala, estado) — {"room":"ZNKX","active":true,"saved":"ZNKX","toasts":0,"resultOver":false,"syncCalls":0,"codeB":"ZNKX"}
+PASSOU  resultado atrasado de A com a mesa B em partida iniciada: nenhum aviso nem resultado de A por cima de B — 0 avisos, resultado aberto: false
+PASSOU  mesa B (partida iniciada) termina com o próprio resultado: vitória do jogador, sem "Você saiu" — {"text":"🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby","active":false,"room":null}
+FALHOU  resultado atrasado de A com a mesa B em partida iniciada, aviso após 16 s: B continua (sala, estado) — {"room":null,"active":false,"saved":null,"toasts":0,"resultOver":true,"syncCalls":0,"codeB":"WD65"}
+FALHOU  resultado atrasado de A com a mesa B em partida iniciada, aviso após 16 s: nenhum aviso nem resultado de A por cima de B — 0 avisos, resultado aberto: true
+FALHOU  mesa B (partida iniciada, aviso após 16 s) termina com o próprio resultado: vitória do jogador, sem "Você saiu" — {"text":"😔 Derrota 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby","active":false,"room":null}
+FALHOU  resultado atrasado de A com a mesa B em partida iniciada, sincronização com erro: B continua (sala, estado) — {"room":null,"active":false,"saved":null,"toasts":0,"resultOver":true,"syncCalls":7,"codeB":"2ZHA"}
+FALHOU  resultado atrasado de A com a mesa B em partida iniciada, sincronização com erro: nenhum aviso nem resultado de A por cima de B — 0 avisos, resultado aberto: true
+FALHOU  mesa B (partida iniciada, sincronização com erro) termina com o próprio resultado: vitória do jogador, sem "Você saiu" — {"text":"😔 Derrota 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby","active":false,"room":null}
+PASSOU  sem erros de JavaScript
+
+59 de 66 verificações passaram.

@@ -556,19 +556,59 @@ async function chaveRespostaAtrasada(browser) {
   await context.close();
 }
 
-// P2-14-05 residual: o resultado atrasado da mesa A não encerra a mesa B.
+// P3 da rodada 3: título e nomes digitados na montagem, sem chave criada, somem no logout real.
+async function rascunhoLogout(browser) {
+  const { context, page } = await newPage(browser, 'rascunho logout');
+  await register(page, 'Rasc');
+  await page.evaluate(() => {
+    show('tournament-scr'); switchTourneyTab('bracket');
+    document.getElementById('bracket-name-input').value = 'Título do rascunho';
+    const n = document.getElementById('bp-name-1'); if (n) n.value = 'Nome do rascunho';
+  });
+  const before = await page.evaluate(() => ({ owner: BRACKET.ownerId ?? null, rounds: BRACKET.rounds.length }));
+  await page.evaluate(() => window.localLogout());
+  await page.waitForFunction(() => !window.localUser, null, { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(800);
+  const form = await page.evaluate(() => ({ user: window.localUser || null, title: document.getElementById('bracket-name-input').value, p1: document.getElementById('bp-name-1')?.value || '' }));
+  check('logout com rascunho da chave: título e nomes digitados somem, ainda sem conta', form.user === null && form.title === '' && form.p1 === '', JSON.stringify({ before, ...form }));
+  await context.close();
+}
+
+// P2-14-05 residual: o resultado atrasado da mesa A não encerra a mesa B, seja qual for o atraso
+// e mesmo com a sincronização do servidor falhando. B termina depois com o próprio resultado.
 async function saidaMesaSeguinte(browser) {
-  for (const stage of ['sala de espera', 'partida iniciada']) {
-    const tag = stage === 'sala de espera' ? 'E' : 'P';
-    const { a, b } = await onlinePair(browser, 'Seg' + tag + 'A', 'Seg' + tag + 'B');
-    await a.page.evaluate(() => {
+  const cases = [
+    { stage: 'sala de espera', tag: 'E', delay: 5000, started: false, syncFails: false },
+    { stage: 'partida iniciada', tag: 'P', delay: 5000, started: true, syncFails: false },
+    { stage: 'partida iniciada, aviso após 16 s', tag: 'T', delay: 16000, started: true, syncFails: false },
+    { stage: 'partida iniciada, sincronização com erro', tag: 'S', delay: 5000, started: true, syncFails: true },
+  ];
+  for (const k of cases) {
+    const { a, b } = await onlinePair(browser, 'Seg' + k.tag + 'A', 'Seg' + k.tag + 'B');
+    await a.page.evaluate(({ delay, syncFails }) => {
       const fns = sio.listeners('game_over');
       sio.off('game_over');
-      sio.on('game_over', d => setTimeout(() => fns.forEach(f => f(d)), 5000));
+      sio.on('game_over', d => setTimeout(() => fns.forEach(f => f(d)), delay));
       window.__toasts = [];
       const t = window.toast;
       window.toast = function(msg) { window.__toasts.push(String(msg)); return t.apply(this, arguments); };
-    });
+      // Toda consulta sync_game_state, desta conexão ou das próximas, responde com o erro de
+      // mesa por equipes que o servidor pode dar.
+      window.__syncCalls = 0;
+      if (syncFails) {
+        const proto = Object.getPrototypeOf(sio);
+        const emit = proto.emit;
+        proto.emit = function(ev, ...args) {
+          if (ev === 'sync_game_state') {
+            window.__syncCalls++;
+            const cb = args[args.length - 1];
+            if (typeof cb === 'function') setTimeout(() => cb({ error: 'Partida por equipes indisponível' }), 10);
+            return this;
+          }
+          return emit.call(this, ev, ...args);
+        };
+      }
+    }, { delay: k.delay, syncFails: k.syncFails });
     await a.page.evaluate(() => confirmLeaveOnlineMatch());
     await a.page.waitForSelector('#m-leave-online');
     await a.page.click('#m-leave-online .mb-no');
@@ -578,7 +618,7 @@ async function saidaMesaSeguinte(browser) {
     await a.page.waitForFunction(() => !!sioRoom, null, { timeout: 8000 }).catch(() => {});
     const codeB = await a.page.evaluate(() => sioRoom);
     let c = null;
-    if (stage === 'partida iniciada') {
+    if (k.started) {
       c = await newPage(browser, 'terceiro');
       await register(c.page, 'SegTerc');
       await c.page.reload({ waitUntil: 'networkidle' });
@@ -588,19 +628,21 @@ async function saidaMesaSeguinte(browser) {
       await c.page.evaluate(code => joinActiveRoom(code), codeB);
       await a.page.waitForFunction(() => sioGameActive, null, { timeout: 15000 }).catch(() => {});
     }
-    await a.page.waitForTimeout(6500);
-    const st = await a.page.evaluate(() => ({ room: sioRoom, active: sioGameActive, saved: sessionStorage.getItem('truco_active_room'), toasts: window.__toasts.filter(m => /Você saiu/.test(m)).length, resultOver: !!document.getElementById('m-online-gameover') }));
-    const okRoom = st.room === codeB && st.saved === codeB && (stage === 'sala de espera' ? !st.active : st.active);
-    check(`resultado atrasado de A com a mesa B em ${stage}: B continua (sala, estado)`, okRoom, JSON.stringify({ ...st, codeB }));
-    check(`resultado atrasado de A com a mesa B em ${stage}: nenhum aviso nem resultado de A por cima de B`, st.toasts === 0 && !st.resultOver, `${st.toasts} avisos, resultado aberto: ${st.resultOver}`);
+    // Espera o aviso atrasado de A ser entregue (o atraso conta a partir da saída).
+    await a.page.waitForTimeout(k.delay + 1500);
+    const st = await a.page.evaluate(() => ({ room: sioRoom, active: sioGameActive, saved: sessionStorage.getItem('truco_active_room'), toasts: window.__toasts.filter(m => /Você saiu/.test(m)).length, resultOver: !!document.getElementById('m-online-gameover'), syncCalls: window.__syncCalls }));
+    const okRoom = st.room === codeB && st.saved === codeB && (k.started ? st.active : !st.active);
+    check(`resultado atrasado de A com a mesa B em ${k.stage}: B continua (sala, estado)`, okRoom, JSON.stringify({ ...st, codeB }));
+    check(`resultado atrasado de A com a mesa B em ${k.stage}: nenhum aviso nem resultado de A por cima de B`, st.toasts === 0 && !st.resultOver, `${st.toasts} avisos, resultado aberto: ${st.resultOver}`);
     if (c) {
-      // B ainda recebe os próprios eventos: o terceiro sai e A vê a vitória em B.
+      // B termina com o próprio resultado: o terceiro sai e o jogador vence B.
       await c.page.evaluate(() => confirmLeaveOnlineMatch());
       await c.page.waitForSelector('#m-leave-online');
       await c.page.click('#m-leave-online .mb-no');
-      await a.page.waitForTimeout(6500);
+      await a.page.waitForFunction(() => !!document.getElementById('m-online-gameover'), null, { timeout: 10000 }).catch(() => {});
+      await a.page.waitForTimeout(800);
       const end = await a.page.evaluate(() => ({ text: document.getElementById('m-online-gameover')?.innerText.replace(/\s+/g, ' ') || '', active: sioGameActive, room: sioRoom }));
-      check('mesa B continua recebendo os próprios eventos (vitória quando o adversário sai)', /Vitória/.test(end.text) && !end.active && !end.room, JSON.stringify(end));
+      check(`mesa B (${k.stage}) termina com o próprio resultado: vitória do jogador, sem "Você saiu"`, /Vitória/.test(end.text) && !/Você saiu/.test(end.text) && !end.active && !end.room, JSON.stringify(end));
       await c.context.close();
     }
     await a.context.close(); await b.context.close();
@@ -611,7 +653,7 @@ async function saidaMesaSeguinte(browser) {
   const browser = await chromium.launch();
   const all = { tutorialSemConta, chaveRecarregada, saidaDaMesa, historicoSemConta, escapeDoNome,
     chaveTrocaDeConta, chaveTextoLiteral, historicoOutraAba, saidaConcorrente, saidaSemAviso, rotuloPerfil,
-    socketOutraAba, chaveRespostaAtrasada, saidaMesaSeguinte };
+    socketOutraAba, chaveRespostaAtrasada, rascunhoLogout, saidaMesaSeguinte };
   for (const [name, fn] of Object.entries(all)) {
     if (SO && !SO.includes(name)) continue;
     try { await fn(browser); } catch (e) { check(`${name}: erro no teste`, false, e.message.split('\n')[0]); }
