@@ -34,6 +34,7 @@ declare global {
     trackSponsorEvent?: (sponsorId: number, eventType: EventType) => void;
     show?: AnyFn;
     startGame?: AnyFn;
+    renderSponsorBanner?: AnyFn;
     sio?: { on: (event: string, cb: AnyFn) => void } | null;
   }
 }
@@ -308,7 +309,7 @@ async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECON
 
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
-function wrapGlobal(name: "show" | "startGame", make: (orig: AnyFn) => AnyFn) {
+function wrapGlobal(name: "show" | "startGame" | "renderSponsorBanner", make: (orig: AnyFn) => AnyFn) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
   const wrapped = make(orig) as AnyFn & { __ttSponsor?: boolean };
@@ -359,6 +360,20 @@ export function installSponsorSlots(): void {
     void showOpeningCountdown(() => orig.apply(this, args));
   });
 
+  // Faixa de rodapé da mesa: saiu (W9). Não desenha nem conta exibição.
+  wrapGlobal("renderSponsorBanner", orig => function (this: unknown, ...args: unknown[]) {
+    const [containerId, , position] = args as [string, unknown, string];
+    if (position === "bottom") {
+      const el = document.getElementById(containerId);
+      if (el) {
+        el.style.display = "none";
+        el.replaceChildren();
+      }
+      return;
+    }
+    return orig.apply(this, args);
+  });
+
   hookSocket();
   setInterval(hookSocket, 2000);
   window.addEventListener("resize", onResize);
@@ -374,6 +389,6 @@ function addPanelHint() {
   hint.id = "tt-sp-form-hint";
   hint.className = "tt-sp-form-hint";
   hint.textContent =
-    "Basta a imagem e o link. Todo patrocinador ativo entra na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. O clique abre o link numa aba nova.";
+    "Basta a imagem e o link. Todo patrocinador ativo entra na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. Em Posição, \"Em cima\" também mostra na faixa do topo da mesa; \"Embaixo\" não mostra faixa nenhuma. O clique abre o link numa aba nova.";
   form.insertAdjacentElement("afterend", hint);
 }
