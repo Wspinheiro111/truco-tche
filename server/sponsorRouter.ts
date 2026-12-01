@@ -16,6 +16,8 @@ import { storagePut } from "./storage";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
 
+const sponsorshipValueCents = z.number().int().min(0).max(1_000_000_000).nullable().optional();
+
 const sponsorUrl = z.string().url().refine(value => new URL(value).protocol === "https:", "URL de patrocinador deve usar HTTPS");
 
 export const sponsorRouter = router({
@@ -25,11 +27,14 @@ export const sponsorRouter = router({
   listActive: publicProcedure.query(async () => {
     const all = await listActiveSponsors();
     const today = new Date().toISOString().slice(0, 10);
-    return all.filter(s => {
-      if (s.startDate && s.startDate > today) return false;
-      if (s.endDate && s.endDate < today) return false;
-      return true;
-    });
+    return all
+      .filter(s => {
+        if (s.startDate && s.startDate > today) return false;
+        if (s.endDate && s.endDate < today) return false;
+        return true;
+      })
+      // O valor do patrocínio é só do painel: nunca vai para o jogo.
+      .map(({ sponsorshipValueCents: _valor, ...publicSponsor }) => publicSponsor);
   }),
 
   /**
@@ -83,6 +88,7 @@ export const sponsorRouter = router({
         displayOrder: z.number().min(0).default(0),
         slideDuration: z.number().min(3).max(60).default(8),
         dailyImpressionGoal: z.number().min(0).default(0),
+        sponsorshipValueCents,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })
@@ -108,6 +114,7 @@ export const sponsorRouter = router({
         displayOrder: z.number().min(0).optional(),
         slideDuration: z.number().min(3).max(60).optional(),
         dailyImpressionGoal: z.number().min(0).optional(),
+        sponsorshipValueCents,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })

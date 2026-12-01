@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   COUNTDOWN_SECONDS,
   countdownSecondsFrom,
+  formatCentsBrl,
+  parseBrlToCents,
   SIDE_CAROUSEL_MS,
   nextIndex,
   runCountdown,
@@ -79,5 +81,16 @@ describe("espaços de patrocinador", () => {
     expect(countdownSecondsFrom({ sponsorCountdownMs: 0 })).toBe(0);
     expect(countdownSecondsFrom({ names: {} })).toBe(0);
     expect(countdownSecondsFrom(null)).toBe(0);
+  });
+
+  it("valor do patrocínio em reais vira centavos", () => {
+    expect(parseBrlToCents("1.500,00")).toBe(150000);
+    expect(parseBrlToCents("R$ 1.500,5")).toBe(150050);
+    expect(parseBrlToCents("1500")).toBe(150000);
+    expect(parseBrlToCents("250,90")).toBe(25090);
+    expect(parseBrlToCents("")).toBeNull();
+    expect(Number.isNaN(parseBrlToCents("mil reais"))).toBe(true);
+    expect(formatCentsBrl(150000)).toBe("1.500,00");
+    expect(formatCentsBrl(null)).toBe("");
   });
 });

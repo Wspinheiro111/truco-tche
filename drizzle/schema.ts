@@ -559,6 +559,8 @@ export const sponsors = mysqlTable("sponsors", {
   slideDuration: int("slideDuration").default(8).notNull(),
   /** Daily impression goal — when reached, admin is notified (0 = disabled) */
   dailyImpressionGoal: int("dailyImpressionGoal").default(0).notNull(),
+  /** Valor do patrocínio em centavos de R$ (só o painel vê; null = não informado) */
+  sponsorshipValueCents: int("sponsorshipValueCents"),
   /** Campaign start date (null = always active) */
   startDate: date("startDate", { mode: "string" }),
   /** Campaign end date (null = no end) */

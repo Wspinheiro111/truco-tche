@@ -35,6 +35,8 @@ declare global {
     show?: AnyFn;
     startGame?: AnyFn;
     renderSponsorBanner?: AnyFn;
+    trpcMutation?: AnyFn;
+    openSponsorForm?: AnyFn;
     sio?: { on: (event: string, cb: AnyFn) => void } | null;
   }
 }
@@ -309,7 +311,9 @@ async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECON
 
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
-function wrapGlobal(name: "show" | "startGame" | "renderSponsorBanner", make: (orig: AnyFn) => AnyFn) {
+function wrapGlobal(
+  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "openSponsorForm",
+  make: (orig: AnyFn) => AnyFn) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
   const wrapped = make(orig) as AnyFn & { __ttSponsor?: boolean };
@@ -370,6 +374,8 @@ export function installSponsorSlots(): void {
     }
   });
 
+  installSponsorValueField();
+
   hookSocket();
   setInterval(hookSocket, 2000);
   window.addEventListener("resize", onResize);
@@ -392,4 +398,63 @@ function addPanelHint() {
   hint.textContent =
     "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. O clique abre o link numa aba nova.";
   form.insertAdjacentElement("afterend", hint);
+}
+
+// ─── Valor do patrocínio (painel) ─────────────────────────────────────────
+
+/** "1.500,00", "1500", "R$ 1.500,5" → centavos. Vazio → null. Inválido → NaN. */
+export function parseBrlToCents(text: string): number | null {
+  const raw = String(text ?? "").replace(/R\$|\s/g, "");
+  if (!raw) return null;
+  // Formato brasileiro: ponto = milhar, vírgula = centavos.
+  const normalized = raw.includes(",") ? raw.replace(/\./g, "").replace(",", ".") : raw.replace(/\.(?=\d{3}(\D|$))/g, "");
+  if (!/^\d+(\.\d{1,2})?$/.test(normalized)) return NaN;
+  return Math.round(Number(normalized) * 100);
+}
+
+export function formatCentsBrl(cents: number | null | undefined): string {
+  if (cents === null || cents === undefined || !Number.isFinite(cents)) return "";
+  return (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function installSponsorValueField() {
+  const link = document.getElementById("sf-link")?.closest("label");
+  if (link && !document.getElementById("sf-value")) {
+    const label = document.createElement("label");
+    label.textContent = "Valor do patrocínio (R$) ";
+    const input = document.createElement("input");
+    input.id = "sf-value";
+    input.className = "la-input";
+    input.type = "text";
+    input.inputMode = "decimal";
+    input.placeholder = "Ex.: 1.500,00";
+    input.maxLength = 20;
+    label.appendChild(input);
+    link.insertAdjacentElement("afterend", label);
+  }
+
+  // Abrir o formulário: preenche (editar) ou limpa (novo).
+  wrapGlobal("openSponsorForm", orig => function (this: unknown, ...args: unknown[]) {
+    const r = orig.apply(this, args);
+    const input = document.getElementById("sf-value") as HTMLInputElement | null;
+    const sponsor = args[0] as { sponsorshipValueCents?: number | null } | undefined;
+    if (input) input.value = formatCentsBrl(sponsor?.sponsorshipValueCents ?? null);
+    return r;
+  });
+
+  // Salvar: manda o valor junto com o resto do cadastro.
+  wrapGlobal("trpcMutation", orig => function (this: unknown, ...args: unknown[]) {
+    const [path, payload] = args as [string, Record<string, unknown> | undefined];
+    if ((path === "sponsor.create" || path === "sponsor.update") && payload) {
+      const input = document.getElementById("sf-value") as HTMLInputElement | null;
+      if (input) {
+        const cents = parseBrlToCents(input.value);
+        if (Number.isNaN(cents)) {
+          return Promise.reject(new Error("Valor do patrocínio inválido. Use, por exemplo, 1.500,00"));
+        }
+        args = [path, { ...payload, sponsorshipValueCents: cents }, ...args.slice(2)];
+      }
+    }
+    return orig.apply(this, args);
+  });
 }
