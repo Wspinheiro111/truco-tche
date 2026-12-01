@@ -1,22 +1,55 @@
 #!/usr/bin/env node
-// Verificação no navegador: contraste de formulários, modais e chave de torneio;
-// erro de cadastro legível; nome do personagem nas mensagens da mesa; avisos que não
-// cobrem os botões de decisão. Cria uma conta de teste descartável (@teste.invalid).
+// Verificação no navegador do PR de contraste e mensagens:
+//  - contraste de modais, telas de conta, chave de torneio e trilha dos Piquetes
+//    (4,5:1 para texto comum, 3:1 só para texto grande; campos e placeholders a 4,5:1);
+//  - erro de cadastro legível (sem JSON);
+//  - nome do personagem nas mensagens da mesa, na confirmação de correr, na Flor,
+//    no histórico e no replay (nenhum "bagual", sem diferenciar maiúsculas);
+//  - avisos (toast) que não cobrem os botões de decisão dos modais de Truco
+//    (offline e online) e das telas finais (offline e online);
+//  - guia da primeira partida escondido com modal aberto e de volta depois.
+// Roda nos temas claro e escuro e nas larguras 1280, 320, 390 e 430 px.
+// Cria uma conta de teste descartável por tema (@teste.invalid).
 //
-// Uso: BASE_URL=http://localhost:3001/ node scripts/e2e-contraste-mensagens.cjs
-//      (TEMA=escuro para rodar com o modo escuro ligado)
+// Uso:
+//   BASE_URL=http://localhost:3001/ node scripts/e2e-contraste-mensagens.cjs
+// Variáveis opcionais:
+//   TEMAS=claro,escuro       temas a rodar (padrão: os dois)
+//   LARGURAS=1280,320,390,430
+//   SAIDA=arquivo.json       grava todas as verificações e problemas encontrados
+//   COMPARAR=base.json       saída de uma rodada contra a versão base: um problema de
+//                            contraste só é marcado como pré-existente se a base tem o
+//                            mesmo texto, na mesma tela, tema e largura, com contraste
+//                            igual ou pior. Ele continua listado, à parte. Qualquer outro
+//                            problema, ou um contraste que piorou, conta como falha.
+const fs = require('fs');
 const { chromium } = require('playwright');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3001/';
-const failures = [];
-const check = (ok, msg) => { console.log(`${ok ? 'OK  ' : 'FALHA'} ${msg}`); if (!ok) failures.push(msg); };
+const THEMES = (process.env.TEMAS || 'claro,escuro').split(',').map(s => s.trim()).filter(Boolean);
+const WIDTHS = (process.env.LARGURAS || '1280,320,390,430').split(',').map(Number).filter(Boolean);
+const HEIGHT = { 1280: 800, 320: 640, 390: 844, 430: 932 };
+const baseline = process.env.COMPARAR ? JSON.parse(fs.readFileSync(process.env.COMPARAR, 'utf8')) : null;
 
-// Texto visível com contraste abaixo do mínimo, dentro de `root`.
-// minText: texto comum. Campos de digitação usam 4,5:1.
-function lowContrast({ rootSelector, minText }) {
+const results = [];   // { id, theme, width, ok, detail, problems: [{ ratio, min, text, kind }] }
+let ctx = { theme: '', width: 0 };
+function check(id, ok, detail = '', problems = []) {
+  results.push({ id, theme: ctx.theme, width: ctx.width, ok: !!ok, detail, problems });
+  const tag = `[${ctx.theme} ${ctx.width}px]`;
+  console.log(`${ok ? 'OK   ' : 'FALHA'} ${tag} ${id}${detail ? ' — ' + detail : ''}`);
+  for (const p of problems.slice(0, 6)) console.log(`        ${p.ratio.toFixed(2)} < ${p.min} ${p.kind} "${p.text}"`);
+}
+
+// Mede o contraste de todo texto visível, campo e placeholder dentro de `rootSelector`.
+// Texto grande (>= 24px, ou >= 18,66px em negrito) usa 3:1; o resto, 4,5:1.
+// Devolve quantos itens foram medidos, para o teste não passar com lista vazia.
+function measureContrast(rootSelector) {
   const parse = s => { const m = String(s).match(/rgba?\(([^)]+)\)/); if (!m) return null; const p = m[1].split(',').map(Number); return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 }; };
   const lum = c => { const f = v => { v /= 255; return v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4); }; return .2126 * f(c.r) + .7152 * f(c.g) + .0722 * f(c.b); };
   const blend = (t, b) => ({ r: t.r * t.a + b.r * (1 - t.a), g: t.g * t.a + b.g * (1 - t.a), b: t.b * t.a + b.b * (1 - t.a), a: 1 });
+  const ratio = (fg, bg) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); };
+  // Fundo efetivo: empilha as camadas de cor dos ancestrais até uma opaca.
+  // Gradientes contam pela primeira cor (a mais clara nos gradientes da folha).
   const bgOf = el => {
     const layers = [];
     for (let e = el; e; e = e.parentElement) {
@@ -29,60 +62,74 @@ function lowContrast({ rootSelector, minText }) {
     for (let i = layers.length - 1; i >= 0; i--) base = blend(layers[i], base);
     return base;
   };
-  const ratio = (fg, bg) => { const a = lum(fg), b = lum(bg); return (Math.max(a, b) + .05) / (Math.min(a, b) + .05); };
-  const out = [];
-  document.querySelectorAll(rootSelector).forEach(root => {
-    if (!root.offsetParent && getComputedStyle(root).position !== 'fixed') return;
+  const opacityOf = el => { let op = 1; for (let e = el; e; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity); return op; };
+  const minFor = el => { const cs = getComputedStyle(el); const size = parseFloat(cs.fontSize); const bold = parseInt(cs.fontWeight, 10) >= 700; return (size >= 24 || (size >= 18.66 && bold)) ? 3 : 4.5; };
+  const visible = el => { const r = el.getBoundingClientRect(); return r.width >= 2 && r.height >= 2 && getComputedStyle(el).visibility !== 'hidden'; };
+  let measured = 0; const problems = [];
+  const roots = [...document.querySelectorAll(rootSelector)].filter(r => r.offsetParent || getComputedStyle(r).position === 'fixed');
+  for (const root of roots) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const seen = new Set();
     while (walker.nextNode()) {
       const el = walker.currentNode.parentElement; const txt = walker.currentNode.textContent.trim();
       if (!el || txt.length < 2 || seen.has(el)) continue; seen.add(el);
-      const r = el.getBoundingClientRect(); if (r.width < 2 || r.height < 2) continue;
-      if (['OPTION', 'SCRIPT', 'STYLE'].includes(el.tagName)) continue;
-      let op = 1; for (let e = el; e; e = e.parentElement) op *= parseFloat(getComputedStyle(e).opacity); if (op < .3) continue;
+      if (['OPTION', 'SCRIPT', 'STYLE'].includes(el.tagName) || !visible(el)) continue;
+      const op = opacityOf(el); if (op < .3) continue; // elemento esmaecido de propósito (bloqueado)
       const bg = bgOf(el); const fg = blend({ ...parse(getComputedStyle(el).color), a: op }, bg);
-      const v = ratio(fg, bg); if (v < minText) out.push(`${v.toFixed(2)} "${txt.slice(0, 30)}"`);
+      const v = ratio(fg, bg); const min = minFor(el); measured++;
+      if (v < min) problems.push({ ratio: v, min, text: txt.slice(0, 40), kind: 'texto' });
     }
-    root.querySelectorAll('input,textarea').forEach(el => {
-      if (!el.offsetParent) return; const bg = bgOf(el); const v = ratio(blend(parse(getComputedStyle(el).color), bg), bg);
-      if (v < 4.5) out.push(`${v.toFixed(2)} [campo #${el.id}]`);
+    root.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]),textarea').forEach(el => {
+      if (!el.offsetParent || !visible(el)) return;
+      const bg = bgOf(el); const label = el.id ? `#${el.id}` : el.name || el.type;
+      const v = ratio(blend(parse(getComputedStyle(el).color), bg), bg); measured++;
+      if (v < 4.5) problems.push({ ratio: v, min: 4.5, text: `campo ${label}`, kind: 'campo' });
+      if (el.placeholder) {
+        const ps = getComputedStyle(el, '::placeholder');
+        const pc = parse(ps.color); const pop = parseFloat(ps.opacity || '1');
+        const pv = ratio(blend({ ...pc, a: pc.a * pop }, bg), bg); measured++;
+        if (pv < 4.5) problems.push({ ratio: pv, min: 4.5, text: `placeholder ${label}`, kind: 'placeholder' });
+      }
     });
-  });
-  return out;
+  }
+  return { roots: roots.length, measured, problems };
 }
 
-(async () => {
-  const browser = await chromium.launch();
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  const pageErrors = [];
-  page.on('pageerror', e => pageErrors.push(e.message));
-  await page.goto(BASE, { waitUntil: 'domcontentloaded' });
-  // TEMA=escuro repete tudo com o modo escuro das configurações ligado.
-  if (process.env.TEMA === 'escuro') {
-    await page.evaluate(() => localStorage.setItem('truco_dark', '1'));
-    await page.reload({ waitUntil: 'domcontentloaded' });
-  }
-  await page.waitForTimeout(2500);
-  console.log(`Tema: ${process.env.TEMA === 'escuro' ? 'escuro' : 'claro'}`);
+async function contrastCheck(page, id, selector, modal) {
+  if (modal) await settle(page, modal);
+  const r = await page.evaluate(measureContrast, selector);
+  check(id, r.roots > 0 && r.measured > 0 && r.problems.length === 0,
+    `${r.roots} área(s), ${r.measured} itens medidos`, r.problems);
+}
 
-  // 1. Contraste de todos os modais estáticos e das telas de conta.
-  const modalIds = await page.evaluate(() => [...document.querySelectorAll('.modal[id]')].map(m => m.id));
-  for (const id of modalIds) {
-    await page.evaluate(id => { document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden')); document.getElementById(id).classList.remove('hidden'); }, id);
-    const screens = id === 'm-auth' ? await page.evaluate(() => [...document.querySelectorAll('#m-auth .la-screen')].map(s => s.id)) : [null];
-    for (const s of screens) {
-      if (s) await page.evaluate(s => document.querySelectorAll('#m-auth .la-screen').forEach(x => x.classList.toggle('hidden', x.id !== s)), s);
-      const bad = await page.evaluate(lowContrast, { rootSelector: `#${id} .sheet`, minText: 3 });
-      check(bad.length === 0, `contraste do modal ${id}${s ? ' / ' + s : ''}${bad.length ? ': ' + bad.slice(0, 4).join('; ') : ''}`);
-    }
-  }
-  await page.evaluate(() => document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden')));
+// Espera o modal terminar de aparecer (a animação começa com opacidade 0).
+const settle = (page, sel) => page.waitForFunction(sel => {
+  const m = document.querySelector(sel);
+  return m && parseFloat(getComputedStyle(m).opacity) >= .99 && !m.getAnimations().some(a => a.playState === 'running');
+}, sel, { timeout: 3000 }).then(() => true, () => false);
 
-  // 2. Erro de validação do servidor aparece como frase, não como JSON.
-  await page.locator('button:visible').filter({ hasText: 'Criar conta' }).first().click();
+const hideAllModals = page => page.evaluate(() => document.querySelectorAll('.modal, .go-modal').forEach(m => m.classList.add('hidden')));
+
+// O aviso aparece, não cobre nenhum botão visível do modal e fica acima da folha.
+async function toastClear(page, id, modalSelector) {
+  await settle(page, modalSelector);
+  await page.evaluate(() => toast('Teste fez 1 ponto(s)', 'lose', 8000));
+  await page.waitForTimeout(250);
+  const r = await page.evaluate(sel => {
+    const t = document.getElementById('toast').getBoundingClientRect();
+    const sheet = document.querySelector(`${sel} .sheet`);
+    const buttons = [...document.querySelectorAll(`${sel} button`)].filter(b => b.offsetParent).map(b => ({ text: b.textContent.trim().slice(0, 30), r: b.getBoundingClientRect() }));
+    const hits = buttons.filter(b => t.left < b.r.right && t.right > b.r.left && t.top < b.r.bottom && t.bottom > b.r.top).map(b => b.text);
+    return { toastVisible: t.width > 0 && t.height > 0 && t.top >= 0, toastBottom: t.bottom, sheetTop: sheet ? sheet.getBoundingClientRect().top : null, buttons: buttons.map(b => b.text), hits };
+  }, modalSelector);
+  check(id, r.toastVisible && r.buttons.length > 0 && r.hits.length === 0,
+    `${r.buttons.length} botões (${r.buttons.join(', ')}); aviso termina em ${Math.round(r.toastBottom)}px, folha começa em ${Math.round(r.sheetTop)}px${r.hits.length ? '; cobre: ' + r.hits.join(', ') : ''}`);
+}
+
+async function register(page, tag) {
+  await hideAllModals(page);
+  await page.evaluate(() => { const b = [...document.querySelectorAll('button')].find(x => x.offsetParent && /Criar conta/.test(x.textContent)); b && b.click(); });
   await page.waitForTimeout(400);
-  const tag = Date.now() % 1e6;
   await page.fill('#rg-name', 'Teste Contraste');
   await page.fill('#rg-email', `teste${tag}@semponto`);
   await page.fill('#rg-password', 'senhaforte123');
@@ -90,56 +137,92 @@ function lowContrast({ rootSelector, minText }) {
   await page.locator('#rg-submit').click();
   await page.waitForTimeout(1500);
   const regError = (await page.locator('#rg-error').innerText()).trim();
-  check(regError.length > 0 && !/^[\[{]/.test(regError) && !regError.includes('"code"'), `erro de cadastro legível: "${regError.slice(0, 80)}"`);
-
-  // Cadastro válido para seguir logado.
+  check('erro de cadastro legível', regError.length > 0 && !/^[\[{]/.test(regError) && !regError.includes('"code"'), `"${regError.slice(0, 80)}"`);
   await page.fill('#rg-email', `contraste-${tag}@teste.invalid`);
   await page.locator('#rg-submit').click();
   await page.waitForTimeout(2200);
-  await page.evaluate(() => document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden')));
+  await hideAllModals(page);
+}
 
-  // 3. Chave de torneio e trilha dos Piquetes.
-  await page.getByText('Torneio dos Piquetes', { exact: true }).first().click();
-  await page.waitForTimeout(1200);
-  const iniciar = page.locator('button:visible').filter({ hasText: 'Iniciar Torneio' }).first();
-  if (await iniciar.count()) { await iniciar.click(); await page.waitForTimeout(1200); }
-  await page.evaluate(() => { document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden')); if (typeof show === 'function') show('tournament-scr'); });
-  await page.waitForTimeout(500);
-  const piq = await page.evaluate(lowContrast, { rootSelector: '#tournament-scr', minText: 3 });
-  check(piq.length <= 1, `contraste da trilha dos Piquetes (só o cartão bloqueado pode ficar esmaecido)${piq.length ? ': ' + piq.join('; ') : ''}`);
-  await page.locator('button:visible').filter({ hasText: 'Bracket' }).first().click().catch(() => {});
-  await page.waitForTimeout(600);
-  await page.locator('button:visible').filter({ hasText: '4 jogadores' }).first().click().catch(() => {});
-  await page.locator('button:visible').filter({ hasText: 'Criar Torneio' }).first().click().catch(() => {});
-  await page.waitForTimeout(1500);
-  const cards = await page.locator('.match-card:visible').count();
-  const bk = await page.evaluate(lowContrast, { rootSelector: '.match-card', minText: 3 });
-  check(cards > 0 && bk.length === 0, `contraste da chave (${cards} confrontos)${bk.length ? ': ' + bk.join('; ') : ''}`);
+// Modais preenchidos pela partida (Truco, Envido, Flor e tela final) são medidos
+// depois, com o conteúdo real, em decisionModals().
+const GAME_FILLED = ['m-truco', 'm-env-pick', 'm-envido', 'm-flor', 'm-go'];
+// Não medido, e listado como tal na saída: mora dentro do lobby online, que só aparece
+// com a conexão em tempo real ativa. O PR não mexe nele.
+const NOT_REACHABLE = { 'm-create-tournament': 'fica dentro do lobby online conectado; o PR não altera esse modal' };
+const notMeasured = [];
+async function scanModals(page) {
+  const modalIds = await page.evaluate(ex => [...document.querySelectorAll('.modal[id], .go-modal[id]')].map(m => m.id).filter(id => !ex.includes(id)), GAME_FILLED);
+  check('há modais estáticos para medir', modalIds.length > 0, modalIds.join(', '));
+  for (const id of modalIds) {
+    if (NOT_REACHABLE[id]) {
+      console.log(`NÃO MEDIDO [${ctx.theme} ${ctx.width}px] ${id} — ${NOT_REACHABLE[id]}`);
+      notMeasured.push({ id, theme: ctx.theme, width: ctx.width, reason: NOT_REACHABLE[id] });
+      continue;
+    }
+    await page.evaluate(id => {
+      document.querySelectorAll('.modal, .go-modal').forEach(m => m.classList.add('hidden'));
+      const m = document.getElementById(id); m.classList.remove('hidden');
+      const scr = m.closest('.scr'); // modal que mora dentro de uma tela: abre a tela também
+      if (scr && !scr.classList.contains('on')) show(scr.id);
+    }, id);
+    const screens = id === 'm-auth' ? await page.evaluate(() => [...document.querySelectorAll('#m-auth .la-screen')].map(s => s.id)) : [null];
+    for (const s of screens) {
+      if (s) await page.evaluate(s => document.querySelectorAll('#m-auth .la-screen').forEach(x => x.classList.toggle('hidden', x.id !== s)), s);
+      const sheet = await page.evaluate(id => document.querySelector(`#${id} .sheet`) ? `#${id} .sheet` : document.querySelector(`#${id} .go-card`) ? `#${id} .go-card` : `#${id}`, id);
+      await contrastCheck(page, `contraste do modal ${id}${s ? ' / ' + s : ''}`, sheet, `#${id}`);
+    }
+    if (id === 'm-sponsor-form') {
+      // Borda dourada de foco nos campos do formulário de patrocinador.
+      const gold = await page.evaluate(() => { const d = document.createElement('div'); d.style.color = 'var(--tg-gold)'; document.body.appendChild(d); const c = getComputedStyle(d).color; d.remove(); return c; });
+      const ids = await page.evaluate(() => [...document.querySelectorAll('#m-sponsor-form .la-input')].filter(el => el.offsetParent && el.id).map(el => el.id));
+      const focus = { gold, out: [] };
+      for (const fid of ids) {
+        await page.focus(`#${fid}`); await page.waitForTimeout(300); // a borda tem transição de .2s
+        focus.out.push({ id: fid, c: await page.evaluate(fid => getComputedStyle(document.getElementById(fid)).borderTopColor, fid) });
+      }
+      await page.evaluate(() => document.activeElement && document.activeElement.blur());
+      const wrong = focus.out.filter(f => f.c !== focus.gold);
+      check('borda de foco dourada no formulário de patrocinador', focus.out.length > 0 && wrong.length === 0,
+        `${focus.out.length} campos, dourado=${focus.gold}${wrong.length ? '; diferentes: ' + wrong.map(f => `#${f.id} ${f.c}`).join(', ') : ''}`);
+    }
+  }
+  await hideAllModals(page);
+  await page.evaluate(() => show('home')).catch(() => {});
+}
 
-  // 4. Tela final online legível.
-  await page.evaluate(() => showOnlineGameOver(false, { score: { p1: 8, p2: 12 } }));
-  const fim = await page.evaluate(lowContrast, { rootSelector: '#m-online-gameover .sheet', minText: 3 });
-  check(fim.length === 0, `contraste da tela final online${fim.length ? ': ' + fim.join('; ') : ''}`);
-  await page.evaluate(() => closeOnlineModal('m-online-gameover'));
-
-  // 5. Aviso rápido não cobre a folha do modal de Truco.
-  await page.evaluate(() => { openModal('m-truco'); toast('Teste fez 1 ponto(s)', 'lose', 5000); });
-  await page.waitForTimeout(300);
-  const pos = await page.evaluate(() => ({ t: document.getElementById('toast').getBoundingClientRect().toJSON(), s: document.querySelector('#m-truco .sheet').getBoundingClientRect().toJSON() }));
-  check(pos.t.bottom <= pos.s.top, `aviso acima da folha do Truco (aviso termina em ${Math.round(pos.t.bottom)}px, folha começa em ${Math.round(pos.s.top)}px)`);
-
-  // 6. Guia da primeira partida some enquanto o modal está aberto e volta depois.
+// Avisos e guia sobre os modais online, em cada largura.
+async function overlays(page) {
+  await hideAllModals(page);
+  // Truco online (o mesmo modal que o jogo cria ao receber o pedido).
+  await page.evaluate(() => showOnlineTrucoModal({ level: 2 }));
+  await contrastCheck(page, 'contraste do Truco online', '#m-online-truco .sheet', '#m-online-truco');
+  await toastClear(page, 'aviso não cobre os botões do Truco (online)', '#m-online-truco');
+  // Guia da primeira partida: some com o modal aberto e volta ao fechar.
   await page.evaluate(() => { localStorage.removeItem('truco_ob_done'); startOnboarding(); });
-  const obWithModal = await page.evaluate(() => getComputedStyle(document.getElementById('ob-overlay')).display);
-  await page.evaluate(() => closeModal('m-truco'));
-  const obAfter = await page.evaluate(() => getComputedStyle(document.getElementById('ob-overlay')).display);
-  check(obWithModal === 'none' && obAfter !== 'none', `guia escondido com modal aberto (${obWithModal}) e de volta depois (${obAfter})`);
+  await page.waitForTimeout(200);
+  const obWith = await page.evaluate(() => { const o = document.getElementById('ob-overlay'); return o ? getComputedStyle(o).display : 'ausente'; });
+  await page.evaluate(() => closeOnlineModal('m-online-truco'));
+  await page.waitForTimeout(200);
+  const obAfter = await page.evaluate(() => { const o = document.getElementById('ob-overlay'); return o ? getComputedStyle(o).display : 'ausente'; });
+  check('guia escondido com modal aberto e de volta ao fechar', obWith === 'none' && obAfter !== 'none' && obAfter !== 'ausente', `com modal: ${obWith}; depois: ${obAfter}`);
   await page.evaluate(() => skipOnboarding());
-  const toastBottom = await page.evaluate(() => { toast('Teste', 'info'); return getComputedStyle(document.getElementById('toast')).bottom; });
-  check(toastBottom !== 'auto', `aviso volta para baixo sem modal aberto (bottom=${toastBottom})`);
+  const toastNoModal = await page.evaluate(() => { toast('Teste', 'info'); return getComputedStyle(document.getElementById('toast')).bottom; });
+  check('aviso volta para baixo sem modal aberto', toastNoModal !== 'auto', `bottom=${toastNoModal}`);
 
-  // 7. Partida contra a Prenda: as mensagens usam o nome do personagem.
+  // Tela final online.
+  await page.evaluate(() => showOnlineGameOver(false, { score: { p1: 8, p2: 12 } }));
+  await contrastCheck(page, 'contraste da tela final online', '#m-online-gameover .sheet', '#m-online-gameover');
+  await toastClear(page, 'aviso não cobre "Voltar ao Lobby" (tela final online)', '#m-online-gameover');
+  await page.evaluate(() => closeOnlineModal('m-online-gameover'));
+  await hideAllModals(page);
+}
+
+// Partida contra a Prenda: mensagens, confirmação de correr, Flor, histórico.
+async function prendaGame(page) {
   const said = [];
+  const dialogs = [];
+  page.on('dialog', d => { dialogs.push(d.message()); d.accept().catch(() => {}); });
   await page.exposeFunction('__said', s => said.push(String(s)));
   await page.evaluate(() => {
     for (const fn of ['setPh', 'toast', 'addHist']) {
@@ -149,19 +232,193 @@ function lowContrast({ rootSelector, minText }) {
     const prenda = window.__TRUCO_OFFLINE_GAME.CHARS.find(c => c.id === 'prenda');
     startGame(prenda); show('game');
   });
+  const answer = () => page.locator('#m-truco .mb, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
   const t0 = Date.now();
-  while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 3) {
-    await page.locator('#m-truco .mb, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
+  while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 4) {
+    await answer();
     const card = page.locator('#p-hand .hc:visible').first();
     if (await card.count()) await card.click({ timeout: 500 }).catch(() => {});
     await page.waitForTimeout(700);
   }
-  const prendaMsgs = said.filter(s => /Prenda/.test(s));
-  check(!said.some(s => /Bagual/.test(s)), `nenhuma mensagem com "Bagual" (${said.length} mensagens)`);
-  check(prendaMsgs.length > 0, `mensagens com o nome da Prenda: ${prendaMsgs.slice(0, 3).join(' | ')}`);
+  // Correr da mão na vez do jogador: a confirmação usa o nome do personagem.
+  const t1 = Date.now();
+  while (Date.now() - t1 < 20000) {
+    if (await page.evaluate(() => TT_G.phase === 'playing' && TT_G.turn === 'hu' && !document.querySelector('.modal:not(.hidden)'))) break;
+    await answer(); await page.waitForTimeout(400);
+  }
+  await page.evaluate(() => humanFold());
+  await page.waitForTimeout(600);
+  check('confirmação de correr usa o nome do personagem', dialogs.length > 0 && dialogs.every(m => /Prenda/.test(m) && !/bagual/i.test(m)), dialogs.map(m => `"${m}"`).join(' | ') || 'nenhuma confirmação apareceu');
 
-  check(pageErrors.length === 0, `sem erro de JavaScript${pageErrors.length ? ': ' + pageErrors.join('; ') : ''}`);
+  // Flor: a recusa mostra o nome, e o nome vai escapado para o HTML.
+  const flor = await page.evaluate(() => {
+    const saved = { flBet: TT_G.flBet, hFlor: TT_G.hFlor, char: TT_G.char };
+    TT_G.flBet = TT_G.flBet || 3; TT_G.hFlor = TT_G.hFlor || { hu: false, ai: true };
+    showFlorChallenge();
+    const normal = document.getElementById('mf-stakes').textContent;
+    closeModal('m-flor');
+    TT_G.char = { ...saved.char, name: 'Teste <i>&</i>' };
+    showFlorChallenge();
+    const stakes = document.getElementById('mf-stakes');
+    const escaped = { text: stakes.textContent, injected: stakes.querySelector('i') !== null };
+    closeModal('m-flor');
+    Object.assign(TT_G, saved);
+    return { normal, escaped };
+  });
+  check('Flor: recusa usa o nome do personagem', /para Prenda/.test(flor.normal) && !/bagual/i.test(flor.normal), `"${flor.normal}"`);
+  check('Flor: nome escapado no HTML', flor.escaped.text.includes('Teste <i>&</i>') && !flor.escaped.injected, `"${flor.escaped.text}"`);
+
+  const fallback = await page.evaluate(() => { if (typeof aiName !== 'function') return 'aiName() não existe nesta versão'; const c = TT_G.char; TT_G.char = null; const n = aiName(); TT_G.char = c; return n; });
+  check('sem personagem, o nome é "Adversário"', fallback === 'Adversário', fallback);
+
+  const prendaMsgs = said.filter(s => /Prenda/.test(s));
+  const bagual = said.filter(s => /bagual/i.test(s));
+  check('nenhuma mensagem da mesa com "bagual"', said.length > 0 && bagual.length === 0, `${said.length} mensagens${bagual.length ? '; ' + bagual.slice(0, 3).join(' | ') : ''}`);
+  check('mensagens com o nome da Prenda', prendaMsgs.length > 0, prendaMsgs.slice(0, 3).join(' | '));
+  const hist = await page.evaluate(() => document.getElementById('hist').textContent);
+  check('histórico da partida sem "bagual" e com "Prenda"', hist.length > 0 && !/bagual/i.test(hist) && /Prenda/.test(hist), `"${hist.slice(0, 120)}"`);
+
+  // Congela a partida para medir os modais de decisão sem a máquina jogar por cima.
+  await page.evaluate(() => { TT_G.phase = 'teste'; window.aiTurn = function () {}; if (typeof stopTimer === 'function') stopTimer(); });
+  await page.waitForTimeout(3000); // deixa terminar o que a máquina já tinha agendado
+  await hideAllModals(page);
+}
+
+// Estado fixo antes de abrir cada modal, para base e PR mostrarem os mesmos textos.
+const FIXED_STATE = () => {
+  TT_G.phase = 'teste'; TT_G.score = { hu: 0, ai: 0 }; TT_G.target = 12;
+  TT_G.rw = []; TT_G.envRes = null; TT_G.pfirst = { hu: false, ai: false };
+  TT_G.hFlor = { hu: false, ai: true }; TT_G.florChal = null; TT_G.flBet = 3;
+  TT_G.truLvl = 2; TT_G.truChal = 'ai';
+};
+
+// Modais de decisão da partida, abertos pelas funções do jogo, em cada largura.
+async function decisionModals(page) {
+  await hideAllModals(page);
+  await page.evaluate(`(${FIXED_STATE})(); showTrucoModal();`);
+  await contrastCheck(page, 'contraste do Truco (offline)', '#m-truco .sheet', '#m-truco');
+  await toastClear(page, 'aviso não cobre os botões do Truco (offline)', '#m-truco');
+  await page.evaluate(() => closeModal('m-truco'));
+  await page.evaluate(`(${FIXED_STATE})(); showEnvidoReceived('envido', 2);`);
+  await contrastCheck(page, 'contraste do Envido (offline)', '#m-envido .sheet', '#m-envido');
+  await page.evaluate(() => closeModal('m-envido'));
+  await page.evaluate(`(${FIXED_STATE})(); showFlorChallenge();`);
+  await contrastCheck(page, 'contraste da Flor (offline)', '#m-flor .sheet', '#m-flor');
+  await toastClear(page, 'aviso não cobre os botões da Flor (offline)', '#m-flor');
+  await page.evaluate(() => closeModal('m-flor'));
+  await hideAllModals(page);
+}
+
+// Tela final contra a máquina, com o conteúdo de uma partida encerrada.
+async function offlineGameOver(page) {
+  await hideAllModals(page);
+  await page.evaluate(() => { document.getElementById('m-go').classList.remove('hidden'); });
+  await contrastCheck(page, 'contraste da tela final (offline)', '#m-go .go-card', '#m-go');
+  await toastClear(page, 'aviso não cobre os botões da tela final (offline)', '#m-go');
+  await hideAllModals(page);
+}
+
+// Replay da partida: rótulo de uma carta jogada pela máquina.
+async function replayLabel(page) {
+  const rp = await page.evaluate(() => {
+    if (!TT_G.replay || !TT_G.replay.length) return { ok: false, label: 'sem eventos de replay' };
+    _replayData = { events: TT_G.replay, char: TT_G.char, finalScore: { ...TT_G.score }, hist: [...(TT_G.hist || [])] };
+    _replayCursor = 0; show('replay-scr'); renderReplay();
+    const i = TT_G.replay.findIndex(e => e.type === 'card_played' && e.data && e.data.player !== 'hu');
+    if (i < 0) return { ok: false, label: 'nenhuma carta da máquina no replay' };
+    renderReplayFrame(i);
+    return { ok: true, label: document.querySelector('.replay-info').textContent };
+  });
+  check('replay usa o nome do personagem', rp.ok && /Prenda jogou/.test(rp.label) && !/bagual/i.test(rp.label), `"${rp.label}"`);
+}
+
+(async () => {
+  const browser = await chromium.launch();
+  const pageErrors = [];
+  for (const theme of THEMES) {
+    ctx = { theme, width: WIDTHS[0] };
+    const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] || 800 } });
+    const page = await context.newPage();
+    page.on('pageerror', e => pageErrors.push(`[${theme}] ${e.message}`));
+    await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+    await page.evaluate(t => { localStorage.setItem('truco_ob_done', '1'); if (t === 'escuro') localStorage.setItem('truco_dark', '1'); else localStorage.removeItem('truco_dark'); }, theme);
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.waitForTimeout(2500);
+    const dark = await page.evaluate(() => document.body.classList.contains('dark'));
+    check('tema aplicado', dark === (theme === 'escuro'), `body.dark=${dark}`);
+
+    // Modais antes do login (telas de conta incluídas).
+    for (const w of WIDTHS) { ctx.width = w; await page.setViewportSize({ width: w, height: HEIGHT[w] || 800 }); await scanModals(page); }
+    ctx.width = WIDTHS[0]; await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] || 800 });
+
+    await register(page, `${theme[0]}${Date.now() % 1e6}`);
+
+    // Trilha dos Piquetes e chave de torneio (criadas uma vez, medidas em cada largura).
+    await page.getByText('Torneio dos Piquetes', { exact: true }).first().click();
+    await page.waitForTimeout(1200);
+    const iniciar = page.locator('button:visible').filter({ hasText: 'Iniciar Torneio' }).first();
+    if (await iniciar.count()) { await iniciar.click(); await page.waitForTimeout(1200); }
+    await page.evaluate(() => { document.querySelectorAll('.modal').forEach(m => m.classList.add('hidden')); show('tournament-scr'); });
+    await page.waitForTimeout(500);
+    for (const w of WIDTHS) { ctx.width = w; await page.setViewportSize({ width: w, height: HEIGHT[w] || 800 }); await page.waitForTimeout(200); await contrastCheck(page, 'contraste da trilha dos Piquetes', '#tournament-scr'); }
+    ctx.width = WIDTHS[0]; await page.setViewportSize({ width: WIDTHS[0], height: HEIGHT[WIDTHS[0]] || 800 });
+    await page.locator('button:visible').filter({ hasText: 'Bracket' }).first().click().catch(() => {});
+    await page.waitForTimeout(600);
+    await page.locator('button:visible').filter({ hasText: '4 jogadores' }).first().click().catch(() => {});
+    await page.locator('button:visible').filter({ hasText: 'Criar Torneio' }).first().click().catch(() => {});
+    await page.waitForTimeout(1500);
+    for (const w of WIDTHS) { ctx.width = w; await page.setViewportSize({ width: w, height: HEIGHT[w] || 800 }); await page.waitForTimeout(200); await contrastCheck(page, 'contraste da chave de torneio', '.match-card'); }
+
+    // Partida contra a Prenda (uma vez por tema, na menor largura testada).
+    ctx.width = Math.min(...WIDTHS); await page.setViewportSize({ width: ctx.width, height: HEIGHT[ctx.width] || 800 });
+    await prendaGame(page);
+
+    // Modais de decisão, tela final e avisos, em cada largura.
+    for (const w of WIDTHS) {
+      ctx.width = w; await page.setViewportSize({ width: w, height: HEIGHT[w] || 800 });
+      await decisionModals(page);
+    }
+    await page.evaluate(() => { TT_G.phase = 'playing'; endGame('hu'); });
+    await page.waitForTimeout(1500);
+    for (const w of WIDTHS) {
+      ctx.width = w; await page.setViewportSize({ width: w, height: HEIGHT[w] || 800 });
+      await offlineGameOver(page);
+      await overlays(page);
+    }
+    ctx.width = Math.min(...WIDTHS);
+    await replayLabel(page);
+    await context.close();
+  }
+  ctx = { theme: 'todos', width: 0 };
+  check('sem erro de JavaScript', pageErrors.length === 0, pageErrors.slice(0, 3).join('; '));
   await browser.close();
-  console.log(failures.length ? `\n${failures.length} verificação(ões) falharam.` : '\nTodas as verificações passaram.');
-  process.exit(failures.length ? 1 : 0);
+
+  // Comparação com a base.
+  const key = (r, p) => `${r.id}|${r.theme}|${r.width}|${p.kind}|${p.text}`;
+  let regressions = 0; const preexisting = [];
+  if (baseline) {
+    const baseProblems = new Map();
+    for (const r of baseline.results) for (const p of r.problems) baseProblems.set(key(r, p), p.ratio);
+    for (const r of results) {
+      if (r.ok) continue;
+      const own = r.problems.filter(p => { const b = baseProblems.get(key(r, p)); return !(b !== undefined && p.ratio >= b - 0.01); });
+      const pre = r.problems.filter(p => !own.includes(p));
+      pre.forEach(p => preexisting.push({ ...p, id: r.id, theme: r.theme, width: r.width, baseRatio: baseProblems.get(key(r, p)) }));
+      r.regression = own.length > 0 || r.problems.length === 0;
+      if (r.regression) regressions++;
+    }
+  } else {
+    regressions = results.filter(r => !r.ok).length;
+  }
+  if (process.env.SAIDA) fs.writeFileSync(process.env.SAIDA, JSON.stringify({ base: BASE, themes: THEMES, widths: WIDTHS, results, notMeasured }, null, 2));
+
+  const total = results.length; const failed = results.filter(r => !r.ok).length;
+  console.log(`\n${total} verificações, ${total - failed} passaram, ${failed} com problema.`);
+  if (notMeasured.length) console.log(`Não medidos (listados acima, com o motivo): ${[...new Set(notMeasured.map(n => n.id))].join(', ')} em ${notMeasured.length} combinações de tema e largura.`);
+  if (baseline) {
+    console.log(`Pré-existentes (mesmo texto com contraste igual na base): ${preexisting.length}`);
+    for (const p of preexisting) console.log(`   [${p.theme} ${p.width}px] ${p.id}: ${p.ratio.toFixed(2)} (base ${p.baseRatio.toFixed(2)}) "${p.text}"`);
+    console.log(`Falhas novas ou que pioraram: ${regressions}`);
+  }
+  process.exit(regressions ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });

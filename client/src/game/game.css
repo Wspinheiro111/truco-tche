@@ -2096,6 +2096,10 @@ body, .scr {
 ══════════════════════════════════════════ */
 .sheet { color: var(--txt); }
 .match-card { color: var(--txt); }
+/* Cartões da trilha dos Piquetes: texto escuro na folha clara; no modo escuro
+   mantém o creme de antes, que já tinha contraste (inclusive no cartão esmaecido). */
+.piq-card { color: var(--txt); }
+.dark .piq-card { color: var(--tg-cream); }
 .la-sheet {
   background: linear-gradient(160deg, var(--tg-bg2) 0%, var(--tg-bg) 100%);
   color: var(--tg-cream);
@@ -2107,7 +2111,8 @@ body, .scr {
   border-color: var(--bdr2);
   color: var(--txt);
 }
-.sheet:not(.la-sheet) .la-input::placeholder { color: var(--txt3); }
+.sheet:not(.la-sheet) .la-input::placeholder { color: var(--txt2); opacity: 1; }
+.sheet:not(.la-sheet) .la-input:focus { border-color: var(--tg-gold); }
 
 /* Avisos rápidos sobem para o topo enquanto um modal está aberto, para não
    cobrir os botões de decisão (Aceitar, Correr, Voltar ao Lobby) da folha de baixo. */
