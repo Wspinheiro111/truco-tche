@@ -1,0 +1,20 @@
+PASSOU  tutorial: botão encontrado
+PASSOU  tutorial sem conta: abre o login
+FALHOU  tutorial sem conta: não abre a mesa vazia — tela da mesa aberta
+PASSOU  chave: criada e salva no servidor —  Chave de Teste 4 participantes · ☁️ salvo 
+FALHOU  chave: continua na tela depois de recarregar — id antes 87, depois null; tela none
+FALHOU  chave: mesmos nomes e confrontos
+PASSOU  chave: conta sem chave ativa fica na montagem — tela none
+PASSOU  saída: partida online começou — sala ZPZW
+FALHOU  saída: quem sai vê o resultado
+PASSOU  saída: quem sai fica no lobby atrás do resultado
+PASSOU  saída: adversário vê a vitória — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+FALHOU  histórico: partida online de quem saiu aparece — nenhuma
+FALHOU  histórico: partidas contra a máquina na mesma lista — nenhuma
+FALHOU  histórico: mais recente primeiro
+FALHOU  histórico sem conta: convida a entrar para ver as online — Nenhuma partida jogada ainda.
+FALHOU  escape: aiCallTruco mostra o nome literal — Teste
+FALHOU  escape: aiCallEnvido mostra o nome literal — Teste
+PASSOU  sem erros de JavaScript
+
+8 de 18 verificações passaram.
