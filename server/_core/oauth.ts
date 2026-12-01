@@ -1,5 +1,6 @@
 import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import type { Express, Request, Response } from "express";
+import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
 import { sdk } from "./sdk";
@@ -7,6 +8,33 @@ import { sdk } from "./sdk";
 function getQueryParam(req: Request, key: string): string | undefined {
   const value = req.query[key];
   return typeof value === "string" ? value : undefined;
+}
+
+/** Provedores que só entregam e-mail confirmado pelo próprio provedor. */
+const EMAIL_VERIFYING_PROVIDERS = ["google"];
+
+export function providerVerifiesEmail(loginMethod: string | null | undefined): boolean {
+  const method = (loginMethod ?? "").toLowerCase();
+  return EMAIL_VERIFYING_PROVIDERS.some(provider => method.includes(provider));
+}
+
+export type AccountLinkDecision = "none" | "link" | "link_takeover" | "refuse";
+
+/**
+ * O que fazer quando quem entra pelo OAuth tem o e-mail de uma conta local com senha.
+ * - Conta local com e-mail confirmado: liga e mantém a senha (o dono provou o e-mail dos dois lados).
+ * - Conta local sem e-mail confirmado: liga, mas a senha local é apagada (pode ter sido
+ *   cadastrada por outra pessoa para tomar a conta depois). Quem entrou pelo Google provou o e-mail.
+ * - Provedor que não garante o e-mail: não liga e não abre sessão.
+ */
+export function decideAccountLink(
+  existing: Pick<User, "openId" | "loginMethod" | "googleLinked" | "emailVerifiedAt"> | undefined,
+  userInfo: { openId: string; loginMethod?: string | null; platform?: string | null },
+): AccountLinkDecision {
+  if (!existing || existing.openId === userInfo.openId) return "none";
+  if (existing.loginMethod !== "local" || existing.googleLinked) return "none";
+  if (!providerVerifiesEmail(userInfo.loginMethod ?? userInfo.platform)) return "refuse";
+  return existing.emailVerifiedAt ? "link" : "link_takeover";
 }
 
 export function registerOAuthRoutes(app: Express) {
@@ -28,22 +56,28 @@ export function registerOAuthRoutes(app: Express) {
         return;
       }
 
-      // ─── Account Linking Logic ─────────────────────────────────────────────────────────────
-      // If the user has an email and a local account exists with that email,
-      // link the Google openId to the existing local account so all history
-      // (matches, Pilas, achievements) is preserved under one profile.
+      // ─── Vinculação com conta local do mesmo e-mail ───────────────────────────
       let finalOpenId = userInfo.openId;
       let accountLinked = false;
 
-      if (userInfo.email) {
-        const existingLocalUser = await db.getUserByEmail(userInfo.email.toLowerCase());
-        if (existingLocalUser && existingLocalUser.loginMethod === 'local' && !existingLocalUser.googleLinked) {
-          // Migrate: update the local user's openId to the Google openId
-          await db.linkGoogleAccount(existingLocalUser.id, userInfo.openId);
-          finalOpenId = userInfo.openId;
-          accountLinked = true;
-          console.log(`[OAuth] Linked Google account to existing local user id=${existingLocalUser.id} email=${userInfo.email}`);
+      const existingLocalUser = userInfo.email ? await db.getUserByEmail(userInfo.email.toLowerCase()) : undefined;
+      const decision = decideAccountLink(existingLocalUser, userInfo);
+      if (decision === "refuse") {
+        // O provedor não garante que o e-mail é de quem entrou: não liga nem abre sessão.
+        res.redirect(302, "/?conta=entre-com-senha");
+        return;
+      }
+      if (existingLocalUser && (decision === "link" || decision === "link_takeover")) {
+        await db.linkGoogleAccount(existingLocalUser.id, userInfo.openId, {
+          localEmailVerified: decision === "link",
+        });
+        if (decision === "link_takeover") {
+          // A senha local não confirmada foi apagada; quem estava conectado com ela sai.
+          const { disconnectUserSockets } = await import("../socketServer");
+          disconnectUserSockets(existingLocalUser.id);
         }
+        accountLinked = true;
+        console.log(`[OAuth] Conta Google ligada à conta local id=${existingLocalUser.id} (${decision})`);
       }
 
       // Upsert the OAuth user (creates new or updates existing linked account)

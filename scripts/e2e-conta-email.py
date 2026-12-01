@@ -189,15 +189,20 @@ def run(browser, contexts, errors):
     expect(page.locator("#lv-error")).to_contain_text("venceu ou já foi usado")
     print("conta — link confirma o e-mail, manda boas-vindas e não vale de novo", flush=True)
 
-    # 4. Senha errada: mensagem clara com as tentativas restantes.
+    # 4. Senha errada: mensagem clara, igual à de um e-mail sem conta (não revela quem tem cadastro).
     other = new_page(browser, contexts, errors, "outro-aparelho")
     login_ui(other, email, "senha-errada-999")
-    expect(other.locator("#li-error")).to_contain_text("E-mail ou senha incorretos. Restam 4 tentativas")
+    expect(other.locator("#li-error")).to_contain_text("E-mail ou senha incorretos")
+    wrong_text = other.locator("#li-error").inner_text()
+    assert "Resta" not in wrong_text and "tentativa" not in wrong_text, wrong_text
     shot(other, "6-senha-errada")
+    nobody = other.context.request.post(BASE + "/api/trpc/localAuth.login", headers={"X-Forwarded-For": "198.51.100.251"}, data={
+        "json": {"email": f"ninguem-{uuid.uuid4().hex[:8]}@test.local", "password": "senha-errada-999"}})
+    assert nobody.status == 401 and wrong_text.split(" Se sua")[0] in nobody.text(), nobody.text()[:200]
     other.locator("#li-password").fill("senha-forte-123")
     other.locator("#li-submit").click()
     other.wait_for_function("window.localUser?.id && window.sioAuthenticated")
-    print("conta — senha errada avisa as tentativas e a senha certa entra no segundo aparelho", flush=True)
+    print("conta — senha errada responde igual a e-mail sem conta, e a senha certa entra no segundo aparelho", flush=True)
 
     # 5. Nova senha pelo e-mail: entra com a senha nova e o outro aparelho sai.
     third = new_page(browser, contexts, errors, "recuperacao")
@@ -261,6 +266,29 @@ def run(browser, contexts, errors):
         "json": {"email": email, "password": "senha-nova-456"}})
     assert r.status == 429 and "desta rede" in r.text(), f"esperava 429: HTTP {r.status} {r.text()[:200]}"
     print("conta — o IP é bloqueado depois de 20 senhas erradas, mesmo em contas diferentes", flush=True)
+
+    # 9. O mesmo e-mail trava na 6ª senha errada, de qualquer rede, com ou sem conta, com a mesma mensagem.
+    def lock_message(target):
+        for i in range(5):
+            r = page.context.request.post(BASE + "/api/trpc/localAuth.login", headers={"X-Forwarded-For": f"192.0.2.{10 + i}"}, data={
+                "json": {"email": target, "password": "senha-errada"}})
+            assert r.status == 401, f"tentativa {i}: HTTP {r.status}"
+        r = page.context.request.post(BASE + "/api/trpc/localAuth.login", headers={"X-Forwarded-For": "192.0.2.40"}, data={
+            "json": {"email": target, "password": "senha-errada"}})
+        assert r.status == 429, f"esperava 429: HTTP {r.status}"
+        return re.sub(r"\d+ minutos?", "N minutos", r.json()["error"]["json"]["message"])
+    with_account = lock_message(email)
+    without_account = lock_message(f"ninguem-{uuid.uuid4().hex[:8]}@test.local")
+    assert with_account == without_account, (with_account, without_account)
+    print("conta — o e-mail trava na 6ª senha errada, com ou sem conta, com a mesma mensagem", flush=True)
+
+    # 10. Login externo com e-mail de conta que não pode ser ligada: a tela de entrar explica.
+    page.goto(BASE + "/?conta=entre-com-senha", wait_until="domcontentloaded")
+    ready(page)
+    expect(page.locator("#la-login")).to_be_visible()
+    expect(page.locator("body")).to_contain_text("Este e-mail já tem conta no Truco Tchê")
+    assert "conta=" not in page.url
+    print("conta — volta do login externo sem vínculo mostra a tela de entrar com o aviso", flush=True)
 
     # Telas no computador, para conferir o layout largo.
     if SHOTS:

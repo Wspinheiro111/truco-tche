@@ -35,7 +35,9 @@ const newPassword = passwordInput.refine(value => value.length >= 8 && value.tri
   'Crie uma senha com pelo menos 8 caracteres.');
 const tokenSchema = z.string().regex(/^[a-f0-9]{64}$/, 'Link inválido. Abra o link completo que chegou no seu e-mail.');
 
-const INVALID_CREDENTIALS = 'E-mail ou senha incorretos.';
+// A mesma mensagem para senha errada e para e-mail sem conta, sem contar tentativas
+// restantes: nada na resposta diz se o e-mail tem cadastro.
+const INVALID_CREDENTIALS = 'E-mail ou senha incorretos. Se sua conta é do tempo do PIN, crie uma senha em "Esqueci minha senha".';
 const GENERIC_RESET_MESSAGE = 'Se este e-mail tiver uma conta, enviamos um link para criar uma nova senha. Confira também a caixa de spam.';
 // Hash de uma senha qualquer: quando o e-mail não existe, comparar contra ele
 // gasta o mesmo tempo de uma senha errada e não revela quais e-mails têm conta.
@@ -154,10 +156,30 @@ function deliveryStatus(result: EmailResult): EmailDelivery {
   return result.reason === 'not_configured' ? 'not_configured' : 'failed';
 }
 
-function rateLimited(bucket: RateLimitBucket, id: string | null, message: (wait: string) => string) {
+async function rateLimited(bucket: RateLimitBucket, id: string | null, message: (wait: string) => string) {
   if (id === null) return;
-  const wait = authRateLimiter.consume(bucket, id);
+  const wait = await authRateLimiter.consume(bucket, id);
   if (wait > 0) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: message(formatWait(wait)) });
+}
+
+/** Derruba as sessões em tempo real do jogador (nesta instância na hora; nas outras pelo banco). */
+async function dropRealtimeSessions(userId: number) {
+  const { disconnectUserSockets } = await import('./socketServer');
+  disconnectUserSockets(userId);
+}
+
+/**
+ * Gera e envia o link de nova senha, fora da resposta ao jogador: quem pede recebe a
+ * mesma resposta, no mesmo tempo, tenha o e-mail conta ou não. Conta que só entrava
+ * pelo Google recebe o mesmo link, para criar a primeira senha.
+ */
+async function deliverPasswordResetLink(email: string): Promise<void> {
+  const user = await db.getUserByEmail(email);
+  if (!user?.email) return;
+  const token = generateToken();
+  await db.createPasswordResetToken(user.id, hashToken(token));
+  const result = await sendPasswordResetEmail(user.email, user.name ?? 'Jogador', token, getPublicAppUrl(), !user.passwordHash);
+  if (!result.ok) console.error('[Auth] O e-mail de nova senha não foi enviado.');
 }
 
 async function startSession(ctx: { req: Request; res: Response }, user: User) {
@@ -186,7 +208,7 @@ export const localAuthRouter = router({
       password: newPassword,
     }))
     .mutation(async ({ input, ctx }) => {
-      rateLimited('registerPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+      await rateLimited('registerPerIp', rateLimitKeyForRequest(ctx.req), wait =>
         `Muitos cadastros saíram desta rede em pouco tempo. Tente de novo em ${wait}.`);
       const email = input.email.toLowerCase();
       const duplicate = () => new TRPCError({
@@ -226,54 +248,60 @@ export const localAuthRouter = router({
     .input(z.object({ email: emailSchema, password: passwordInput }))
     .mutation(async ({ input, ctx }) => {
       const ip = rateLimitKeyForRequest(ctx.req);
-      const ipWait = ip === null ? 0 : authRateLimiter.retryAfterMs('loginFailuresPerIp', ip);
-      if (ipWait > 0) {
+      const email = input.email.toLowerCase();
+
+      // Cada tentativa é reservada antes do bcrypt, de forma atômica e no banco: pedidos
+      // simultâneos (nesta ou em outra instância) não passam juntos pelo limite. Quem
+      // acerta a senha devolve a reserva.
+      if (ip !== null) {
+        const ipWait = await authRateLimiter.consume('loginFailuresPerIp', ip);
+        if (ipWait > 0) {
+          throw new TRPCError({
+            code: 'TOO_MANY_REQUESTS',
+            message: `Muitas tentativas erradas a partir desta rede. Aguarde ${formatWait(ipWait)} e tente de novo.`,
+          });
+        }
+      }
+      // O bloqueio por e-mail vale igual para e-mail com ou sem conta.
+      const emailWait = await authRateLimiter.consume('loginFailuresPerEmail', email);
+      if (emailWait > 0) {
+        if (ip !== null) await authRateLimiter.release('loginFailuresPerIp', ip);
         throw new TRPCError({
           code: 'TOO_MANY_REQUESTS',
-          message: `Muitas tentativas erradas a partir desta rede. Aguarde ${formatWait(ipWait)} e tente de novo.`,
+          message: `Muitas tentativas erradas com este e-mail. Aguarde ${formatWait(emailWait)} ou crie uma nova senha em "Esqueci minha senha".`,
         });
       }
 
-      const email = input.email.toLowerCase();
       const user = await db.getUserByEmail(email);
-
-      if (!user || !user.passwordHash) {
-        await bcrypt.compare(input.password, DUMMY_PASSWORD_HASH);
-        if (ip !== null) authRateLimiter.hit('loginFailuresPerIp', ip);
+      // Sem conta (ou conta sem senha), compara contra um hash qualquer: o mesmo tempo de uma senha errada.
+      const passwordOk = user?.passwordHash
+        ? await bcrypt.compare(input.password, user.passwordHash)
+        : (await bcrypt.compare(input.password, DUMMY_PASSWORD_HASH), false);
+      if (!user || !passwordOk) {
         throw new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CREDENTIALS });
       }
 
-      const lockStatus = db.checkAccountLocked(user);
-      if (lockStatus.locked && lockStatus.until) {
-        throw new TRPCError({
-          code: 'TOO_MANY_REQUESTS',
-          message: `Conta bloqueada por algumas senhas erradas seguidas. Tente de novo em ${formatWait(lockStatus.until.getTime() - Date.now())} ou crie uma nova senha em "Esqueci minha senha".`,
-        });
-      }
-
-      if (!await bcrypt.compare(input.password, user.passwordHash)) {
-        if (ip !== null) authRateLimiter.hit('loginFailuresPerIp', ip);
-        const result = await db.recordFailedLogin(user.id);
-        const attemptsLeft = Math.max(0, 5 - (result?.attempts ?? 1));
-        const suffix = attemptsLeft === 0
-          ? ' A conta ficou bloqueada por 15 minutos.'
-          : ` Resta${attemptsLeft !== 1 ? 'm' : ''} ${attemptsLeft} tentativa${attemptsLeft !== 1 ? 's' : ''} antes de um bloqueio de 15 minutos.`;
-        throw new TRPCError({ code: 'UNAUTHORIZED', message: `${INVALID_CREDENTIALS}${suffix}` });
-      }
-
+      await Promise.all([
+        ip !== null ? authRateLimiter.release('loginFailuresPerIp', ip) : undefined,
+        authRateLimiter.clear('loginFailuresPerEmail', email),
+      ]);
       await db.updateUserLastSignedIn(user.id);
       await startSession(ctx, user);
       return { success: true, user: publicUser(user) };
     }),
 
-  /** Envia o link de nova senha. A resposta é a mesma com ou sem conta, para não revelar e-mails. */
+  /**
+   * Envia o link de nova senha (ou da primeira senha, para quem só entrava pelo Google).
+   * A resposta sai antes de procurar a conta e não espera o Resend: é a mesma, no mesmo
+   * tempo, com ou sem cadastro.
+   */
   requestPasswordReset: publicProcedure
     .input(z.object({ email: emailSchema }))
     .mutation(async ({ input, ctx }) => {
       const email = input.email.toLowerCase();
-      rateLimited('passwordResetPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+      await rateLimited('passwordResetPerIp', rateLimitKeyForRequest(ctx.req), wait =>
         `Muitos pedidos de nova senha a partir desta rede. Tente de novo em ${wait}.`);
-      rateLimited('passwordResetPerEmail', email, wait =>
+      await rateLimited('passwordResetPerEmail', email, wait =>
         `Já enviamos alguns links para este e-mail. Confira a caixa de entrada e o spam, ou peça de novo em ${wait}.`);
 
       // Falta de configuração vale para qualquer e-mail: avisar antes de procurar a conta
@@ -285,35 +313,35 @@ export const localAuthRouter = router({
         });
       }
 
-      const user = await db.getUserByEmail(email);
-      if (!user?.passwordHash || !user.email) return { success: true, message: GENERIC_RESET_MESSAGE };
-
-      const token = generateToken();
-      await db.createPasswordResetToken(user.id, token);
-      const result = await sendPasswordResetEmail(user.email, user.name ?? 'Jogador', token, getPublicAppUrl());
-      if (!result.ok) console.error('[Auth] O e-mail de nova senha não foi enviado.');
+      void deliverPasswordResetLink(email).catch(error => {
+        console.error('[Auth] Falha ao preparar o link de nova senha:', error instanceof Error ? error.message : error);
+      });
       return { success: true, message: GENERIC_RESET_MESSAGE };
     }),
 
   resetPassword: publicProcedure
     .input(z.object({ resetToken: tokenSchema, newPassword }))
     .mutation(async ({ input, ctx }) => {
-      rateLimited('tokenChecksPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+      await rateLimited('tokenChecksPerIp', rateLimitKeyForRequest(ctx.req), wait =>
         `Muitas tentativas com links de e-mail. Tente de novo em ${wait}.`);
       const invalidToken = () => new TRPCError({
         code: 'BAD_REQUEST',
         message: 'Este link de nova senha venceu ou já foi usado. Peça um novo em "Esqueci minha senha".',
       });
-      const entry = await db.getPasswordResetToken(input.resetToken);
+      const tokenHash = hashToken(input.resetToken);
+      const entry = await db.getPasswordResetToken(tokenHash);
       if (!entry) throw invalidToken();
 
       const passwordHash = await bcrypt.hash(input.newPassword, 10);
-      if (!await db.resetLocalCredential(entry.userId, input.resetToken, passwordHash)) throw invalidToken();
+      if (!await db.resetLocalCredential(entry.userId, tokenHash, passwordHash)) throw invalidToken();
 
       const user = await db.getUserById(entry.userId);
       if (!user) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Conta não encontrada.' });
 
-      // A troca de senha subiu a versão das sessões: os outros aparelhos saem, este entra de novo.
+      // A troca de senha subiu a versão das sessões: os outros aparelhos saem (HTTP e tempo
+      // real), o bloqueio por senhas erradas some, e este aparelho entra de novo.
+      await dropRealtimeSessions(user.id);
+      if (user.email) await authRateLimiter.clear('loginFailuresPerEmail', user.email);
       await startSession(ctx, user);
       return { success: true, user: publicUser(user) };
     }),
@@ -322,7 +350,7 @@ export const localAuthRouter = router({
   verifyEmail: publicProcedure
     .input(z.object({ token: tokenSchema }))
     .mutation(async ({ input, ctx }) => {
-      rateLimited('tokenChecksPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+      await rateLimited('tokenChecksPerIp', rateLimitKeyForRequest(ctx.req), wait =>
         `Muitas tentativas com links de e-mail. Tente de novo em ${wait}.`);
       const userId = await db.consumeEmailVerificationToken(hashToken(input.token));
       if (!userId) {
@@ -341,7 +369,7 @@ export const localAuthRouter = router({
 
   resendVerification: protectedProcedure.mutation(async ({ ctx }) => {
     if (isEmailVerified(ctx.user)) return { alreadyVerified: true, verificationEmail: 'sent' as EmailDelivery };
-    rateLimited('verificationResendPerUser', String(ctx.user.id), wait =>
+    await rateLimited('verificationResendPerUser', String(ctx.user.id), wait =>
       `Já reenviamos a confirmação algumas vezes. Confira o spam ou peça de novo em ${wait}.`);
     const verificationEmail = await sendVerificationLink(ctx.user);
     return { alreadyVerified: false, verificationEmail };
@@ -350,8 +378,7 @@ export const localAuthRouter = router({
   /** Encerra a sessão em todos os aparelhos, inclusive neste. */
   logoutAllDevices: protectedProcedure.mutation(async ({ ctx }) => {
     await db.bumpSessionVersion(ctx.user.id);
-    const { disconnectUserSockets } = await import('./socketServer');
-    disconnectUserSockets(ctx.user.id);
+    await dropRealtimeSessions(ctx.user.id);
     ctx.res.clearCookie(COOKIE_NAME, { ...getSessionCookieOptions(ctx.req), maxAge: -1 });
     return { success: true };
   }),

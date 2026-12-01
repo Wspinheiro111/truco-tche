@@ -255,9 +255,25 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 
 ### Acesso com e-mail e senha
 
-O cadastro no jogo usa e-mail e senha (o antigo PIN de seis dígitos foi removido). Depois do cadastro o jogador recebe um link para confirmar o e-mail (vale 24 horas) e, ao confirmar, um e-mail de boas-vindas. O link de "Esqueci minha senha" vale 15 minutos; trocar a senha encerra as sessões nos outros aparelhos. Na tela da conta, "Sair de todos os aparelhos" encerra todas as sessões, inclusive a atual.
+O cadastro no jogo usa e-mail e senha (o antigo PIN de seis dígitos foi removido). Depois do cadastro o jogador recebe um link para confirmar o e-mail (vale 24 horas) e, ao confirmar, um e-mail de boas-vindas. O link de "Esqueci minha senha" vale 15 minutos, só o SHA-256 dele fica no banco, e pedir um link novo invalida o anterior. Quem só entrava pelo Google recebe o mesmo link para criar a primeira senha. Trocar a senha encerra as sessões nos outros aparelhos, inclusive as conexões em tempo real. Na tela da conta, "Sair de todos os aparelhos" encerra todas as sessões, inclusive a atual. Na instância que recebeu o pedido os sockets caem na hora; nas outras, o próximo evento do socket já é recusado (a versão da sessão é lida do banco, com no máximo 1 segundo de cache) e uma varredura a cada 15 segundos derruba os sockets parados.
 
-Além do bloqueio por conta (5 senhas erradas = 15 minutos), há limites por IP: 20 senhas erradas em 15 minutos, 10 cadastros por hora, 10 pedidos de nova senha em 15 minutos (3 por hora para o mesmo e-mail) e 3 reenvios da confirmação em 15 minutos. Os contadores ficam na memória do servidor.
+Contas do tempo do PIN: a migração `0027` apaga as credenciais antigas e encerra as sessões abertas com elas. Conta, Pilas e histórico ficam; o jogador cria a senha nova em "Esqueci minha senha". Aplique a `0026` e a `0027` antes de publicar o código desta versão.
+
+Limites de tentativas (valores em `server/authRateLimit.ts`):
+
+| Limite | Valor |
+|---|---|
+| Senhas erradas para o mesmo e-mail, com ou sem conta | 5 em 15 minutos |
+| Senhas erradas a partir do mesmo IP | 20 em 15 minutos |
+| Cadastros a partir do mesmo IP | 30 por hora |
+| Pedidos de nova senha a partir do mesmo IP | 10 em 15 minutos |
+| Pedidos de nova senha para o mesmo e-mail | 3 por hora |
+| Reenvios da confirmação pela mesma conta | 3 em 15 minutos |
+| Links de e-mail abertos a partir do mesmo IP | 30 em 15 minutos |
+
+Cada tentativa é reservada antes da conferência da senha, numa transação no banco (tabela `authRateLimits`), então os limites valem para todas as instâncias e pedidos simultâneos não passam juntos. A tabela guarda só o SHA-256 do IP ou do e-mail. Sem banco, vale um contador em memória. O login responde igual para e-mail com ou sem conta, e o pedido de nova senha responde antes de procurar a conta, sem esperar o Resend.
+
+Login pelo Google com o e-mail de uma conta local: se a conta local já confirmou o e-mail, as duas ficam ligadas e a senha continua valendo. Se não confirmou, a conta é ligada mas a senha local é apagada e as sessões abertas com ela caem (o Google provou quem é o dono do e-mail). Provedores que não garantem o e-mail não ligam contas.
 
 Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 
@@ -266,7 +282,8 @@ Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 | `RESEND_API_KEY` | Chave da API do Resend. |
 | `EMAIL_FROM` | Remetente, por exemplo `Truco Tchê <nao-responda@trucotche.com.br>`. O domínio precisa estar verificado no Resend. |
 | `EMAIL_REPLY_TO` | Opcional: endereço que recebe as respostas. |
-| `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. |
+| `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. Só `https://dominio`, sem caminho; outro valor é ignorado com aviso no log. |
+| `RESEND_API_URL` | Só para testes automáticos (Resend falso). Ignorada quando `NODE_ENV=production`. |
 | `TRUSTED_PROXY_HOPS` | Opcional (padrão `1`): quantos proxies acrescentam o `X-Forwarded-For` na frente do servidor. Use `0` sem proxy. |
 
 Sem `RESEND_API_KEY` ou `EMAIL_FROM` o servidor avisa no log ao subir, o cadastro funciona e avisa que a confirmação não saiu, e "Esqueci minha senha" explica que o envio de e-mails não está ativo. Em desenvolvimento, sem chave, os links aparecem no log local do servidor.

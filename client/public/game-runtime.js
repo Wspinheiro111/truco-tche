@@ -5853,6 +5853,14 @@ async function renderOnlineHistory() {
       url.searchParams.delete('verifyEmail');
       history.replaceState({}, '', url);
     }
+    // Volta do login externo com um e-mail que já tem conta com senha e não pôde ser ligado.
+    if (url.searchParams.get('conta') === 'entre-com-senha') {
+      url.searchParams.delete('conta');
+      history.replaceState({}, '', url);
+      openModal('m-auth');
+      laShowScreen('la-login');
+      setTimeout(() => toast('Este e-mail já tem conta no Truco Tchê. Entre com seu e-mail e senha.', 'info', 6000), 300);
+    }
     checkSession().finally(() => {
       if (verifyToken) verifyEmailFromLink(verifyToken);
     });
@@ -6298,6 +6306,13 @@ function ensureSocket() {
   sio.on('request_error', (data) => {
     const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível concluir. Tente de novo.';
     toast(message, 'error', 4200);
+  });
+  // A sessão foi encerrada em outro aparelho ("sair de todos" ou senha nova): a conexão
+  // cai e a conta sai deste navegador.
+  sio.on('session_revoked', (data) => {
+    const message = data && typeof data.message === 'string' ? data.message : 'Sua sessão foi encerrada. Entre de novo para continuar.';
+    toast(message, 'warn', 6000);
+    if (typeof window.saveLocalUser === 'function') window.saveLocalUser(null);
   });
   sio.on('game_error', (data) => {
     const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';

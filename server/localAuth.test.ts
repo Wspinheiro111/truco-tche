@@ -2,6 +2,10 @@
  * Tests for the 9 critical improvements to Truco Tchê
  */
 import { afterEach, describe, it, expect, vi } from 'vitest';
+
+// O servidor de tempo real fica de fora: aqui só importa que a conta peça a queda dos sockets.
+vi.mock('./socketServer', () => ({ disconnectUserSockets: vi.fn(() => 0) }));
+import { disconnectUserSockets } from './socketServer';
 import bcrypt from 'bcryptjs';
 import { type TrpcContext } from './_core/context';
 import { sdk } from './_core/sdk';
@@ -35,33 +39,6 @@ describe('normalizeCityName', () => {
 
   it('should handle mixed case with spaces', () => {
     expect(db.normalizeCityName('  sAnTa MaRiA  ')).toBe('Santa Maria');
-  });
-});
-
-// ─── Sugestão 2: Account lockout logic ───────────────────────────────────────
-
-describe('checkAccountLocked', () => {
-  it('should return locked=false when lockedUntil is null', () => {
-    const result = db.checkAccountLocked({ lockedUntil: null });
-    expect(result.locked).toBe(false);
-  });
-
-  it('should return locked=false when lockedUntil is undefined', () => {
-    const result = db.checkAccountLocked({ lockedUntil: undefined });
-    expect(result.locked).toBe(false);
-  });
-
-  it('should return locked=true when lockedUntil is in the future', () => {
-    const future = new Date(Date.now() + 10 * 60 * 1000); // 10 min from now
-    const result = db.checkAccountLocked({ lockedUntil: future });
-    expect(result.locked).toBe(true);
-    expect((result as any).until).toEqual(future);
-  });
-
-  it('should return locked=false when lockedUntil is in the past', () => {
-    const past = new Date(Date.now() - 10 * 60 * 1000); // 10 min ago
-    const result = db.checkAccountLocked({ lockedUntil: past });
-    expect(result.locked).toBe(false);
   });
 });
 
@@ -179,13 +156,67 @@ describe('Cadastro, login e e-mails da conta', () => {
       .rejects.toMatchObject({ code: 'BAD_REQUEST' });
   });
 
-  it('avisa as tentativas restantes quando a senha está errada', async () => {
-    const { caller } = createCaller();
+  it('responde igual para senha errada e para e-mail sem conta, sem contar tentativas restantes', async () => {
+    const lookup = vi.spyOn(db, 'getUserByEmail');
+    lookup.mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('senha-certa-1', 4) });
+    const wrongPassword = await createCaller({ ip: '203.0.113.21' }).caller.login({ email, password: 'senha-errada' }).catch(e => e);
+    lookup.mockResolvedValue(undefined);
+    const noAccount = await createCaller({ ip: '203.0.113.22' }).caller.login({ email: 'ninguem@example.test', password: 'senha-errada' }).catch(e => e);
+    expect(wrongPassword.code).toBe('UNAUTHORIZED');
+    expect(noAccount.code).toBe(wrongPassword.code);
+    expect(noAccount.message).toBe(wrongPassword.message);
+    expect(wrongPassword.message).not.toMatch(/tentativa|Resta/);
+  });
+
+  it('trava o e-mail na 6ª senha errada, com ou sem conta, com a mesma mensagem', async () => {
+    const lookup = vi.spyOn(db, 'getUserByEmail');
+    const lockMessage = async (target: string) => {
+      for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerEmail.limit; i++) {
+        await expect(createCaller({ ip: `203.0.113.${30 + i}` }).caller.login({ email: target, password: 'senha-errada' }))
+          .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      }
+      const blocked = await createCaller({ ip: '203.0.113.99' }).caller.login({ email: target, password: 'senha-errada' }).catch(e => e);
+      expect(blocked.code).toBe('TOO_MANY_REQUESTS');
+      return blocked.message.replace(/\d+ minutos?/, 'N minutos');
+    };
+    lookup.mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('senha-certa-1', 4) });
+    const withAccount = await lockMessage(email);
+    lookup.mockResolvedValue(undefined);
+    const withoutAccount = await lockMessage('ninguem@example.test');
+    expect(withoutAccount).toBe(withAccount);
+    expect(withAccount).toContain('Esqueci minha senha');
+  });
+
+  it('pedidos de login simultâneos não passam juntos pelo limite do IP', async () => {
+    vi.spyOn(db, 'getUserByEmail').mockResolvedValue(undefined);
+    const { caller } = createCaller({ ip: '198.51.100.70' });
+    const attempts = AUTH_RATE_LIMITS.loginFailuresPerIp.limit + 15;
+    const results = await Promise.all(Array.from({ length: attempts }, (_, i) =>
+      caller.login({ email: `paralelo${i}@example.test`, password: 'qualquer' }).catch(e => e.code)));
+    expect(results.filter(code => code === 'UNAUTHORIZED')).toHaveLength(AUTH_RATE_LIMITS.loginFailuresPerIp.limit);
+    expect(results.filter(code => code === 'TOO_MANY_REQUESTS')).toHaveLength(15);
+  });
+
+  it('pedidos simultâneos para o mesmo e-mail não passam de 5 conferências de senha', async () => {
     vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('senha-certa-1', 4) });
-    vi.spyOn(db, 'recordFailedLogin').mockResolvedValue({ attempts: 2, lockedUntil: null });
-    await expect(caller.login({ email, password: 'senha-errada' })).rejects.toMatchObject({
-      code: 'UNAUTHORIZED', message: expect.stringContaining('Restam 3 tentativas'),
-    });
+    const compare = vi.spyOn(bcrypt, 'compare');
+    const results = await Promise.all(Array.from({ length: 12 }, (_, i) =>
+      createCaller({ ip: `198.51.100.${100 + i}` }).caller.login({ email, password: 'senha-errada' }).catch(e => e.code)));
+    expect(results.filter(code => code === 'UNAUTHORIZED')).toHaveLength(AUTH_RATE_LIMITS.loginFailuresPerEmail.limit);
+    expect(compare).toHaveBeenCalledTimes(AUTH_RATE_LIMITS.loginFailuresPerEmail.limit);
+  });
+
+  it('o login certo libera o e-mail travado por senhas erradas anteriores', async () => {
+    vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('senha-certa-1', 4) });
+    vi.spyOn(db, 'updateUserLastSignedIn').mockResolvedValue(undefined);
+    for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerEmail.limit - 1; i++) {
+      await createCaller({ ip: `203.0.113.${60 + i}` }).caller.login({ email, password: 'senha-errada' }).catch(() => undefined);
+    }
+    await expect(createCaller().caller.login({ email, password: 'senha-certa-1' })).resolves.toMatchObject({ success: true });
+    for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerEmail.limit; i++) {
+      await expect(createCaller({ ip: `203.0.113.${70 + i}` }).caller.login({ email, password: 'senha-errada' }))
+        .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+    }
   });
 
   it('bloqueia o IP depois de muitas senhas erradas, mesmo trocando de conta', async () => {
@@ -193,7 +224,7 @@ describe('Cadastro, login e e-mails da conta', () => {
     vi.spyOn(db, 'getUserByEmail').mockResolvedValue(undefined);
     for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerIp.limit; i++) {
       await expect(caller.login({ email: `conta${i}@example.test`, password: 'qualquer' }))
-        .rejects.toMatchObject({ code: 'UNAUTHORIZED', message: 'E-mail ou senha incorretos.' });
+        .rejects.toMatchObject({ code: 'UNAUTHORIZED', message: expect.stringContaining('E-mail ou senha incorretos.') });
     }
     await expect(caller.login({ email, password: 'qualquer' })).rejects.toMatchObject({
       code: 'TOO_MANY_REQUESTS', message: expect.stringContaining('desta rede'),
@@ -217,6 +248,66 @@ describe('Cadastro, login e e-mails da conta', () => {
     const response = await caller.requestPasswordReset({ email });
     expect(response).toEqual({ success: true, message: expect.stringContaining('Se este e-mail tiver uma conta') });
     expect(response).not.toHaveProperty('resetToken');
+  });
+
+  it('responde ao pedido de nova senha sem esperar a busca da conta nem o Resend', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_teste');
+    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucotche.com.br');
+    // A busca da conta nunca termina: a resposta sai mesmo assim, igual para qualquer e-mail.
+    const lookup = vi.spyOn(db, 'getUserByEmail').mockReturnValue(new Promise(() => undefined));
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const withAccount = await createCaller({ ip: '192.0.2.50' }).caller.requestPasswordReset({ email });
+    const withoutAccount = await createCaller({ ip: '192.0.2.51' }).caller.requestPasswordReset({ email: 'ninguem@example.test' });
+    expect(withoutAccount).toEqual(withAccount);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(fetchMock).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+
+  it('guarda só o SHA-256 do link de nova senha, e conta só do Google recebe o link da primeira senha', async () => {
+    vi.stubEnv('RESEND_API_KEY', 're_teste');
+    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucotche.com.br');
+    let delivered!: () => void;
+    const sent = new Promise<void>(resolve => { delivered = resolve; });
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      delivered();
+      return new Response(JSON.stringify({ id: 'email-2' }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const googleOnly = { ...account, loginMethod: 'google', googleLinked: true, openId: 'google-123', passwordHash: null };
+    vi.spyOn(db, 'getUserByEmail').mockResolvedValue(googleOnly);
+    const store = vi.spyOn(db, 'createPasswordResetToken').mockResolvedValue(undefined);
+    await createCaller({ ip: '192.0.2.60' }).caller.requestPasswordReset({ email });
+    await sent;
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const token = /resetToken=([a-f0-9]{64})/.exec(body.text)?.[1];
+    expect(token).toBeDefined();
+    expect(body.subject).toContain('Crie uma senha');
+    expect(store).toHaveBeenCalledWith(googleOnly.id, crypto.createHash('sha256').update(token!).digest('hex'));
+    expect(store.mock.calls[0][1]).not.toBe(token);
+    vi.unstubAllGlobals();
+  });
+
+  it('nova senha pelo link: procura pelo hash, derruba os sockets e libera o e-mail travado', async () => {
+    const token = 'b'.repeat(64);
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const find = vi.spyOn(db, 'getPasswordResetToken').mockResolvedValue({
+      id: 1, tokenHash, userId: account.id, expiresAt: new Date(Date.now() + 60_000), used: false, createdAt: new Date(),
+    });
+    const reset = vi.spyOn(db, 'resetLocalCredential').mockResolvedValue(true);
+    vi.spyOn(db, 'getUserById').mockResolvedValue({ ...account, sessionVersion: 2 });
+    vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('senha-certa-1', 4) });
+    for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerEmail.limit; i++) {
+      await createCaller({ ip: `203.0.113.${80 + i}` }).caller.login({ email, password: 'senha-errada' }).catch(() => undefined);
+    }
+    await expect(createCaller().caller.resetPassword({ resetToken: token, newPassword: 'senha-nova-123' }))
+      .resolves.toMatchObject({ success: true });
+    expect(find).toHaveBeenCalledWith(tokenHash);
+    expect(reset).toHaveBeenCalledWith(account.id, tokenHash, expect.any(String));
+    expect(disconnectUserSockets).toHaveBeenCalledWith(account.id);
+    await expect(createCaller({ ip: '203.0.113.90' }).caller.login({ email, password: 'senha-errada' }))
+      .rejects.toMatchObject({ code: 'UNAUTHORIZED' });
   });
 
   it('limita os pedidos de nova senha para o mesmo e-mail', async () => {
@@ -255,6 +346,7 @@ describe('Cadastro, login e e-mails da conta', () => {
     const bump = vi.spyOn(db, 'bumpSessionVersion').mockResolvedValue(1);
     await expect(caller.logoutAllDevices()).resolves.toEqual({ success: true });
     expect(bump).toHaveBeenCalledWith(account.id);
+    expect(disconnectUserSockets).toHaveBeenCalledWith(account.id);
     expect(clearCookie).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ maxAge: -1 }));
   });
 

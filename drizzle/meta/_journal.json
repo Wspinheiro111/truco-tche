@@ -190,6 +190,13 @@
       "when": 1796143082766,
       "tag": "0026_auth_email_sessoes",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "5",
+      "when": 1796163448204,
+      "tag": "0027_auth_limites_tokens_pin",
+      "breakpoints": true
     }
   ]
 }

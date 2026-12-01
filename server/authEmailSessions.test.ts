@@ -1,6 +1,10 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { RateLimiter, getClientIp, rateLimitKeyForRequest } from './authRateLimit';
-import { buildVerificationEmail, getEmailConfig, logEmailConfigStatus, sendEmail } from './email';
+import { AuthRateLimiter, RateLimiter, getClientIp, rateLimitKeyForRequest, rateLimitStoreKey, type RateLimitStore } from './authRateLimit';
+import { buildPasswordResetEmail, buildVerificationEmail, getEmailConfig, getPublicAppUrl, getResendEndpoint, logEmailConfigStatus, sendEmail } from './email';
+import { decideAccountLink, providerVerifiesEmail } from './_core/oauth';
+import { guardSocketHandlers, SESSION_REVOKED_MESSAGE } from './socketGuard';
+import * as db from './db';
+import { isSocketSessionCurrent } from './socketServer';
 import { ENV } from './_core/env';
 import { isSessionCurrent, sdk } from './_core/sdk';
 
@@ -109,5 +113,165 @@ describe('Versão das sessões', () => {
     expect(isSessionCurrent(0, null)).toBe(true);
     expect(isSessionCurrent(0, 1)).toBe(false);
     expect(isSessionCurrent(2, 2)).toBe(true);
+  });
+});
+
+describe('Endereços usados nos e-mails', () => {
+  it('ignora o Resend falso em produção', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    expect(getResendEndpoint({ RESEND_API_URL: 'http://127.0.0.1:4010/emails', NODE_ENV: 'production' })).toBe('https://api.resend.com/emails');
+    expect(getResendEndpoint({ RESEND_API_URL: 'http://127.0.0.1:4010/emails', NODE_ENV: 'development' })).toBe('http://127.0.0.1:4010/emails');
+    expect(getResendEndpoint({ NODE_ENV: 'production' })).toBe('https://api.resend.com/emails');
+  });
+
+  it('aceita só https com a origem do site; http só para localhost fora da produção', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fallback = 'https://novotrucotche.manus.space';
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucotche.com.br' })).toBe('https://www.trucotche.com.br');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucotche.com.br/' })).toBe('https://www.trucotche.com.br');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://www.trucotche.com.br' })).toBe(fallback);
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://user:senha@outro.site' })).toBe(fallback);
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://outro.site/caminho?x=1' })).toBe(fallback);
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'javascript:alert(1)' })).toBe(fallback);
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://localhost:3000', NODE_ENV: 'development' })).toBe('http://localhost:3000');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://localhost:3000', NODE_ENV: 'production' })).toBe(fallback);
+  });
+
+  it('o e-mail da primeira senha tem assunto e texto próprios', () => {
+    expect(buildPasswordResetEmail('Ana', 'https://x.test/?resetToken=1', true).subject).toContain('Crie uma senha');
+    expect(buildPasswordResetEmail('Ana', 'https://x.test/?resetToken=1').subject).toContain('Redefinir');
+  });
+});
+
+describe('Login pelo Google com o e-mail de uma conta local', () => {
+  const local = { openId: 'local:ana@example.test', loginMethod: 'local', googleLinked: false, emailVerifiedAt: null as Date | null };
+
+  it('conta local sem e-mail confirmado: liga, mas apaga a senha local (link_takeover)', () => {
+    expect(decideAccountLink(local, { openId: 'g-1', loginMethod: 'google' })).toBe('link_takeover');
+  });
+
+  it('conta local com e-mail confirmado: liga e mantém a senha', () => {
+    expect(decideAccountLink({ ...local, emailVerifiedAt: new Date() }, { openId: 'g-1', loginMethod: 'google' })).toBe('link');
+  });
+
+  it('provedor que não garante o e-mail não liga contas', () => {
+    expect(decideAccountLink(local, { openId: 'm-1', loginMethod: 'email' })).toBe('refuse');
+    expect(decideAccountLink(local, { openId: 'm-1', loginMethod: null, platform: null })).toBe('refuse');
+    expect(providerVerifiesEmail('REGISTERED_PLATFORM_GOOGLE')).toBe(true);
+    expect(providerVerifiesEmail('github')).toBe(false);
+  });
+
+  it('sem conta local, ou conta já ligada, nada muda', () => {
+    expect(decideAccountLink(undefined, { openId: 'g-1', loginMethod: 'google' })).toBe('none');
+    expect(decideAccountLink({ ...local, googleLinked: true }, { openId: 'g-1', loginMethod: 'google' })).toBe('none');
+    expect(decideAccountLink({ ...local, openId: 'g-1' }, { openId: 'g-1', loginMethod: 'google' })).toBe('none');
+  });
+});
+
+describe('Limites guardados fora da memória', () => {
+  function fakeStore(): RateLimitStore & { hits: Map<string, number> } {
+    const hits = new Map<string, number>();
+    return {
+      hits,
+      async consume(key, rule) {
+        await new Promise(resolve => setTimeout(resolve, Math.random() * 5));
+        const count = (hits.get(key) ?? 0) + 1;
+        hits.set(key, count);
+        return { allowed: count <= rule.limit, retryAfterMs: count <= rule.limit ? 0 : rule.windowMs };
+      },
+      async release(key) { hits.set(key, Math.max(0, (hits.get(key) ?? 0) - 1)); return true; },
+      async clear(key) { hits.delete(key); return true; },
+    };
+  }
+
+  it('usa o contador compartilhado e guarda só o hash do IP ou do e-mail', async () => {
+    const store = fakeStore();
+    const limiter = new AuthRateLimiter(undefined, store);
+    const results = await Promise.all(Array.from({ length: 9 }, () => limiter.consume('loginFailuresPerEmail', 'ana@example.test')));
+    expect(results.filter(wait => wait === 0)).toHaveLength(5);
+    const [key] = Array.from(store.hits.keys());
+    expect(key).toBe(rateLimitStoreKey('loginFailuresPerEmail', 'ana@example.test'));
+    expect(key).not.toContain('ana@');
+    await limiter.clear('loginFailuresPerEmail', 'ana@example.test');
+    expect(store.hits.size).toBe(0);
+  });
+
+  it('com o banco fora do ar, cai no contador em memória', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const broken: RateLimitStore = {
+      consume: async () => { throw new Error('ECONNREFUSED'); },
+      release: async () => false,
+      clear: async () => false,
+    };
+    const limiter = new AuthRateLimiter(undefined, broken);
+    const waits = [];
+    for (let i = 0; i < 6; i++) waits.push(await limiter.consume('loginFailuresPerEmail', 'ana@example.test'));
+    expect(waits.slice(0, 5).every(wait => wait === 0)).toBe(true);
+    expect(waits[5]).toBeGreaterThan(0);
+  });
+});
+
+describe('Sockets com sessão encerrada', () => {
+  function fakeSocket() {
+    const handlers = new Map<string, (...args: unknown[]) => unknown>();
+    const emitted: [string, unknown][] = [];
+    const socket = {
+      on: (event: string, handler: (...args: unknown[]) => unknown) => { handlers.set(event, handler); return socket; },
+      emit: (event: string, payload: unknown) => { emitted.push([event, payload]); return true; },
+    };
+    return { socket, handlers, emitted };
+  }
+
+  it('recusa o evento de um socket cuja sessão foi encerrada, com o código session_revoked', async () => {
+    const { socket, handlers } = fakeSocket();
+    let current = true;
+    guardSocketHandlers(socket as never, { checkSession: async () => current });
+    const played = vi.fn();
+    socket.on('play_card', (_data: unknown, cb: (value: unknown) => void) => { played(); cb({ ok: true }); });
+    const first = vi.fn();
+    handlers.get('play_card')!({ cardId: '1-espada' }, first);
+    await vi.waitFor(() => expect(first).toHaveBeenCalledWith({ ok: true }));
+    current = false;
+    const second = vi.fn();
+    handlers.get('play_card')!({ cardId: '7-ouro' }, second);
+    await vi.waitFor(() => expect(second).toHaveBeenCalledWith({ error: SESSION_REVOKED_MESSAGE, code: 'session_revoked' }));
+    expect(played).toHaveBeenCalledTimes(1);
+  });
+
+  it('os eventos do mesmo socket começam na ordem em que chegaram, mesmo com a checagem lenta', async () => {
+    const { socket, handlers } = fakeSocket();
+    const delays = [30, 0, 10];
+    let call = 0;
+    guardSocketHandlers(socket as never, { checkSession: () => new Promise(resolve => setTimeout(() => resolve(true), delays[call++ % delays.length])) });
+    const order: string[] = [];
+    socket.on('play_card', (data: { cardId: string }) => { order.push(data.cardId); });
+    for (const cardId of ['a', 'b', 'c']) handlers.get('play_card')!({ cardId });
+    await vi.waitFor(() => expect(order).toEqual(['a', 'b', 'c']));
+  });
+
+  it('o próprio login do socket não passa pela checagem', () => {
+    const { socket, handlers } = fakeSocket();
+    const check = vi.fn(() => false);
+    guardSocketHandlers(socket as never, { checkSession: check });
+    const auth = vi.fn();
+    socket.on('auth', auth);
+    handlers.get('auth')!({ userId: 1 });
+    expect(auth).toHaveBeenCalled();
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it('confere a versão no banco: vale a atual, cai a antiga e cai conta apagada', async () => {
+    const versions = vi.spyOn(db, 'getSessionVersions');
+    versions.mockResolvedValue(new Map([[501, 3]]));
+    await expect(isSocketSessionCurrent({ userId: 501, sessionVersion: 3 })).resolves.toBe(true);
+    versions.mockResolvedValue(new Map([[502, 4]]));
+    await expect(isSocketSessionCurrent({ userId: 502, sessionVersion: 3 })).resolves.toBe(false);
+    versions.mockResolvedValue(new Map());
+    await expect(isSocketSessionCurrent({ userId: 503, sessionVersion: 0 })).resolves.toBe(false);
+    // Sem banco não há como decidir: o socket segue (o resto do jogo também estaria fora do ar).
+    versions.mockResolvedValue(null);
+    await expect(isSocketSessionCurrent({ userId: 504, sessionVersion: 0 })).resolves.toBe(true);
+    // Socket sem sessão de cookie (só em desenvolvimento) não é conferido.
+    await expect(isSocketSessionCurrent(undefined)).resolves.toBe(true);
   });
 });

@@ -580,22 +580,51 @@ export async function updateUserLastSignedIn(userId: number) {
 // ─── Vinculação de Conta Google ─────────────────────────────────────────────
 
 /**
- * Links a Google/Manus OAuth account to an existing local account.
- * Updates the local user's openId to the OAuth openId so all history is preserved.
- * Also updates loginMethod to 'google' and sets googleLinked flag.
- * Returns the updated user.
+ * Liga a conta Google (já com o e-mail confirmado pelo Google) a uma conta local
+ * do mesmo e-mail, preservando histórico, Pilas e partidas.
+ *
+ * Se a conta local ainda não tinha confirmado o e-mail, nada garante que foi o dono
+ * do e-mail quem a cadastrou: a senha local é apagada, os links pendentes deixam
+ * de valer e as sessões abertas com aquela senha caem. Quem entrou pelo Google
+ * provou que o e-mail é seu, e o e-mail passa a contar como confirmado.
  */
-export async function linkGoogleAccount(localUserId: number, googleOpenId: string): Promise<void> {
+export async function linkGoogleAccount(
+  localUserId: number,
+  googleOpenId: string,
+  options: { localEmailVerified: boolean },
+): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
+  const now = new Date();
 
-  await db.update(users).set({
-    openId: googleOpenId,
-    loginMethod: 'google',
-    googleLinked: true,
-    lastSignedIn: new Date(),
-    updatedAt: new Date(),
-  }).where(eq(users.id, localUserId));
+  await db.transaction(async tx => {
+    if (options.localEmailVerified) {
+      await tx.update(users).set({
+        openId: googleOpenId,
+        loginMethod: 'google',
+        googleLinked: true,
+        lastSignedIn: now,
+        updatedAt: now,
+      }).where(eq(users.id, localUserId));
+      return;
+    }
+    await tx.update(users).set({
+      openId: googleOpenId,
+      loginMethod: 'google',
+      googleLinked: true,
+      passwordHash: null,
+      emailVerifiedAt: now,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      sessionVersion: sql`${users.sessionVersion} + 1`,
+      lastSignedIn: now,
+      updatedAt: now,
+    }).where(eq(users.id, localUserId));
+    await tx.update(passwordResetTokens).set({ used: true })
+      .where(and(eq(passwordResetTokens.userId, localUserId), eq(passwordResetTokens.used, false)));
+    await tx.update(emailVerificationTokens).set({ usedAt: now })
+      .where(and(eq(emailVerificationTokens.userId, localUserId), isNull(emailVerificationTokens.usedAt)));
+  });
 }
 
 /**
@@ -619,80 +648,117 @@ export async function unlinkGoogleAccount(userId: number): Promise<void> {
   }).where(eq(users.id, userId));
 }
 
-// ─── Sugestão 2: Rate limiting / login lockout ────────────────────────────────
+// ─── Limites de tentativas compartilhados entre instâncias ──────────────────
 
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MINUTES = 15;
+export type RateLimitDecision = { allowed: boolean; retryAfterMs: number };
 
 /**
- * Records a failed login attempt and locks the account if threshold is reached.
- * Returns the updated user record.
+ * Conta uma tentativa no balde `bucketKey` e diz se ela cabe no limite.
+ *
+ * O incremento e a leitura acontecem na mesma transação: o INSERT ... ON DUPLICATE
+ * KEY UPDATE trava a linha até o COMMIT, então pedidos simultâneos, nesta ou em
+ * outra instância, entram um de cada vez e cada um vê o próprio número.
+ * Devolve null sem banco (quem chama usa o limite em memória).
  */
-export async function recordFailedLogin(userId: number) {
+export async function consumeAuthRateLimit(bucketKey: string, limit: number, windowMs: number): Promise<RateLimitDecision | null> {
   const db = await getDb();
-  if (!db) return;
-
-  const user = await getUserById(userId);
-  if (!user) return;
-
-  const attempts = (user.failedLoginAttempts ?? 0) + 1;
-  const shouldLock = attempts >= MAX_FAILED_ATTEMPTS;
-  const lockedUntil = shouldLock
-    ? new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000)
-    : null;
-
-  await db.update(users).set({
-    failedLoginAttempts: attempts,
-    lockedUntil: lockedUntil,
-    updatedAt: new Date(),
-  }).where(eq(users.id, userId));
-
-  return { attempts, lockedUntil };
+  if (!db) return null;
+  const pool = await getRawPool();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    const resetAt = new Date(Date.now() + windowMs);
+    await conn.query(
+      `INSERT INTO authRateLimits (bucketKey, hits, resetAt) VALUES (?, 1, ?)
+       ON DUPLICATE KEY UPDATE
+         hits = IF(resetAt <= NOW(3), 1, hits + 1),
+         resetAt = IF(resetAt <= NOW(3), VALUES(resetAt), resetAt)`,
+      [bucketKey, resetAt],
+    );
+    const [rows] = await conn.query(
+      'SELECT hits, TIMESTAMPDIFF(MICROSECOND, NOW(3), resetAt) DIV 1000 AS remainingMs FROM authRateLimits WHERE bucketKey = ?',
+      [bucketKey],
+    ) as unknown as [{ hits: number; remainingMs: number | string }[]];
+    await conn.commit();
+    const row = rows[0];
+    const hits = Number(row?.hits ?? 1);
+    const remainingMs = Math.max(0, Number(row?.remainingMs ?? windowMs));
+    return hits <= limit ? { allowed: true, retryAfterMs: 0 } : { allowed: false, retryAfterMs: Math.max(1, remainingMs) };
+  } catch (error) {
+    await conn.rollback().catch(() => undefined);
+    throw error;
+  } finally {
+    conn.release();
+  }
 }
 
-/**
- * Checks if a user account is currently locked.
- * Returns { locked: true, until: Date } if locked, or { locked: false } if not.
- */
-export function checkAccountLocked(user: { lockedUntil?: Date | null }) {
-  if (!user.lockedUntil) return { locked: false };
-  if (new Date() < user.lockedUntil) {
-    return { locked: true, until: user.lockedUntil };
-  }
-  return { locked: false };
+/** Devolve uma tentativa reservada (por exemplo, login que deu certo). */
+export async function releaseAuthRateLimit(bucketKey: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const pool = await getRawPool();
+  await pool.query('UPDATE authRateLimits SET hits = GREATEST(hits - 1, 0) WHERE bucketKey = ? AND resetAt > NOW(3)', [bucketKey]);
+  return true;
+}
+
+/** Zera o balde (login certo ou senha nova liberam o e-mail na hora). */
+export async function clearAuthRateLimit(bucketKey: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const pool = await getRawPool();
+  await pool.query('DELETE FROM authRateLimits WHERE bucketKey = ?', [bucketKey]);
+  return true;
+}
+
+/** Apaga baldes vencidos há mais de um dia. */
+export async function pruneAuthRateLimits(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const pool = await getRawPool();
+  await pool.query('DELETE FROM authRateLimits WHERE resetAt < NOW(3) - INTERVAL 1 DAY LIMIT 500');
 }
 
 // ─── Links de redefinição de senha persistidos no banco ─────────────────────
 
+export const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+
 /**
- * Stores a password reset token in the database with a 15-minute expiry.
- * Invalidates any existing unused tokens for this user first.
+ * Trava a linha do jogador até o fim da transação. Dois pedidos de link para a
+ * mesma conta, nesta ou em outra instância, passam um de cada vez: o segundo
+ * invalida o link do primeiro, e só o último continua valendo.
  */
-export async function createPasswordResetToken(userId: number, token: string) {
+async function lockUserRow(tx: { execute: (query: ReturnType<typeof sql>) => Promise<unknown> }, userId: number) {
+  await tx.execute(sql`SELECT ${users.id} FROM ${users} WHERE ${users.id} = ${userId} FOR UPDATE`);
+}
+
+/** Guarda só o SHA-256 do link de nova senha; os links anteriores do jogador deixam de valer. */
+export async function createPasswordResetToken(userId: number, tokenHash: string) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
-  // Mark old tokens for this user as used
-  await db.update(passwordResetTokens)
-    .set({ used: true })
-    .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.used, false)));
-
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-  await db.insert(passwordResetTokens).values({ token, userId, expiresAt, used: false });
+  await db.transaction(async tx => {
+    await lockUserRow(tx, userId);
+    await tx.update(passwordResetTokens)
+      .set({ used: true })
+      .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.used, false)));
+    await tx.insert(passwordResetTokens).values({
+      tokenHash,
+      userId,
+      expiresAt: new Date(Date.now() + PASSWORD_RESET_TTL_MS),
+      used: false,
+    });
+  });
 }
 
-/**
- * Retrieves and validates a password reset token.
- * Returns the token record if valid, or null if expired/used/not found.
- */
-export async function getPasswordResetToken(token: string) {
+/** Procura o link pelo SHA-256. Devolve null se for inválido, usado ou vencido. */
+export async function getPasswordResetToken(tokenHash: string) {
   const db = await getDb();
   if (!db) return null;
 
   const result = await db.select()
     .from(passwordResetTokens)
     .where(and(
-      eq(passwordResetTokens.token, token),
+      eq(passwordResetTokens.tokenHash, tokenHash),
       eq(passwordResetTokens.used, false),
       gt(passwordResetTokens.expiresAt, new Date()),
     ))
@@ -701,25 +767,29 @@ export async function getPasswordResetToken(token: string) {
   return result.length > 0 ? result[0] : null;
 }
 
-export async function resetLocalCredential(userId: number, token: string, passwordHash: string) {
+/**
+ * Consome o link e grava a senha nova numa transação. Serve também para a primeira
+ * senha de quem só entrava pelo Google. As sessões dos outros aparelhos caem.
+ */
+export async function resetLocalCredential(userId: number, tokenHash: string, passwordHash: string) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   return db.transaction(async tx => {
+    const now = new Date();
     const [claimed] = await tx.update(passwordResetTokens)
       .set({ used: true })
       .where(and(
         eq(passwordResetTokens.userId, userId),
-        eq(passwordResetTokens.token, token),
+        eq(passwordResetTokens.tokenHash, tokenHash),
         eq(passwordResetTokens.used, false),
-        gt(passwordResetTokens.expiresAt, new Date()),
+        gt(passwordResetTokens.expiresAt, now),
       ));
     if (claimed.affectedRows !== 1) return false;
 
-    // Trocar a senha derruba as sessões abertas em outros aparelhos.
     await tx.update(users).set({
       passwordHash,
-      updatedAt: new Date(),
+      updatedAt: now,
       failedLoginAttempts: 0,
       lockedUntil: null,
       sessionVersion: sql`${users.sessionVersion} + 1`,
@@ -736,15 +806,18 @@ export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
 export async function createEmailVerificationToken(userId: number, email: string, tokenHash: string) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  const now = new Date();
-  await db.update(emailVerificationTokens)
-    .set({ usedAt: now })
-    .where(and(eq(emailVerificationTokens.userId, userId), isNull(emailVerificationTokens.usedAt)));
-  await db.insert(emailVerificationTokens).values({
-    tokenHash,
-    userId,
-    email: email.toLowerCase(),
-    expiresAt: new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS),
+  await db.transaction(async tx => {
+    await lockUserRow(tx, userId);
+    const now = new Date();
+    await tx.update(emailVerificationTokens)
+      .set({ usedAt: now })
+      .where(and(eq(emailVerificationTokens.userId, userId), isNull(emailVerificationTokens.usedAt)));
+    await tx.insert(emailVerificationTokens).values({
+      tokenHash,
+      userId,
+      email: email.toLowerCase(),
+      expiresAt: new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS),
+    });
   });
 }
 
@@ -788,6 +861,22 @@ export async function bumpSessionVersion(userId: number): Promise<number> {
     .where(eq(users.id, userId));
   const user = await getUserById(userId);
   return user?.sessionVersion ?? 0;
+}
+
+/**
+ * Versão atual das sessões de vários jogadores, numa consulta só. Conta apagada fica
+ * fora do mapa. Sem banco, devolve null (quem chama não tem como decidir).
+ */
+export async function getSessionVersions(userIds: number[]): Promise<Map<number, number> | null> {
+  const result = new Map<number, number>();
+  if (userIds.length === 0) return result;
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select({ id: users.id, sessionVersion: users.sessionVersion })
+    .from(users)
+    .where(inArray(users.id, Array.from(new Set(userIds))));
+  for (const row of rows) result.set(row.id, row.sessionVersion);
+  return result;
 }
 
 // ─── Match History ────────────────────────────────────────────────────────────

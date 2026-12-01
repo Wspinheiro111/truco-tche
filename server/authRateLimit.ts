@@ -1,17 +1,25 @@
+import { createHash } from 'node:crypto';
 import type { Request } from 'express';
 
 /**
  * Limite de tentativas por endereço (IP), por e-mail ou por conta, em janela fixa.
  *
- * Complementa o bloqueio por conta (5 senhas erradas = 15 minutos): aqui o alvo é
- * quem testa muitas contas a partir do mesmo endereço, ou dispara e-mails em massa.
- * Os contadores ficam na memória desta instância; reiniciar o servidor zera tudo.
+ * Os contadores ficam no banco (tabela authRateLimits), então valem para todas as
+ * instâncias, e cada tentativa é reservada antes do trabalho (bcrypt, e-mail), de
+ * forma atômica: pedidos simultâneos não passam juntos pela checagem. Sem banco
+ * (desenvolvimento sem MySQL, ou o banco fora do ar), vale o contador em memória
+ * desta instância.
  */
 export type RateLimitRule = { limit: number; windowMs: number };
 
 export const AUTH_RATE_LIMITS = {
   /** Senhas erradas vindas do mesmo IP, somando todas as contas. */
   loginFailuresPerIp: { limit: 20, windowMs: 15 * 60 * 1000 },
+  /**
+   * Senhas erradas para o mesmo e-mail, de qualquer IP: na 6ª o e-mail fica travado até a
+   * janela vencer. Vale igual para e-mail com ou sem conta, para não revelar quem tem cadastro.
+   */
+  loginFailuresPerEmail: { limit: 5, windowMs: 15 * 60 * 1000 },
   /** Contas novas criadas a partir do mesmo IP (folga para um CTG inteiro no mesmo Wi-Fi). */
   registerPerIp: { limit: 30, windowMs: 60 * 60 * 1000 },
   /** Pedidos de link de nova senha a partir do mesmo IP. */
@@ -56,6 +64,17 @@ export class RateLimiter {
     return Math.max(0, entry.resetAt - this.now());
   }
 
+  /** Devolve uma tentativa reservada. */
+  release(bucket: string, id: string): void {
+    const entry = this.current(bucket, id);
+    if (entry && entry.count > 0) entry.count--;
+  }
+
+  /** Zera o contador. */
+  clear(bucket: string, id: string): void {
+    this.entries.delete(this.key(bucket, id));
+  }
+
   /** Conta uma tentativa. */
   hit(bucket: string, id: string): void {
     const rule = this.rules[bucket];
@@ -89,7 +108,82 @@ export class RateLimiter {
   }
 }
 
-export const authRateLimiter = new RateLimiter(AUTH_RATE_LIMITS);
+export type RateLimitStore = {
+  consume(key: string, rule: RateLimitRule): Promise<{ allowed: boolean; retryAfterMs: number } | null>;
+  release(key: string): Promise<boolean>;
+  clear(key: string): Promise<boolean>;
+  prune?(): Promise<void>;
+};
+
+/** Contadores no MySQL, compartilhados entre instâncias. */
+export const mysqlRateLimitStore: RateLimitStore = {
+  async consume(key, rule) {
+    const db = await import('./db');
+    return db.consumeAuthRateLimit(key, rule.limit, rule.windowMs);
+  },
+  async release(key) {
+    const db = await import('./db');
+    return db.releaseAuthRateLimit(key);
+  },
+  async clear(key) {
+    const db = await import('./db');
+    return db.clearAuthRateLimit(key);
+  },
+  async prune() {
+    const db = await import('./db');
+    await db.pruneAuthRateLimits();
+  },
+};
+
+/** A chave guarda o SHA-256 do IP ou do e-mail, nunca o valor. */
+export function rateLimitStoreKey(bucket: string, id: string): string {
+  return `${bucket}:${createHash('sha256').update(id).digest('hex')}`;
+}
+
+/**
+ * Limites de autenticação. Cada chamada a `consume` já conta a tentativa (reserva) e
+ * devolve o tempo de espera quando o limite estourou; `release` devolve a reserva de
+ * quem acertou a senha, e `clear` zera o balde.
+ */
+export class AuthRateLimiter {
+  constructor(
+    private readonly rules: Record<RateLimitBucket, RateLimitRule> = AUTH_RATE_LIMITS,
+    private readonly store: RateLimitStore | null = mysqlRateLimitStore,
+    private readonly memory = new RateLimiter(rules),
+  ) {}
+
+  async consume(bucket: RateLimitBucket, id: string): Promise<number> {
+    const rule = this.rules[bucket];
+    if (this.store) {
+      try {
+        const decision = await this.store.consume(rateLimitStoreKey(bucket, id), rule);
+        if (decision) {
+          if (this.store.prune && Math.random() < 0.01) void this.store.prune().catch(() => undefined);
+          return decision.allowed ? 0 : decision.retryAfterMs;
+        }
+      } catch (error) {
+        console.error('[Auth] Limite no banco indisponível, usando o da memória:', error instanceof Error ? error.message : error);
+      }
+    }
+    return this.memory.consume(bucket, id);
+  }
+
+  async release(bucket: RateLimitBucket, id: string): Promise<void> {
+    this.memory.release(bucket, id);
+    if (this.store) await this.store.release(rateLimitStoreKey(bucket, id)).catch(() => false);
+  }
+
+  async clear(bucket: RateLimitBucket, id: string): Promise<void> {
+    this.memory.clear(bucket, id);
+    if (this.store) await this.store.clear(rateLimitStoreKey(bucket, id)).catch(() => false);
+  }
+
+  reset(): void {
+    this.memory.reset();
+  }
+}
+
+export const authRateLimiter = new AuthRateLimiter();
 
 /**
  * IP de quem fez o pedido. Atrás do proxy da Manus o endereço da conexão é o do

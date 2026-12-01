@@ -6,7 +6,9 @@
  * - EMAIL_FROM: remetente, ex. "Truco Tchê <nao-responda@trucotche.com.br>".
  *   O domínio precisa estar verificado no Resend (SPF e DKIM no DNS).
  * - EMAIL_REPLY_TO (opcional): endereço que recebe as respostas dos jogadores.
- * - PUBLIC_APP_URL: endereço público do jogo, usado nos links dos e-mails.
+ * - PUBLIC_APP_URL: endereço público do jogo, usado nos links dos e-mails. Precisa ser
+ *   https e só o endereço do site (sem caminho, usuário ou senha); fora disso, vale o padrão.
+ * - RESEND_API_URL: só para testes automáticos (servidor falso do Resend). Em produção é ignorada.
  *
  * Sem RESEND_API_KEY ou EMAIL_FROM nada quebra: o servidor avisa no log ao subir,
  * cada envio devolve `not_configured` e as telas explicam que o e-mail não saiu.
@@ -48,8 +50,40 @@ export function canSendEmail(env: NodeJS.ProcessEnv = process.env): boolean {
   return isEmailConfigured(env) || env.NODE_ENV === 'development';
 }
 
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+const warnedPublicUrls = new Set<string>();
+
+/**
+ * Endereço que vai nos links dos e-mails. Aceita só https e só a origem do site; http
+ * vale apenas para localhost fora da produção (testes). Valor inválido cai no padrão.
+ */
 export function getPublicAppUrl(env: NodeJS.ProcessEnv = process.env): string {
-  return env.PUBLIC_APP_URL?.trim() || DEFAULT_PUBLIC_APP_URL;
+  const raw = env.PUBLIC_APP_URL?.trim();
+  if (!raw) return DEFAULT_PUBLIC_APP_URL;
+  try {
+    const url = new URL(raw);
+    const localTest = env.NODE_ENV !== 'production' && url.protocol === 'http:' && LOCAL_HOSTS.has(url.hostname);
+    const originOnly = !url.username && !url.password && (url.pathname === '/' || url.pathname === '') && !url.search && !url.hash;
+    if ((url.protocol === 'https:' || localTest) && originOnly) return url.origin;
+  } catch {
+    // cai no aviso abaixo
+  }
+  if (!warnedPublicUrls.has(raw)) {
+    warnedPublicUrls.add(raw);
+    console.warn(`[Email] PUBLIC_APP_URL inválida ("${raw.slice(0, 80)}"): use https://seu-dominio sem caminho. Usando ${DEFAULT_PUBLIC_APP_URL}.`);
+  }
+  return DEFAULT_PUBLIC_APP_URL;
+}
+
+/** Endereço da API do Resend. O desvio para um servidor falso só vale fora da produção. */
+export function getResendEndpoint(env: NodeJS.ProcessEnv = process.env): string {
+  const override = env.RESEND_API_URL?.trim();
+  if (!override) return RESEND_ENDPOINT;
+  if (env.NODE_ENV === 'production') {
+    console.warn('[Email] RESEND_API_URL é só para testes e foi ignorada em produção.');
+    return RESEND_ENDPOINT;
+  }
+  return override;
 }
 
 /** Aviso único ao subir o servidor, para a falta de configuração aparecer no log. */
@@ -82,9 +116,7 @@ export async function sendEmail(message: EmailMessage, fetchImpl: typeof fetch =
   if (message.idempotencyKey) headers['Idempotency-Key'] = message.idempotencyKey;
 
   try {
-    // RESEND_API_URL só existe para testes de ponta a ponta apontarem para um servidor falso.
-    const endpoint = process.env.RESEND_API_URL?.trim() || RESEND_ENDPOINT;
-    const response = await fetchImpl(endpoint, {
+    const response = await fetchImpl(getResendEndpoint(), {
       method: 'POST',
       headers,
       body: JSON.stringify({
@@ -161,7 +193,20 @@ function greet(name: string): string {
   return `Olá, <strong style="color:#f2b938;">${escapeHtml(name)}</strong>!`;
 }
 
-export function buildPasswordResetEmail(name: string, resetUrl: string) {
+export function buildPasswordResetEmail(name: string, resetUrl: string, firstPassword = false) {
+  if (firstPassword) {
+    return {
+      subject: 'Crie uma senha para sua conta do Truco Tchê',
+      html: layout({
+        title: 'Criar senha',
+        greeting: greet(name),
+        paragraphs: ['Recebemos um pedido para criar uma senha na sua conta do Truco Tchê. Com ela, você entra também com e-mail e senha, além do Google.'],
+        button: { label: 'Criar minha senha', url: resetUrl },
+        footer: 'O link vale por 15 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail: nada muda na sua conta.',
+      }),
+      text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma senha na sua conta do Truco Tchê.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail.`,
+    };
+  }
   return {
     subject: 'Redefinir sua senha do Truco Tchê',
     html: layout({
@@ -208,8 +253,8 @@ export function buildWelcomeEmail(name: string, appUrl: string) {
 
 // ─── Envios ───────────────────────────────────────────────────────────────────
 
-export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin = getPublicAppUrl()): Promise<EmailResult> {
-  const message = buildPasswordResetEmail(name, appLink(origin, { resetToken }));
+export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin = getPublicAppUrl(), firstPassword = false): Promise<EmailResult> {
+  const message = buildPasswordResetEmail(name, appLink(origin, { resetToken }), firstPassword);
   return sendEmail({ to, ...message });
 }
 

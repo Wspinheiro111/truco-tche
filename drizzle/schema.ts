@@ -67,16 +67,17 @@ export type InsertMatch = typeof matches.$inferInsert;
 
 /**
  * Links de redefinição de senha (a tabela mantém o nome antigo em produção).
+ * A coluna `token` guarda só o SHA-256 do link, nunca o link em si.
  */
 export const passwordResetTokens = mysqlTable("pinResetTokens", {
   id: int("id").autoincrement().primaryKey(),
-  token: varchar("token", { length: 128 }).notNull().unique(),
+  tokenHash: varchar("token", { length: 128 }).notNull().unique(),
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expiresAt").notNull(),
   used: boolean("used").default(false).notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
-  tokenIdx: index("token_idx").on(table.token),
+  tokenIdx: index("token_idx").on(table.tokenHash),
   userIdIdx: index("userId_idx").on(table.userId),
 }));
 
@@ -99,6 +100,18 @@ export const emailVerificationTokens = mysqlTable("emailVerificationTokens", {
 }));
 
 export type EmailVerificationToken = typeof emailVerificationTokens.$inferSelect;
+
+/**
+ * Contadores dos limites de tentativas (login, cadastro, nova senha), compartilhados
+ * entre as instâncias. A chave leva o SHA-256 do IP ou do e-mail, nunca o valor em si.
+ */
+export const authRateLimits = mysqlTable("authRateLimits", {
+  bucketKey: varchar("bucketKey", { length: 96 }).primaryKey(),
+  hits: int("hits").default(0).notNull(),
+  resetAt: timestamp("resetAt", { fsp: 3 }).notNull(),
+}, (table) => ({
+  resetIdx: index("auth_rate_limits_reset_idx").on(table.resetAt),
+}));
 
 // ─── Tournament Tables ────────────────────────────────────────────────────────
 
