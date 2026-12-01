@@ -219,7 +219,7 @@ function resolveEnvido(accept){
 function aiCallTruco(){
   const lvl=TT_G.truLvl+1;
   TT_G.phase='truco_neg';TT_G.truLvl=lvl;TT_G.truChal='ai';TT_G.lastTruChal='ai';TT_G.turn='hu';
-  addHist(`${TT_G.char.name} cantou ${TT_TN[lvl]}!`);
+  addHist(`${escapeRoomText(TT_G.char.name)} cantou ${TT_TN[lvl]}!`);
   if(_coachMode){const isBluff=TT_G.char.bluff>0.4&&Math.random()<TT_G.char.bluff;showCoachTip(isBluff?"ai_truco_bluff":"ai_truco");}
   showTrucoModal();
 }
@@ -230,7 +230,7 @@ function aiCallEnvido(){
   let bet=action==='real_envido'?3:2;
   TT_G.envChain.push(action);TT_G.envBet=bet;
   TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';TT_G.phase='envido_neg';
-  addHist(`${TT_G.char.name} cantou ${action.replace(/_/g,' ')}! (${bet}pts)`);
+  addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! (${bet}pts)`);
   showEnvidoChallenge(action,bet);
   if(_coachMode)showCoachTip("ai_envido");
 }
@@ -251,25 +251,75 @@ function saveMatchHistory(entry){
   localStorage.setItem('truco_hist',JSON.stringify(h));
 }
 
-function renderHistory(){
-  const h=loadLocalHistory();
-  const body=document.getElementById('history-body');
-  if(!h.length){body.innerHTML='<p style="color:var(--txt3);font-style:italic;text-align:center;padding:2rem">Nenhuma partida jogada ainda.</p>';return;}
-  body.innerHTML=h.map(e=>{
-    const won=e.result==='win';
-    const date=new Date(e.ts).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
-    return `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r2);padding:.85rem;margin-bottom:.6rem;display:flex;align-items:center;gap:.8rem">
+// Histórico único: partidas contra a máquina (deste aparelho) e partidas online (da conta),
+// na mesma lista, da mais recente para a mais antiga.
+let _historyReq = 0;
+function historyCard(e){
+  const won=e.result==='win';
+  const date=new Date(e.ts).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  const meta=[date,e.duration,e.kind].filter(Boolean).join(' · ');
+  return `<div class="hist-item" data-kind="${e.online?'online':'ai'}" style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r2);padding:.85rem;margin-bottom:.6rem;display:flex;align-items:center;gap:.8rem">
       <span style="font-size:1.6rem">${e.charAv}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.82rem">${e.charName}</div>
-        <div style="font-size:.65rem;color:var(--txt3)">${date} · ${e.duration}</div>
+        <div style="font-size:.65rem;color:var(--txt3)">${meta}</div>
       </div>
       <div style="text-align:right">
         <div style="font-size:.9rem;font-weight:700;color:${won?'var(--green)':'var(--red)'}">${e.score}</div>
         <div style="font-size:.6rem;font-weight:700;padding:.1rem .4rem;border-radius:999px;background:${won?'var(--green-bg)':'var(--red-bg)'};color:${won?'var(--green)':'var(--red)'};">${won?'Vitória':'Derrota'}</div>
       </div>
     </div>`;
-  }).join('');
+}
+function onlineHistoryEntry(m,userId){
+  const isP1=m.player1Id===userId;
+  const flags=m.isWalkover?' (W.O.)':'';
+  return {
+    online:true, ts:new Date(m.playedAt).getTime()||0, charAv:'🌐',
+    charName:escapeRoomText(isP1?m.player2Name:m.player1Name)+flags,
+    duration:m.durationSeconds?Math.floor(m.durationSeconds/60)+'min':'',
+    kind:'Online'+(m.mode?' · '+escapeRoomText(String(m.mode).toUpperCase()):''),
+    score:`${isP1?m.scoreP1:m.scoreP2}×${isP1?m.scoreP2:m.scoreP1}`,
+    result:m.winnerId===userId?'win':'loss'
+  };
+}
+// A conta mudou: descarta buscas em andamento e redesenha o Histórico, se estiver aberto.
+// Login ou saída em outra aba: esta aba passa a usar a mesma conta (o cookie da sessão já é
+// o da outra aba), e o Histórico, a chave e o torneio se ajustam a ela.
+window.addEventListener('storage',e=>{
+  if(e.key!=='truco_local_user'&&e.key!==null)return;
+  let u=null;try{u=JSON.parse(localStorage.getItem('truco_local_user')||'null');}catch(_){}
+  if(((window.localUser&&window.localUser.id)??null)===((u&&u.id)??null))return;
+  // Como no login e na saída desta aba: a conexão em tempo real autenticada como a conta
+  // anterior é encerrada, e a próxima entra como a conta nova.
+  if(typeof resetSocketSession==='function')resetSocketSession();
+  if(typeof window.saveLocalUser==='function')window.saveLocalUser(u);
+});
+function onHistoryAccountChanged(){
+  _historyReq++;
+  if(document.getElementById('history-scr')?.classList.contains('on'))renderHistory();
+}
+function renderHistory(){
+  const req=++_historyReq;
+  const local=loadLocalHistory().map(e=>({...e,kind:'Contra a máquina'}));
+  const body=document.getElementById('history-body');
+  const user=window.localUser||null;
+  const draw=(online,note)=>{
+    // Resposta de outra conta (login ou saída durante a busca) não aparece nesta sessão.
+    if(req!==_historyReq||((window.localUser&&window.localUser.id)??null)!==((user&&user.id)??null))return;
+    const all=local.concat(online).sort((a,b)=>(b.ts||0)-(a.ts||0));
+    const noteHtml=note?`<p class="hist-note" style="color:var(--txt2);font-size:.72rem;text-align:center;margin:0 0 .6rem">${note}</p>`:'';
+    if(!all.length){body.innerHTML=noteHtml+'<p style="color:var(--txt3);font-style:italic;text-align:center;padding:2rem">Nenhuma partida jogada ainda.</p>';return;}
+    body.innerHTML=noteHtml+all.map(historyCard).join('');
+  };
+  if(!user||typeof window.trpcQuery!=='function'){draw([],user?'':'Entre na sua conta para ver também as partidas online.');return;}
+  draw([],'Carregando partidas online...');
+  window.trpcQuery('online.matchHistory').then(list=>{
+    // Só as partidas de que esta conta participou.
+    draw((Array.isArray(list)?list:[]).filter(m=>m&&(m.player1Id===user.id||m.player2Id===user.id)).map(m=>onlineHistoryEntry(m,user.id)),'');
+  }).catch(e=>{
+    console.error('[History]',e);
+    draw([],'Não foi possível carregar as partidas online agora.');
+  });
 }
 
 const ESTADOS_BR=[
@@ -433,7 +483,7 @@ function renderLegacyProfile(){
         <button onclick="show('achievements-scr');renderAchievements()" style="flex:1;background:var(--gold-bg);border:1.5px solid var(--gold-bdr);color:var(--gold-d);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:600">🏆 ${(TT_P.unlockedAch||[]).length}/${ACHIEVEMENTS.length}</button>
       </div>
       <div style="margin-bottom:.75rem;display:flex;gap:.5rem">
-        <button onclick="show('history-scr');renderHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📋 Hist. vs IA</button>
+        <button onclick="show('history-scr');renderHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📋 Histórico</button>
         <button onclick="show('online-history-scr');renderOnlineHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">🌐 Hist. Online</button>
       </div>
       <div style="margin-bottom:.75rem">
@@ -784,6 +834,15 @@ function endGame(winner){
     BRACKET.currentMatch = null;
     if (TT_P.advStats) TT_P.advStats.tourneyWins = (TT_P.advStats.tourneyWins || 0) + (isHuWin ? 1 : 0);
     // Persist bracket match result
+    // A gravação, a resposta e a volta para a chave pertencem a esta chave e a esta conta.
+    const bracketRef = BRACKET;
+    const bracketOwner = BRACKET.ownerId;
+    const bracketDbId = BRACKET.dbId;
+    const sameBracket = () => {
+      let lu = null;
+      try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+      return BRACKET === bracketRef && BRACKET.dbId === bracketDbId && !!lu && (lu.id ?? null) === bracketOwner;
+    };
     if (BRACKET.dbId) {
       const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
       trpcMutation('tournament.recordMatchResult', {
@@ -799,6 +858,8 @@ function endGame(winner){
         matchIndex: matchIdx,
         winnerPlayer: { id: winnerPlayer.id, name: winnerPlayer.name, avatar: winnerPlayer.avatar || winnerPlayer.av || '🌄', seed: winnerPlayer.seed || 0 },
       }).then(res => {
+        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): descarta.
+        if (!sameBracket()) return;
         if (res && res.bracketData) {
           // Sync local bracket with server state
           BRACKET.rounds = res.bracketData.rounds.map(r => ({
@@ -816,7 +877,10 @@ function endGame(winner){
         }
       }).catch(e => console.warn('Bracket persist error:', e));
     }
-    setTimeout(() => { closeModal('m-go'); show('tournament-scr'); switchTourneyTab('bracket'); renderBracketInner(); }, 4000);
+    setTimeout(() => {
+      if (!sameBracket()) return;
+      closeModal('m-go'); show('tournament-scr'); switchTourneyTab('bracket'); renderBracketInner();
+    }, 4000);
   }
   // --- Stats + ELO ---
   try{
@@ -1760,17 +1824,17 @@ function aiRespondTruco(){
   const raiseProb=0.15+aiAdaptiveAggression()*0.20;
   if(accept&&TT_G.truLvl<4&&TT_G.truChal==='hu'&&Math.random()<raiseProb&&!TT_G.bluffing){
     const lvl=TT_G.truLvl+1;TT_G.truLvl=lvl;TT_G.truChal='ai';TT_G.lastTruChal='ai';TT_G.turn='hu';
-    addHist(`${TT_G.char.name} subiu para ${TT_TN[lvl]}!`);SFX.truco();showTrucoModal();return;
+    addHist(`${escapeRoomText(TT_G.char.name)} subiu para ${TT_TN[lvl]}!`);SFX.truco();showTrucoModal();return;
   }
   closeModal('m-truco');
   if(accept){
-    addHist(`${TT_G.char.name} aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} aceitou! 🔥`,'info');SFX.click();
+    addHist(`${escapeRoomText(TT_G.char.name)} aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} aceitou! 🔥`,'info');SFX.click();
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
   }else{
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
-    addHist(`${TT_G.char.name} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
+    addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
     renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
     setTimeout(deal,1200);
   }
@@ -1790,7 +1854,7 @@ function aiRespondEnvido(){
     const newBet=TT_G.envBet+3;
     TT_G.envChain.push('real_envido');TT_G.envBet=newBet;
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${TT_G.char.name} subiu para Real Envido! (${newBet}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} subiu para Real Envido! (${newBet}pts)`);
     bubbleSay(slang());
     showEnvidoChallenge('real_envido',newBet);
     return;
@@ -1800,7 +1864,7 @@ function aiRespondEnvido(){
   if(TT_G.lastEnvChal==='hu'&&last==='real_envido'&&pts>=30&&Math.random()<(ch.bluff||0.25)){
     TT_G.envChain.push('falta_envido');TT_G.envBet=falta;
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${TT_G.char.name} jogou Falta Envido! (${falta}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (${falta}pts)`);
     bubbleSay(slang());
     showEnvidoChallenge('falta_envido',falta);
     return;
@@ -1814,7 +1878,7 @@ function aiRespondEnvido(){
 function aiCallFlor(){
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
   TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
-  addHist(`${TT_G.char.name} cantou Flor!`);
+  addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
   showFlorChallenge();
 }
 
@@ -1823,7 +1887,7 @@ function aiRespondFlor(){
   if(TT_G.hFlor.ai){
     if(TT_G.envPts.ai>34&&Math.random()<.4){
       TT_G.florChain.push('contra_flor');TT_G.flBet=6;TT_G.florChal='ai';TT_G.turn='hu';
-      addHist(`${TT_G.char.name} chamou Contra-Flor!`);SFX.flor();showFlorChallenge();
+      addHist(`${escapeRoomText(TT_G.char.name)} chamou Contra-Flor!`);SFX.flor();showFlorChallenge();
     }else{resolveFlor(true);}
   }else{resolveFlor(false);}
 }
@@ -4288,6 +4352,7 @@ async function createBracketTournament() {
   }
 
   BRACKET.name = name;
+  BRACKET.ownerId = ownerId;
   BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));
   BRACKET.dbId = dbId;
   BRACKET.currentMatch = null;
@@ -4296,6 +4361,90 @@ async function createBracketTournament() {
   document.getElementById('bracket-setup-inner').style.display = 'none';
   document.getElementById('bracket-view-inner').style.display = 'block';
   renderBracketInner();
+}
+
+// Chave ativa da conta guardada no servidor ("☁️ salvo"). Ao recarregar a página, BRACKET
+// volta vazio; quando a aba da chave abre assim, busca o torneio ativo e, se for uma chave
+// (Torneio entre Humanos), mostra de novo, com as rodadas e os resultados já gravados.
+let BRACKET_RESTORE = null;
+let BRACKET_RESTORE_GEN = 0;
+// A conta mudou (login, saída ou outra aba): a chave de outra conta sai da tela e da memória,
+// buscas em andamento são descartadas e a chave da conta atual é buscada de novo.
+// Conta da última troca vista: a montagem (título e nomes digitados) pertence a ela, mesmo
+// antes de a chave existir.
+var BRACKET_LAST_ACCOUNT = (function() {
+  try { const lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); return lu ? (lu.id ?? null) : undefined; }
+  catch (e) { return undefined; }
+})();
+function onBracketAccountChanged() {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  const cur = lu ? (lu.id ?? null) : undefined;
+  const accountChanged = cur !== BRACKET_LAST_ACCOUNT;
+  BRACKET_LAST_ACCOUNT = cur;
+  BRACKET_RESTORE_GEN++;
+  BRACKET_RESTORE = null;
+  if (accountChanged || BRACKET.ownerId !== cur) {
+    BRACKET = { size: 4, name: 'Torneio Gaúcho', rounds: [], players: [], currentMatch: null, dbId: null };
+    const setup = document.getElementById('bracket-setup-inner');
+    const view = document.getElementById('bracket-view-inner');
+    if (setup) setup.style.display = 'block';
+    if (view) view.style.display = 'none';
+    for (const id of ['bracket-header-inner', 'bracket-main-inner', 'bracket-actions-inner']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    }
+    // O título e os nomes digitados na montagem também eram da conta anterior.
+    const nameInput = document.getElementById('bracket-name-input');
+    if (nameInput) nameInput.value = '';
+    if (typeof renderBracketPlayerSlots === 'function') renderBracketPlayerSlots();
+  }
+  const panel = document.getElementById('tourney-panel-bracket');
+  if (panel && panel.style.display !== 'none' && !BRACKET.rounds.length) renderBracketInner();
+}
+function restoreActiveBracket() {
+  if (BRACKET.rounds.length || BRACKET_RESTORE || typeof window.trpcQuery !== 'function') return BRACKET_RESTORE;
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  if (!lu) return null;
+  const ownerId = lu.id ?? null;
+  const sameOwner = () => {
+    let cur = null;
+    try { cur = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+    return !!cur && (cur.id ?? null) === ownerId;
+  };
+  const attempt = BRACKET_CREATE_SEQ;
+  const gen = BRACKET_RESTORE_GEN;
+  const restore = window.trpcQuery('tournament.getActive').then(res => {
+    if (gen !== BRACKET_RESTORE_GEN) return false;
+    const t = res && res.tournament;
+    const bd = res && res.bracketData;
+    if (!t || t.type !== 'bracket' || t.status !== 'active' || !bd || !Array.isArray(bd.rounds) || !bd.rounds.length) return false;
+    // Enquanto buscava: a conta mudou, ou o jogador criou outra chave nesta página.
+    if (!sameOwner() || BRACKET.rounds.length || BRACKET_CREATE_SEQ !== attempt) return false;
+    BRACKET.name = t.name || 'Torneio Gaúcho';
+    BRACKET.ownerId = ownerId;
+    BRACKET.players = (bd.players || []).map(p => ({ ...p, av: p.avatar }));
+    BRACKET.size = BRACKET.players.length || BRACKET.size;
+    BRACKET.dbId = t.id;
+    BRACKET.currentMatch = null;
+    BRACKET.rounds = bd.rounds.map(r => ({
+      ...r,
+      matches: (r.matches || []).map(m => ({
+        ...m,
+        p1: { ...m.p1, av: m.p1.avatar },
+        p2: { ...m.p2, av: m.p2.avatar },
+        winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
+      })),
+    }));
+    document.getElementById('bracket-setup-inner').style.display = 'none';
+    document.getElementById('bracket-view-inner').style.display = 'block';
+    renderBracketInner();
+    return true;
+  }).catch(e => { console.warn('Bracket restore error:', e); return false; })
+    .finally(() => { if (BRACKET_RESTORE === restore) BRACKET_RESTORE = null; });
+  BRACKET_RESTORE = restore;
+  return restore;
 }
 
 function getBracketRoundName(n) {
@@ -4313,27 +4462,29 @@ function renderBracketInner() {
     document.getElementById('bracket-setup-inner').style.display = 'block';
     document.getElementById('bracket-view-inner').style.display = 'none';
     renderBracketPlayerSlots();
+    // A chave criada antes de recarregar a página fica guardada no servidor: traz de volta.
+    restoreActiveBracket();
     return;
   }
   header.innerHTML = `<div style="text-align:center;margin-bottom:.7rem">
-    <div style="font-size:1.1rem;font-weight:700">${BRACKET.name}</div>
+    <div style="font-size:1.1rem;font-weight:700">${escapeRoomText(BRACKET.name)}</div>
     <div style="font-size:.7rem;color:var(--txt3)">${BRACKET.players.length} participantes${BRACKET.dbId ? ' · ☁️ salvo' : ''}</div>
   </div>`;
 
   const main = document.getElementById('bracket-main-inner');
   main.innerHTML = BRACKET.rounds.map((round, ri) => `
     <div class="bracket-col">
-      <div class="bracket-col-title">${round.name}</div>
+      <div class="bracket-col-title">${escapeRoomText(round.name)}</div>
       ${round.matches.map((m, mi) => `
         <div class="match-card">
           <div class="match-player ${m.winner && m.winner.id === m.p1.id ? 'winner' : m.winner ? 'loser' : ''}">
-            <span class="match-player-av">${m.p1.av || m.p1.avatar || '🌄'}</span>${m.p1.name}
-            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p1.id ? m.score : '–'}</span>` : ''}
+            <span class="match-player-av">${escapeRoomText(m.p1.av || m.p1.avatar || '🌄')}</span>${escapeRoomText(m.p1.name)}
+            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p1.id ? escapeRoomText(m.score) : '–'}</span>` : ''}
           </div>
           <div class="match-vs">vs</div>
           <div class="match-player ${m.winner && m.winner.id === m.p2.id ? 'winner' : m.winner ? 'loser' : ''}">
-            <span class="match-player-av">${m.p2.av || m.p2.avatar || '🌄'}</span>${m.p2.name}
-            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p2.id ? m.score : '–'}</span>` : ''}
+            <span class="match-player-av">${escapeRoomText(m.p2.av || m.p2.avatar || '🌄')}</span>${escapeRoomText(m.p2.name)}
+            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p2.id ? escapeRoomText(m.score) : '–'}</span>` : ''}
           </div>
           ${!m.winner ? `<div style="padding:.3rem;text-align:center"><button onclick="playBracketMatch(${ri},${mi})" style="background:var(--gold);color:#fff;border:none;border-radius:999px;padding:.25rem .7rem;cursor:pointer;font-size:.72rem;font-weight:700">Jogar</button></div>` : ''}
         </div>`).join('')}
@@ -4346,7 +4497,7 @@ function renderBracketInner() {
     main.innerHTML += `<div style="text-align:center;align-self:center;padding:1rem">
       <div style="font-size:2.5rem">🏆</div>
       <div style="font-weight:700;font-size:.85rem">Campeão!</div>
-      <div style="font-size:1rem">${champion.av || champion.avatar || '🌄'} ${champion.name}</div>
+      <div style="font-size:1rem">${escapeRoomText(champion.av || champion.avatar || '🌄')} ${escapeRoomText(champion.name)}</div>
     </div>`;
   }
 
@@ -5083,6 +5234,8 @@ async function renderOnlineHistory() {
     else localStorage.removeItem('truco_local_user');
     updateHomeCTA();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
+    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   }
 
   function readNewPassword(id, errorId) {
@@ -5504,6 +5657,8 @@ async function renderOnlineHistory() {
     updateHomeCTA();
     if (u) updateLoggedScreen();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
+    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   };
 
 })();
@@ -5568,6 +5723,7 @@ function tryRejoinGame() {
   sio.emit('reconnect_game', {}, (res) => {
     if (res && res.success) {
       sioRoom = res.roomCode;
+      noteOnlineTableEntered();
       sioRole = res.role;
       sioGameActive = true;
       showConnectionBanner('connected', '✅ Reconectado! Retomando partida...');
@@ -5614,6 +5770,7 @@ function recoverWaitingRoom() {
   sio.emit('recover_waiting_room', {}, (res) => {
     if (!res?.found) return;
     sioRoom = res.code;
+    noteOnlineTableEntered();
     sioRole = 'p1';
     sessionStorage.setItem('truco_active_room', res.code);
     scheduleOnlineStateSync();
@@ -5650,9 +5807,13 @@ function _sioDoAuth(onAuthenticated) {
   const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
   if (user) {
     sioMyName = user.name || user.email || 'Jogador';
+    const authSocket = sio;
     sio.emit('auth', { userId: user.id, userName: sioMyName }, function(res) {
       if (!res || !res.success) return;
+      // Resposta de uma conexão já encerrada (troca de conta): não vale para a atual.
+      if (sio !== authSocket) return;
       sioAuthenticated = true;
+      sioAuthUserId = user.id ?? null;
       console.log('[SIO] Auth confirmed for', sioMyName);
       // Flush pending callbacks
       var cbs = Array.isArray(_sioAuthCallbacks) ? _sioAuthCallbacks.splice(0) : [];
@@ -5661,7 +5822,15 @@ function _sioDoAuth(onAuthenticated) {
     });
   }
 }
+// Conta com que a conexão em tempo real atual foi autenticada.
+var sioAuthUserId = null;
+function currentSocketUserId() {
+  const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
+  return user ? (user.id ?? null) : null;
+}
 function waitForAuth(cb) {
+  // Conexão autenticada como outra conta: encerra antes de agir, para nada sair em nome dela.
+  if (sio && sioAuthenticated && sioAuthUserId !== currentSocketUserId()) resetSocketSession();
   if (sio && sioConnected && sioAuthenticated) { cb(); return; }
   if (!Array.isArray(_sioAuthCallbacks)) _sioAuthCallbacks = [];
   _sioAuthCallbacks.push(cb);
@@ -5673,9 +5842,13 @@ function resetSocketSession() {
   stopOnlineStateSync();
   sio?.disconnect();
   sio = null;
+  dropRetiredSocket();
   sioConnected = false;
   sioAuthenticated = false;
+  sioAuthUserId = null;
   _sioAuthCallbacks.length = 0;
+  awaitingLeftResult = null;
+  leftOnlineResult = null;
   sioGameActive = false;
   sioGameState = null;
   sioRoom = null;
@@ -5699,6 +5872,8 @@ function ensureSocket() {
   console.log('[SIO] Current page URL:', window.location.href);
   console.log('[SIO] Connecting to:', window.location.origin + '/api/socketio');
   sio = _ioFn(window.location.origin, { path: '/api/socketio', transports: ['websocket', 'polling'] });
+  // Cada conexão tem os próprios ouvintes; um evento de uma conexão aposentada não age na atual.
+  const thisSock = sio;
   sio.on('connect', () => {
     sioConnected = true;
     sioReconnectAttempts = 0;
@@ -5780,7 +5955,7 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
-    if (data.roomCode) sioRoom = data.roomCode;
+    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
     if (data?.isTeamGame && sioGameState?.roomCode === data.roomCode && data.version < sioGameState.version) return;
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
@@ -5813,18 +5988,35 @@ function ensureSocket() {
     toast(isMe ? `${data.teamGame ? 'Sua equipe' : 'Você'} fez ${data.points} ponto(s)!` : `${data.winnerName} fez ${data.points} ponto(s)`, isMe ? 'win' : 'lose');
   });
 
-  sio.on('game_over', (data) => {
+  const onGameOver = (data) => {
+    // A conexão usada na mesa deixada é aposentada quando a saída é confirmada sem o resultado
+    // (retireSocketForLeftTable). O que chega por ela só pode ser dessa mesa, e só aparece se o
+    // jogador não entrou em outra mesa desde a saída: ao entrar, noteOnlineTableEntered encerra
+    // a espera, mesmo que a mesa nova já tenha terminado quando o resultado antigo chegar.
+    if (thisSock !== sio) {
+      const pending = awaitingLeftResult;
+      if (!pending || pending.sock !== thisSock) return;
+      awaitingLeftResult = null;
+      if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
+      dropRetiredSocket();
+      if (sioRoom || sioGameActive || leavingOnlineMatch) return;
+      const isMeLeft = data.winner === (data.teamGame ? pending.team : pending.role);
+      return showOnlineGameOver(isMeLeft, data, !!data.left && !isMeLeft);
+    }
+    // Pela conexão atual, o resultado é da mesa atual. Se o servidor informar a sala, ela
+    // precisa ser a atual.
+    const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
+    if (eventRoom && sioRoom && eventRoom !== sioRoom) return;
     if (!sioGameActive && !leavingOnlineMatch) return;
-    sioGameActive = false;
-    sioRoom = null;
-    sessionStorage.removeItem('truco_active_room');
-    stopOnlineStateSync();
-    for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
-    if (leavingOnlineMatch) return;
-    closeOnlineModal('m-leave-online');
+    releaseOnlineTable();
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
+    // Quem saiu recebe o resultado depois da confirmação da saída (leaveOnlineMatch).
+    if (leavingOnlineMatch) { leftOnlineResult = { isMe, data }; return; }
+    closeOnlineModal('m-leave-online');
     showOnlineGameOver(isMe, data);
-  });
+  };
+  sio.__ttOnGameOver = onGameOver;
+  sio.on('game_over', onGameOver);
 
   sio.on('truco_called', (data) => {
     showOnlineTrucoModal(data);
@@ -6005,6 +6197,7 @@ function ensureSocket() {
   });
   sio.on('match_found', (data) => {
     sioRoom = data.code;
+    noteOnlineTableEntered();
     sioRole = data.role === 'host' ? 'p1' : 'p2';
     sioOpponentName = data.opponentName;
     sioInQueue = false;
@@ -6057,7 +6250,7 @@ function ensureSocket() {
           if (qs) qs.style.display = 'none';
           return;
         }
-        if (res.matched) { sioRoom = res.code; show('online-game'); }
+        if (res.matched) { sioRoom = res.code; noteOnlineTableEntered(); show('online-game'); }
         // se res.queued, continua aguardando match_found normalmente
       });
     }, 150);
@@ -6621,6 +6814,7 @@ function joinHomeActiveRoom(code) {
 
 function finishRoomJoin(code, res) {
   sioRoom = code;
+  noteOnlineTableEntered();
   sessionStorage.setItem('truco_active_room', code);
   sioRole = 'p2';
   scheduleOnlineStateSync();
@@ -6670,6 +6864,7 @@ function socketCreateRoom(privateInviteeId, privateInviteeName) {
     if (res.error) { toast(res.error, 'warn'); return; }
     setOnlineLobbyMode('waiting');
     sioRoom = res.code;
+    noteOnlineTableEntered();
     sessionStorage.setItem('truco_active_room', res.code);
     sioRole = 'p1';
     scheduleOnlineStateSync();
@@ -6878,6 +7073,7 @@ function toggleMatchmaking() {
       if (res.error) { toast(res.error, 'warn'); return; }
       if (res.matched) {
         sioRoom = res.code;
+        noteOnlineTableEntered();
         show('online-game');
       } else {
         sioInQueue = true;
@@ -8200,15 +8396,20 @@ function closeOnlineModal(id) {
   if (el) el.remove();
 }
 
-function showOnlineGameOver(isWin, data) {
-  const scores = data.teamGame ? [data.score.A, data.score.B] : [data.score.p1, data.score.p2];
+function showOnlineGameOver(isWin, data, youLeft = false) {
+  closeOnlineModal('m-online-gameover');
+  const score = data.score || {};
+  const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];
+  const reason = youLeft
+    ? 'Você saiu da mesa. A vitória ficou com ' + (data.teamGame ? 'a equipe adversária.' : 'o adversário. A partida fica no seu Histórico.')
+    : data.left ? 'A partida terminou por saída da mesa.' : data.isWalkover ? 'Adversário desconectou (W.O.)' : '';
   const html = `
     <div class="modal" id="m-online-gameover" role="dialog" aria-label="Resultado da partida">
       <div class="sheet" style="max-width:380px;text-align:center">
         <div style="font-size:3rem;margin-bottom:.5rem">${isWin ? '🏆' : '😔'}</div>
         <div style="font-size:1.3rem;font-weight:700;margin-bottom:.3rem;color:${isWin ? 'var(--tg-green)' : 'var(--tg-red)'}">${isWin ? 'Vitória!' : 'Derrota'}</div>
         <div style="font-size:1.5rem;font-weight:900;margin:.5rem 0">${scores.join(' × ')}</div>
-        ${data.left ? '<div class="sh-sub">A partida terminou por saída da mesa.</div>' : data.isWalkover ? '<div class="sh-sub">Adversário desconectou (W.O.)</div>' : ''}
+        ${reason ? `<div class="sh-sub">${reason}</div>` : ''}
         <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem">
           <button onclick="closeOnlineModal('m-online-gameover');show('online-lobby')" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
         </div>
@@ -8292,6 +8493,61 @@ function sendOnlineChat() {
 }
 
 let leavingOnlineMatch = false;
+let leftOnlineResult = null;
+// Saída confirmada sem o resultado ainda. O resultado só pode chegar pela conexão da mesa
+// deixada (awaitingLeftResult.sock), que deixa de ser a conexão atual.
+let awaitingLeftResult = null;
+let awaitingLeftTimer = null;
+let retiredSocket = null;
+let retiredSocketTimer = null;
+function leftResultPending() {
+  return !!awaitingLeftResult;
+}
+function dropRetiredSocket() {
+  if (retiredSocketTimer) { clearTimeout(retiredSocketTimer); retiredSocketTimer = null; }
+  if (!retiredSocket) return;
+  const old = retiredSocket;
+  retiredSocket = null;
+  old.off();
+  old.disconnect();
+}
+// O jogador entrou em outra mesa: o resultado pendente da mesa deixada não aparece mais, nem
+// quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
+function noteOnlineTableEntered() {
+  if (!awaitingLeftResult) return;
+  awaitingLeftResult = null;
+  if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
+  dropRetiredSocket();
+}
+// Aposenta a conexão da mesa deixada: ela fica só com o ouvinte do resultado por 15 s e
+// depois é fechada. A mesa seguinte usa uma conexão nova, então nada da anterior a alcança.
+function retireSocketForLeftTable() {
+  const old = sio;
+  if (!old) return;
+  dropRetiredSocket();
+  const onGameOver = old.__ttOnGameOver;
+  old.off();
+  if (onGameOver) old.on('game_over', onGameOver);
+  retiredSocket = old;
+  retiredSocketTimer = setTimeout(() => {
+    if (awaitingLeftResult && awaitingLeftResult.sock === old) awaitingLeftResult = null;
+    if (retiredSocket === old) dropRetiredSocket();
+  }, 15000);
+  if (sioReconnectTimer) { clearTimeout(sioReconnectTimer); sioReconnectTimer = null; }
+  sio = null;
+  sioConnected = false;
+  sioAuthenticated = false;
+  sioAuthUserId = null;
+  ensureSocket();
+}
+// Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
+function releaseOnlineTable() {
+  sioGameActive = false;
+  sioRoom = null;
+  sessionStorage.removeItem('truco_active_room');
+  stopOnlineStateSync();
+  for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
+}
 function confirmLeaveOnlineMatch() {
   if (!sioGameActive) {
     show('online-lobby');
@@ -8315,19 +8571,48 @@ function leaveOnlineMatch(button) {
   if (leavingOnlineMatch) return;
   if (!sio?.connected) return toast('Aguarde a reconexão para sair da mesa.', 'warn');
   leavingOnlineMatch = true;
+  leftOnlineResult = null;
+  awaitingLeftResult = null;
   button.disabled = true;
   sio.timeout(10000).emit('leave_match', {}, (error, result) => {
     leavingOnlineMatch = false;
     button.disabled = false;
-    if ((error || !result?.ok) && sioGameActive) {
-      return toast(result?.error || 'Não foi possível confirmar a saída.', 'warn');
+    const left = leftOnlineResult;
+    leftOnlineResult = null;
+    const confirmed = !error && result?.ok === true;
+    // A saída não foi aceita e a partida segue: continua na mesa.
+    if (!confirmed && sioGameActive && !left) {
+      // A recusa pode ser porque a partida acabou agora (o adversário saiu antes, ou a mão
+      // final fechou): o aviso de fim chega logo depois e mostra o resultado oficial. Só avisa
+      // que a saída falhou se a partida continuar.
+      const msg = result?.error || 'Não foi possível confirmar a saída.';
+      setTimeout(() => { if (sioGameActive) toast(msg, 'warn'); }, 1500);
+      return;
     }
+    // Saída confirmada (ou a partida já acabou): a mesa local é liberada mesmo que o
+    // resultado ainda não tenha chegado. Guarda de qual sala, papel e equipe era a saída.
+    const leftTable = { code: sioRoom, role: sioRole, team: sioGameState?.team };
+    releaseOnlineTable();
     closeOnlineModal('m-leave-online');
     document.getElementById('og-chat-panel').hidden = true;
     document.getElementById('og-chat-toggle').setAttribute('aria-expanded', 'false');
     show('online-lobby');
     setOnlineLobbyMode('browse');
     refreshActiveRooms();
+    // O motivo exibido é o do servidor: "você saiu" só quando esta saída encerrou a partida.
+    // Se o adversário saiu antes ou a partida terminou durante o pedido, vale o resultado dela.
+    if (left) return showOnlineGameOver(left.isMe, left.data, confirmed && !!left.data.left && !left.isMe);
+    if (!confirmed) return;
+    awaitingLeftResult = { ...leftTable, sock: sio };
+    const waiting = awaitingLeftResult;
+    retireSocketForLeftTable();
+    if (awaitingLeftTimer) clearTimeout(awaitingLeftTimer);
+    awaitingLeftTimer = setTimeout(() => {
+      awaitingLeftTimer = null;
+      // Só avisa se ainda espera o resultado desta mesma saída e não entrou em outra mesa.
+      if (awaitingLeftResult !== waiting || sioRoom || sioGameActive || document.getElementById('m-online-gameover')) return;
+      toast('Você saiu da mesa. A vitória ficou com o adversário.', 'warn');
+    }, 3000);
   });
 }
 
