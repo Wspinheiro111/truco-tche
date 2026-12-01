@@ -287,6 +287,28 @@ try {
     log("2x2: jogada aceita assim que a contagem termina");
   });
 
+  // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────
+  await step("campanha desligada sai e plano alterado vale em até 30s", async () => {
+    const all = (await query("sponsor.listAll", undefined, admin.cookie)).data;
+    const gold = all.find(s => s.name === "Erva-Mate Pampa");
+    const bronze = all.find(s => s.name === "Selaria Bronze");
+    assert.equal((await mutate("sponsor.update", { id: gold.id, active: false }, admin.cookie)).data?.success, true);
+    assert.equal((await mutate("sponsor.update", { id: bronze.id, plan: "prata" }, admin.cookie)).data?.success, true);
+    const pub = (await query("sponsor.listActive")).data;
+    assert.deepEqual(pub.map(s => [s.name, s.plan]), [["Selaria Bronze", "prata"]], "lista pública muda na hora");
+    log("esperando 31s o prazo da lista do servidor…");
+    await sleep(31_000);
+    const seen = [];
+    for (let i = 0; i < 3; i++) {
+      const m = await oneVsOne(`Depois Painel ${i}`);
+      seen.push([m.hStart.sponsor?.name, m.hStart.sponsor?.plan]);
+      m.hs.disconnect(); m.gs.disconnect();
+    }
+    assert.deepEqual(seen, [["Selaria Bronze", "prata"], ["Selaria Bronze", "prata"], ["Selaria Bronze", "prata"]], `partidas depois da mudança: ${JSON.stringify(seen)}`);
+    report.mudancaNoPainel = { desligado: "Erva-Mate Pampa", planoNovo: "prata", partidas: seen };
+    log("desligado não aparece mais e o plano novo vale nas partidas seguintes");
+  });
+
   const ok = results.every(r => r.ok);
   console.log(JSON.stringify({ ok, etapas: results, ...report }, null, 2));
   process.exitCode = ok ? 0 : 1;

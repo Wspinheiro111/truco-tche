@@ -1,7 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
 
+const createSponsor = vi.fn(async (_data: unknown) => {});
+const updateSponsor = vi.fn(async (_id: number, _data: unknown) => {});
+
 vi.mock("./db", async importOriginal => ({
   ...(await importOriginal<typeof import("./db")>()),
+  createSponsor: (data: unknown) => createSponsor(data),
+  updateSponsor: (id: number, data: unknown) => updateSponsor(id, data),
   listActiveSponsors: async () => [
     {
       id: 1, name: "Erva-Mate Pampa", mediaUrl: "https://cdn/a.png", mediaType: "image", linkUrl: "https://pampa.example",
@@ -38,6 +43,17 @@ describe("dados do patrocinador", () => {
   it("painel recusa documento errado e grava o alfanumérico normalizado", async () => {
     const caller = sponsorRouter.createCaller({ user: { role: "admin" } as never, req: {} as never, res: {} as never });
     await expect(caller.create({ name: "X", mediaUrl: "https://cdn/a.png", document: "11.222.333/0001-82" })).rejects.toThrow(/CNPJ ou CPF/);
+  });
+
+  it("formulário do painel salva com Ativo vindo como 1/0", async () => {
+    const caller = sponsorRouter.createCaller({ user: { role: "admin" } as never, req: {} as never, res: {} as never });
+    await caller.update({ id: 9, active: 1 as never, document: "12.abc.345/01de-35", contactEmail: "" });
+    expect(updateSponsor).toHaveBeenLastCalledWith(9, expect.objectContaining({ active: true, document: "12ABC34501DE35", contactEmail: null }));
+    await caller.update({ id: 9, active: 0 as never });
+    expect(updateSponsor).toHaveBeenLastCalledWith(9, expect.objectContaining({ active: false }));
+    await caller.create({ name: "Novo", mediaUrl: "https://cdn/a.png", active: 1 as never });
+    expect(createSponsor).toHaveBeenLastCalledWith(expect.objectContaining({ active: true }));
+    await expect(caller.update({ id: 9, active: 2 as never })).rejects.toThrow();
   });
 
   it("rotas do painel exigem administrador", async () => {

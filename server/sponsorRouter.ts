@@ -32,6 +32,10 @@ const privateFields = {
   plan: z.enum(["ouro", "prata", "bronze"]).optional(),
 };
 
+// O formulário do painel (runtime legado) manda "Ativo" como 1/0; a coluna é booleana.
+// Sem aceitar 1/0, salvar pelo painel falhava com "expected boolean".
+const activeFlag = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform(v => v === true || v === 1);
+
 const sponsorUrl = z.string().url().refine(value => new URL(value).protocol === "https:", "URL de patrocinador deve usar HTTPS");
 
 export const sponsorRouter = router({
@@ -91,7 +95,7 @@ export const sponsorRouter = router({
         mediaType: z.enum(["image", "video"]).default("image"),
         linkUrl: sponsorUrl.nullable().optional(),
         position: z.enum(["top", "bottom"]).default("bottom"),
-        active: z.boolean().default(true),
+        active: activeFlag.default(true),
         displayOrder: z.number().min(0).default(0),
         slideDuration: z.number().min(3).max(60).default(8),
         dailyImpressionGoal: z.number().min(0).default(0),
@@ -117,7 +121,7 @@ export const sponsorRouter = router({
         mediaType: z.enum(["image", "video"]).optional(),
         linkUrl: sponsorUrl.nullable().optional(),
         position: z.enum(["top", "bottom"]).optional(),
-        active: z.boolean().optional(),
+        active: activeFlag.optional(),
         displayOrder: z.number().min(0).optional(),
         slideDuration: z.number().min(3).max(60).optional(),
         dailyImpressionGoal: z.number().min(0).optional(),
