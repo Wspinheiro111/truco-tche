@@ -147,7 +147,8 @@ def open_page(ctx, label, errors, sp=None):
     page.set_default_timeout(20_000)
     page.on("pageerror", lambda e: errors.append(f"{label}: {e}"))
     events = []
-    page.on("request", lambda req: events.append(json.loads(req.post_data or "{}").get("json", {})) if "sponsor.trackEvent" in req.url else None)
+    page.on("request", lambda req: events.append({**json.loads(req.post_data or "{}").get("json", {}), "_t": time.monotonic()})
+            if "sponsor.trackEvent" in req.url else None)
     if sp is not None:
         # Configura a lista antes do primeiro script, na própria origem.
         page.goto(BASE + "/__nada__", wait_until="commit")
@@ -174,8 +175,13 @@ def register(page, name):
     return email
 
 
-def impressions(events):
-    return [e for e in events if e.get("eventType") == "impression"]
+def impressions(events, since=None, until=None):
+    return [e for e in events if e.get("eventType") == "impression"
+            and (since is None or e["_t"] >= since) and (until is None or e["_t"] <= until)]
+
+
+# A exibição da contagem sai na abertura; a do carrossel só depois que a contagem fecha.
+COUNTDOWN_IMPRESSION_WINDOW_S = 1.5
 
 
 def shot(page, name):
@@ -259,7 +265,7 @@ def main():
         step("torneio local continua ligado à rodada (P1-01)", torneio)
 
         def contagem():
-            before = len(impressions(events))
+            t_start = time.monotonic()
             page.evaluate(f"startGame({CHAR}); show('game')")
             g = page.evaluate(GAME)
             check(g["overlay"] == 1, f"contagem não abriu: {g}")
@@ -281,7 +287,8 @@ def main():
                 page.wait_for_timeout(100)
             check({"5", "4", "3", "2", "1"} <= seen, f"números vistos: {sorted(seen)}")
             page.wait_for_function("TT_G.pHand.length === 3 && !document.getElementById('tt-sponsor-countdown')", timeout=3000)
-            check(len(impressions(events)) - before == 1, f"exibições da contagem: {len(impressions(events)) - before}")
+            n = len(impressions(events, t_start, t_start + COUNTDOWN_IMPRESSION_WINDOW_S))
+            check(n == 1, f"exibições na abertura da contagem: {n}")
             return "5-4-3-2-1 visto, teclado bloqueado, cartas só depois do 1, uma exibição"
         step("contra a máquina: contagem segura a primeira mão", contagem)
 
@@ -299,7 +306,7 @@ def main():
             # Conta pedidos de distribuição e as inicializações da partida (objetos TT_G novos).
             page.evaluate("""() => { window.__deals = 0; const d = window.deal;
                 window.deal = function (...a) { window.__deals++; return d.apply(this, a); }; window.deal.__ttSponsor = true; }""")
-            before = len(impressions(events))
+            t_start = time.monotonic()
             r = page.evaluate(f"""() => {{ const g0 = TT_G; startGame({CHAR}); const g1 = TT_G; show('game');
                 startGame({CHAR}); const g2 = TT_G; show('game'); startGame({CHAR}); const g3 = TT_G;
                 return {{inits: [g1 !== g0, g2 !== g1, g3 !== g2].filter(Boolean).length,
@@ -307,7 +314,7 @@ def main():
             page.wait_for_function("TT_G.pHand.length === 3 && !document.getElementById('tt-sponsor-countdown')", timeout=9000)
             page.wait_for_timeout(600)
             deals = page.evaluate("window.__deals")
-            imps = len(impressions(events)) - before
+            imps = len(impressions(events, t_start, t_start + COUNTDOWN_IMPRESSION_WINDOW_S))
             check(r["inits"] == 1, f"cliques repetidos criaram {r['inits']} partidas")
             check(r["overlays"] == 1, f"contagens abertas: {r['overlays']}")
             check(deals == 1, f"pedidos de distribuição: {deals}")
@@ -369,11 +376,14 @@ def main():
             page.wait_for_timeout(300)
             page.evaluate("show('game'); show('game'); window.dispatchEvent(new Event('resize'))")
             page.wait_for_timeout(400)
-            vis_base = len(impressions(events))
-            page.wait_for_timeout(25_600)
-            n = len(impressions(events)) - vis_base
-            check(n == 1, f"em 25s deveria trocar uma vez só, trocou {n}")
-            return "some sob peça nova da mesa, volta, não conta com aba escondida, 1 troca a cada 25s"
+            # Um relógio só: entre duas exibições do carrossel há sempre ~25s, nunca uma troca extra.
+            t_vis = time.monotonic()
+            page.wait_for_timeout(52_000)
+            ts = [e["_t"] for e in impressions(events, t_vis - 1.0)]
+            gaps = [round(b - a, 1) for a, b in zip(ts, ts[1:])]
+            check(2 <= len(ts) <= 3 and all(24.0 <= g <= 27.0 for g in gaps),
+                  f"exibições em 52s visível: {len(ts)}, intervalos {gaps}")
+            return f"some sob peça nova da mesa, volta, não conta com aba escondida; 52s visível: trocas a cada {gaps}s"
         step("carrossel: espaço, um relógio só, sem exibição escondida (P2-07, P2-08)", carrossel)
 
         def troca_de_mesa():
@@ -415,7 +425,7 @@ def main():
             for s in mine.values():
                 mut("sponsor.update", {"id": s["id"], "linkUrl": f"https://novo{s['id']}.example/"})
             page.wait_for_function("(() => { const a = document.querySelector('#tt-sponsor-side a.tt-sp-side-card'); return a && a.href.includes('://novo'); })()",
-                                   timeout=40_000, polling=500)
+                                   timeout=65_000, polling=500)
             took_link = page.evaluate("document.querySelector('#tt-sponsor-side a.tt-sp-side-card').href")
             # API fora do ar: passado o prazo da lista, o carrossel some em vez de mostrar o velho.
             page.evaluate("window.__spSet({fail: true})")
@@ -517,6 +527,12 @@ def main():
                 note = "recarga demorou mais que a contagem (nada a conferir)"
             mut("sponsor.update", {"id": sp["id"], "name": sp["name"]})
             host.evaluate("window.__spSet({})")
+            # Barra no instante em que a contagem fecha (antes do próximo estado do servidor).
+            for pg in pages:
+                pg.evaluate("""() => { window.__relBar = null; const iv = setInterval(() => {
+                    const t = document.getElementById('og-turn-timer'), b = document.getElementById('og-turn-timer-bar');
+                    if (document.getElementById('tt-sponsor-countdown') || !t || !b || getComputedStyle(t).display !== 'block') return;
+                    window.__relBar = {t: Date.now(), width: parseFloat(b.style.width)}; clearInterval(iv); }, 20); }""")
             # Na liberação os dois fecham juntos (convidado com 1s de atraso nos dois sentidos).
             guest.wait_for_function("!document.getElementById('tt-sponsor-countdown')", timeout=9000, polling=50)
             guest_closed = now_ms() - release
@@ -524,13 +540,16 @@ def main():
             host_closed = now_ms() - release
             check(abs(guest_closed) <= 400, f"convidado com 1s de atraso fechou {guest_closed}ms em relação ao servidor")
             check(abs(host_closed) <= 400, f"anfitrião fechou {host_closed}ms em relação ao servidor")
-            host.wait_for_timeout(1500)
-            bars = [pg.evaluate("(() => ({display: getComputedStyle(document.getElementById('og-turn-timer')).display, width: parseFloat(document.getElementById('og-turn-timer-bar').style.width)}))()") for pg in pages]
-            for b in bars:
-                check(b["display"] == "block", f"barra de tempo não apareceu: {b}")
-            # 1,5s depois da liberação a barra mostra cerca de 95% (28,5s de 30), nos dois.
-            check(all(88 <= b["width"] <= 97 for b in bars), f"barra fora do prazo do servidor: {bars}")
-            check(abs(bars[0]["width"] - bars[1]["width"]) <= 4, f"barras diferentes entre os jogadores: {bars}")
+            for pg in pages:
+                pg.wait_for_function("window.__relBar", timeout=3000)
+            # A vez termina em liberação + 30s (relógio do servidor; tudo na mesma máquina).
+            # Na hora em que a contagem fecha, a barra mostra o que resta disso (tolerância de 0,6s = 2%).
+            bars = []
+            for pg in pages:
+                rb = pg.evaluate("window.__relBar")
+                expected = (release + 30_000 - rb["t"]) / 30_000 * 100
+                bars.append({"width": round(rb["width"], 1), "esperado": round(expected, 1)})
+            check(all(abs(b["width"] - b["esperado"]) <= 2 for b in bars), f"barra fora do prazo do servidor ao fechar a contagem: {bars}")
             actor = next(pg for pg in pages if pg.evaluate("window.sioGameState.turn === window.sioGameState.myRole"))
             before = actor.evaluate("window.sioGameState.myHand.length")
             actor.locator("#og-my-hand .hc:not(.dis)").first.click()
@@ -538,7 +557,7 @@ def main():
             for c in ctxs:
                 c.close()
             return (f"sala {room}: {note}; fecharam {host_closed}ms (anfitrião) e {guest_closed}ms (convidado, 1s de atraso) após a liberação; "
-                    f"barra a {bars[0]['width']:.0f}% e {bars[1]['width']:.0f}% 1,5s depois; carta jogada")
+                    f"barra ao fechar: {bars[0]['width']}% (esperado {bars[0]['esperado']}%) e {bars[1]['width']}% (esperado {bars[1]['esperado']}%); carta jogada")
         step("online: atraso de 1s, recarga com lista fria e painel mudando, relógio do servidor (P2-03, P2-14)", online)
 
         def painel():

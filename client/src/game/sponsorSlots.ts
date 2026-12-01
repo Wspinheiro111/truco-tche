@@ -492,12 +492,20 @@ function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) 
  * Barra de tempo online: durante a contagem ela fica escondida e, na liberação,
  * aparece cheia (30s), no ritmo do servidor.
  */
+/** Quando cada estado da contagem chegou (o runtime redesenha o mesmo estado depois). */
+const countdownStateReceivedAt = new WeakMap<object, number>();
+
 function renderOnlineWrapper(orig: AnyFn) {
   return function (this: unknown, ...args: unknown[]) {
     const state = args[0] as { sponsorReleaseAt?: number; turnTimeoutMs?: number; turnTimeLeftMs?: number; serverNow?: number } | null;
-    const receivedAt = Date.now();
-    const remaining = remainingUntilRelease(state, receivedAt, clockOffset);
-    if (!state || remaining <= 0) return orig.apply(this, args);
+    if (!state || typeof state !== "object" || !state.sponsorReleaseAt) return orig.apply(this, args);
+    if (!countdownStateReceivedAt.has(state)) countdownStateReceivedAt.set(state, Date.now());
+    const receivedAt = countdownStateReceivedAt.get(state)!;
+    const remaining = remainingUntilRelease(state, Date.now(), clockOffset);
+    if (remaining <= 0) {
+      // Estado da contagem redesenhado depois da liberação: a barra segue o prazo do servidor.
+      return orig.apply(this, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...args.slice(1)]);
+    }
     const r = orig.apply(this, [{ ...state, turnTimeoutMs: 0 }, ...args.slice(1)]);
     const self = this;
     setTimeout(() => {
@@ -596,7 +604,29 @@ function evaluateSide(countIfVisible: boolean) {
   const can = sideCanShow(st.el);
   st.el.classList.toggle("blocked", !can);
   if (can && (!st.visible || countIfVisible)) track(st.list[st.idx].id, "impression");
+  // Voltou a aparecer (aba, peça da mesa): o patrocinador da vez ganha os 25s inteiros.
+  if (can && !st.visible && !countIfVisible) armSideTimer(st);
   st.visible = can;
+}
+
+/** O relógio único do carrossel: (re)arma a troca de slide a cada 25s. */
+function armSideTimer(st: Side) {
+  if (st.timer) clearInterval(st.timer);
+  st.timer = setInterval(() => {
+    if (side !== st) return;
+    if (!activeScreen() || !wide()) return stopSide();
+    const fresh = freshSponsors();
+    if (!fresh) {
+      // Lista vencida: não mostra o que pode estar velho; volta quando renovar.
+      stopSide();
+      void refreshSponsors().then(() => refreshSide());
+      return;
+    }
+    if (sponsorSignature(fresh) !== st.sig) return restartSide(); // painel mudou algo
+    st.idx = (st.idx + 1) % st.list.length;
+    renderSlide(st);
+    evaluateSide(true);
+  }, SIDE_CAROUSEL_MS);
 }
 
 function stopSide() {
@@ -623,7 +653,11 @@ function restartSide() {
  */
 function sponsorsSettled() {
   const st = side;
-  if (!st) return;
+  if (!st) {
+    // Carrossel parado (lista tinha vencido ou falhado): lista boa de novo, volta.
+    if (!sideStarting && freshSponsors()?.length) refreshSide();
+    return;
+  }
   const fresh = freshSponsors();
   if (!fresh) return stopSide();
   if (sponsorSignature(fresh) !== st.sig) restartSide();
@@ -640,8 +674,13 @@ async function startSide() {
   } finally {
     sideStarting = false;
   }
+  // Outro pedido (troca de mesa, lista nova) chegou durante a busca: atende o mais novo.
+  if (gen !== sideGen) {
+    if (!side) void startSide();
+    return;
+  }
   const screen = activeScreen();
-  if (gen !== sideGen || side || !unique.length || !screen || !wide()) return;
+  if (side || !unique.length || !screen || !wide()) return;
 
   const list = weightedOrder(unique);
   const el = sideEl();
@@ -653,23 +692,8 @@ async function startSide() {
   side = st;
   renderSlide(st);
   el.classList.add("on", "blocked");
+  armSideTimer(st);
   evaluateSide(false);
-
-  st.timer = setInterval(() => {
-    if (side !== st) return;
-    if (!activeScreen() || !wide()) return stopSide();
-    const fresh = freshSponsors();
-    if (!fresh) {
-      // Lista vencida: não mostra o que pode estar velho; volta quando renovar.
-      stopSide();
-      void refreshSponsors().then(() => refreshSide());
-      return;
-    }
-    if (sponsorSignature(fresh) !== st.sig) return restartSide(); // painel mudou algo
-    st.idx = (st.idx + 1) % st.list.length;
-    renderSlide(st);
-    evaluateSide(true);
-  }, SIDE_CAROUSEL_MS);
 
   // A mesa muda o tempo todo (cartas, vazas, botões, Truco/Envido/Flor):
   // confere o espaço a cada mudança, uma vez por quadro.
