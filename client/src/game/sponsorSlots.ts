@@ -331,7 +331,7 @@ async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECON
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
 function wrapGlobal(
-  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "trpcQuery" | "openSponsorForm" | "loadAdminSponsors",
+  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "openSponsorForm" | "loadAdminSponsors",
   make: (orig: AnyFn) => AnyFn) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
@@ -589,7 +589,6 @@ export function expiringSoon<T extends { endDate?: string | null; active?: boole
   });
 }
 
-let lastAdminList: PanelSponsor[] = [];
 
 function brDate(iso: string) {
   const [y, m, d] = iso.split("-");
@@ -600,6 +599,12 @@ async function annotateAdminList() {
   const list = document.getElementById("admin-sponsor-list");
   if (!list) return;
   const today = new Date().toISOString().slice(0, 10);
+  let lastAdminList: PanelSponsor[] = [];
+  try {
+    lastAdminList = ((await window.trpcQuery?.("sponsor.listAll")) as PanelSponsor[] | undefined) ?? [];
+  } catch {
+    return;
+  }
 
   // Cliques de sempre, por patrocinador (a aba Métricas já soma por período).
   const clicks = new Map<number, number>();
@@ -677,16 +682,7 @@ function installPanelFields() {
     return orig.apply(this, args);
   });
 
-  // Lista do painel: guarda o que veio e completa cada linha.
-  wrapGlobal("trpcQuery", orig => function (this: unknown, ...args: unknown[]) {
-    const r = orig.apply(this, args);
-    if (args[0] === "sponsor.listAll" && r && typeof (r as Promise<unknown>).then === "function") {
-      (r as Promise<PanelSponsor[]>).then(list => {
-        if (Array.isArray(list)) lastAdminList = list;
-      }, () => {});
-    }
-    return r;
-  });
+  // Lista do painel: completa cada linha e avisa o que vence.
   wrapGlobal("loadAdminSponsors", orig => function (this: unknown, ...args: unknown[]) {
     const r = Promise.resolve(orig.apply(this, args));
     return r.then(v => {
