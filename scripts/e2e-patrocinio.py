@@ -514,19 +514,22 @@ def main():
             name = original.replace("Partida patrocinada por ", "")
             sp = next(s for s in mine.values() if s["name"] == name)
             mut("sponsor.update", {"id": sp["id"], "name": N("Nome Trocado")})
-            host.evaluate("window.__spSet({delay: 3000})")
-            host.reload(wait_until="domcontentloaded")
-            host.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=15_000)
-            again = host.evaluate(probe)
-            left_ms = release - now_ms()
-            if left_ms > 400:
-                check(again["overlay"], f"recarregou no meio e a contagem não voltou: {again}")
-                check(again["title"] == original, f"recarregou e o patrocinador mudou: {again['title']!r} (era {original!r})")
-                note = f"recarga com lista fria mostrou o mesmo patrocinador ({name})"
-            else:
-                note = "recarga demorou mais que a contagem (nada a conferir)"
-            mut("sponsor.update", {"id": sp["id"], "name": sp["name"]})
-            host.evaluate("window.__spSet({})")
+            try:
+                host.evaluate("window.__spSet({delay: 3000})")
+                host.reload(wait_until="domcontentloaded")
+                host.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=15_000)
+                again = host.evaluate(probe)
+                left_ms = release - now_ms()
+                if left_ms > 400:
+                    check(again["overlay"], f"recarregou no meio e a contagem não voltou: {again}")
+                    check(again["title"] == original, f"recarregou e o patrocinador mudou: {again['title']!r} (era {original!r})")
+                    note = f"recarga com lista fria mostrou o mesmo patrocinador ({name})"
+                else:
+                    note = "recarga demorou mais que a contagem (nada a conferir)"
+            finally:
+                # Volta o nome mesmo se a etapa falhar, para não contaminar as etapas seguintes.
+                mut("sponsor.update", {"id": sp["id"], "name": sp["name"]})
+                host.evaluate("window.__spSet({})")
             # Barra no instante em que a contagem fecha (antes do próximo estado do servidor).
             for pg in pages:
                 pg.evaluate("""() => { window.__relBar = null; const iv = setInterval(() => {
