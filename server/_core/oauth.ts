@@ -3,6 +3,7 @@ import type { Express, Request, Response } from "express";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
+import { GOOGLE_LINK_COOKIE, readCookie, verifyGoogleLinkIntent, type GoogleLinkIntent } from "./googleLink";
 import { sdk } from "./sdk";
 
 function getQueryParam(req: Request, key: string): string | undefined {
@@ -10,31 +11,46 @@ function getQueryParam(req: Request, key: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-/** Provedores que só entregam e-mail confirmado pelo próprio provedor. */
-const EMAIL_VERIFYING_PROVIDERS = ["google"];
+export type AccountLinkDecision = "none" | "link" | "refuse";
 
-export function providerVerifiesEmail(loginMethod: string | null | undefined): boolean {
-  const method = (loginMethod ?? "").toLowerCase();
-  return EMAIL_VERIFYING_PROVIDERS.some(provider => method.includes(provider));
-}
-
-export type AccountLinkDecision = "none" | "link" | "link_takeover" | "refuse";
+type ExistingAccount = Pick<User, "id" | "openId" | "email" | "loginMethod" | "googleLinked" | "emailVerifiedAt" | "sessionVersion">;
 
 /**
- * O que fazer quando quem entra pelo OAuth tem o e-mail de uma conta local com senha.
- * - Conta local com e-mail confirmado: liga e mantém a senha (o dono provou o e-mail dos dois lados).
- * - Conta local sem e-mail confirmado: liga, mas a senha local é apagada (pode ter sido
- *   cadastrada por outra pessoa para tomar a conta depois). Quem entrou pelo Google provou o e-mail.
- * - Provedor que não garante o e-mail: não liga e não abre sessão.
+ * O que fazer quando quem volta do login externo tem o e-mail de uma conta local.
+ *
+ * O OAuth da Manus não informa se o provedor conferiu o e-mail, e o nome do provedor
+ * não prova nada. Por isso, ter o mesmo e-mail nunca basta:
+ * - "link" só quando o próprio dono pediu o vínculo logado na conta local (pedido
+ *   assinado em cookie) e a sessão aberta neste navegador ainda é a mesma conta, na
+ *   mesma versão; e a conta local já tem o e-mail confirmado pelo link do Truco Tchê;
+ * - "refuse" em qualquer outro caso com conta local do mesmo e-mail: não liga e não abre sessão;
+ * - "none" quando não há conta local a ligar (conta nova ou o mesmo Google de sempre).
  */
 export function decideAccountLink(
-  existing: Pick<User, "openId" | "loginMethod" | "googleLinked" | "emailVerifiedAt"> | undefined,
-  userInfo: { openId: string; loginMethod?: string | null; platform?: string | null },
+  existing: ExistingAccount | undefined,
+  userInfo: { openId: string },
+  intent: GoogleLinkIntent | null,
+  sessionUser: Pick<User, "id" | "sessionVersion"> | null,
 ): AccountLinkDecision {
   if (!existing || existing.openId === userInfo.openId) return "none";
   if (existing.loginMethod !== "local" || existing.googleLinked) return "none";
-  if (!providerVerifiesEmail(userInfo.loginMethod ?? userInfo.platform)) return "refuse";
-  return existing.emailVerifiedAt ? "link" : "link_takeover";
+  const authenticated = intent !== null
+    && sessionUser !== null
+    && intent.userId === existing.id
+    && sessionUser.id === existing.id
+    && intent.openId === existing.openId
+    && intent.email === existing.email
+    && intent.sessionVersion === existing.sessionVersion
+    && sessionUser.sessionVersion === existing.sessionVersion;
+  return authenticated && existing.emailVerifiedAt ? "link" : "refuse";
+}
+
+async function currentSessionUser(req: Request): Promise<User | null> {
+  try {
+    return await sdk.authenticateRequest(req);
+  } catch {
+    return null;
+  }
 }
 
 export function registerOAuthRoutes(app: Express) {
@@ -47,6 +63,10 @@ export function registerOAuthRoutes(app: Express) {
       return;
     }
 
+    // O pedido de vínculo vale para uma volta só.
+    const intent = await verifyGoogleLinkIntent(readCookie(req.headers.cookie, GOOGLE_LINK_COOKIE));
+    res.clearCookie(GOOGLE_LINK_COOKIE, { ...getSessionCookieOptions(req), maxAge: -1 });
+
     try {
       const tokenResponse = await sdk.exchangeCodeForToken(code, state);
       const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
@@ -56,41 +76,48 @@ export function registerOAuthRoutes(app: Express) {
         return;
       }
 
-      // ─── Vinculação com conta local do mesmo e-mail ───────────────────────────
-      let finalOpenId = userInfo.openId;
-      let accountLinked = false;
+      const email = userInfo.email ? userInfo.email.toLowerCase() : null;
+      const existingLocalUser = email ? await db.getUserByEmail(email) : undefined;
+      const sessionUser = intent ? await currentSessionUser(req) : null;
+      const decision = decideAccountLink(existingLocalUser, userInfo, intent, sessionUser);
 
-      const existingLocalUser = userInfo.email ? await db.getUserByEmail(userInfo.email.toLowerCase()) : undefined;
-      const decision = decideAccountLink(existingLocalUser, userInfo);
+      // Quem pediu o vínculo volta sempre para a própria conta: se não deu para ligar
+      // (outro e-mail no Google, sessão trocada, conta mudou no meio), não abre outra sessão.
+      if (intent && decision !== "link") {
+        res.redirect(302, "/?conta=vinculo-recusado");
+        return;
+      }
       if (decision === "refuse") {
-        // O provedor não garante que o e-mail é de quem entrou: não liga nem abre sessão.
         res.redirect(302, "/?conta=entre-com-senha");
         return;
       }
-      if (existingLocalUser && (decision === "link" || decision === "link_takeover")) {
-        await db.linkGoogleAccount(existingLocalUser.id, userInfo.openId, {
-          localEmailVerified: decision === "link",
+
+      let accountLinked = false;
+      if (decision === "link" && existingLocalUser && intent) {
+        const result = await db.linkGoogleAccount(existingLocalUser.id, userInfo.openId, {
+          openId: intent.openId,
+          email: intent.email,
+          sessionVersion: intent.sessionVersion,
         });
-        if (decision === "link_takeover") {
-          // A senha local não confirmada foi apagada; quem estava conectado com ela sai.
-          const { disconnectUserSockets } = await import("../socketServer");
-          disconnectUserSockets(existingLocalUser.id);
+        if (result !== "linked") {
+          console.warn(`[OAuth] Vínculo recusado para a conta id=${existingLocalUser.id} (${result})`);
+          res.redirect(302, "/?conta=vinculo-recusado");
+          return;
         }
         accountLinked = true;
-        console.log(`[OAuth] Conta Google ligada à conta local id=${existingLocalUser.id} (${decision})`);
+        console.log(`[OAuth] Conta Google ligada à conta local id=${existingLocalUser.id}`);
       }
 
-      // Upsert the OAuth user (creates new or updates existing linked account)
       await db.upsertUser({
-        openId: finalOpenId,
+        openId: userInfo.openId,
         name: userInfo.name || null,
         email: userInfo.email ?? null,
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
         lastSignedIn: new Date(),
       });
 
-      const signedUser = await db.getUserByOpenId(finalOpenId);
-      const sessionToken = await sdk.createSessionToken(finalOpenId, {
+      const signedUser = await db.getUserByOpenId(userInfo.openId);
+      const sessionToken = await sdk.createSessionToken(userInfo.openId, {
         name: userInfo.name || "",
         expiresInMs: ONE_YEAR_MS,
         sessionVersion: signedUser?.sessionVersion ?? 0,
@@ -100,8 +127,7 @@ export function registerOAuthRoutes(app: Express) {
       res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
 
       // Redirect with a flag so the frontend can show a "conta vinculada" toast
-      const redirectPath = accountLinked ? "/?linked=google" : "/";
-      res.redirect(302, redirectPath);
+      res.redirect(302, accountLinked ? "/?linked=google" : "/");
     } catch (error) {
       console.error("[OAuth] Callback failed", error);
       res.status(500).json({ error: "OAuth callback failed" });

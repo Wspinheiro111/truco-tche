@@ -6,9 +6,13 @@ import type { Request } from 'express';
  *
  * Os contadores ficam no banco (tabela authRateLimits), então valem para todas as
  * instâncias, e cada tentativa é reservada antes do trabalho (bcrypt, e-mail), de
- * forma atômica: pedidos simultâneos não passam juntos pela checagem. Sem banco
- * (desenvolvimento sem MySQL, ou o banco fora do ar), vale o contador em memória
- * desta instância.
+ * forma atômica: pedidos simultâneos não passam juntos pela checagem. A reserva
+ * guarda a janela em que foi contada; devolvê-la só desconta daquela janela.
+ *
+ * Em produção, sem o contador do banco (banco fora do ar), o pedido é recusado com
+ * "tente em instantes": o contador em memória de uma instância não vale para as
+ * outras e deixaria passar mais tentativas. Fora da produção (desenvolvimento e
+ * testes sem MySQL), vale o contador em memória.
  */
 export type RateLimitRule = { limit: number; windowMs: number };
 
@@ -35,6 +39,25 @@ export const AUTH_RATE_LIMITS = {
 export type RateLimitBucket = keyof typeof AUTH_RATE_LIMITS;
 
 type Entry = { count: number; resetAt: number };
+
+/** Uma tentativa contada, com a janela em que entrou. */
+export type RateLimitReservation = {
+  bucket: RateLimitBucket;
+  /** Tempo de espera em ms; 0 quando a tentativa coube no limite. */
+  wait: number;
+  /** Janela da reserva (no banco ou na memória). */
+  windowId: string;
+  source: 'store' | 'memory';
+  key: string;
+};
+
+/** O contador compartilhado não respondeu e, em produção, o pedido não pode seguir. */
+export class RateLimitUnavailableError extends Error {
+  constructor() {
+    super('Contador de tentativas indisponível');
+    this.name = 'RateLimitUnavailableError';
+  }
+}
 
 export class RateLimiter {
   private entries = new Map<string, Entry>();
@@ -64,33 +87,38 @@ export class RateLimiter {
     return Math.max(0, entry.resetAt - this.now());
   }
 
-  /** Devolve uma tentativa reservada. */
-  release(bucket: string, id: string): void {
+  /** Devolve uma tentativa reservada, só se a janela ainda for a mesma da reserva. */
+  release(bucket: string, id: string, windowId?: string): void {
     const entry = this.current(bucket, id);
-    if (entry && entry.count > 0) entry.count--;
+    if (!entry || entry.count <= 0) return;
+    if (windowId !== undefined && String(entry.resetAt) !== windowId) return;
+    entry.count--;
   }
 
-  /** Zera o contador. */
-  clear(bucket: string, id: string): void {
-    this.entries.delete(this.key(bucket, id));
-  }
-
-  /** Conta uma tentativa. */
-  hit(bucket: string, id: string): void {
+  /** Conta uma tentativa e devolve a janela dela. */
+  hit(bucket: string, id: string): string {
     const rule = this.rules[bucket];
-    if (!rule) return;
+    if (!rule) return '';
     this.sweep();
-    const entry = this.current(bucket, id);
+    let entry = this.current(bucket, id);
     if (entry) entry.count++;
-    else this.entries.set(this.key(bucket, id), { count: 1, resetAt: this.now() + rule.windowMs });
+    else {
+      entry = { count: 1, resetAt: this.now() + rule.windowMs };
+      this.entries.set(this.key(bucket, id), entry);
+    }
+    return String(entry.resetAt);
   }
 
   /** Verifica e já conta; devolve o tempo de espera se o limite foi atingido. */
   consume(bucket: string, id: string): number {
+    return this.reserve(bucket, id).wait;
+  }
+
+  /** Como `consume`, devolvendo também a janela da reserva. */
+  reserve(bucket: string, id: string): { wait: number; windowId: string } {
     const wait = this.retryAfterMs(bucket, id);
-    if (wait > 0) return wait;
-    this.hit(bucket, id);
-    return 0;
+    if (wait > 0) return { wait, windowId: '' };
+    return { wait: 0, windowId: this.hit(bucket, id) };
   }
 
   reset(): void {
@@ -109,9 +137,8 @@ export class RateLimiter {
 }
 
 export type RateLimitStore = {
-  consume(key: string, rule: RateLimitRule): Promise<{ allowed: boolean; retryAfterMs: number } | null>;
-  release(key: string): Promise<boolean>;
-  clear(key: string): Promise<boolean>;
+  consume(key: string, rule: RateLimitRule): Promise<{ allowed: boolean; retryAfterMs: number; windowId: string } | null>;
+  release(key: string, windowId: string): Promise<boolean>;
   prune?(): Promise<void>;
 };
 
@@ -121,13 +148,9 @@ export const mysqlRateLimitStore: RateLimitStore = {
     const db = await import('./db');
     return db.consumeAuthRateLimit(key, rule.limit, rule.windowMs);
   },
-  async release(key) {
+  async release(key, windowId) {
     const db = await import('./db');
-    return db.releaseAuthRateLimit(key);
-  },
-  async clear(key) {
-    const db = await import('./db');
-    return db.clearAuthRateLimit(key);
+    return db.releaseAuthRateLimit(key, windowId);
   },
   async prune() {
     const db = await import('./db');
@@ -141,41 +164,52 @@ export function rateLimitStoreKey(bucket: string, id: string): string {
 }
 
 /**
- * Limites de autenticação. Cada chamada a `consume` já conta a tentativa (reserva) e
- * devolve o tempo de espera quando o limite estourou; `release` devolve a reserva de
- * quem acertou a senha, e `clear` zera o balde.
+ * Limites de autenticação. `reserve` já conta a tentativa e devolve a reserva (com o
+ * tempo de espera quando o limite estourou); `release` devolve a reserva de quem
+ * acertou a senha, só na janela em que ela foi contada. Não existe "zerar o balde":
+ * zerar apagaria também as tentativas de outros pedidos em andamento.
  */
 export class AuthRateLimiter {
   constructor(
     private readonly rules: Record<RateLimitBucket, RateLimitRule> = AUTH_RATE_LIMITS,
     private readonly store: RateLimitStore | null = mysqlRateLimitStore,
     private readonly memory = new RateLimiter(rules),
+    private readonly isProduction: () => boolean = () => process.env.NODE_ENV === 'production',
   ) {}
 
-  async consume(bucket: RateLimitBucket, id: string): Promise<number> {
+  async reserve(bucket: RateLimitBucket, id: string): Promise<RateLimitReservation> {
     const rule = this.rules[bucket];
     if (this.store) {
+      const key = rateLimitStoreKey(bucket, id);
+      let decision: Awaited<ReturnType<RateLimitStore['consume']>> = null;
       try {
-        const decision = await this.store.consume(rateLimitStoreKey(bucket, id), rule);
-        if (decision) {
-          if (this.store.prune && Math.random() < 0.01) void this.store.prune().catch(() => undefined);
-          return decision.allowed ? 0 : decision.retryAfterMs;
-        }
+        decision = await this.store.consume(key, rule);
       } catch (error) {
-        console.error('[Auth] Limite no banco indisponível, usando o da memória:', error instanceof Error ? error.message : error);
+        console.error('[Auth] Contador de tentativas no banco indisponível:', error instanceof Error ? error.message : error);
       }
+      if (decision) {
+        if (this.store.prune && Math.random() < 0.01) void this.store.prune().catch(() => undefined);
+        return { bucket, wait: decision.allowed ? 0 : decision.retryAfterMs, windowId: decision.windowId, source: 'store', key };
+      }
+      if (this.isProduction()) throw new RateLimitUnavailableError();
     }
-    return this.memory.consume(bucket, id);
+    const local = this.memory.reserve(bucket, id);
+    return { bucket, wait: local.wait, windowId: local.windowId, source: 'memory', key: id };
   }
 
-  async release(bucket: RateLimitBucket, id: string): Promise<void> {
-    this.memory.release(bucket, id);
-    if (this.store) await this.store.release(rateLimitStoreKey(bucket, id)).catch(() => false);
+  /** Conta a tentativa e devolve só o tempo de espera (0 quando coube). */
+  async consume(bucket: RateLimitBucket, id: string): Promise<number> {
+    return (await this.reserve(bucket, id)).wait;
   }
 
-  async clear(bucket: RateLimitBucket, id: string): Promise<void> {
-    this.memory.clear(bucket, id);
-    if (this.store) await this.store.clear(rateLimitStoreKey(bucket, id)).catch(() => false);
+  /** Devolve uma reserva que coube no limite. Reserva recusada não tem o que devolver. */
+  async release(reservation: RateLimitReservation): Promise<void> {
+    if (reservation.wait > 0) return;
+    if (reservation.source === 'memory') {
+      this.memory.release(reservation.bucket, reservation.key, reservation.windowId);
+      return;
+    }
+    if (this.store) await this.store.release(reservation.key, reservation.windowId).catch(() => false);
   }
 
   reset(): void {

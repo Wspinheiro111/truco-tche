@@ -4,6 +4,7 @@ import { createServer } from "http";
 import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
+import { startPasswordResetWorker } from "../passwordResetJobs";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -70,6 +71,9 @@ async function startServer() {
   // Initialize Socket.io for multiplayer
   initSocketServer(server);
   logEmailConfigStatus();
+  // Pedidos de nova senha gravados e ainda não enviados (inclusive os largados por uma
+  // instância que caiu) são retomados ao subir e depois a cada 30 s.
+  startPasswordResetWorker();
 
   // Development uses Vite's history fallback; production serves dist/public and
   // falls back to client/index.html only for non-API routes. Socket.IO remains

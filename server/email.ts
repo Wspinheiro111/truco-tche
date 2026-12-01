@@ -98,7 +98,7 @@ export function logEmailConfigStatus(env: NodeJS.ProcessEnv = process.env): void
   console.warn(`[Email] AVISO: ${missing} ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.`);
 }
 
-export async function sendEmail(message: EmailMessage, fetchImpl: typeof fetch = fetch): Promise<EmailResult> {
+export async function sendEmail(message: EmailMessage, fetchImpl: typeof fetch = fetch, timeoutMs = SEND_TIMEOUT_MS): Promise<EmailResult> {
   const config = getEmailConfig();
   if (!config) {
     if (process.env.NODE_ENV === 'development') {
@@ -127,7 +127,7 @@ export async function sendEmail(message: EmailMessage, fetchImpl: typeof fetch =
         text: message.text,
         ...(config.replyTo ? { reply_to: config.replyTo } : {}),
       }),
-      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
+      signal: AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) {
       // O corpo do erro do Resend explica a causa (domínio não verificado, chave inválida...).
@@ -253,9 +253,9 @@ export function buildWelcomeEmail(name: string, appUrl: string) {
 
 // ─── Envios ───────────────────────────────────────────────────────────────────
 
-export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin = getPublicAppUrl(), firstPassword = false): Promise<EmailResult> {
+export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin = getPublicAppUrl(), firstPassword = false, idempotencyKey?: string): Promise<EmailResult> {
   const message = buildPasswordResetEmail(name, appLink(origin, { resetToken }), firstPassword);
-  return sendEmail({ to, ...message });
+  return sendEmail({ to, ...message, ...(idempotencyKey ? { idempotencyKey } : {}) });
 }
 
 export async function sendVerificationEmail(to: string, name: string, verifyToken: string, origin = getPublicAppUrl()): Promise<EmailResult> {

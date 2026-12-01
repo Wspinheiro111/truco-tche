@@ -5,10 +5,24 @@ CREATE TABLE `authRateLimits` (
 	CONSTRAINT `authRateLimits_bucketKey` PRIMARY KEY(`bucketKey`)
 );
 --> statement-breakpoint
+CREATE TABLE `passwordResetJobs` (
+	`id` int AUTO_INCREMENT NOT NULL,
+	`email` varchar(320),
+	`status` enum('pending','processing','sent','skipped','failed') NOT NULL DEFAULT 'pending',
+	`attempts` int NOT NULL DEFAULT 0,
+	`nextAttemptAt` timestamp(3) NOT NULL,
+	`lockedUntil` timestamp(3),
+	`createdAt` timestamp NOT NULL DEFAULT (now()),
+	`updatedAt` timestamp NOT NULL DEFAULT (now()) ON UPDATE CURRENT_TIMESTAMP,
+	CONSTRAINT `passwordResetJobs_id` PRIMARY KEY(`id`)
+);
+--> statement-breakpoint
+ALTER TABLE `pinResetTokens` ADD `email` varchar(320);--> statement-breakpoint
+ALTER TABLE `pinResetTokens` ADD `openId` varchar(64);--> statement-breakpoint
 CREATE INDEX `auth_rate_limits_reset_idx` ON `authRateLimits` (`resetAt`);--> statement-breakpoint
--- Links de nova senha antigos ficavam em texto puro: deixam de valer (o código novo só procura pelo SHA-256).
-UPDATE `pinResetTokens` SET `used` = true WHERE `used` = false;--> statement-breakpoint
--- Fim do PIN: as credenciais antigas (PIN de 6 dígitos) são apagadas e as sessões abertas com elas caem.
--- Conta, Pilas e histórico ficam. O jogador cria a senha nova em "Esqueci minha senha".
--- Rodar ANTES de publicar o código desta versão (senão apaga também senhas criadas depois da publicação).
-UPDATE `users` SET `pinHash` = NULL, `sessionVersion` = `sessionVersion` + 1 WHERE `pinHash` IS NOT NULL;
+CREATE INDEX `password_reset_jobs_due_idx` ON `passwordResetJobs` (`status`,`nextAttemptAt`);--> statement-breakpoint
+-- Links de nova senha antigos ficavam em texto puro e sem identidade: deixam de valer
+-- (o código novo só procura pelo SHA-256 e confere o e-mail e o openId da conta).
+-- As senhas e os PINs existentes NÃO são apagados: o PIN antigo continua entrando uma
+-- vez, e então o jogador cria a senha nova (veja o README).
+UPDATE `pinResetTokens` SET `used` = true WHERE `used` = false;

@@ -1228,10 +1228,11 @@ async function loadGoogleLinkStatus() {
 
 async function linkWithGoogle() {
   try {
-    const res = await trpcQuery('auth.loginUrl', { origin: window.location.origin });
+    // O servidor grava o pedido de vínculo desta conta antes de abrir o login do Google.
+    const res = await trpcMutation('auth.startGoogleLink', { origin: window.location.origin });
     if (res && res.url) window.location.href = res.url;
   } catch (e) {
-    toast('Erro ao iniciar vinculação. Tente novamente.', 'error');
+    toast((e && e.message) || 'Erro ao iniciar vinculação. Tente novamente.', 'error');
   }
 }
 
@@ -5463,6 +5464,16 @@ async function renderOnlineHistory() {
 
     try {
       const data = await trpcMutation('localAuth.login', { email, password });
+      if (data && data.requiresPasswordUpgrade) {
+        // Conta do tempo do PIN: o PIN provou quem é; agora cria a senha nova, sem e-mail.
+        document.getElementById('li-password').value = '';
+        resetToken = data.upgradeToken;
+        laShowScreen('la-forgot');
+        document.getElementById('la-forgot-step1').style.display = 'none';
+        document.getElementById('la-forgot-step2').style.display = '';
+        document.getElementById('fp-instructions').textContent = data.message;
+        return;
+      }
       resetSocketSession();
       saveLocalUser(data.user);
       updateLoggedScreen();
@@ -5859,7 +5870,14 @@ async function renderOnlineHistory() {
       history.replaceState({}, '', url);
       openModal('m-auth');
       laShowScreen('la-login');
-      setTimeout(() => toast('Este e-mail já tem conta no Truco Tchê. Entre com seu e-mail e senha.', 'info', 6000), 300);
+      setTimeout(() => toast('Este e-mail já tem conta no Truco Tchê. Entre com seu e-mail e senha; para usar o Google, vincule depois em Conta.', 'info', 7000), 300);
+    }
+    // Volta de um pedido de vínculo que não pôde ser concluído (outro e-mail no Google,
+    // sessão encerrada ou conta alterada no meio do caminho).
+    if (url.searchParams.get('conta') === 'vinculo-recusado') {
+      url.searchParams.delete('conta');
+      history.replaceState({}, '', url);
+      setTimeout(() => toast('Não foi possível vincular o Google. Use uma conta Google com o mesmo e-mail e tente de novo pela tela Conta.', 'error', 7000), 300);
     }
     checkSession().finally(() => {
       if (verifyToken) verifyEmailFromLink(verifyToken);

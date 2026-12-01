@@ -255,9 +255,13 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 
 ### Acesso com e-mail e senha
 
-O cadastro no jogo usa e-mail e senha (o antigo PIN de seis dígitos foi removido). Depois do cadastro o jogador recebe um link para confirmar o e-mail (vale 24 horas) e, ao confirmar, um e-mail de boas-vindas. O link de "Esqueci minha senha" vale 15 minutos, só o SHA-256 dele fica no banco, e pedir um link novo invalida o anterior. Quem só entrava pelo Google recebe o mesmo link para criar a primeira senha. Trocar a senha encerra as sessões nos outros aparelhos, inclusive as conexões em tempo real. Na tela da conta, "Sair de todos os aparelhos" encerra todas as sessões, inclusive a atual. Na instância que recebeu o pedido os sockets caem na hora; nas outras, o próximo evento do socket já é recusado (a versão da sessão é lida do banco, com no máximo 1 segundo de cache) e uma varredura a cada 15 segundos derruba os sockets parados.
+O cadastro no jogo usa e-mail e senha (o cadastro com PIN de seis dígitos foi removido). Depois do cadastro o jogador recebe um link para confirmar o e-mail (vale 24 horas) e, ao confirmar, um e-mail de boas-vindas. O e-mail só conta como confirmado por esse link, para todo tipo de conta: entrar pelo Google não confirma o e-mail, porque o login da Manus não informa se o provedor o conferiu.
 
-Contas do tempo do PIN: a migração `0027` apaga as credenciais antigas e encerra as sessões abertas com elas. Conta, Pilas e histórico ficam; o jogador cria a senha nova em "Esqueci minha senha". Aplique a `0026` e a `0027` antes de publicar o código desta versão.
+"Esqueci minha senha" grava o pedido no banco (tabela `passwordResetJobs`) e responde na hora, igual para qualquer e-mail. Depois, qualquer instância pega o pedido, procura a conta e manda o link pelo Resend; se o servidor cai no meio, o pedido é retomado; se o Resend falha, há até 5 tentativas com espera crescente (30 s, 2 min, 10 min, 30 min). O link é o mesmo em todas as tentativas e o envio usa a chave de idempotência do pedido, então não sai e-mail repetido. Quando o pedido termina, o e-mail é apagado da linha. O link vale 15 minutos, só o SHA-256 dele fica no banco, pedir um link novo invalida o anterior, e ele só vale enquanto a conta tiver o mesmo e-mail e o mesmo openId de quando foi emitido. Quem só entrava pelo Google recebe o mesmo link para criar a primeira senha.
+
+Trocar a senha encerra as sessões nos outros aparelhos, inclusive as conexões em tempo real. Na tela da conta, "Sair de todos os aparelhos" encerra todas as sessões, inclusive a atual. Na instância que recebeu o pedido os sockets saem das salas e caem na hora. Nas outras, a versão da sessão é lida do banco a cada evento, sem cache: o primeiro evento depois da revogação já é recusado (`session_revoked`). Um socket parado, que só recebe transmissões, cai na varredura feita a cada 2 segundos; até lá ele ainda pode receber transmissões da sala. Se o banco não responde, o evento é recusado (`session_unverifiable`) em vez de passar sem conferir. Um evento que já tinha começado antes da revogação termina.
+
+Contas do tempo do PIN: nenhuma senha ou PIN é apagado pela migração. Quem entra com o PIN antigo não abre sessão: o PIN vale uma vez como prova, e a tela pede na hora uma senha nova (com pelo menos 8 caracteres), sem depender de e-mail. Depois disso o PIN deixa de valer. Senhas fortes continuam como estão. Aplique a `0026` e a `0027` antes de publicar o código desta versão.
 
 Limites de tentativas (valores em `server/authRateLimit.ts`):
 
@@ -271,9 +275,9 @@ Limites de tentativas (valores em `server/authRateLimit.ts`):
 | Reenvios da confirmação pela mesma conta | 3 em 15 minutos |
 | Links de e-mail abertos a partir do mesmo IP | 30 em 15 minutos |
 
-Cada tentativa é reservada antes da conferência da senha, numa transação no banco (tabela `authRateLimits`), então os limites valem para todas as instâncias e pedidos simultâneos não passam juntos. A tabela guarda só o SHA-256 do IP ou do e-mail. Sem banco, vale um contador em memória. O login responde igual para e-mail com ou sem conta, e o pedido de nova senha responde antes de procurar a conta, sem esperar o Resend.
+Cada tentativa é reservada antes da conferência da senha, numa transação no banco (tabela `authRateLimits`), então os limites valem para todas as instâncias e pedidos simultâneos não passam juntos. A tabela guarda só o SHA-256 do IP ou do e-mail. Cada reserva lembra a janela em que foi contada: o login certo devolve só as próprias reservas, e só naquela janela. Nada zera o contador, nem o login certo nem a senha nova, para não apagar tentativas de outros pedidos em andamento. Em produção, se o contador do banco não responde, o pedido é recusado com "tente de novo em instantes"; fora da produção, vale um contador em memória. O login responde igual para e-mail com ou sem conta, e o pedido de nova senha responde antes de procurar a conta, sem esperar o Resend.
 
-Login pelo Google com o e-mail de uma conta local: se a conta local já confirmou o e-mail, as duas ficam ligadas e a senha continua valendo. Se não confirmou, a conta é ligada mas a senha local é apagada e as sessões abertas com ela caem (o Google provou quem é o dono do e-mail). Provedores que não garantem o e-mail não ligam contas.
+Vincular o Google: só o dono, logado na conta local e com o e-mail já confirmado, aperta "Vincular com Google" na tela da conta. O servidor grava o pedido num cookie assinado de 10 minutos, preso à conta e à versão da sessão. Na volta do Google, o vínculo só acontece se o pedido bate com a sessão aberta no mesmo navegador e se o Google tem o mesmo e-mail; tudo é conferido de novo dentro da transação, com a conta travada. A conta continua a mesma (id, Pilas, partidas e histórico), a senha continua valendo e os links pendentes deixam de valer. Sem esse pedido, quem volta do Google com o e-mail de uma conta local não é ligado nem entra: a tela pede para entrar com a senha e vincular pela conta. Desvincular volta ao login local e também invalida os links pendentes.
 
 Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 
@@ -368,7 +372,7 @@ O teste de acesso confere cadastro com senha, saída, senha errada, login, a rec
 BASE_URL=http://localhost:3000 python scripts/e2e-acesso-1v1.py
 ```
 
-O teste da conta confere a confirmação de e-mail, o reenvio, as boas-vindas, a nova senha pelo e-mail, "Sair de todos os aparelhos" e o limite por IP. Ele sobe um Resend falso na porta 4010; suba o servidor apontando para ele:
+O teste da conta confere a confirmação de e-mail, o reenvio, as boas-vindas, a nova senha pelo e-mail, "Sair de todos os aparelhos", os limites e, com `MYSQL_E2E_URL` apontando para o MySQL local, a troca do PIN antigo. Ele sobe um Resend falso na porta 4010; suba o servidor apontando para ele:
 
 ```bash
 RESEND_API_KEY=re_teste EMAIL_FROM="Truco Tchê <nao-responda@trucotche.com.br>" \
@@ -377,6 +381,14 @@ BASE_URL=http://localhost:3000 python scripts/e2e-conta-email.py
 ```
 
 Para usar um Chromium já instalado, defina `CHROMIUM_PATH` com o caminho do executável.
+
+O teste de sessões com duas instâncias sobe dois servidores no mesmo banco (portas 3001 e 3002, as duas com `RESEND_API_URL=http://127.0.0.1:4010/emails`) e confere "Sair de todos" e a nova senha:
+
+```bash
+HOST_URL=http://localhost:3001 GUEST_URL=http://localhost:3002 node scripts/e2e-sessoes-duas-instancias.mjs
+```
+
+As suítes de conta com MySQL real (`server/authSecurity.mysql.test.ts` e `server/authRodada3.mysql.test.ts`) rodam só com `MYSQL_IT_DATABASE_URL` apontando para um MySQL local já migrado, e apagam tudo o que criam.
 
 ## Estrutura do projeto
 

@@ -111,16 +111,21 @@ function refusalOf(value: unknown): { code: string; message: string } | null {
 /** Eventos que não passam pela checagem de sessão: o próprio login do socket e a saída. */
 const SESSION_CHECK_EXEMPT = new Set(["auth", "disconnect", "disconnecting"]);
 
+export type SessionCheckResult = boolean | "current" | "revoked" | "unverifiable";
+
 export type GuardOptions = {
   /**
    * Confere, antes de cada evento, se a sessão que autenticou o socket ainda vale.
    * Os eventos do mesmo socket começam na ordem em que chegaram, mesmo quando a
-   * checagem consulta o banco. `false` recusa o evento com o código `session_revoked`.
+   * checagem consulta o banco. `false` ou "revoked" recusa o evento com o código
+   * `session_revoked`; "unverifiable" (banco sem resposta) recusa com
+   * `session_unverifiable`. Um handler que já começou antes da revogação termina.
    */
-  checkSession?: (event: string) => boolean | Promise<boolean>;
+  checkSession?: (event: string) => SessionCheckResult | Promise<SessionCheckResult>;
 };
 
 export const SESSION_REVOKED_MESSAGE = "Sua sessão foi encerrada. Entre de novo para continuar.";
+export const SESSION_UNVERIFIABLE_MESSAGE = "Não foi possível conferir sua sessão agora. Tente de novo em instantes.";
 
 export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options: GuardOptions = {}) {
   const on = socket.on.bind(socket);
@@ -178,9 +183,10 @@ export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options
     }
     queue = queue
       .then(() => checkSession(event))
-      .then(current => {
-        if (current) run();
+      .then(status => {
+        if (status === true || status === "current") run();
+        else if (status === "unverifiable") fail(new SocketRequestError(SESSION_UNVERIFIABLE_MESSAGE, "session_unverifiable"));
         else fail(new SocketRequestError(SESSION_REVOKED_MESSAGE, "session_revoked"));
-      }, fail);
+      }, () => fail(new SocketRequestError(SESSION_UNVERIFIABLE_MESSAGE, "session_unverifiable")));
   })) as Socket["on"];
 }

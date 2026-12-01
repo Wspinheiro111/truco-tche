@@ -277,7 +277,13 @@ def run(browser, contexts, errors):
             "json": {"email": target, "password": "senha-errada"}})
         assert r.status == 429, f"esperava 429: HTTP {r.status}"
         return re.sub(r"\d+ minutos?", "N minutos", r.json()["error"]["json"]["message"])
-    with_account = lock_message(email)
+    # Conta nova: as senhas erradas dos passos anteriores continuam contando na janela
+    # de 15 minutos (o login certo e a nova senha não zeram mais o contador).
+    locked_email = f"trava-{uuid.uuid4().hex[:8]}@test.local"
+    created = page.context.request.post(BASE + "/api/trpc/localAuth.register", data={
+        "json": {"name": "Teste Trava", "email": locked_email, "password": "senha-forte-789"}})
+    assert created.status == 200, f"cadastro para o passo 9: HTTP {created.status}"
+    with_account = lock_message(locked_email)
     without_account = lock_message(f"ninguem-{uuid.uuid4().hex[:8]}@test.local")
     assert with_account == without_account, (with_account, without_account)
     print("conta — o e-mail trava na 6ª senha errada, com ou sem conta, com a mesma mensagem", flush=True)
@@ -287,8 +293,37 @@ def run(browser, contexts, errors):
     ready(page)
     expect(page.locator("#la-login")).to_be_visible()
     expect(page.locator("body")).to_contain_text("Este e-mail já tem conta no Truco Tchê")
+    expect(page.locator("body")).to_contain_text("vincule depois em Conta")
     assert "conta=" not in page.url
     print("conta — volta do login externo sem vínculo mostra a tela de entrar com o aviso", flush=True)
+
+    # 11. Conta do tempo do PIN (só com MYSQL_E2E_URL, que semeia a conta no banco local):
+    # o PIN entra uma vez e leva direto à tela de criar a senha nova, sem e-mail.
+    mysql_url = os.environ.get("MYSQL_E2E_URL")
+    if mysql_url:
+        import subprocess
+        pin_email = f"pin-{uuid.uuid4().hex[:8]}@test.local"
+        seed = (
+            "const mysql=require('mysql2/promise');const bcrypt=require('bcryptjs');"
+            "(async()=>{const c=await mysql.createConnection(process.argv[1]);"
+            "await c.execute(\"INSERT INTO users (openId,name,email,pinHash,loginMethod) VALUES (?,?,?,?, 'local')\","
+            "['local:'+process.argv[2],'Peão do PIN',process.argv[2],bcrypt.hashSync('482913',4)]);await c.end();})()"
+        )
+        subprocess.run(["node", "-e", seed, mysql_url, pin_email], check=True)
+        page = new_page(browser, contexts, errors, "pin")
+        login_ui(page, pin_email, "482913")
+        expect(page.locator("#la-forgot-step2")).to_be_visible()
+        expect(page.locator("#fp-instructions")).to_contain_text("PIN antigo")
+        assert page.evaluate("!window.localUser"), "o PIN não pode abrir sessão"
+        page.locator("#fp-password").fill("senha-depois-do-pin")
+        page.locator("#fp-password-confirm").fill("senha-depois-do-pin")
+        shot(page, "10-troca-do-pin")
+        page.locator("#fp-submit").click()
+        page.wait_for_function("window.localUser?.id")
+        r = page.context.request.post(BASE + "/api/trpc/localAuth.login", headers={"X-Forwarded-For": "192.0.2.77"}, data={
+            "json": {"email": pin_email, "password": "482913"}})
+        assert r.status == 401, f"o PIN não deveria entrar de novo: HTTP {r.status}"
+        print("conta — o PIN antigo entra uma vez, leva à senha nova sem e-mail e depois deixa de valer", flush=True)
 
     # Telas no computador, para conferir o layout largo.
     if SHOTS:

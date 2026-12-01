@@ -118,37 +118,52 @@ export function emitRulesTestFailureToAdmins(alert: RulesTestFailureAlert): bool
 /** Sessão que autenticou o socket: o jogador e a versão gravada no cookie. */
 type SocketSession = { userId: number; sessionVersion: number };
 
-/** Por quanto tempo a versão lida do banco vale antes de uma nova consulta. */
-const SESSION_VERSION_CACHE_MS = 1_000;
-/** De quanto em quanto tempo os sockets parados também são conferidos. */
-const SESSION_SWEEP_INTERVAL_MS = 15_000;
-const sessionVersionCache = new Map<number, { version: number | undefined; at: number }>();
+/**
+ * De quanto em quanto tempo os sockets desta instância são conferidos no banco, para
+ * que um socket parado (que só recebe transmissões) também saia quando a sessão é
+ * encerrada em outra instância. É o maior atraso possível nesse caso.
+ */
+export const SESSION_SWEEP_INTERVAL_MS = 2_000;
 
-async function currentSessionVersion(userId: number): Promise<number | undefined | null> {
-  const cached = sessionVersionCache.get(userId);
-  if (cached && Date.now() - cached.at < SESSION_VERSION_CACHE_MS) return cached.version;
-  const versions = await getSessionVersions([userId]);
-  if (!versions) return null;
-  const version = versions.get(userId);
-  sessionVersionCache.set(userId, { version, at: Date.now() });
-  return version;
+export type SocketSessionStatus = "current" | "revoked" | "unverifiable";
+
+/**
+ * A sessão do socket ainda vale? A versão é lida no banco a cada evento, sem cache: um
+ * "sair de todos os aparelhos" ou uma senha nova feitos em outra instância valem já
+ * para o próximo evento. Conta apagada conta como sessão encerrada. Se o banco não
+ * responde, a resposta é "unverifiable": o evento é recusado (não passa sem conferir),
+ * mas o socket fica, porque a sessão pode continuar valendo.
+ */
+export async function isSocketSessionCurrent(
+  session: SocketSession | undefined,
+  readVersions: typeof getSessionVersions = getSessionVersions,
+): Promise<SocketSessionStatus> {
+  if (!session) return "current";
+  let versions: Map<number, number> | null;
+  try {
+    versions = await readVersions([session.userId]);
+  } catch (error) {
+    console.error("[Socket] Não foi possível conferir a sessão no banco:", error instanceof Error ? error.message : error);
+    return "unverifiable";
+  }
+  if (!versions) return "unverifiable";
+  const version = versions.get(session.userId);
+  if (version === undefined) return "revoked";
+  return isSessionCurrent(session.sessionVersion, version) ? "current" : "revoked";
 }
 
 /**
- * A sessão do socket ainda vale? A versão do banco é a fonte de verdade, então um
- * "sair de todos os aparelhos" feito em outra instância também derruba este socket.
- * Conta apagada derruba; banco fora do ar não derruba (o jogo inteiro já falharia).
+ * Tira o socket de todas as salas na hora (nenhuma transmissão chega mais a ele), avisa
+ * o jogador e fecha a conexão logo depois.
  */
-export async function isSocketSessionCurrent(session: SocketSession | undefined): Promise<boolean> {
-  if (!session) return true;
-  const version = await currentSessionVersion(session.userId);
-  if (version === null) return true;
-  if (version === undefined) return false;
-  return isSessionCurrent(session.sessionVersion, version);
-}
-
 function dropRevokedSocket(socket: Socket) {
-  // Um instante para a recusa chegar ao jogador antes de fechar a conexão.
+  if ((socket.data as { revoked?: boolean }).revoked) return;
+  (socket.data as { revoked?: boolean }).revoked = true;
+  for (const room of Array.from(socket.rooms)) {
+    if (room !== socket.id) void socket.leave(room);
+  }
+  socket.emit("session_revoked", { message: SESSION_REVOKED_MESSAGE });
+  // Um instante para o aviso chegar ao jogador antes de fechar a conexão.
   setTimeout(() => socket.disconnect(true), 50);
 }
 
@@ -156,18 +171,15 @@ function dropRevokedSocket(socket: Socket) {
 export async function sweepRevokedSockets(): Promise<number> {
   if (!socketIo) return 0;
   const sockets = Array.from(socketIo.sockets.sockets.values())
-    .filter(socket => (socket.data as { session?: SocketSession }).session);
+    .filter(socket => (socket.data as { session?: SocketSession; revoked?: boolean }).session && !socket.data.revoked);
   if (sockets.length === 0) return 0;
   const versions = await getSessionVersions(sockets.map(socket => (socket.data.session as SocketSession).userId));
   if (!versions) return 0;
   let dropped = 0;
-  const now = Date.now();
-  versions.forEach((version, userId) => sessionVersionCache.set(userId, { version, at: now }));
   for (const socket of sockets) {
     const session = socket.data.session as SocketSession;
     const version = versions.get(session.userId);
     if (version !== undefined && isSessionCurrent(session.sessionVersion, version)) continue;
-    socket.emit("session_revoked", { message: SESSION_REVOKED_MESSAGE });
     dropRevokedSocket(socket);
     dropped++;
   }
@@ -177,21 +189,18 @@ export async function sweepRevokedSockets(): Promise<number> {
 /**
  * Derruba na hora as conexões em tempo real de um jogador nesta instância, depois de
  * "sair de todos os aparelhos" ou de uma senha nova. Nas outras instâncias, o próximo
- * evento do socket já é recusado (a versão vem do banco) e a varredura periódica
- * derruba os sockets parados. Ao reconectar, o socket precisa de uma sessão válida.
+ * evento do socket já é recusado (a versão vem do banco, sem cache) e a varredura
+ * derruba os sockets parados em até SESSION_SWEEP_INTERVAL_MS.
  */
 export function disconnectUserSockets(userId: number): number {
-  sessionVersionCache.delete(userId);
   if (!socketIo) return 0;
   let count = 0;
-  for (const [socketId, info] of Array.from(socketToUser.entries())) {
-    if (info.userId !== userId) continue;
-    const socket = socketIo.sockets.sockets.get(socketId);
-    if (socket) {
-      socket.emit("session_revoked", { message: SESSION_REVOKED_MESSAGE });
-      dropRevokedSocket(socket);
-      count++;
-    }
+  for (const socket of Array.from(socketIo.sockets.sockets.values())) {
+    const sessionUser = (socket.data as { session?: SocketSession }).session?.userId;
+    const mappedUser = socketToUser.get(socket.id)?.userId;
+    if (sessionUser !== userId && mappedUser !== userId) continue;
+    dropRevokedSocket(socket);
+    count++;
   }
   return count;
 }
@@ -527,9 +536,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
     console.log(`[Socket] Connected: ${socket.id}`);
     guardSocketHandlers(socket, {
       checkSession: async () => {
-        const current = await isSocketSessionCurrent((socket.data as { session?: SocketSession }).session);
-        if (!current) dropRevokedSocket(socket);
-        return current;
+        if ((socket.data as { revoked?: boolean }).revoked) return "revoked";
+        const status = await isSocketSessionCurrent((socket.data as { session?: SocketSession }).session);
+        if (status === "revoked") dropRevokedSocket(socket);
+        return status;
       },
     });
     // Send current stats to new connection
@@ -578,6 +588,16 @@ export function initSocketServer(httpServer: HttpServer): Server {
             // A versão do cookie fica no socket: cada evento seguinte confere se ela ainda vale.
             socket.data.session = { userId: dbUser.id, sessionVersion: session.sessionVersion } satisfies SocketSession;
             socketToUser.set(socket.id, { userId: dbUser.id, userName: dbUser.name || "Jogador" });
+            // Corrida com a revogação: se a sessão foi encerrada entre a leitura acima e
+            // o registro do socket, o "sair de todos" desta instância pode não ter visto
+            // este socket. Uma segunda leitura, já com o socket registrado, fecha a brecha.
+            if (await isSocketSessionCurrent(socket.data.session as SocketSession) !== "current") {
+              socketToUser.delete(socket.id);
+              socket.data.session = undefined;
+              console.warn(`[Socket] Auth rejected for socket ${socket.id}: session revoked during auth`);
+              cb?.({ success: false, error: 'Invalid session' });
+              return;
+            }
             if (dbUser.role === 'admin') socket.join('admins');
             broadcastOnlineStats();
             cb?.({ success: true });

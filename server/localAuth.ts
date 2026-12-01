@@ -8,12 +8,19 @@ import type { User } from '../drizzle/schema';
 import { getSessionCookieOptions } from './_core/cookies';
 import { publicProcedure, protectedProcedure, router } from './_core/trpc';
 import { sdk } from './_core/sdk';
-import { authRateLimiter, formatWait, rateLimitKeyForRequest, type RateLimitBucket } from './authRateLimit';
+import {
+  authRateLimiter,
+  formatWait,
+  rateLimitKeyForRequest,
+  RateLimitUnavailableError,
+  type RateLimitBucket,
+  type RateLimitReservation,
+} from './authRateLimit';
 import * as db from './db';
+import { processPasswordResetJobs } from './passwordResetJobs';
 import {
   canSendEmail,
   getPublicAppUrl,
-  sendPasswordResetEmail,
   sendVerificationEmail,
   sendWelcomeEmail,
   type EmailResult,
@@ -31,13 +38,17 @@ const passwordInput = z.string({ error: 'Informe sua senha.' })
 const NO_MARKUP = /^[^<>]*$/;
 const displayText = (max: number) => z.string().trim().max(max, `Use no máximo ${max} caracteres.`)
   .regex(NO_MARKUP, 'Use apenas letras, números e pontuação simples.');
-const newPassword = passwordInput.refine(value => value.length >= 8 && value.trim().length > 0,
-  'Crie uma senha com pelo menos 8 caracteres.');
+/** A regra da senha atual. O PIN antigo (6 dígitos) nunca passa nela. */
+export function meetsPasswordPolicy(value: string): boolean {
+  return value.length >= 8 && value.trim().length > 0;
+}
+const newPassword = passwordInput.refine(meetsPasswordPolicy, 'Crie uma senha com pelo menos 8 caracteres.');
 const tokenSchema = z.string().regex(/^[a-f0-9]{64}$/, 'Link inválido. Abra o link completo que chegou no seu e-mail.');
 
 // A mesma mensagem para senha errada e para e-mail sem conta, sem contar tentativas
 // restantes: nada na resposta diz se o e-mail tem cadastro.
-const INVALID_CREDENTIALS = 'E-mail ou senha incorretos. Se sua conta é do tempo do PIN, crie uma senha em "Esqueci minha senha".';
+const INVALID_CREDENTIALS = 'E-mail ou senha incorretos. Se sua conta é do tempo do PIN, entre com o PIN para criar a senha nova.';
+const RATE_LIMIT_UNAVAILABLE = 'Não foi possível conferir o acesso agora. Tente de novo em instantes.';
 const GENERIC_RESET_MESSAGE = 'Se este e-mail tiver uma conta, enviamos um link para criar uma nova senha. Confira também a caixa de spam.';
 // Hash de uma senha qualquer: quando o e-mail não existe, comparar contra ele
 // gasta o mesmo tempo de uma senha errada e não revela quais e-mails têm conta.
@@ -132,9 +143,13 @@ function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-/** E-mail confirmado pelo link, ou conta que entrou pelo Google (e-mail já verificado lá). */
-export function isEmailVerified(user: Pick<User, 'emailVerifiedAt' | 'loginMethod'>): boolean {
-  return Boolean(user.emailVerifiedAt) || (user.loginMethod !== null && user.loginMethod !== 'local');
+/**
+ * E-mail confirmado: só quando o jogador abriu o link de confirmação. A mesma regra vale
+ * para todos os tipos de conta. O login externo (OAuth da Manus) não informa se o
+ * provedor conferiu o e-mail, então entrar pelo Google não conta como confirmação.
+ */
+export function isEmailVerified(user: Pick<User, 'emailVerifiedAt'>): boolean {
+  return Boolean(user.emailVerifiedAt);
 }
 
 function publicUser(user: User) {
@@ -156,9 +171,21 @@ function deliveryStatus(result: EmailResult): EmailDelivery {
   return result.reason === 'not_configured' ? 'not_configured' : 'failed';
 }
 
+/** Reserva uma tentativa. Sem o contador compartilhado, em produção, o pedido é recusado. */
+async function reserveAttempt(bucket: RateLimitBucket, id: string): Promise<RateLimitReservation> {
+  try {
+    return await authRateLimiter.reserve(bucket, id);
+  } catch (error) {
+    if (error instanceof RateLimitUnavailableError) {
+      throw new TRPCError({ code: 'SERVICE_UNAVAILABLE', message: RATE_LIMIT_UNAVAILABLE });
+    }
+    throw error;
+  }
+}
+
 async function rateLimited(bucket: RateLimitBucket, id: string | null, message: (wait: string) => string) {
   if (id === null) return;
-  const wait = await authRateLimiter.consume(bucket, id);
+  const { wait } = await reserveAttempt(bucket, id);
   if (wait > 0) throw new TRPCError({ code: 'TOO_MANY_REQUESTS', message: message(formatWait(wait)) });
 }
 
@@ -166,20 +193,6 @@ async function rateLimited(bucket: RateLimitBucket, id: string | null, message: 
 async function dropRealtimeSessions(userId: number) {
   const { disconnectUserSockets } = await import('./socketServer');
   disconnectUserSockets(userId);
-}
-
-/**
- * Gera e envia o link de nova senha, fora da resposta ao jogador: quem pede recebe a
- * mesma resposta, no mesmo tempo, tenha o e-mail conta ou não. Conta que só entrava
- * pelo Google recebe o mesmo link, para criar a primeira senha.
- */
-async function deliverPasswordResetLink(email: string): Promise<void> {
-  const user = await db.getUserByEmail(email);
-  if (!user?.email) return;
-  const token = generateToken();
-  await db.createPasswordResetToken(user.id, hashToken(token));
-  const result = await sendPasswordResetEmail(user.email, user.name ?? 'Jogador', token, getPublicAppUrl(), !user.passwordHash);
-  if (!result.ok) console.error('[Auth] O e-mail de nova senha não foi enviado.');
 }
 
 async function startSession(ctx: { req: Request; res: Response }, user: User) {
@@ -252,25 +265,32 @@ export const localAuthRouter = router({
 
       // Cada tentativa é reservada antes do bcrypt, de forma atômica e no banco: pedidos
       // simultâneos (nesta ou em outra instância) não passam juntos pelo limite. Quem
-      // acerta a senha devolve a reserva.
+      // acerta a senha devolve as reservas, só na janela em que elas foram contadas.
+      const reservations: RateLimitReservation[] = [];
+      const releaseAll = () => Promise.all(reservations.map(reservation => authRateLimiter.release(reservation)));
       if (ip !== null) {
-        const ipWait = await authRateLimiter.consume('loginFailuresPerIp', ip);
-        if (ipWait > 0) {
+        const ipReservation = await reserveAttempt('loginFailuresPerIp', ip);
+        if (ipReservation.wait > 0) {
           throw new TRPCError({
             code: 'TOO_MANY_REQUESTS',
-            message: `Muitas tentativas erradas a partir desta rede. Aguarde ${formatWait(ipWait)} e tente de novo.`,
+            message: `Muitas tentativas erradas a partir desta rede. Aguarde ${formatWait(ipReservation.wait)} e tente de novo.`,
           });
         }
+        reservations.push(ipReservation);
       }
       // O bloqueio por e-mail vale igual para e-mail com ou sem conta.
-      const emailWait = await authRateLimiter.consume('loginFailuresPerEmail', email);
-      if (emailWait > 0) {
-        if (ip !== null) await authRateLimiter.release('loginFailuresPerIp', ip);
+      const emailReservation = await reserveAttempt('loginFailuresPerEmail', email).catch(async error => {
+        await releaseAll();
+        throw error;
+      });
+      if (emailReservation.wait > 0) {
+        await releaseAll();
         throw new TRPCError({
           code: 'TOO_MANY_REQUESTS',
-          message: `Muitas tentativas erradas com este e-mail. Aguarde ${formatWait(emailWait)} ou crie uma nova senha em "Esqueci minha senha".`,
+          message: `Muitas tentativas erradas com este e-mail. Aguarde ${formatWait(emailReservation.wait)} ou crie uma nova senha em "Esqueci minha senha".`,
         });
       }
+      reservations.push(emailReservation);
 
       const user = await db.getUserByEmail(email);
       // Sem conta (ou conta sem senha), compara contra um hash qualquer: o mesmo tempo de uma senha errada.
@@ -281,19 +301,34 @@ export const localAuthRouter = router({
         throw new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CREDENTIALS });
       }
 
-      await Promise.all([
-        ip !== null ? authRateLimiter.release('loginFailuresPerIp', ip) : undefined,
-        authRateLimiter.clear('loginFailuresPerEmail', email),
-      ]);
+      await releaseAll();
+
+      // Credencial do tempo do PIN (ou qualquer uma fora da regra atual): o hash continua
+      // valendo para provar quem é, uma vez, mas não abre sessão. O jogador recebe aqui
+      // um link de uso único, preso a esta conta, para criar a senha nova na hora. Não
+      // depende de e-mail, então funciona também com o Resend fora do ar.
+      if (!meetsPasswordPolicy(input.password)) {
+        const upgradeToken = generateToken();
+        if (!await db.createPasswordResetToken(user.id, hashToken(upgradeToken), db.PIN_UPGRADE_TTL_MS)) {
+          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Não foi possível continuar agora. Tente de novo em instantes.' });
+        }
+        return {
+          success: false as const,
+          requiresPasswordUpgrade: true as const,
+          upgradeToken,
+          message: 'Seu PIN antigo ainda vale só para esta troca. Crie agora uma senha com pelo menos 8 caracteres.',
+        };
+      }
+
       await db.updateUserLastSignedIn(user.id);
       await startSession(ctx, user);
-      return { success: true, user: publicUser(user) };
+      return { success: true as const, user: publicUser(user) };
     }),
 
   /**
    * Envia o link de nova senha (ou da primeira senha, para quem só entrava pelo Google).
-   * A resposta sai antes de procurar a conta e não espera o Resend: é a mesma, no mesmo
-   * tempo, com ou sem cadastro.
+   * A resposta sai depois de gravar o pedido, antes de procurar a conta, e não espera o
+   * Resend: é a mesma, no mesmo tempo, com ou sem cadastro.
    */
   requestPasswordReset: publicProcedure
     .input(z.object({ email: emailSchema }))
@@ -313,8 +348,11 @@ export const localAuthRouter = router({
         });
       }
 
-      void deliverPasswordResetLink(email).catch(error => {
-        console.error('[Auth] Falha ao preparar o link de nova senha:', error instanceof Error ? error.message : error);
+      // O pedido fica gravado antes da resposta, para qualquer e-mail; a busca da conta, o
+      // link e o Resend acontecem depois, e são retomados se o servidor cair no meio.
+      await db.enqueuePasswordResetJob(email);
+      void processPasswordResetJobs().catch(error => {
+        console.error('[Auth] Falha ao processar pedidos de nova senha:', error instanceof Error ? error.message : error);
       });
       return { success: true, message: GENERIC_RESET_MESSAGE };
     }),
@@ -329,19 +367,19 @@ export const localAuthRouter = router({
         message: 'Este link de nova senha venceu ou já foi usado. Peça um novo em "Esqueci minha senha".',
       });
       const tokenHash = hashToken(input.resetToken);
-      const entry = await db.getPasswordResetToken(tokenHash);
-      if (!entry) throw invalidToken();
+      if (!await db.getPasswordResetToken(tokenHash)) throw invalidToken();
 
       const passwordHash = await bcrypt.hash(input.newPassword, 10);
-      if (!await db.resetLocalCredential(entry.userId, tokenHash, passwordHash)) throw invalidToken();
+      const userId = await db.resetLocalCredential(tokenHash, passwordHash);
+      if (userId === null) throw invalidToken();
 
-      const user = await db.getUserById(entry.userId);
+      const user = await db.getUserById(userId);
       if (!user) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Conta não encontrada.' });
 
       // A troca de senha subiu a versão das sessões: os outros aparelhos saem (HTTP e tempo
-      // real), o bloqueio por senhas erradas some, e este aparelho entra de novo.
+      // real) e este aparelho entra de novo. O contador de senhas erradas segue a própria
+      // janela: zerá-lo apagaria também tentativas de outros pedidos em andamento.
       await dropRealtimeSessions(user.id);
-      if (user.email) await authRateLimiter.clear('loginFailuresPerEmail', user.email);
       await startSession(ctx, user);
       return { success: true, user: publicUser(user) };
     }),

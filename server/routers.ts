@@ -1,6 +1,8 @@
 import { COOKIE_NAME } from "@shared/const";
+import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
+import { GOOGLE_LINK_COOKIE, GOOGLE_LINK_TTL_MS, signGoogleLinkIntent } from "./_core/googleLink";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { legalRouter } from "./legal";
@@ -55,6 +57,25 @@ export const appRouter = router({
       })),
 
     /**
+     * Começa o vínculo com o Google a pedido do dono logado na conta local: grava o
+     * pedido assinado num cookie httpOnly de 10 minutos e devolve o endereço do login
+     * externo. Sem esse pedido, a volta do Google nunca liga contas pelo e-mail.
+     */
+    startGoogleLink: protectedProcedure
+      .input(z.object({ origin: z.string().url() }))
+      .mutation(async ({ ctx, input }) => {
+        if (ctx.user.googleLinked || ctx.user.loginMethod !== 'local') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Esta conta já está ligada a um login externo.' });
+        }
+        if (!ctx.user.email || !ctx.user.emailVerifiedAt) {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Confirme seu e-mail pelo link que enviamos antes de vincular o Google.' });
+        }
+        const intent = await signGoogleLinkIntent(ctx.user);
+        ctx.res.cookie(GOOGLE_LINK_COOKIE, intent, { ...getSessionCookieOptions(ctx.req), maxAge: GOOGLE_LINK_TTL_MS });
+        return { url: buildManusLoginUrl(input.origin) };
+      }),
+
+    /**
      * Returns whether the current user has a Google account linked.
      * Used by the Conta screen to show the link/unlink button.
      */
@@ -73,7 +94,9 @@ export const appRouter = router({
       if (!ctx.user.passwordHash) {
         throw new Error('Não é possível desvincular: sua conta não tem senha. Crie uma senha em "Esqueci minha senha" antes de desvincular o Google.');
       }
-      await unlinkGoogleAccount(ctx.user.id);
+      if (!await unlinkGoogleAccount(ctx.user.id)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Não foi possível desvincular agora. Crie uma senha em "Esqueci minha senha" e tente de novo.' });
+      }
       return { success: true };
     }),
   }),

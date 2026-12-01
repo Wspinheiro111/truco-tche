@@ -75,6 +75,13 @@ export const passwordResetTokens = mysqlTable("pinResetTokens", {
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expiresAt").notNull(),
   used: boolean("used").default(false).notNull(),
+  /**
+   * Identidade da conta quando o link foi emitido. O link só vale enquanto o e-mail e o
+   * openId da conta continuarem os mesmos (vincular ou desvincular o Google, ou trocar o
+   * e-mail, invalida o link).
+   */
+  email: varchar("email", { length: 320 }),
+  openId: varchar("openId", { length: 64 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
   tokenIdx: index("token_idx").on(table.tokenHash),
@@ -111,6 +118,26 @@ export const authRateLimits = mysqlTable("authRateLimits", {
   resetAt: timestamp("resetAt", { fsp: 3 }).notNull(),
 }, (table) => ({
   resetIdx: index("auth_rate_limits_reset_idx").on(table.resetAt),
+}));
+
+/**
+ * Pedidos de link de nova senha, processados fora da resposta ao jogador. Cada pedido
+ * fica gravado até o e-mail sair (ou até as tentativas acabarem), então um servidor que
+ * reinicia no meio do envio retoma o trabalho. Depois do fim, o e-mail é apagado da linha.
+ */
+export const passwordResetJobs = mysqlTable("passwordResetJobs", {
+  id: int("id").autoincrement().primaryKey(),
+  /** E-mail pedido; fica nulo quando o pedido termina. */
+  email: varchar("email", { length: 320 }),
+  status: mysqlEnum("status", ["pending", "processing", "sent", "skipped", "failed"]).default("pending").notNull(),
+  attempts: int("attempts").default(0).notNull(),
+  nextAttemptAt: timestamp("nextAttemptAt", { fsp: 3 }).notNull(),
+  /** Enquanto uma instância processa o pedido; depois disso outra pode retomar. */
+  lockedUntil: timestamp("lockedUntil", { fsp: 3 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  dueIdx: index("password_reset_jobs_due_idx").on(table.status, table.nextAttemptAt),
 }));
 
 // ─── Tournament Tables ────────────────────────────────────────────────────────
