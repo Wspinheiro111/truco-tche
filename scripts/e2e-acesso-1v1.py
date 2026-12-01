@@ -172,6 +172,30 @@ def check_gauchao(page):
     print("Gauchão — partida aberta e cartas jogadas com Enter e Espaço", flush=True)
 
 
+def check_card_image_fallback(browser, contexts, errors):
+    # A arte de uma carta não carrega: a carta volta a mostrar valor e naipe em texto,
+    # e as outras seguem só com a arte. Vale na mão e na mesa contra o Gauchão.
+    page = new_page(browser, contexts, errors, "imagem")
+    register_ui(page, "Teste Imagem", f"{uuid.uuid4().hex}@test.local", "senha-forte-123")
+    page.evaluate("closeModal('m-auth'); localStorage.setItem('truco_ob_done', '1'); show('home')")
+    page.route("**/cartas/espadas-7.jpg", lambda route: route.abort())
+    page.evaluate("""() => {
+        const C = (r, s) => ({id: s + r, rank: r, suit: s, tv: window.__TRUCO_OFFLINE_GAME.tv(r, s), ev: window.__TRUCO_OFFLINE_GAME.ev(r)});
+        startGame(CHARS[0]); stopTimer(); window.aiTurn = function () {};
+        Object.assign(TT_G, {phase: 'playing', turn: 'hu', pHand: [C(7, 'Espadas'), C(4, 'Copas'), C(1, 'Bastos')], table: [{card: C(7, 'Espadas'), player: 'ai'}]});
+        renderAll();
+    }""")
+    page.wait_for_function("document.querySelectorAll('#game .card-img-failed').length >= 2")
+    shown = page.evaluate("""() => [...document.querySelectorAll('#p-hand .hc, #ai-tbl .tc')].map(c => ({
+        label: c.getAttribute('aria-label'), failed: c.classList.contains('card-img-failed'),
+        caption: getComputedStyle(c.querySelector('.card-caption')).display !== 'none',
+        art: !!c.querySelector('img') && getComputedStyle(c.querySelector('img')).display !== 'none'}))""")
+    for card in shown:
+        broken = card["label"].startswith("7 de Espadas")
+        assert card["failed"] == broken and card["caption"] == broken and card["art"] != broken, f"imagem: {card}"
+    print(f"imagem — 7 de Espadas sem arte mostra o texto na mão e na mesa; as outras {len(shown) - 2} seguem com a arte", flush=True)
+
+
 def check_online_1v1(browser, contexts, errors):
     pages = []
     for seat in (1, 2):
@@ -239,6 +263,16 @@ def check_online_1v1(browser, contexts, errors):
             other.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
             bar = other.evaluate(TRUCO_BAR)
             assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco: {bar}"
+            # Quem responde recarrega a página no meio do pedido: a faixa e a resposta voltam.
+            other.reload(wait_until="domcontentloaded")
+            ready(other)
+            other.wait_for_function("window.sioGameState?.phase === 'truco_neg' && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            other.evaluate(TAG_HOOK)
+            expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
+            other.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
+            bar = other.evaluate(TRUCO_BAR)
+            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco depois de recarregar: {bar}"
+            print("1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram", flush=True)
             other.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
             host.wait_for_function("prior => { const s = window.sioGameState; return s && (s.score.p1 + s.score.p2) === prior; }",
                                    arg=before["p1"] + before["p2"] + 1)
@@ -316,6 +350,7 @@ if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
         for name, step in (("acesso e Gauchão", lambda c, e: check_gauchao(check_access(browser, c, e))),
+                           ("carta sem imagem", lambda c, e: check_card_image_fallback(browser, c, e)),
                            ("online 1×1", lambda c, e: check_online_1v1(browser, c, e))):
             contexts, errors = [], set()
             try:
