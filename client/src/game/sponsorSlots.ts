@@ -22,7 +22,7 @@ export type SlotSponsor = {
 
 export const SIDE_CAROUSEL_MS = 25_000;
 export const COUNTDOWN_SECONDS = 5;
-export const HAND_BANNER_MS = 4_500;
+export const HAND_BANNER_MS = 4_000;
 export const SIDE_MIN_WIDTH = 1200;
 export const MOBILE_MAX_WIDTH = 899;
 

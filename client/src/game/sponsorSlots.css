@@ -59,7 +59,7 @@ a.tt-sp-side-card{cursor:pointer}
 }
 
 /* Painel: aviso no formulário */
-.tt-sp-form-hint{margin:-.2rem 0 .7rem;font-size:.72rem;line-height:1.35;color:#aaa;text-align:left}
+.tt-sp-form-hint{margin:-.2rem 0 .7rem;font-size:.75rem;line-height:1.4;color:#5c4a38;text-align:left}
 
 @keyframes ttSpFade{from{opacity:0}to{opacity:1}}
 @keyframes ttSpPop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
