@@ -2128,3 +2128,273 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 /* Aviso de ação irreversível: vermelho escuro na folha clara, claro na folha escura. */
 .sh-warn { color: var(--red); }
 .dark .sh-warn { color: #ff8080; }
+
+/* ══════════════════════════════════════════════════════════════
+   MESA NOVA (prévia aprovada pelo W9, 01/12)
+   Placar em pílula, mesa de feltro com o rival em cima, vazas
+   já jogadas lado a lado, "Tua vez" tracejado, mão embaixo e
+   botões que dizem quanto vale cada jogada.
+══════════════════════════════════════════════════════════════ */
+.readable-card:has(img) .card-caption{display:none}
+
+#game.g2{
+  --g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-gold-d:#a8781a;--g2-rust:#e07a5f;
+  --g2-ink:#2a1a0e;--g2-muted:#d8c3a0;--g2-wood:#5c3720;--g2-felt-in:#2a7049;--g2-felt-out:#123c25;
+  background:
+    repeating-linear-gradient(90deg,rgba(0,0,0,.18) 0 2px,transparent 2px 80px),
+    linear-gradient(180deg,#3d2718 0%,#2b1a0f 100%);
+  color:var(--g2-cream);
+}
+#game.g2 .g2-hdr{
+  background:none;border:0;backdrop-filter:none;
+  flex-direction:column;justify-content:center;gap:.3rem;padding:.55rem .7rem .25rem;
+}
+#game.g2 .g2-score{
+  display:inline-flex;align-items:baseline;gap:.55rem;
+  background:#4a2c17;border:2px solid #8a6a3c;border-radius:16px;
+  padding:.2rem 1.3rem;box-shadow:0 4px 12px rgba(0,0,0,.35);
+}
+#game.g2 .g2-score-name{font-size:1rem;font-weight:800;color:var(--g2-cream);letter-spacing:0;text-transform:none}
+#game.g2 .g2-score-x{color:var(--g2-muted);font-weight:700}
+#game.g2 .g-snum,#game.g2 .g-snum.ai,#game.g2 .g-snum.hu{
+  font-family:Georgia,'Times New Roman',serif;font-size:2.1rem;color:var(--g2-gold);text-shadow:none;
+}
+#game.g2 .g2-info{font-size:.8rem;color:var(--g2-muted);text-align:center}
+#game.g2 .g2-info b{color:var(--g2-gold)}
+#game.g2 .timer-bar{background:rgba(0,0,0,.25);margin:0 auto;width:min(920px,94%);border-radius:3px}
+#game.g2 .timer-fill{background:var(--g2-gold)}
+
+#game.g2 .g2-felt-wrap{padding:.45rem .55rem;min-height:0}
+#game.g2 .g2-felt{
+  width:min(940px,100%);height:100%;max-height:600px;
+  background:radial-gradient(ellipse at 50% 42%,var(--g2-felt-in) 0%,#1d5536 55%,var(--g2-felt-out) 100%);
+  border:0;border-radius:34px;
+  box-shadow:inset 0 0 50px rgba(0,0,0,.35),0 10px 26px rgba(0,0,0,.45);
+  flex-direction:column;align-items:stretch;justify-content:space-between;gap:.35rem;padding:.8rem .7rem .7rem;
+}
+#game.g2 .g2-felt::before{border-radius:inherit}
+
+/* rival no alto da mesa */
+#game.g2 .g2-opp{background:none;border:0;padding:0;gap:.45rem;align-items:center}
+#game.g2 .opp-top{display:flex;align-items:center;justify-content:center;gap:.7rem;flex-wrap:wrap}
+#game.g2 .opp-identity{display:flex;align-items:center;gap:.55rem}
+#game.g2 .opp-av{
+  width:52px;height:52px;border-radius:50%;display:grid;place-items:center;font-size:1.9rem;
+  background:#f6e9cc;border:3px solid var(--g2-gold);box-shadow:0 3px 8px rgba(0,0,0,.35);filter:none;
+}
+#game.g2 .g2-opp-line{display:flex;align-items:center;gap:.4rem}
+#game.g2 .opp-nm{font-size:1.08rem;font-weight:800;color:var(--g2-cream)}
+#game.g2 .opp-sb{font-size:.74rem;color:var(--g2-muted);font-style:normal}
+#game.g2 .mano-badge{background:var(--g2-gold);color:#3a2606;border:0;font-weight:900;font-size:.68rem;padding:.08rem .5rem;margin:0}
+#game.g2 .bubble{
+  background:var(--g2-cream);color:var(--g2-ink);border:0;border-radius:14px;
+  font-style:normal;font-weight:700;font-size:.8rem;max-width:220px;padding:.4rem .8rem;
+  box-shadow:0 3px 8px rgba(0,0,0,.25);backdrop-filter:none;
+}
+#game.g2 .ai-bks{gap:.35rem}
+#game.g2 .ai-bk{width:40px;height:60px;border-radius:6px;border:2px solid var(--g2-cream)}
+
+/* faixa quando o rival canta */
+#game.g2 .g2-call{
+  align-self:center;display:flex;align-items:center;gap:.55rem;
+  background:rgba(10,30,18,.88);color:var(--g2-cream);border-radius:999px;
+  padding:.45rem 1.1rem .45rem .5rem;font-weight:800;font-size:1rem;box-shadow:0 6px 16px rgba(0,0,0,.35);
+  animation:fadeUp .2s ease;
+}
+#game.g2 .g2-call b{color:var(--g2-gold)}
+#game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;border:2px solid var(--g2-gold);font-size:1.25rem}
+
+/* centro da mesa */
+#game.g2 .g2-play{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;gap:clamp(.6rem,3vw,1.6rem)}
+#game.g2 .g2-play .fz{gap:.4rem}
+#game.g2 .g2-play .fz-cards{min-height:0;gap:.4rem}
+#game.g2 .g2-play .fz-lbl{
+  font-size:.78rem;font-weight:800;letter-spacing:0;text-transform:none;color:var(--g2-cream);
+  background:rgba(10,30,18,.85);border-radius:999px;padding:.2rem .8rem;
+}
+#game.g2 .fz-cards:empty+.fz-lbl,
+#game.g2 .fz-cards:has(.g2-slot)+.fz-lbl{display:none}
+#game.g2 .g2-play .tc{
+  width:clamp(78px,22vw,124px);height:auto;aspect-ratio:2/3;border:0;border-radius:9px;
+  box-shadow:0 8px 18px rgba(0,0,0,.4);
+}
+#game.g2 .g2-play .fz-ai .tc{transform:rotate(-3deg)}
+#game.g2 .g2-slot{
+  width:clamp(78px,22vw,124px);aspect-ratio:2/3;border-radius:14px;
+  border:3px dashed rgba(242,185,56,.35);display:grid;place-items:center;text-align:center;
+  font-weight:900;font-size:clamp(.95rem,3.6vw,1.25rem);line-height:1.15;color:var(--g2-gold);
+}
+#game.g2 .g2-slot.on{border-color:var(--g2-gold);background:rgba(242,185,56,.12);box-shadow:0 0 18px rgba(242,185,56,.18)}
+
+/* vazas já jogadas: lado a lado, pequenas, sem uma tapar a outra */
+#game.g2 .g2-won{display:flex;gap:.7rem;align-items:flex-start}
+#game.g2 .g2-won:empty{display:none}
+#game.g2 .g2-trick{display:flex;flex-direction:column;align-items:center;gap:.3rem}
+#game.g2 .g2-pair{display:flex;gap:.3rem}
+#game.g2 .g2-mini{display:flex;flex-direction:column;align-items:center;gap:.15rem}
+#game.g2 .g2-mini .tc{width:clamp(40px,10.5vw,58px);height:auto;aspect-ratio:2/3;border:2px solid transparent;border-radius:6px;transform:none;box-shadow:0 3px 8px rgba(0,0,0,.35);animation:none}
+#game.g2 .g2-mini.win .tc{border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.35),0 3px 8px rgba(0,0,0,.35)}
+#game.g2 .g2-mini:not(.win) .tc{opacity:.85}
+#game.g2 .g2-mini-lbl{font-size:.62rem;font-weight:700;color:#cfe3d3;max-width:64px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#game.g2 .g2-trick-tag{font-size:.7rem;font-weight:800;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.15rem .6rem;white-space:nowrap}
+
+/* bolinhas das vazas */
+#game.g2 .g2-vazas{display:flex;align-items:center;justify-content:center;gap:.6rem;flex-wrap:wrap}
+#game.g2 .g-pips{margin:0;gap:7px}
+#game.g2 .pip{width:14px;height:14px;background:transparent;border:2.5px solid var(--g2-cream)}
+#game.g2 .pip.hu{background:var(--g2-gold);border-color:var(--g2-gold);box-shadow:none}
+#game.g2 .pip.ai{background:var(--g2-rust);border-color:var(--g2-rust);box-shadow:none}
+#game.g2 .pip.dr{background:var(--g2-cream);border-color:var(--g2-cream);box-shadow:none}
+#game.g2 .g-ph{margin:0;font-size:.68rem}
+
+/* mão do jogador */
+#game.g2 .player-area{background:none;border:0;backdrop-filter:none;padding:.2rem .5rem .1rem;gap:.25rem}
+#game.g2 .player-status{min-height:1.1rem}
+#game.g2 .hand{gap:clamp(.4rem,2vw,.9rem)}
+#game.g2 .hc{
+  width:clamp(84px,27vw,150px);height:auto;aspect-ratio:2/3;border-radius:10px;border:2px solid transparent;
+  box-shadow:0 8px 18px rgba(0,0,0,.45);
+}
+#game.g2 .hc:nth-child(1){transform:rotate(-4deg)}
+#game.g2 .hc:nth-child(3){transform:rotate(4deg)}
+#game.g2 .hc:hover:not(.dis){transform:translateY(-14px)}
+#game.g2 #p-hand .hc:not(.dis){border-color:var(--g2-gold);box-shadow:0 0 0 2px rgba(242,185,56,.3),0 8px 18px rgba(0,0,0,.45)}
+
+/* barra de jogadas: o mesmo jeito no celular e no computador */
+#game.g2 .g2-btns{
+  position:static;flex-direction:row;display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.6rem;
+  width:min(760px,100%);margin:0 auto;padding:.45rem .7rem calc(.7rem + env(safe-area-inset-bottom));
+}
+#game.g2 .g2-btns:empty{display:none}
+#game.g2 .g2-btns .sb{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;
+  min-height:64px;padding:.45rem .3rem;border-radius:18px;border:3px solid transparent;
+  backdrop-filter:none;animation:none;white-space:normal;letter-spacing:0;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);transform:none;
+}
+#game.g2 .g2-btns .sb:hover{transform:translateY(-1px);filter:brightness(1.06)}
+#game.g2 .g2-btns .sb:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+#game.g2 .sb-t{font-family:Georgia,'Times New Roman',serif;font-size:clamp(1.05rem,4.6vw,1.35rem);font-weight:900;line-height:1.05}
+#game.g2 .sb-s{font-size:clamp(.72rem,3vw,.85rem);font-weight:700;opacity:.92}
+#game.g2 .sb-truco{background:var(--g2-gold);color:var(--g2-ink)}
+#game.g2 .sb-yes{background:#2b6a42;color:var(--g2-cream)}
+#game.g2 .sb-envido{background:#123726;border-color:#4fd18b;color:#4fd18b}
+#game.g2 .sb-envido .sb-s{color:var(--g2-cream)}
+#game.g2 .sb-flor{background:#3a1430;border-color:#e879a8;color:#f3a6c8}
+#game.g2 .sb-fold{background:#1c110a;border-color:#8a6a3c;color:var(--g2-cream);font-size:inherit}
+#game.g2 .sb-fold .sb-s{color:var(--g2-rust)}
+
+@media (min-width:900px){
+  #game.g2 .g2-felt{
+    border:12px solid var(--g2-wood);border-radius:190px/170px;padding:1.1rem 3rem 1rem;
+    box-shadow:inset 0 0 60px rgba(0,0,0,.35),0 0 0 3px #7b4c2c,0 16px 30px rgba(0,0,0,.5);
+  }
+  #game.g2 .g2-play .tc,#game.g2 .g2-slot{width:clamp(84px,7.6vw,112px)}
+  #game.g2 .hc{width:clamp(104px,9vw,140px)}
+  #game.g2 .g2-score-name{font-size:1.1rem}
+}
+@media (max-height:700px){
+  #game.g2 .hc{width:clamp(70px,22vw,120px)}
+  #game.g2 .opp-av{width:42px;height:42px;font-size:1.5rem}
+  #game.g2 .g2-btns .sb{min-height:54px}
+}
+#game.g2 .hidden{display:none!important}
+@media (orientation:landscape) and (min-width:700px){
+  #game.g2{flex-direction:column;flex-wrap:nowrap}
+  #game.g2 .opp-area,#game.g2 .felt-wrap,#game.g2 .player-area{width:auto;min-width:0;border:0;order:0}
+  #game.g2 .felt-wrap{flex:1}
+  #game.g2 .player-area{flex:none}
+}
+@media (max-width:600px){
+  #game.g2 .opp-top{flex-direction:column;gap:.4rem}
+  #game.g2 .bubble{max-width:90%}
+}
+#game.g2 .hist-toggle{bottom:7px;right:.6rem}
+
+/* ── Mesa online (1x1 e duplas) no mesmo jeito da mesa nova ── */
+#online-game{--g2-cream:#fbf1dc;--g2-gold:#f2b938;--g2-rust:#e07a5f;--g2-ink:#2a1a0e;--g2-muted:#d8c3a0;--g2-wood:#5c3720}
+#online-game .og-mesa-wrap{padding:.45rem .55rem}
+#online-game .og-mesa{
+  width:min(940px,100%);height:100%;max-height:560px;min-height:180px;
+  background:radial-gradient(ellipse at 50% 42%,#2a7049 0%,#1d5536 55%,#123c25 100%);
+  border:0;border-radius:34px;box-shadow:inset 0 0 50px rgba(0,0,0,.35),0 10px 26px rgba(0,0,0,.45);
+}
+#online-game .og-mesa::before{border-radius:inherit}
+#online-game .og-mesa-inner .tc{width:clamp(78px,20vw,116px);height:auto;aspect-ratio:2/3;border:0;border-radius:9px}
+#online-game .fz-lbl{font-size:.74rem;font-weight:800;letter-spacing:0;text-transform:none;color:var(--g2-cream);background:rgba(10,30,18,.85);border-radius:999px;padding:.18rem .7rem}
+@media (min-width:900px){
+  #online-game .og-mesa{border:12px solid var(--g2-wood);border-radius:190px/170px;box-shadow:inset 0 0 60px rgba(0,0,0,.35),0 0 0 3px #7b4c2c,0 16px 30px rgba(0,0,0,.5)}
+}
+
+/* barra de jogadas embaixo, igual à do computador */
+#online-game .og-action-bar{
+  position:static;transform:none;width:min(760px,100%);margin:0 auto;background:none;border:0;box-shadow:none;border-radius:0;
+  padding:.45rem .7rem calc(.7rem + env(safe-area-inset-bottom));
+}
+#online-game .og-action-btns{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;gap:.6rem;max-width:none}
+#online-game .og-action-btns:empty{display:none}
+#online-game .og-action-btns .sb{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.05rem;width:auto;min-width:0;
+  min-height:64px;padding:.45rem .3rem;border-radius:18px;border:3px solid transparent;backdrop-filter:none;animation:none;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);transform:none;letter-spacing:0;white-space:normal;
+}
+#online-game .og-action-btns .sb:active{transform:translateY(3px);box-shadow:0 2px 0 rgba(0,0,0,.35)}
+#online-game .sb-t{font-family:Georgia,'Times New Roman',serif;font-size:clamp(1.05rem,4.6vw,1.35rem);font-weight:900;line-height:1.05}
+#online-game .sb-s{font-family:system-ui,sans-serif;font-size:clamp(.72rem,3vw,.85rem);font-weight:700;opacity:.92}
+#online-game .og-action-btns .sb-truco{background:var(--g2-gold);color:var(--g2-ink)}
+#online-game .og-action-btns .sb-envido{background:#123726;border-color:#4fd18b;color:#4fd18b}
+#online-game .og-action-btns .sb-envido .sb-s{color:var(--g2-cream)}
+#online-game .og-action-btns .sb-flor{background:#3a1430;border-color:#e879a8;color:#f3a6c8}
+#online-game .og-action-btns .sb-fold{background:#1c110a;border-color:#8a6a3c;color:var(--g2-cream)}
+#online-game .og-action-btns .sb-fold .sb-s{color:var(--g2-rust)}
+#m-online-truco .mb .mb-note{display:block;font-size:.78rem;font-weight:700;opacity:.85}
+
+/* duplas: cada um no seu lugar em volta da mesa */
+#online-game.team-mode .og-mesa{max-height:none;min-height:min(560px,62vh)}
+#online-game.team-mode .og-team-board{background:none;border:0;padding:.6rem;width:100%;height:100%}
+#online-game.team-mode .og-team-seats,
+#online-game.team-mode .og-team-seats[data-team-size="3"]{
+  display:grid;height:100%;gap:.4rem;align-items:center;justify-items:center;
+  grid-template-columns:1fr 1fr 1fr;grid-template-rows:auto 1fr auto;
+  grid-template-areas:"top-left top top-right" "left center right" ". bottom .";
+}
+#online-game.team-mode .og-team-seats[data-team-size="2"]{grid-template-areas:". top ." "left center right" ". bottom ."}
+#online-game.team-mode .og-seat{
+  grid-area:var(--area,top);background:none;border:0;box-shadow:none;padding:.2rem;min-width:0;
+  display:flex;flex-direction:column;align-items:center;gap:.15rem;position:relative;
+}
+#online-game.team-mode .og-seat[data-pos="top"]{--area:top}
+#online-game.team-mode .og-seat[data-pos="left"]{--area:left}
+#online-game.team-mode .og-seat[data-pos="right"]{--area:right}
+#online-game.team-mode .og-seat[data-pos="bottom"]{--area:bottom}
+#online-game.team-mode .og-seat[data-pos="top-left"]{--area:top-left}
+#online-game.team-mode .og-seat[data-pos="top-right"]{--area:top-right}
+#online-game.team-mode .og-seat-avatar{
+  position:relative;width:54px;height:54px;border-radius:50%;display:grid;place-items:center;
+  background:#f6e9cc;color:#2a1a0e;font:900 1.4rem/1 Georgia,serif;border:4px solid var(--g2-rust);box-shadow:0 3px 8px rgba(0,0,0,.35);
+}
+#online-game.team-mode .og-seat.is-me .og-seat-avatar,
+#online-game.team-mode .og-seat.is-partner .og-seat-avatar{border-color:#4fd18b}
+#online-game.team-mode .og-seat.is-current .og-seat-avatar{border-color:var(--g2-gold);box-shadow:0 0 0 4px rgba(242,185,56,.35),0 0 22px rgba(242,185,56,.75)}
+#online-game.team-mode .og-seat-mao{
+  position:absolute;top:-8px;right:-18px;background:var(--g2-gold);color:#3a2606;border-radius:999px;
+  font:900 .62rem/1 system-ui,sans-serif;padding:.22rem .45rem;box-shadow:0 2px 6px rgba(0,0,0,.35);
+}
+#online-game.team-mode .og-seat-name{font-size:.95rem;font-weight:800;color:var(--g2-cream);max-width:120px}
+#online-game.team-mode .og-seat-label{font-size:.72rem;color:var(--g2-muted);text-transform:none;letter-spacing:0}
+#online-game.team-mode .og-seat.is-current .og-seat-name{color:var(--g2-gold)}
+#online-game.team-mode .og-seat-card{width:clamp(52px,15vw,84px);height:auto;aspect-ratio:2/3;border:0;background:none;margin-top:.2rem}
+#online-game.team-mode .og-seat-card:empty{display:none}
+#online-game.team-mode .og-seat-card img{width:100%;height:100%;object-fit:cover;border-radius:7px;border:2px solid var(--g2-cream)}
+#online-game.team-mode .og-seat-card.tc{border-radius:8px;box-shadow:0 6px 14px rgba(0,0,0,.4)}
+#online-game.team-mode .og-seat.is-me .og-seat-card:not(.tc){display:none}
+#online-game.team-mode .og-seat .og-turn-timer{display:block;width:76px;height:7px;margin-top:.25rem;border-radius:4px;background:rgba(0,0,0,.4);overflow:hidden}
+#online-game.team-mode .og-seat .og-turn-timer-bar{height:100%;background:var(--g2-gold);border-radius:4px}
+#online-game.team-mode .og-team-summary{color:var(--g2-cream);font-size:.75rem}
+#online-game .fz:has(.fz-cards:empty) .fz-lbl{display:none}
+#online-game.team-mode .og-mesa{min-height:min(470px,56vh)}
+#online-game.team-mode .og-seat-backs{width:auto;aspect-ratio:auto;display:flex;gap:.25rem}
+#online-game.team-mode .og-seat-backs .ai-bk{width:30px;height:45px;border-radius:5px;border:2px solid var(--g2-cream)}
+#online-game.team-mode .og-seat-avatar{width:48px;height:48px}
+@media (max-height:760px){#online-game.team-mode .og-seat-label{display:none}}
+@media (min-width:900px){#online-game.team-mode .og-mesa{min-height:0}}

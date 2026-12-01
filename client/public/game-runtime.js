@@ -657,7 +657,7 @@ function deal(){
   const thisMano=TT_G.mano;
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,table:[],rw:[],
+    target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,
@@ -736,6 +736,7 @@ function checkRound(){
     else if(huC.card.tv>aiC.card.tv)winner='hu';
     else winner='draw';
     TT_G.rw.push(winner);
+    TT_G.done=(TT_G.done||[]).concat([{ai:aiC.card,hu:huC.card,w:winner}]);
     const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiNameHtml()+' ganhou a rodada.');
     addHist(roundMessage);
     setPh(winner==='draw'?'⚖ Empate na vaza':(winner==='hu'?'🏆 Você ganhou a vaza!':'🏆 '+aiName()+' ganhou a vaza.'),winner==='hu'?'ph-play':'ph-wait');
@@ -1317,6 +1318,41 @@ function renderTable(){
     renderReadableCard(d, card, true);
     (player==='ai'?at:ht).appendChild(d);
   });
+  // Lugar da tua carta: tracejado com "Tua vez" (ou "Tu decide" quando cantaram pra ti)
+  if(!TT_G.table.some(t=>t.player==='hu')&&TT_G.pHand.length){
+    const slot=document.createElement('div');
+    const mine=TT_G.turn==='hu'&&['playing','truco_neg','envido_neg','flor_neg'].includes(TT_G.phase);
+    slot.className='g2-slot'+(mine?' on':'');
+    slot.setAttribute('aria-hidden','true');
+    slot.innerHTML=mine?(TT_G.phase==='playing'?'Tua<br>vez':'Tu<br>decide'):'';
+    ht.appendChild(slot);
+  }
+}
+// Linha embaixo do placar: mão, vaza, até quantos pontos e quanto vale a mão agora.
+function renderGameInfo(){
+  const el=document.getElementById('g2-info');if(!el||!TT_G)return;
+  const vaza=Math.min((TT_G.rw||[]).length+1,3);
+  const vale=TT_TP[TT_G.truLvl]||1;
+  el.innerHTML=`Mão ${TT_G.handNo||1} · ${vaza}ª vaza · jogo de <b>${TT_G.target} pontos</b> · a mão vale <b>${vale}</b>`;
+}
+// Vazas já jogadas, uma carta ao lado da outra, a vencedora com borda dourada.
+function renderWonTricks(){
+  const el=document.getElementById('g2-won');if(!el||!TT_G)return;
+  el.innerHTML='';
+  (TT_G.done||[]).forEach((v,i)=>{
+    const box=document.createElement('div');box.className='g2-trick';
+    const pair=document.createElement('div');pair.className='g2-pair';
+    [['hu','Tu'],['ai',aiName()]].forEach(([p,nm])=>{
+      const c=document.createElement('div');c.className='g2-mini'+(v.w===p?' win':'');
+      const card=document.createElement('div');card.className='tc';
+      renderReadableCard(card,v[p],true);
+      const lb=document.createElement('span');lb.className='g2-mini-lbl';lb.textContent=nm;
+      c.append(card,lb);pair.appendChild(c);
+    });
+    const tag=document.createElement('div');tag.className='g2-trick-tag';
+    tag.textContent=`${i+1}ª vaza: `+(v.w==='hu'?'tua':v.w==='ai'?aiName():'empate');
+    box.append(pair,tag);el.appendChild(box);
+  });
 }
 // Cartas jogáveis respondem a clique, Tab, Enter e Espaço.
 function bindPlayableCard(el, playable, onPlay){
@@ -1353,13 +1389,37 @@ function renderHand(){
   });
   document.getElementById('hhint').textContent=can?'Toque para jogar':'';
 }
+// Botão da barra de jogadas: nome em cima e o que vale embaixo.
+function sideBtn(cls,onclick,title,sub){
+  return `<button class="sb ${cls}" onclick="${onclick}"><span class="sb-t">${title}</span><span class="sb-s">${sub}</span></button>`;
+}
+// O adversário cantou Truco (ou subiu) e a resposta é tua.
+function trucoAnswerOpen(){
+  return TT_G&&TT_G.phase==='truco_neg'&&TT_G.truChal==='ai'&&TT_G.turn==='hu'&&!TT_G._trucoAnswered;
+}
+function hideTrucoCall(){
+  const el=document.getElementById('g2-call');if(el){el.classList.add('hidden');el.innerHTML='';}
+}
 function renderSideBtns(){
   const sa=document.getElementById('sbtns');sa.innerHTML='';
+  if(trucoAnswerOpen()){
+    const lvl=TT_G.truLvl;
+    const fuga=lvl===2?1:TT_TP[lvl-1];
+    const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
+    const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!anyoneHasFlor&&TT_G.florChal===null;
+    const btns=[sideBtn('sb-yes','acceptTruco()','Aceitar','vale '+TT_TP[lvl])];
+    if(lvl<4)btns.push(sideBtn('sb-truco','humanRaiseTruco('+(lvl+1)+')',TT_TN[lvl+1],'vale '+TT_TP[lvl+1]));
+    if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
+    btns.push(sideBtn('sb-fold','refuseTruco()','Correr','perde '+fuga));
+    sa.innerHTML=btns.join('');
+    return;
+  }
+  hideTrucoCall();
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
   const btns=[];
   if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
-    const nm={2:'Truco',3:'Retruco',4:'Vale 4'}[TT_G.truLvl+1];
-    btns.push(`<button class="sb sb-truco" onclick="humanTruco()">🔥 ${nm}</button>`);
+    const lvl=TT_G.truLvl+1;
+    btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
   }
   // REGRA: Envido e Flor SÓ na 1ª rodada
   // No truco gaúcho, a flor SUBSTITUI o envido. Se qualquer jogador tem flor,
@@ -1367,13 +1427,13 @@ function renderSideBtns(){
   const isFirstRound=TT_G.rw.length===0;
   const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
   const canEnv=isFirstRound&&!TT_G.pfirst.hu&&!TT_G.envRes&&!anyoneHasFlor&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu';
-  if(canEnv)btns.push(`<button class="sb sb-envido" onclick="openEnvidoPick()">🎯 Envido</button>`);
-  // Flor: só o jogador que tem flor pode pedir, e apenas se ainda não foi chamada
-  if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(`<button class="sb sb-flor" onclick="humanFlor('flor')">🌸 Flor!</button>`);
-  btns.push(`<button class="sb sb-fold" onclick="humanFold()">🏳 Correr</button>`);
+  if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
+  // Flor: só aparece pra quem tem flor e enquanto não foi chamada
+  if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
+  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde 1'));
   sa.innerHTML=btns.join('');
 }
-function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderSideBtns();}
+function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderWonTricks();renderGameInfo();renderSideBtns();}
 
 // ══════════════════════════════════════════════════════════════
 //  HUMAN ACTIONS
@@ -1414,6 +1474,7 @@ function humanEnvido(action){
   TT_G.envChain.push(action);TT_G.envBet=newBet;
   TT_G.envChal='hu';TT_G.lastEnvChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='envido_neg';
   addHist(`Você cantou ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  renderSideBtns();
   showEnvidoReceived(action,newBet);
   setTimeout(aiRespondEnvido,1700);
 }
@@ -1446,33 +1507,18 @@ function humanFold(){
 function showTrucoModal(){
   SFX.truco();
   const lvl=TT_G.truLvl;
-  document.getElementById('mt-ttl').textContent=TT_TN[lvl]+'!';
-  const fuga=lvl===2?1:TT_TP[lvl-1];
-  document.getElementById('mt-stakes').innerHTML=`<strong>${TT_TP[lvl]} pontos</strong> em jogo · Recusar custa ${fuga}pt`;
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
-  const canRaise=TT_G.truChal==='ai'&&lvl<4;
-  // No truco gaúcho, flor substitui envido — bloquear se qualquer jogador tem flor
-  const anyoneHasFlor2=TT_G.hFlor.hu||TT_G.hFlor.ai;
-  const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!anyoneHasFlor2&&TT_G.florChal===null;
-  let html=`<div class="mb-row">
-    <button class="mb mb-yes" onclick="acceptTruco()">Quero!</button>
-    <button class="mb mb-no" onclick="refuseTruco()">Correr (${fuga}pt)</button>
-  </div>`;
-  if(canRaise)html+=`<button class="mb mb-raise" onclick="humanRaiseTruco(${lvl+1})">⬆ ${TT_TN[lvl+1]}!</button>`;
-  if(canEnv){
-    html+=`<hr class="divider"><div class="sec-mini">Pedir Envido antes de responder:</div>
-    <div class="mb-row">
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('envido')">Envido<span class="mb-note">2pts aceito · 1pt recusado</span></button>
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('real_envido')">Real Env.<span class="mb-note">3pts aceito · 1pt recusado</span></button>
-      <button class="mb mb-sec" style="font-size:.7rem" onclick="humanEnvidoFromTruco('falta_envido')">Falta Env.<span class="mb-note">${falta}pts aceito · 1pt recusado</span></button>
-    </div>`;
+  TT_G._trucoAnswered=false;
+  const call=document.getElementById('g2-call');
+  if(call){
+    call.innerHTML=`<span class="g2-call-av">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
+    call.classList.remove('hidden');
   }
-  document.getElementById('mt-btns').innerHTML=html;
-  openModal('m-truco');setPh('🔥 '+TT_TN[lvl],'ph-truco');
+  renderTable();renderGameInfo();renderSideBtns();
+  setPh('🔥 '+TT_TN[lvl],'ph-truco');
 }
 
 function acceptTruco(){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();
   closeModal('m-truco');SFX.click();
   addHist(`Você aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_TN[TT_G.truLvl]} aceito! 🔥`,'info');
   let nt=TT_G.truChal;
@@ -1484,6 +1530,7 @@ function acceptTruco(){
 }
 
 function refuseTruco(){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
@@ -1494,6 +1541,7 @@ function refuseTruco(){
 }
 
 function humanRaiseTruco(lvl){
+  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.truco();
   TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);setTimeout(aiRespondTruco,1500);
@@ -1583,6 +1631,7 @@ function humanCounter(action){
   addHist(`Você subiu para ${action.replace(/_/g,' ')}! (${newBet}pts)`);
   SFX.envido();
   // Mostrar modal de espera enquanto a IA decide
+  renderSideBtns();
   showEnvidoReceived(action,newBet);
   setTimeout(aiRespondEnvido,1700);
 }
@@ -7916,6 +7965,9 @@ function renderTeamSeats(state) {
   const game = document.getElementById('online-game');
   board.hidden = !state;
   game.classList.toggle('team-mode', Boolean(state));
+  // O relógio da jogada mora no assento da vez nas duplas; volta pro lugar antes de redesenhar.
+  const turnTimer = document.getElementById('og-turn-timer');
+  if (turnTimer && board.contains(turnTimer)) game.insertBefore(turnTimer, game.querySelector('.og-opp-strip'));
   if (!state) {
     delete board.dataset.rendered;
     return;
@@ -7935,23 +7987,42 @@ function renderTeamSeats(state) {
   const cards = new Map(played.map(entry => [entry.player, entry.card]));
   const participants = [...state.participants].sort((a, b) => a.seat - b.seat);
   const winner = participants.find(player => player.role === state.lastTrick?.winningPlayer);
-  const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
+  const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, state.handMano, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
   if (board.dataset.rendered === boardKey) return;
   board.dataset.rendered = boardKey;
   vira.textContent = state.vira ? `Vira: ${state.vira.rank === 1 ? 'A' : state.vira.rank} ${state.vira.suit}` : '';
 
   seats.dataset.teamSize = String(state.teamSize);
+  // Tu embaixo; os outros em volta da mesa, na ordem em que jogam (o próximo à tua direita).
+  const me = participants.find(player => player.role === state.myRole);
+  const total = participants.length;
+  const positions = total === 4 ? ['bottom', 'right', 'top', 'left'] : ['bottom', 'right', 'top-right', 'top', 'top-left', 'left'];
   seats.replaceChildren(...participants.map(player => {
     const seat = document.createElement('article');
     seat.className = 'og-seat';
     seat.dataset.seat = player.role;
     seat.dataset.team = player.team;
+    const offset = me ? ((player.seat - me.seat) % total + total) % total : 0;
+    seat.dataset.pos = positions[offset] || 'top';
+    seat.classList.toggle('is-me', player.role === state.myRole);
+    seat.classList.toggle('is-partner', player.role !== state.myRole && player.team === state.team);
     seat.classList.toggle('is-current', player.role === activeSeat);
     if (player.role === activeSeat) seat.setAttribute('aria-current', 'true');
 
+    const avatar = document.createElement('div');
+    avatar.className = 'og-seat-avatar';
+    avatar.setAttribute('aria-hidden', 'true');
+    avatar.textContent = (player.userName || '?').trim().charAt(0).toUpperCase();
+    if (player.role === state.handMano) {
+      const mao = document.createElement('span');
+      mao.className = 'og-seat-mao';
+      mao.textContent = 'mão';
+      avatar.appendChild(mao);
+    }
     const label = document.createElement('div');
     label.className = 'og-seat-label';
-    label.textContent = `Equipe ${player.team} · ${player.role === state.myRole ? 'Você' : 'Lugar ' + player.seat}`;
+    label.textContent = player.role === state.myRole ? 'Tu'
+      : player.team === state.team ? 'teu parceiro' : `Equipe ${player.team}`;
     const name = document.createElement('strong');
     name.className = 'og-seat-name';
     name.textContent = player.userName;
@@ -7965,12 +8036,20 @@ function renderTeamSeats(state) {
       slot.classList.toggle('og-winning-card', showLastTrick && player.role === winner?.role);
       renderReadableCard(slot, card, true);
     } else if (player.role !== state.myRole && state.cardCounts[player.role] > 0) {
-      const back = document.createElement('img');
-      back.src = CARD_BACK;
-      back.alt = '';
-      slot.appendChild(back);
+      // Verso igual ao das outras mesas: uma carta virada para cada carta na mão.
+      slot.classList.add('og-seat-backs');
+      slot.setAttribute('aria-label', `${state.cardCounts[player.role]} ${state.cardCounts[player.role] === 1 ? 'carta' : 'cartas'} na mão`);
+      for (let i = 0; i < state.cardCounts[player.role]; i++) {
+        const back = document.createElement('div');
+        back.className = 'ai-bk';
+        const img = document.createElement('img');
+        img.src = CARD_BACK;
+        img.alt = '';
+        back.appendChild(img);
+        slot.appendChild(back);
+      }
     }
-    seat.append(label, name, slot);
+    seat.append(avatar, name, label, slot);
     return seat;
   }));
 
@@ -7996,6 +8075,14 @@ function normalizeTeamStateForTable(state) {
     canEnvido: isMyTurn && !state.envidoResolved && !state.playedFirst?.[state.turn] && !hasTeamFlor,
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved,
   };
+}
+
+// Nome da jogada em cima e o que ela vale embaixo, igual à mesa contra o computador.
+function setOnlineBtnLabel(button, title, sub) {
+  const t = document.createElement('span'); t.className = 'sb-t'; t.textContent = title;
+  const s = document.createElement('span'); s.className = 'sb-s'; s.textContent = sub;
+  button.replaceChildren(t, s);
+  button.setAttribute('aria-label', `${title}, ${sub}`);
 }
 
 function renderOnlineGame(state) {
@@ -8067,6 +8154,9 @@ function renderOnlineGame(state) {
       turnTimerEl.style.display = 'none';
       if (window._ogTurnTimerInterval) { clearInterval(window._ogTurnTimerInterval); window._ogTurnTimerInterval = null; }
     }
+    // Nas duplas a barrinha fica embaixo do jogador da vez.
+    const currentSeatEl = teamState ? document.querySelector('#og-team-seats .og-seat.is-current') : null;
+    if (currentSeatEl && turnTimerEl.parentElement !== currentSeatEl) currentSeatEl.appendChild(turnTimerEl);
   }
   // ── Opponent name strip ──
   const oppNameStrip = document.getElementById('og-opp-name-strip');
@@ -8203,8 +8293,10 @@ function renderOnlineGame(state) {
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
   const showActions = !resolvedTrick && isMyTurn;
+  // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
+  const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const actionsKey = showActions
-    ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor])
+    ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
     : '';
   // Updates with the same actions must preserve focus and the target of a tap.
   if (actionsEl.dataset.actionsKey === actionsKey) return;
@@ -8215,8 +8307,8 @@ function renderOnlineGame(state) {
     if (state.canTruco) {
       const trucoBtn = document.createElement('button');
       trucoBtn.className = 'sb sb-truco';
-      const tLvl = state.trucoLevel || 1;
-      trucoBtn.textContent = tLvl <= 1 ? '🔥 Truco' : tLvl === 2 ? '🔥 Retruco' : '💀 Vale 4';
+      const nextLvl = Math.min((state.trucoLevel || 1) + 1, 4);
+      setOnlineBtnLabel(trucoBtn, TT_TN[nextLvl], 'vale ' + TT_TP[nextLvl]);
       trucoBtn.onclick = () => emitOnlineGameplayAction('call_truco', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8227,7 +8319,7 @@ function renderOnlineGame(state) {
     if (state.canEnvido) {
       const envidoBtn = document.createElement('button');
       envidoBtn.className = 'sb sb-envido';
-      envidoBtn.textContent = '🎯 Envido';
+      setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
       envidoBtn.onclick = openOnlineEnvidoPicker;
       actionsEl.appendChild(envidoBtn);
     }
@@ -8235,7 +8327,7 @@ function renderOnlineGame(state) {
     if (state.canFlor) {
       const florBtn = document.createElement('button');
       florBtn.className = 'sb sb-flor';
-      florBtn.textContent = '🌸 Flor';
+      setOnlineBtnLabel(florBtn, 'Flor', 'tens ' + myHandPts);
       florBtn.onclick = () => emitOnlineGameplayAction('call_flor', { action: 'flor' }, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8246,7 +8338,7 @@ function renderOnlineGame(state) {
     if (!state.isTeamGame) {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'sb sb-fold';
-      foldBtn.textContent = '🏳 Correr';
+      setOnlineBtnLabel(foldBtn, 'Correr', 'perde 1');
       foldBtn.onclick = () => sio.emit('fold_hand', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();
@@ -8318,6 +8410,8 @@ function showOnlineTrucoModal(data) {
   const name = TT_TN[level];
   const points = TT_TP[level];
   const previousPoints = TT_TP[level - 1];
+  // Correr do Truco entrega 1; do Retruco e do Vale Quatro, o nível anterior.
+  const refusePoints = level === 2 ? 1 : previousPoints;
   const nextName = TT_TN[level + 1];
   if (!name || !previousPoints) return;
   const current = document.getElementById('m-online-truco');
@@ -8330,11 +8424,11 @@ function showOnlineTrucoModal(data) {
       <div class="sheet online-truco-sheet">
         <div class="sh-ttl" id="online-truco-title">${name}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
-        <div class="sh-stakes"><strong>${points} pontos</strong> em jogo · Correr concede ${previousPoints} ${previousPoints === 1 ? 'ponto' : 'pontos'}</div>
+        <div class="sh-stakes"><strong>${points} pontos</strong> em jogo · Correr concede ${refusePoints} ${refusePoints === 1 ? 'ponto' : 'pontos'}</div>
         <div class="mbtns">
-          <button type="button" class="mb mb-yes" onclick="respondToOnlineBid('m-online-truco', 'accept_truco')">Aceitar</button>
-          ${nextName ? `<button type="button" class="mb mb-raise" onclick="respondToOnlineBid('m-online-truco', 'raise_truco')">Pedir ${nextName} · ${TT_TP[level + 1]} pontos</button>` : ''}
-          <button type="button" class="mb mb-no" onclick="respondToOnlineBid('m-online-truco', 'refuse_truco')">Correr</button>
+          <button type="button" class="mb mb-yes" onclick="respondToOnlineBid('m-online-truco', 'accept_truco')">Aceitar <span class="mb-note">vale ${points}</span></button>
+          ${nextName ? `<button type="button" class="mb mb-raise" onclick="respondToOnlineBid('m-online-truco', 'raise_truco')">${nextName} <span class="mb-note">vale ${TT_TP[level + 1]}</span></button>` : ''}
+          <button type="button" class="mb mb-no" onclick="respondToOnlineBid('m-online-truco', 'refuse_truco')">Correr <span class="mb-note">perde ${refusePoints}</span></button>
         </div>
       </div>
     </div>`);
