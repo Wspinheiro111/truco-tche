@@ -2,7 +2,12 @@ import { describe, expect, it } from "vitest";
 import {
   COUNTDOWN_SECONDS,
   countdownSecondsFrom,
+  daysUntil,
+  expiringSoon,
   formatCentsBrl,
+  formatDocument,
+  readPanelFields,
+  weightedOrder,
   parseBrlToCents,
   SIDE_CAROUSEL_MS,
   nextIndex,
@@ -92,5 +97,51 @@ describe("espaços de patrocinador", () => {
     expect(Number.isNaN(parseBrlToCents("mil reais"))).toBe(true);
     expect(formatCentsBrl(150000)).toBe("1.500,00");
     expect(formatCentsBrl(null)).toBe("");
+  });
+
+  it("plano ouro aparece 3x, prata 2x e bronze 1x, intercalados", () => {
+    const order = weightedOrder([
+      { id: 1, plan: "ouro" },
+      { id: 2, plan: "prata" },
+      { id: 3, plan: "bronze" },
+      { id: 4, plan: null },
+    ]).map(s => s.id);
+    expect(order).toEqual([1, 2, 3, 4, 1, 2, 1]);
+  });
+
+  it("CNPJ e CPF aparecem formatados", () => {
+    expect(formatDocument("11222333000181")).toBe("11.222.333/0001-81");
+    expect(formatDocument("52998224725")).toBe("529.982.247-25");
+    expect(formatDocument(null)).toBe("");
+  });
+
+  it("avisa patrocínio ativo que vence em até 7 dias", () => {
+    const today = "2026-12-01";
+    expect(daysUntil("2026-12-08", today)).toBe(7);
+    const list = [
+      { name: "A", active: 1, endDate: "2026-12-01" },
+      { name: "B", active: 1, endDate: "2026-12-08" },
+      { name: "C", active: 1, endDate: "2026-12-09" },
+      { name: "D", active: 1, endDate: "2026-11-30" },
+      { name: "E", active: 0, endDate: "2026-12-03" },
+      { name: "F", active: 1, endDate: null },
+    ];
+    expect(expiringSoon(list, today).map(s => s.name)).toEqual(["A", "B"]);
+  });
+
+  it("lê os dados do patrocinador e recusa formato errado", () => {
+    const form = (values: Record<string, string>) => (id: string) => values[id] ?? "";
+    const ok = readPanelFields(form({
+      "sf-value": "1.500,00", "sf-plan": "ouro", "sf-document": "11.222.333/0001-81", "sf-payment": "pago",
+      "sf-contact-name": "Ana", "sf-contact-phone": "(55) 99999-9999", "sf-contact-email": "ana@exemplo.com.br", "sf-notes": "Renova em março",
+    }));
+    expect(ok.data).toEqual({
+      sponsorshipValueCents: 150000, document: "11222333000181", plan: "ouro", paymentStatus: "pago",
+      contactName: "Ana", contactPhone: "(55) 99999-9999", contactEmail: "ana@exemplo.com.br", notes: "Renova em março",
+    });
+    expect(readPanelFields(form({})).data).toMatchObject({ sponsorshipValueCents: null, plan: "bronze", paymentStatus: "pendente", document: null });
+    expect(readPanelFields(form({ "sf-value": "mil" })).error).toMatch(/Valor/);
+    expect(readPanelFields(form({ "sf-document": "123" })).error).toMatch(/CNPJ/);
+    expect(readPanelFields(form({ "sf-contact-email": "ana@" })).error).toMatch(/E-mail/);
   });
 });

@@ -16,7 +16,58 @@ import { storagePut } from "./storage";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
 
-const sponsorshipValueCents = z.number().int().min(0).max(1_000_000_000).nullable().optional();
+const onlyDigits = (v: string) => v.replace(/\D/g, "");
+
+/** Confere os dígitos verificadores de CPF (11) ou CNPJ (14). */
+export function isValidCpfCnpj(value: string): boolean {
+  const d = onlyDigits(value);
+  if (/^(\d)\1+$/.test(d)) return false;
+  const digit = (base: string, weights: number[]) => {
+    const sum = weights.reduce((acc, w, i) => acc + Number(base[i]) * w, 0);
+    const r = sum % 11;
+    return r < 2 ? 0 : 11 - r;
+  };
+  if (d.length === 11) {
+    const d1 = digit(d, [10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    const d2 = digit(d, [11, 10, 9, 8, 7, 6, 5, 4, 3, 2]);
+    return d1 === Number(d[9]) && d2 === Number(d[10]);
+  }
+  if (d.length === 14) {
+    const d1 = digit(d, [5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    const d2 = digit(d, [6, 5, 4, 3, 2, 9, 8, 7, 6, 5, 4, 3, 2]);
+    return d1 === Number(d[12]) && d2 === Number(d[13]);
+  }
+  return false;
+}
+
+// Dados internos do patrocínio: só o painel vê, nunca vão para o jogo.
+const privateFields = {
+  sponsorshipValueCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  contactName: z.string().trim().max(200).nullable().optional(),
+  contactPhone: z.string().trim().max(40).nullable().optional(),
+  contactEmail: z.union([z.string().trim().email().max(200), z.literal("")]).nullable().optional(),
+  paymentStatus: z.enum(["pendente", "pago"]).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  document: z.union([z.string().refine(isValidCpfCnpj, "CNPJ ou CPF inválido"), z.literal("")])
+    .nullable().optional()
+    .transform(v => (v ? onlyDigits(v) : v === "" ? null : v)),
+  plan: z.enum(["ouro", "prata", "bronze"]).optional(),
+};
+
+/** O que o jogo pode ver de um patrocinador. */
+export function publicSponsor<T extends Record<string, unknown>>(s: T) {
+  const {
+    sponsorshipValueCents: _valor,
+    contactName: _nome,
+    contactPhone: _telefone,
+    contactEmail: _email,
+    paymentStatus: _pagamento,
+    notes: _obs,
+    document: _doc,
+    ...rest
+  } = s;
+  return rest;
+}
 
 const sponsorUrl = z.string().url().refine(value => new URL(value).protocol === "https:", "URL de patrocinador deve usar HTTPS");
 
@@ -33,8 +84,7 @@ export const sponsorRouter = router({
         if (s.endDate && s.endDate < today) return false;
         return true;
       })
-      // O valor do patrocínio é só do painel: nunca vai para o jogo.
-      .map(({ sponsorshipValueCents: _valor, ...publicSponsor }) => publicSponsor);
+      .map(publicSponsor);
   }),
 
   /**
@@ -88,7 +138,7 @@ export const sponsorRouter = router({
         displayOrder: z.number().min(0).default(0),
         slideDuration: z.number().min(3).max(60).default(8),
         dailyImpressionGoal: z.number().min(0).default(0),
-        sponsorshipValueCents,
+        ...privateFields,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })
@@ -114,7 +164,7 @@ export const sponsorRouter = router({
         displayOrder: z.number().min(0).optional(),
         slideDuration: z.number().min(3).max(60).optional(),
         dailyImpressionGoal: z.number().min(0).optional(),
-        sponsorshipValueCents,
+        ...privateFields,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })

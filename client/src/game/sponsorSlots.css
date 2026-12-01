@@ -48,3 +48,14 @@ a.tt-sp-side-card{cursor:pointer}
 @keyframes ttSpFade{from{opacity:0}to{opacity:1}}
 @keyframes ttSpPop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
 @media (prefers-reduced-motion:reduce){.tt-sp-side-card,.tt-sp-count-num.pop{animation:none}}
+
+/* Painel: dados do patrocinador */
+.tt-sp-extra{display:flex;flex-direction:column;gap:.55rem}
+.tt-sp-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.tt-sp-extra textarea{resize:vertical;font-family:inherit}
+.tt-sp-row-extra{color:#c9b98f;font-size:.7rem;margin-top:.15rem}
+.tt-sp-row-extra.pendente{color:#f0b93a}
+.tt-sp-expiring{
+  margin:0 0 .7rem;padding:.6rem .8rem;border-radius:10px;font-size:.8rem;line-height:1.35;
+  background:rgba(240,185,58,.12);border:1px solid #f0b93a;color:#f7e7c4;
+}

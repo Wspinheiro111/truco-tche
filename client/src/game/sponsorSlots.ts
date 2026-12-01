@@ -19,7 +19,23 @@ export type SlotSponsor = {
   mediaUrl: string;
   mediaType?: "image" | "video" | null;
   linkUrl?: string | null;
+  plan?: "ouro" | "prata" | "bronze" | null;
 };
+
+/** Quantas vezes cada plano aparece a cada volta do rodízio. */
+export const PLAN_WEIGHT = { ouro: 3, prata: 2, bronze: 1 } as const;
+
+/**
+ * Rodízio com peso pelo plano, intercalado: ouro A, prata B, bronze C
+ * vira A, B, C, A, B, A (A aparece 3x, B 2x, C 1x por volta).
+ */
+export function weightedOrder<T extends { plan?: string | null }>(list: T[]): T[] {
+  const w = (s: T) => PLAN_WEIGHT[(s.plan as keyof typeof PLAN_WEIGHT) ?? "bronze"] ?? 1;
+  const rounds = Math.max(0, ...list.map(w));
+  const out: T[] = [];
+  for (let r = 0; r < rounds; r++) for (const s of list) if (w(s) > r) out.push(s);
+  return out;
+}
 
 export const SIDE_CAROUSEL_MS = 25_000;
 export const COUNTDOWN_SECONDS = 5;
@@ -36,7 +52,9 @@ declare global {
     startGame?: AnyFn;
     renderSponsorBanner?: AnyFn;
     trpcMutation?: AnyFn;
+    trpcQuery?: AnyFn;
     openSponsorForm?: AnyFn;
+    loadAdminSponsors?: AnyFn;
     sio?: { on: (event: string, cb: AnyFn) => void } | null;
   }
 }
@@ -213,7 +231,8 @@ function stopSide() {
 async function startSide() {
   if (!isGameScreenOn() || !wide()) return stopSide();
   if (sideTimer) return; // já rodando
-  const list = await loadSponsors();
+  const unique = await loadSponsors();
+  const list = weightedOrder(unique);
   if (!list.length || !isGameScreenOn() || !wide()) return stopSide();
   const el = sideEl();
   const slot = el.querySelector<HTMLElement>(".tt-sp-side-slot")!;
@@ -223,9 +242,9 @@ async function startSide() {
     const s = list[i];
     slot.replaceChildren(sponsorMedia(s, "tt-sp-side-card"));
     dots.replaceChildren(
-      ...list.map((_, j) => {
+      ...unique.map(u => {
         const d = document.createElement("span");
-        if (j === i) d.className = "on";
+        if (u.id === s.id) d.className = "on";
         return d;
       }),
     );
@@ -267,7 +286,7 @@ let openingIdx: number | null = null;
 let cancelCountdown: (() => void) | null = null;
 
 async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECONDS): Promise<void> {
-  const list = await loadSponsors();
+  const list = weightedOrder(await loadSponsors());
   if (!list.length) return after();
   cancelCountdown?.();
   openingIdx = nextIndex(list.length, openingIdx);
@@ -312,7 +331,7 @@ async function showOpeningCountdown(after: () => void, seconds = COUNTDOWN_SECON
 // ─── Ganchos no runtime legado ────────────────────────────────────────────
 
 function wrapGlobal(
-  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "openSponsorForm",
+  name: "show" | "startGame" | "renderSponsorBanner" | "trpcMutation" | "trpcQuery" | "openSponsorForm" | "loadAdminSponsors",
   make: (orig: AnyFn) => AnyFn) {
   const orig = window[name];
   if (typeof orig !== "function" || (orig as any).__ttSponsor) return;
@@ -374,7 +393,7 @@ export function installSponsorSlots(): void {
     }
   });
 
-  installSponsorValueField();
+  installPanelFields();
 
   hookSocket();
   setInterval(hookSocket, 2000);
@@ -396,11 +415,13 @@ function addPanelHint() {
   hint.id = "tt-sp-form-hint";
   hint.className = "tt-sp-form-hint";
   hint.textContent =
-    "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador. O clique abre o link numa aba nova.";
+    "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador; o clique abre o link numa aba nova. O plano define quantas vezes aparece: ouro 3x, prata 2x, bronze 1x. Valor, CNPJ/CPF, contato, pagamento e observações ficam só no painel.";
   form.insertAdjacentElement("afterend", hint);
 }
 
-// ─── Valor do patrocínio (painel) ─────────────────────────────────────────
+// ─── Painel: dados do patrocinador ────────────────────────────────────────
+// Campos internos (valor, CNPJ/CPF, plano, contato, pagamento, observações).
+// Ficam só no painel; o servidor nunca manda para o jogo.
 
 /** "1.500,00", "1500", "R$ 1.500,5" → centavos. Vazio → null. Inválido → NaN. */
 export function parseBrlToCents(text: string): number | null {
@@ -417,44 +438,260 @@ export function formatCentsBrl(cents: number | null | undefined): string {
   return (cents / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
-function installSponsorValueField() {
+/** CNPJ 00.000.000/0000-00 ou CPF 000.000.000-00 a partir dos dígitos. */
+export function formatDocument(value: string | null | undefined): string {
+  const d = String(value ?? "").replace(/\D/g, "");
+  if (d.length === 14) return d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+  if (d.length === 11) return d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, "$1.$2.$3-$4");
+  return d;
+}
+
+/** Dias até a data de fim (AAAA-MM-DD), contando de hoje. */
+export function daysUntil(endDate: string | null | undefined, today: string): number | null {
+  if (!endDate) return null;
+  const end = Date.parse(`${endDate}T00:00:00Z`);
+  const now = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(end) || !Number.isFinite(now)) return null;
+  return Math.round((end - now) / 86_400_000);
+}
+
+export const EXPIRY_WARNING_DAYS = 7;
+
+type PanelSponsor = SlotSponsor & {
+  active?: boolean | number;
+  endDate?: string | null;
+  sponsorshipValueCents?: number | null;
+  document?: string | null;
+  contactName?: string | null;
+  contactPhone?: string | null;
+  contactEmail?: string | null;
+  paymentStatus?: "pendente" | "pago" | null;
+  notes?: string | null;
+};
+
+function field(labelText: string, input: HTMLElement): HTMLLabelElement {
+  const label = document.createElement("label");
+  label.append(`${labelText} `, input);
+  return label;
+}
+
+function textInput(id: string, opts: { type?: string; placeholder?: string; max?: number; mode?: string } = {}) {
+  const input = document.createElement("input");
+  input.id = id;
+  input.className = "la-input";
+  input.type = opts.type ?? "text";
+  if (opts.placeholder) input.placeholder = opts.placeholder;
+  if (opts.max) input.maxLength = opts.max;
+  if (opts.mode) input.inputMode = opts.mode;
+  return input;
+}
+
+function select(id: string, options: Array<[string, string]>) {
+  const el = document.createElement("select");
+  el.id = id;
+  el.className = "la-input la-select";
+  for (const [value, text] of options) {
+    const o = document.createElement("option");
+    o.value = value;
+    o.textContent = text;
+    el.appendChild(o);
+  }
+  return el;
+}
+
+function addPanelFields() {
   const link = document.getElementById("sf-link")?.closest("label");
-  if (link && !document.getElementById("sf-value")) {
-    const label = document.createElement("label");
-    label.textContent = "Valor do patrocínio (R$) ";
-    const input = document.createElement("input");
-    input.id = "sf-value";
-    input.className = "la-input";
-    input.type = "text";
-    input.inputMode = "decimal";
-    input.placeholder = "Ex.: 1.500,00";
-    input.maxLength = 20;
-    label.appendChild(input);
-    link.insertAdjacentElement("afterend", label);
+  if (!link || document.getElementById("tt-sp-extra")) return;
+  const box = document.createElement("div");
+  box.id = "tt-sp-extra";
+  box.className = "tt-sp-extra";
+
+  const notes = document.createElement("textarea");
+  notes.id = "sf-notes";
+  notes.className = "la-input";
+  notes.rows = 2;
+  notes.maxLength = 2000;
+  notes.placeholder = "Anotações internas";
+
+  const grid = (...items: HTMLElement[]) => {
+    const g = document.createElement("div");
+    g.className = "tt-sp-grid";
+    g.append(...items);
+    return g;
+  };
+
+  box.append(
+    grid(
+      field("Valor do patrocínio (R$)", textInput("sf-value", { placeholder: "Ex.: 1.500,00", max: 20, mode: "decimal" })),
+      field("Plano", select("sf-plan", [["bronze", "Bronze (1x)"], ["prata", "Prata (2x)"], ["ouro", "Ouro (3x)"]])),
+    ),
+    grid(
+      field("CNPJ ou CPF", textInput("sf-document", { placeholder: "Para nota ou recibo", max: 18, mode: "numeric" })),
+      field("Pagamento", select("sf-payment", [["pendente", "Pendente"], ["pago", "Pago"]])),
+    ),
+    field("Contato (nome)", textInput("sf-contact-name", { max: 200 })),
+    grid(
+      field("Telefone", textInput("sf-contact-phone", { type: "tel", max: 40, placeholder: "(55) 99999-9999" })),
+      field("E-mail", textInput("sf-contact-email", { type: "email", max: 200 })),
+    ),
+    field("Observações", notes),
+  );
+  link.insertAdjacentElement("afterend", box);
+}
+
+const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value.trim() ?? "";
+const setVal = (id: string, v: string) => {
+  const el = document.getElementById(id) as HTMLInputElement | null;
+  if (el) el.value = v;
+};
+
+function fillPanelFields(s: PanelSponsor | undefined) {
+  setVal("sf-value", formatCentsBrl(s?.sponsorshipValueCents ?? null));
+  setVal("sf-plan", s?.plan ?? "bronze");
+  setVal("sf-document", formatDocument(s?.document));
+  setVal("sf-payment", s?.paymentStatus ?? "pendente");
+  setVal("sf-contact-name", s?.contactName ?? "");
+  setVal("sf-contact-phone", s?.contactPhone ?? "");
+  setVal("sf-contact-email", s?.contactEmail ?? "");
+  setVal("sf-notes", s?.notes ?? "");
+}
+
+/** Lê o formulário. Devolve erro em texto se algo estiver fora do formato. */
+export function readPanelFields(get: (id: string) => string): { data?: Record<string, unknown>; error?: string } {
+  const cents = parseBrlToCents(get("sf-value"));
+  if (Number.isNaN(cents)) return { error: "Valor do patrocínio inválido. Use, por exemplo, 1.500,00" };
+  const doc = get("sf-document").replace(/\D/g, "");
+  if (doc && doc.length !== 11 && doc.length !== 14) return { error: "CNPJ ou CPF incompleto" };
+  const email = get("sf-contact-email");
+  if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return { error: "E-mail do contato inválido" };
+  const plan = get("sf-plan");
+  const payment = get("sf-payment");
+  return {
+    data: {
+      sponsorshipValueCents: cents,
+      document: doc || null,
+      plan: plan === "ouro" || plan === "prata" ? plan : "bronze",
+      paymentStatus: payment === "pago" ? "pago" : "pendente",
+      contactName: get("sf-contact-name") || null,
+      contactPhone: get("sf-contact-phone") || null,
+      contactEmail: email || null,
+      notes: get("sf-notes") || null,
+    },
+  };
+}
+
+/** Patrocinadores ativos que vencem em até 7 dias (inclusive hoje). */
+export function expiringSoon<T extends { endDate?: string | null; active?: boolean | number }>(list: T[], today: string): T[] {
+  return list.filter(s => {
+    if (!s.active) return false;
+    const d = daysUntil(s.endDate, today);
+    return d !== null && d >= 0 && d <= EXPIRY_WARNING_DAYS;
+  });
+}
+
+let lastAdminList: PanelSponsor[] = [];
+
+function brDate(iso: string) {
+  const [y, m, d] = iso.split("-");
+  return `${d}/${m}/${y}`;
+}
+
+async function annotateAdminList() {
+  const list = document.getElementById("admin-sponsor-list");
+  if (!list) return;
+  const today = new Date().toISOString().slice(0, 10);
+
+  // Cliques de sempre, por patrocinador (a aba Métricas já soma por período).
+  const clicks = new Map<number, number>();
+  try {
+    const rows = (await window.trpcQuery?.("sponsor.metrics")) as Array<{ sponsorId: number; eventType: string; total: number }> | undefined;
+    for (const r of rows ?? []) if (r.eventType === "click") clicks.set(r.sponsorId, Number(r.total) || 0);
+  } catch {
+    /* sem métricas, segue sem o número */
+  }
+
+  for (const s of lastAdminList) {
+    const btn = list.querySelector(`button[onclick="editSponsor(${s.id})"]`);
+    const row = btn?.closest<HTMLElement>("div[style*='border-radius:10px']");
+    const meta = row?.querySelector<HTMLElement>("div[style*='flex:1'] > div:nth-child(2)");
+    if (!row || !meta || row.querySelector(".tt-sp-row-extra")) continue;
+    // "Topo/Rodapé" e "8s" eram das faixas antigas.
+    meta.textContent = (meta.textContent ?? "").replace(/^(Topo|Rodapé) • /, "").replace(/ • \d+s/, "");
+    const extra = document.createElement("div");
+    extra.className = "tt-sp-row-extra";
+    const plan = { ouro: "Ouro", prata: "Prata", bronze: "Bronze" }[s.plan ?? "bronze"] ?? "Bronze";
+    const parts = [
+      plan,
+      s.sponsorshipValueCents != null ? `R$ ${formatCentsBrl(s.sponsorshipValueCents)}` : "",
+      s.paymentStatus === "pago" ? "Pago" : "Pagamento pendente",
+      `${(clicks.get(s.id) ?? 0).toLocaleString("pt-BR")} cliques`,
+      s.contactName ? `Contato: ${s.contactName}` : "",
+    ].filter(Boolean);
+    extra.textContent = parts.join(" • ");
+    if (s.paymentStatus !== "pago") extra.classList.add("pendente");
+    meta.insertAdjacentElement("afterend", extra);
+  }
+
+  // Aviso no topo: patrocínios que vencem em até 7 dias.
+  document.getElementById("tt-sp-expiring")?.remove();
+  const soon = expiringSoon(lastAdminList, today);
+  if (soon.length) {
+    const warn = document.createElement("div");
+    warn.id = "tt-sp-expiring";
+    warn.className = "tt-sp-expiring";
+    warn.setAttribute("role", "status");
+    const items = soon
+      .map(s => {
+        const d = daysUntil(s.endDate, today)!;
+        return `${s.name} (${d === 0 ? "vence hoje" : `vence em ${d} ${d === 1 ? "dia" : "dias"}`}, ${brDate(s.endDate!)})`;
+      })
+      .join("; ");
+    warn.textContent = `⚠️ Renovar: ${items}.`;
+    list.insertAdjacentElement("beforebegin", warn);
+  }
+}
+
+function installPanelFields() {
+  addPanelFields();
+  // "Posição" e "Duração" só serviam às faixas antigas, que saíram.
+  for (const id of ["sf-position", "sf-duration"]) {
+    const label = document.getElementById(id)?.closest("label");
+    if (label) label.style.display = "none";
   }
 
   // Abrir o formulário: preenche (editar) ou limpa (novo).
   wrapGlobal("openSponsorForm", orig => function (this: unknown, ...args: unknown[]) {
     const r = orig.apply(this, args);
-    const input = document.getElementById("sf-value") as HTMLInputElement | null;
-    const sponsor = args[0] as { sponsorshipValueCents?: number | null } | undefined;
-    if (input) input.value = formatCentsBrl(sponsor?.sponsorshipValueCents ?? null);
+    fillPanelFields(args[0] as PanelSponsor | undefined);
     return r;
   });
 
-  // Salvar: manda o valor junto com o resto do cadastro.
+  // Salvar: manda os dados internos junto com o resto do cadastro.
   wrapGlobal("trpcMutation", orig => function (this: unknown, ...args: unknown[]) {
     const [path, payload] = args as [string, Record<string, unknown> | undefined];
-    if ((path === "sponsor.create" || path === "sponsor.update") && payload) {
-      const input = document.getElementById("sf-value") as HTMLInputElement | null;
-      if (input) {
-        const cents = parseBrlToCents(input.value);
-        if (Number.isNaN(cents)) {
-          return Promise.reject(new Error("Valor do patrocínio inválido. Use, por exemplo, 1.500,00"));
-        }
-        args = [path, { ...payload, sponsorshipValueCents: cents }, ...args.slice(2)];
-      }
+    if ((path === "sponsor.create" || path === "sponsor.update") && payload && document.getElementById("tt-sp-extra")) {
+      const { data, error } = readPanelFields(val);
+      if (error) return Promise.reject(new Error(error));
+      args = [path, { ...payload, ...data }, ...args.slice(2)];
     }
     return orig.apply(this, args);
+  });
+
+  // Lista do painel: guarda o que veio e completa cada linha.
+  wrapGlobal("trpcQuery", orig => function (this: unknown, ...args: unknown[]) {
+    const r = orig.apply(this, args);
+    if (args[0] === "sponsor.listAll" && r && typeof (r as Promise<unknown>).then === "function") {
+      (r as Promise<PanelSponsor[]>).then(list => {
+        if (Array.isArray(list)) lastAdminList = list;
+      }, () => {});
+    }
+    return r;
+  });
+  wrapGlobal("loadAdminSponsors", orig => function (this: unknown, ...args: unknown[]) {
+    const r = Promise.resolve(orig.apply(this, args));
+    return r.then(v => {
+      void annotateAdminList();
+      return v;
+    });
   });
 }
