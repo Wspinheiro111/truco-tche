@@ -158,6 +158,25 @@ async function saidaDaMesa(browser) {
   check('histórico: partidas contra a máquina na mesma lista', !!local && /Contra a máquina/.test(local), (local || 'nenhuma').replace(/\s+/g, ' '));
   const order = await a.page.evaluate(() => [...document.querySelectorAll('#history-body .hist-item')].map(e => e.dataset.kind).join(','));
   check('histórico: mais recente primeiro', order.startsWith('online'), order);
+  // Troca de conta durante a busca: a resposta da conta anterior não aparece.
+  const race = await a.page.evaluate(async () => {
+    const saved = window.localUser;
+    renderHistory();
+    window.localUser = { ...saved, id: -1 };
+    await new Promise(r => setTimeout(r, 1500));
+    const n = document.querySelectorAll('#history-body .hist-item[data-kind="online"]').length;
+    window.localUser = saved;
+    return n;
+  });
+  check('histórico: resposta de outra conta é descartada', race === 0, `${race} partidas online na tela`);
+  // Saída da conta com o Histórico aberto: as partidas online somem.
+  await a.page.evaluate(() => { show('history-scr'); renderHistory(); });
+  await a.page.waitForTimeout(1200);
+  const afterLogout = await a.page.evaluate(() => {
+    window.saveLocalUser(null);
+    return { online: document.querySelectorAll('#history-body .hist-item[data-kind="online"]').length, text: document.getElementById('history-body').innerText };
+  });
+  check('histórico: ao sair da conta, as partidas online somem', afterLogout.online === 0 && /Entre na sua conta/.test(afterLogout.text), `${afterLogout.online} online`);
   void userA;
   await a.context.close();
   await b.context.close();

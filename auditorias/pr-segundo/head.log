@@ -2,19 +2,21 @@ PASSOU  tutorial: botão encontrado
 PASSOU  tutorial sem conta: abre o login
 PASSOU  tutorial sem conta: não abre a mesa vazia — tela da mesa fechada
 PASSOU  chave: criada e salva no servidor —  Chave de Teste 4 participantes · ☁️ salvo 
-PASSOU  chave: continua na tela depois de recarregar — id antes 90, depois 90; tela block
+PASSOU  chave: continua na tela depois de recarregar — id antes 91, depois 91; tela block
 PASSOU  chave: mesmos nomes e confrontos
 PASSOU  chave: conta sem chave ativa fica na montagem — tela none
-PASSOU  saída: partida online começou — sala ANT9
+PASSOU  saída: partida online começou — sala EKY6
 PASSOU  saída: quem sai vê o resultado — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
 PASSOU  saída: quem sai fica no lobby atrás do resultado
 PASSOU  saída: adversário vê a vitória — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
-PASSOU  histórico: partida online de quem saiu aparece — 🌐 Fica 5jcx 01/12, 03:58 · Online · 1V1 0×0 Derrota
-PASSOU  histórico: partidas contra a máquina na mesma lista — 🤠 Partida local de teste 01/12, 02:58 · 3min · Contra a máquina 12×5 Vitória
+PASSOU  histórico: partida online de quem saiu aparece — 🌐 Fica aoug 01/12, 04:01 · Online · 1V1 0×0 Derrota
+PASSOU  histórico: partidas contra a máquina na mesma lista — 🤠 Partida local de teste 01/12, 03:01 · 3min · Contra a máquina 12×5 Vitória
 PASSOU  histórico: mais recente primeiro — online,ai
+PASSOU  histórico: resposta de outra conta é descartada — 0 partidas online na tela
+PASSOU  histórico: ao sair da conta, as partidas online somem — 0 online
 PASSOU  histórico sem conta: convida a entrar para ver as online — Entre na sua conta para ver também as partidas online. Nenhuma partida jogada ainda.
 PASSOU  escape: aiCallTruco mostra o nome literal — Teste <i>&</i> cantou Truco!
 PASSOU  escape: aiCallEnvido mostra o nome literal — Teste <i>&</i> cantou envido! (2pts)
 PASSOU  sem erros de JavaScript
 
-18 de 18 verificações passaram.
+20 de 20 verificações passaram.

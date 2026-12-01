@@ -282,13 +282,19 @@ function onlineHistoryEntry(m,userId){
     result:m.winnerId===userId?'win':'loss'
   };
 }
+// A conta mudou: descarta buscas em andamento e redesenha o Histórico, se estiver aberto.
+function onHistoryAccountChanged(){
+  _historyReq++;
+  if(document.getElementById('history-scr')?.classList.contains('on'))renderHistory();
+}
 function renderHistory(){
   const req=++_historyReq;
   const local=loadLocalHistory().map(e=>({...e,kind:'Contra a máquina'}));
   const body=document.getElementById('history-body');
   const user=window.localUser||null;
   const draw=(online,note)=>{
-    if(req!==_historyReq)return;
+    // Resposta de outra conta (login ou saída durante a busca) não aparece nesta sessão.
+    if(req!==_historyReq||((window.localUser&&window.localUser.id)??null)!==((user&&user.id)??null))return;
     const all=local.concat(online).sort((a,b)=>(b.ts||0)-(a.ts||0));
     const noteHtml=note?`<p class="hist-note" style="color:var(--txt2);font-size:.72rem;text-align:center;margin:0 0 .6rem">${note}</p>`:'';
     if(!all.length){body.innerHTML=noteHtml+'<p style="color:var(--txt3);font-style:italic;text-align:center;padding:2rem">Nenhuma partida jogada ainda.</p>';return;}
@@ -5162,6 +5168,7 @@ async function renderOnlineHistory() {
     else localStorage.removeItem('truco_local_user');
     updateHomeCTA();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
   }
 
   function readNewPassword(id, errorId) {
@@ -5583,6 +5590,7 @@ async function renderOnlineHistory() {
     updateHomeCTA();
     if (u) updateLoggedScreen();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
   };
 
 })();
