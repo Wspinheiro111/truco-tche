@@ -2482,10 +2482,13 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #online-game.team-mode .og-mesa-wrap{min-height:0}
 #online-game.team-mode .og-mesa{min-height:0;height:100%}
 #online-game.team-mode .og-team-board{container-type:size;min-height:0}
-#online-game.team-mode .og-seat-avatar{width:min(54px,11cqh);height:min(54px,11cqh);font-size:min(1.4rem,5cqh)}
-#online-game.team-mode .og-seat-card{width:min(clamp(52px,15vw,84px),11cqh)}
+#online-game.team-mode .og-seat-avatar{width:min(54px,8cqh);height:min(54px,8cqh);font-size:min(1.4rem,3.8cqh)}
+#online-game.team-mode .og-seat-card{width:min(clamp(52px,15vw,84px),9cqh)}
 #online-game.team-mode .og-seat-backs{width:auto}
-#online-game.team-mode .og-seat-backs .ai-bk{width:min(30px,6cqh);height:min(45px,9cqh)}
+#online-game.team-mode .og-seat-backs .ai-bk{width:min(30px,4.6cqh);height:min(45px,7cqh)}
+/* mesmo que a mesa fique justa, a mão fica por cima dela e sempre recebe o toque */
+#online-game.team-mode .og-mesa-wrap{position:relative;z-index:0}
+#online-game.team-mode .og-my-area{position:relative;z-index:1}
 
 /* online: faixa do Truco e vazas lado a lado */
 #online-game .og-call{
