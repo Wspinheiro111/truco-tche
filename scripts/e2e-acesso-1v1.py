@@ -219,6 +219,7 @@ def check_online_1v1(browser, contexts, errors):
     reconnected = refuse_checked = keyboard_checked = False
     renumber_checked = False
     renumber_page = renumber_hand = None
+    drop_checked = False
     reloaded_role = None
     moves = 0
     by_role = {}
@@ -292,6 +293,26 @@ def check_online_1v1(browser, contexts, errors):
             print("1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª", flush=True)
             continue
 
+        if renumber_checked and not drop_checked and other is not renumber_page and len(state["rounds"]) == 1 and not state["cards"]:
+            # A conexão cai e volta sozinha, sem recarregar a página, no meio da mesma mão:
+            # o histórico guardado passa pela retomada porque é a mesma mão (mesmo placar,
+            # vazas e cartas conferem) e a 1ª vaza continua lá.
+            tags_before = other.evaluate("[...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent)")
+            assert tags_before and tags_before[0].startswith("1ª vaza"), f"1v1: antes da queda, a 1ª vaza deveria estar no histórico: {tags_before}"
+            other.evaluate("""() => {
+                window.__reconSeen = false;
+                window.__dropHand = window.sioGameState.handMano;
+                window.sio.on('game_state', d => { if (d.reconnected) window.__reconSeen = true; });
+                window.sio.io.engine.close();
+            }""")
+            other.wait_for_function("window.__reconSeen && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            other.wait_for_timeout(300)
+            tags_after = other.evaluate("[...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent)")
+            assert tags_after == tags_before, f"1v1: depois da reconexão na mesma mão o histórico mudou: {tags_before} -> {tags_after}"
+            print(f"1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: {tags_after}", flush=True)
+            drop_checked = True
+            continue
+
         playable = actor.locator("#og-my-hand .hc:not(.dis)")
         actor.wait_for_function("() => document.querySelector('#og-my-hand .hc:not(.dis)') || window.sioGameState?.phase !== 'playing'")
         if not playable.count():
@@ -322,7 +343,7 @@ def check_online_1v1(browser, contexts, errors):
         raise AssertionError("1v1: tempo esgotado antes do fim da partida")
 
     final = host.evaluate(VIEW)
-    assert reconnected and refuse_checked and keyboard_checked and renumber_checked, (reconnected, refuse_checked, keyboard_checked, renumber_checked)
+    assert reconnected and refuse_checked and keyboard_checked and renumber_checked and drop_checked, (reconnected, refuse_checked, keyboard_checked, renumber_checked, drop_checked)
     for page in pages:
         role = page.evaluate("sioGameState?.myRole")
         recs = check_trick_tags(page, f"1v1 {role}", renumber_hand if page is renumber_page else None)

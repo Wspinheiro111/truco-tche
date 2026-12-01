@@ -5946,6 +5946,7 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    markOnlineTrickGap();
     console.warn('[SIO] Disconnected:', reason);
     if (reason === 'io server disconnect') {
       console.log('[SIO] Server forced disconnect, attempting to reconnect...');
@@ -5985,6 +5986,7 @@ function ensureSocket() {
   // ── Game Events ──
   sio.on('game_started', (data) => {
     sioGameActive = true;
+    resetOnlineTrickHistory();
     scheduleOnlineStateSync();
     // Parar countdown da sala
     stopRoomCountdown();
@@ -6015,6 +6017,7 @@ function ensureSocket() {
       restorePendingOnlineNegotiation(data);
     }
     window._ogOpponentPresence = 'online';
+    syncOnlineTrickHistory(data);
     sioGameState = data;
     if (data && Array.isArray(data.roundWins) && data.roundWins.length === 0 && window._ogResolvedTrick) {
       clearOnlineResolvedTrick();
@@ -7905,22 +7908,68 @@ const SUIT_SYMBOLS = { Espadas: '🗡️', Bastos: '🪵', Copas: '🏆', Ouros:
 const CARD_VALUES_DISPLAY = { 1:'A', 2:'2', 3:'3', 4:'4', 5:'5', 6:'6', 7:'7', 10:'S', 11:'C', 12:'R' };
 window._ogResolvedTrick = window._ogResolvedTrick || null;
 // Vazas já jogadas na mão atual, guardadas aqui conforme o servidor avisa cada uma.
-// Ficam presas à sala e à mão (quem é mão) e cada uma guarda o próprio número e as vazas
-// anteriores como estavam: depois de recarregar, a 2ª continua sendo a 2ª, e nada de uma
-// mesa ou mão passa para outra.
+// Cada vaza guarda o próprio número e as vazas anteriores como estavam: depois de
+// recarregar, a 2ª continua sendo a 2ª. O histórico fica preso à mão: à sala, ao lugar
+// na mesa, a quem é mão e à vira. Como quem é mão e a vira podem se repetir em outra
+// mão, o histórico só sobrevive a uma retomada (reconexão ou sincronização) quando dá
+// para confirmar que é a mesma mão: o placar não mudou (toda mão vale ao menos um ponto)
+// e as vazas conferem com as do servidor. Na dúvida, o histórico é descartado; nunca se
+// inventa vaza.
 window._ogDoneTricks = (window._ogDoneTricks && !Array.isArray(window._ogDoneTricks)) ? window._ogDoneTricks : { key: '', tricks: [] };
+
+function onlineTrickCardId(card) {
+  return card ? `${card.rank}|${String(card.suit || '').toLowerCase()}` : '';
+}
 
 function onlineTrickHandKey(state) {
   if (!state) return '';
-  return [state.roomCode || '', state.handMano || ''].join('|');
+  return [state.roomCode || '', state.myRole || '', state.handMano || '', onlineTrickCardId(state.vira)].join('|');
+}
+
+function onlineTrickScore(state) {
+  const score = state && state.score && typeof state.score === 'object' ? state.score : {};
+  return Object.keys(score).sort().map(side => `${side}:${score[side]}`).join(',');
 }
 
 function onlineTrickStore(key) {
   let store = window._ogDoneTricks;
   if (!store || Array.isArray(store) || store.key !== key) {
-    store = window._ogDoneTricks = { key, tricks: [] };
+    store = window._ogDoneTricks = { key, tricks: [], seen: null, gap: false };
   }
   return store;
+}
+
+// A conexão caiu: o que vier depois é uma retomada e precisa ser confirmado.
+function markOnlineTrickGap() {
+  const store = window._ogDoneTricks;
+  if (store && !Array.isArray(store)) store.gap = true;
+}
+
+function resetOnlineTrickHistory() {
+  window._ogDoneTricks = { key: '', tricks: [], seen: null, gap: false };
+}
+
+const sameRoundWinsPrefix = (a, b) => a.slice(0, Math.min(a.length, b.length)).every((result, index) => result === b[index]);
+
+// Chamado a cada estado recebido do servidor, antes de desenhar a mesa.
+function syncOnlineTrickHistory(state) {
+  if (!state) return;
+  const store = onlineTrickStore(onlineTrickHandKey(state));
+  const roundWins = (Array.isArray(state.roundWins) ? state.roundWins : []).map(String);
+  const score = onlineTrickScore(state);
+  const recovering = Boolean(state.reconnected || state.synchronized || store.gap);
+  if (!roundWins.length) {
+    store.tricks = [];
+  } else if (store.tricks.length) {
+    // Ao vivo, cada mudança chega na ordem e o placar pode mudar dentro da mão (ao fim
+    // dela). Numa retomada pode ter faltado estado no meio: só é a mesma mão se o placar
+    // for o mesmo do último estado visto.
+    const seen = store.seen;
+    const sameHand = Boolean(seen) && sameRoundWinsPrefix(seen.roundWins, roundWins) && (!recovering || seen.score === score);
+    if (!sameHand) store.tricks = [];
+  }
+  store.seen = { roundWins, score };
+  store.gap = false;
 }
 
 function rememberOnlineTrick(data, state) {
@@ -7932,21 +7981,35 @@ function rememberOnlineTrick(data, state) {
   store.tricks.push({
     number,
     before: roundWins.slice(0, number - 1).join(','),
-    cards: data.cards, result: data.result, teamGame: Boolean(data.teamGame),
+    cards: data.cards, result: String(data.result), teamGame: Boolean(data.teamGame),
   });
   return store.tricks[store.tricks.length - 1];
 }
 
-// Vazas da mão atual que conferem com o estado: número dentro das vazas já jogadas e as
-// vazas anteriores iguais às que estavam quando ela foi guardada.
+// Vazas da mão atual que conferem com o estado do servidor. Uma vaza guardada precisa ter
+// as vazas anteriores e o próprio resultado iguais aos do servidor, e nenhuma carta dela
+// pode estar na mão, na vira ou numa vaza em andamento (num mesmo baralho as cartas não se
+// repetem). Nas duplas, a última vaza ainda confere com a que o servidor manda. Se alguma
+// vaza não confere, o histórico é de outra mão e é todo descartado.
 function onlineTricksForState(state) {
   const roundWins = (state && Array.isArray(state.roundWins) ? state.roundWins : []).map(String);
-  const key = onlineTrickHandKey(state);
-  const store = onlineTrickStore(key);
+  const store = onlineTrickStore(onlineTrickHandKey(state));
   if (!roundWins.length) { store.tricks = []; return []; }
-  return store.tricks
-    .filter(trick => trick.number <= roundWins.length && trick.before === roundWins.slice(0, trick.number - 1).join(','))
-    .sort((a, b) => a.number - b.number);
+  const taken = new Set([...(Array.isArray(state.myHand) ? state.myHand : []), state.vira].filter(Boolean).map(onlineTrickCardId));
+  // Ao fim da mão a mesa ainda mostra a última vaza; no meio dela, a mesa é a vaza seguinte.
+  if (state.phase !== 'between_hands' && state.phase !== 'game_over') {
+    (Array.isArray(state.table) ? state.table : []).forEach(entry => taken.add(onlineTrickCardId(entry && entry.card)));
+  }
+  const last = state.lastTrick && Array.isArray(state.lastTrick.cards) ? state.lastTrick : null;
+  const cardsOf = cards => cards.map(entry => onlineTrickCardId(entry && entry.card)).sort().join(',');
+  const shown = store.tricks.filter(trick => trick.number <= roundWins.length);
+  const consistent = shown.every(trick =>
+    trick.before === roundWins.slice(0, trick.number - 1).join(',')
+    && trick.result === roundWins[trick.number - 1]
+    && trick.cards.every(entry => !taken.has(onlineTrickCardId(entry && entry.card)))
+    && (!last || trick.number !== roundWins.length || (String(last.result) === trick.result && cardsOf(last.cards) === cardsOf(trick.cards))));
+  if (!consistent) { store.tricks = []; return []; }
+  return shown.sort((a, b) => a.number - b.number);
 }
 
 // Vazas já jogadas lado a lado, pequenas, com a carta vencedora marcada.

@@ -141,6 +141,7 @@ def run_table(browser, count, contexts, errors):
     keyboard_checked = False
     renumber_checked = False
     renumber_page = renumber_hand = None
+    drop_checked = False
     moves = 0
     deadline = time.monotonic() + 600
     while time.monotonic() < deadline:
@@ -162,6 +163,25 @@ def run_table(browser, count, contexts, errors):
             renumber_page.wait_for_function("window.sioGameState?.isTeamGame && window.sioAuthenticated", timeout=TIMEOUT * 2)
             renumber_page.evaluate(TAG_HOOK)
             print(f"{mode} — recarregou um assento depois da 1ª vaza para conferir a numeração da 2ª", flush=True)
+            continue
+        if renumber_checked and not drop_checked and len(state["rounds"]) == 1 and not state["cards"]:
+            # A conexão de um assento cai e volta sozinha, sem recarregar, no meio da mesma
+            # mão: o histórico passa pela retomada e a 1ª vaza continua lá.
+            dropped = next(p for p in pages[1:] if p is not actor and p is not renumber_page)
+            tag_js = "[...document.querySelectorAll('#og-won-team .g2-trick-tag')].map(t => t.textContent)"
+            tags_before = dropped.evaluate(tag_js)
+            assert tags_before and tags_before[0].startswith("1ª vaza"), f"{mode}: antes da queda, a 1ª vaza deveria estar no histórico: {tags_before}"
+            dropped.evaluate("""() => {
+                window.__reconSeen = false;
+                window.sio.on('game_state', d => { if (d.reconnected) window.__reconSeen = true; });
+                window.sio.io.engine.close();
+            }""")
+            dropped.wait_for_function("window.__reconSeen && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            dropped.wait_for_timeout(300)
+            tags_after = dropped.evaluate(tag_js)
+            assert tags_after == tags_before, f"{mode}: depois da reconexão na mesma mão o histórico mudou: {tags_before} -> {tags_after}"
+            print(f"{mode} — a conexão de um assento caiu e voltou no meio da mão; o histórico ficou igual: {tags_after}", flush=True)
+            drop_checked = True
             continue
         # Uma vez por mesa: com a segunda vaza já começada, pede Truco e o adversário corre.
         # O destaque deve ficar na carta vencedora da última vaza concluída.
@@ -240,6 +260,7 @@ def run_table(browser, count, contexts, errors):
     assert refuse_checked, "A recusa de Truco depois de uma nova vaza deve ser conferida"
     assert keyboard_checked, "As cartas devem responder ao teclado"
     assert renumber_checked, "A numeração da 2ª vaza depois de recarregar deve ser conferida"
+    assert drop_checked, "A queda e volta da conexão no meio da mão deve ser conferida"
     for seat, page in enumerate(pages, 1):
         recs = check_trick_tags(page, f"{mode} p{seat}", renumber_hand if page is renumber_page else None)
         assert recs, f"{mode} p{seat}: nenhum resultado de vaza registrado"

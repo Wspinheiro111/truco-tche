@@ -103,6 +103,159 @@ describe("histórico das vazas no online", () => {
   });
 });
 
+// Rodada 3 (P3-15-01 residual): quem é mão e a vira se repetem ao longo da partida, então
+// o histórico só passa por uma retomada quando dá para confirmar que é a mesma mão.
+describe("histórico das vazas numa retomada de estado (P3-15-01 residual)", () => {
+  // No código antigo não há sincronização por estado: o teste roda igual e a conferência
+  // de quais vazas aparecem é o que falha.
+  const setup = () => {
+    const h = loadHistory();
+    const has = (fn: string) => vm.runInContext(`typeof ${fn}`, h.context) === "function";
+    const sync = (state: unknown) => { if (has("syncOnlineTrickHistory")) h.call("syncOnlineTrickHistory", state); };
+    const gap = () => { if (has("markOnlineTrickGap")) h.call("markOnlineTrickGap"); };
+    const show = (state: Record<string, unknown>) => { h.call("renderOnlineDoneTricks", state, null); return h.tags(); };
+    return { ...h, sync, gap, show };
+  };
+  const vira = card(4, "Bastos");
+  const hand = (roundWins: string[], score: [number, number], extra: Record<string, unknown> = {}) =>
+    duo(roundWins, { score: { p1: score[0], p2: score[1] }, vira, phase: "playing", table: [], myHand: [], ...extra });
+  const played = (roundWins: string[], result: string, mine: ReturnType<typeof card>, theirs: ReturnType<typeof card>) => ({
+    result, roundWins, cards: [{ card: mine, player: "p1" }, { card: theirs, player: "p2" }],
+  });
+
+  it.each([
+    ["com o aviso de reconexão", { reconnected: true }],
+    // Depois da queda, um estado comum pode chegar antes do de reconexão.
+    ["sem aviso, logo depois da queda", {}],
+  ])("mesma sala, mesmo jogador mão e mesma vira, mas mãos no meio que não foram vistas: descarta (%s)", (_label, flag) => {
+    const { sync, gap, call, show } = setup();
+    sync(hand([], [0, 0], { myHand: [card(3, "Ouros"), card(7, "Espadas"), card(5, "Copas")] }));
+    const afterFirst = hand(["p1"], [0, 0], { myHand: [card(7, "Espadas"), card(5, "Copas")] });
+    sync(afterFirst);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), afterFirst);
+    expect(show(afterFirst)).toEqual(["1ª vaza: tua"]);
+    // A conexão cai. Duas mãos passam sem este jogador ver; na volta, p2 é mão de novo,
+    // a vira é a mesma por acaso e a 1ª vaza também foi de p1. Só o placar denuncia.
+    gap();
+    const later = hand(["p1"], [2, 1], { ...flag, myHand: [card(6, "Ouros"), card(1, "Bastos")] });
+    sync(later);
+    expect(show(later)).toEqual([]);
+  });
+
+  it("sincronização com placar diferente do último estado visto também descarta", () => {
+    const { sync, call, show } = setup();
+    const first = hand(["p1"], [0, 0]);
+    sync(first);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), first);
+    const synced = hand(["p1"], [1, 0], { synchronized: true });
+    sync(synced);
+    expect(show(synced)).toEqual([]);
+  });
+
+  it("vaza guardada com resultado diferente do que o servidor diz: descarta", () => {
+    const { sync, call, show } = setup();
+    const state = hand(["p1"], [0, 0]);
+    sync(state);
+    // O aviso da vaza dizia p2, mas o servidor registra a 1ª vaza para p1.
+    call("rememberOnlineTrick", played(["p2"], "p2", card(3, "Ouros"), card(2, "Copas")), state);
+    expect(show(state)).toEqual([]);
+  });
+
+  it("carta de uma vaza guardada que está na mão, na vira ou na mesa agora: é de outra mão e descarta", () => {
+    for (const where of ["myHand", "vira", "table"] as const) {
+      const { sync, call, show } = setup();
+      const state = hand(["p1"], [0, 0]);
+      sync(state);
+      call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), state);
+      const reused = card(3, "Ouros");
+      const now = hand(["p1"], [0, 0], where === "myHand" ? { myHand: [reused] }
+        : where === "table" ? { table: [{ card: reused, player: "p2" }] }
+        : { vira: reused });
+      // Com a vira trocada a chave da mão já é outra; nos outros casos a carta denuncia.
+      sync(now);
+      expect(show(now)).toEqual([]);
+    }
+  });
+
+  it("reconexão na mesma mão mantém as vazas que conferem e numera certo", () => {
+    const { sync, gap, call, show } = setup();
+    const first = hand(["p1"], [0, 0], { myHand: [card(7, "Espadas"), card(5, "Copas")] });
+    sync(first);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), first);
+    gap();
+    // Durante a queda saiu a 2ª vaza; o placar é o mesmo e as cartas conferem.
+    const back = hand(["p1", "p2"], [0, 0], { reconnected: true, myHand: [card(5, "Copas")] });
+    sync(back);
+    expect(show(back)).toEqual(["1ª vaza: tua"]);
+    // A 3ª chega ao vivo e entra como 3ª, sem inventar a 2ª que não foi vista.
+    const end = hand(["p1", "p2", "p1"], [1, 0], { phase: "between_hands",
+      table: [{ card: card(5, "Copas"), player: "p1" }, { card: card(4, "Ouros"), player: "p2" }] });
+    sync(end);
+    call("rememberOnlineTrick", played(["p1", "p2", "p1"], "p1", card(5, "Copas"), card(4, "Ouros")), end);
+    expect(show(end)).toEqual(["1ª vaza: tua", "3ª vaza: tua"]);
+  });
+
+  it("ao vivo, a mão inteira fica no histórico até a próxima distribuição", () => {
+    const { sync, call, show } = setup();
+    sync(hand([], [0, 0]));
+    const t1 = hand(["p1"], [0, 0]);
+    sync(t1); call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), t1);
+    const t2 = hand(["p1", "p2"], [0, 0]);
+    sync(t2); call("rememberOnlineTrick", played(["p1", "p2"], "p2", card(6, "Bastos"), card(1, "Espadas")), t2);
+    // Fim da mão: o placar sobe e a mesa ainda mostra a 3ª vaza.
+    const t3 = hand(["p1", "p2", "p1"], [1, 0], { phase: "between_hands",
+      table: [{ card: card(12, "Ouros"), player: "p1" }, { card: card(10, "Copas"), player: "p2" }] });
+    sync(t3); call("rememberOnlineTrick", played(["p1", "p2", "p1"], "p1", card(12, "Ouros"), card(10, "Copas")), t3);
+    expect(show(t3)).toEqual(["1ª vaza: tua", "2ª vaza: Gaudério", "3ª vaza: tua"]);
+    // A sincronização periódica com o mesmo placar não apaga nada.
+    sync({ ...t3, synchronized: true });
+    expect(show({ ...t3, synchronized: true })).toEqual(["1ª vaza: tua", "2ª vaza: Gaudério", "3ª vaza: tua"]);
+    // Nova distribuição: começa vazio.
+    const next = hand([], [1, 0], { handMano: "p1" });
+    sync(next);
+    expect(show(next)).toEqual([]);
+  });
+
+  it("troca de sala começa sem vazas", () => {
+    const { sync, call, show } = setup();
+    const state = hand(["p1"], [0, 0]);
+    sync(state);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), state);
+    const other = hand(["p1"], [0, 0], { roomCode: "SALA2", reconnected: true });
+    sync(other);
+    expect(show(other)).toEqual([]);
+  });
+
+  it("nas duplas, a última vaza guardada precisa conferir com a que o servidor manda", () => {
+    const { sync, call, tags } = setup();
+    const base = { isTeamGame: true, myRole: "p1", team: "A", roomCode: "T1", handMano: "p4", vira, phase: "playing",
+      score: { A: 0, B: 0 }, table: [], myHand: [], participants: [{ role: "p1", userName: "Will" }, { role: "p2", userName: "Prenda" }] };
+    const ours = [{ card: card(3, "Ouros"), player: "p1", team: "A" }, { card: card(2, "Copas"), player: "p2", team: "B" }];
+    const good = { ...base, roundWins: ["A"], lastTrick: { cards: ours, result: "A", winningPlayer: "p1" } };
+    sync(good);
+    call("rememberOnlineTrick", { result: "A", roundWins: ["A"], teamGame: true, cards: ours }, good);
+    call("renderOnlineDoneTricks", good, good);
+    expect(tags("og-won-team")).toEqual(["1ª vaza: nossa"]);
+    // O servidor diz que a última vaza foi outra (outras cartas): o guardado não vale.
+    const other = { ...good, lastTrick: { cards: [{ card: card(7, "Espadas"), player: "p1", team: "A" },
+      { card: card(6, "Copas"), player: "p2", team: "B" }], result: "A", winningPlayer: "p1" } };
+    sync(other);
+    call("renderOnlineDoneTricks", other, other);
+    expect(tags("og-won-team")).toEqual([]);
+  });
+
+  it("o runtime sincroniza o histórico a cada estado, marca a queda e limpa ao começar partida", () => {
+    const stateHandler = runtime.slice(runtime.indexOf("sio.on('game_state'"), runtime.indexOf("sio.on('round_result'"));
+    expect(stateHandler).toMatch(/syncOnlineTrickHistory\(data\);\s*sioGameState = data;/);
+    // O estado velho das duplas é descartado antes e não mexe no histórico.
+    expect(stateHandler.indexOf("data.version < sioGameState.version) return;")).toBeLessThan(stateHandler.indexOf("syncOnlineTrickHistory(data)"));
+    const disconnect = runtime.slice(runtime.indexOf("sio.on('disconnect'"), runtime.indexOf("function refreshRoomsAfterInvalidation"));
+    expect(disconnect).toContain("markOnlineTrickGap();");
+    const started = runtime.slice(runtime.indexOf("sio.on('game_started'"), runtime.indexOf("sio.on('in_person_players_updated'"));
+    expect(started).toContain("resetOnlineTrickHistory();");
+  });
+});
+
 describe("cartas, assentos, faixa e script das cartas", () => {
   it("só esconde a legenda nas mesas novas, e ela volta se a imagem falhar (P2-15-04)", () => {
     expect(css).not.toMatch(/^\.readable-card:has\(img\) \.card-caption\{display:none\}/m);
