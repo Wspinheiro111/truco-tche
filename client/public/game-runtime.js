@@ -283,6 +283,14 @@ function onlineHistoryEntry(m,userId){
   };
 }
 // A conta mudou: descarta buscas em andamento e redesenha o Histórico, se estiver aberto.
+// Login ou saída em outra aba: esta aba passa a usar a mesma conta (o cookie da sessão já é
+// o da outra aba), e o Histórico, a chave e o torneio se ajustam a ela.
+window.addEventListener('storage',e=>{
+  if(e.key!=='truco_local_user'&&e.key!==null)return;
+  let u=null;try{u=JSON.parse(localStorage.getItem('truco_local_user')||'null');}catch(_){}
+  if(((window.localUser&&window.localUser.id)??null)===((u&&u.id)??null))return;
+  if(typeof window.saveLocalUser==='function')window.saveLocalUser(u);
+});
 function onHistoryAccountChanged(){
   _historyReq++;
   if(document.getElementById('history-scr')?.classList.contains('on'))renderHistory();
@@ -303,7 +311,8 @@ function renderHistory(){
   if(!user||typeof window.trpcQuery!=='function'){draw([],user?'':'Entre na sua conta para ver também as partidas online.');return;}
   draw([],'Carregando partidas online...');
   window.trpcQuery('online.matchHistory').then(list=>{
-    draw((Array.isArray(list)?list:[]).map(m=>onlineHistoryEntry(m,user.id)),'');
+    // Só as partidas de que esta conta participou.
+    draw((Array.isArray(list)?list:[]).filter(m=>m&&(m.player1Id===user.id||m.player2Id===user.id)).map(m=>onlineHistoryEntry(m,user.id)),'');
   }).catch(e=>{
     console.error('[History]',e);
     draw([],'Não foi possível carregar as partidas online agora.');
@@ -471,7 +480,7 @@ function renderLegacyProfile(){
         <button onclick="show('achievements-scr');renderAchievements()" style="flex:1;background:var(--gold-bg);border:1.5px solid var(--gold-bdr);color:var(--gold-d);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:600">🏆 ${(TT_P.unlockedAch||[]).length}/${ACHIEVEMENTS.length}</button>
       </div>
       <div style="margin-bottom:.75rem;display:flex;gap:.5rem">
-        <button onclick="show('history-scr');renderHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📋 Hist. vs IA</button>
+        <button onclick="show('history-scr');renderHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📋 Histórico</button>
         <button onclick="show('online-history-scr');renderOnlineHistory()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">🌐 Hist. Online</button>
       </div>
       <div style="margin-bottom:.75rem">
@@ -4326,6 +4335,7 @@ async function createBracketTournament() {
   }
 
   BRACKET.name = name;
+  BRACKET.ownerId = ownerId;
   BRACKET.players = players.map(p => ({ ...p, av: p.avatar }));
   BRACKET.dbId = dbId;
   BRACKET.currentMatch = null;
@@ -4340,6 +4350,29 @@ async function createBracketTournament() {
 // volta vazio; quando a aba da chave abre assim, busca o torneio ativo e, se for uma chave
 // (Torneio entre Humanos), mostra de novo, com as rodadas e os resultados já gravados.
 let BRACKET_RESTORE = null;
+let BRACKET_RESTORE_GEN = 0;
+// A conta mudou (login, saída ou outra aba): a chave de outra conta sai da tela e da memória,
+// buscas em andamento são descartadas e a chave da conta atual é buscada de novo.
+function onBracketAccountChanged() {
+  let lu = null;
+  try { lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (e) {}
+  const cur = lu ? (lu.id ?? null) : undefined;
+  BRACKET_RESTORE_GEN++;
+  BRACKET_RESTORE = null;
+  if (BRACKET.ownerId !== cur) {
+    BRACKET = { size: 4, name: 'Torneio Gaúcho', rounds: [], players: [], currentMatch: null, dbId: null };
+    const setup = document.getElementById('bracket-setup-inner');
+    const view = document.getElementById('bracket-view-inner');
+    if (setup) setup.style.display = 'block';
+    if (view) view.style.display = 'none';
+    for (const id of ['bracket-header-inner', 'bracket-main-inner', 'bracket-actions-inner']) {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = '';
+    }
+  }
+  const panel = document.getElementById('tourney-panel-bracket');
+  if (panel && panel.style.display !== 'none' && !BRACKET.rounds.length) renderBracketInner();
+}
 function restoreActiveBracket() {
   if (BRACKET.rounds.length || BRACKET_RESTORE || typeof window.trpcQuery !== 'function') return BRACKET_RESTORE;
   let lu = null;
@@ -4352,13 +4385,16 @@ function restoreActiveBracket() {
     return !!cur && (cur.id ?? null) === ownerId;
   };
   const attempt = BRACKET_CREATE_SEQ;
-  BRACKET_RESTORE = window.trpcQuery('tournament.getActive').then(res => {
+  const gen = BRACKET_RESTORE_GEN;
+  const restore = window.trpcQuery('tournament.getActive').then(res => {
+    if (gen !== BRACKET_RESTORE_GEN) return false;
     const t = res && res.tournament;
     const bd = res && res.bracketData;
     if (!t || t.type !== 'bracket' || t.status !== 'active' || !bd || !Array.isArray(bd.rounds) || !bd.rounds.length) return false;
     // Enquanto buscava: a conta mudou, ou o jogador criou outra chave nesta página.
     if (!sameOwner() || BRACKET.rounds.length || BRACKET_CREATE_SEQ !== attempt) return false;
     BRACKET.name = t.name || 'Torneio Gaúcho';
+    BRACKET.ownerId = ownerId;
     BRACKET.players = (bd.players || []).map(p => ({ ...p, av: p.avatar }));
     BRACKET.size = BRACKET.players.length || BRACKET.size;
     BRACKET.dbId = t.id;
@@ -4377,8 +4413,9 @@ function restoreActiveBracket() {
     renderBracketInner();
     return true;
   }).catch(e => { console.warn('Bracket restore error:', e); return false; })
-    .finally(() => { BRACKET_RESTORE = null; });
-  return BRACKET_RESTORE;
+    .finally(() => { if (BRACKET_RESTORE === restore) BRACKET_RESTORE = null; });
+  BRACKET_RESTORE = restore;
+  return restore;
 }
 
 function getBracketRoundName(n) {
@@ -4401,24 +4438,24 @@ function renderBracketInner() {
     return;
   }
   header.innerHTML = `<div style="text-align:center;margin-bottom:.7rem">
-    <div style="font-size:1.1rem;font-weight:700">${BRACKET.name}</div>
+    <div style="font-size:1.1rem;font-weight:700">${escapeRoomText(BRACKET.name)}</div>
     <div style="font-size:.7rem;color:var(--txt3)">${BRACKET.players.length} participantes${BRACKET.dbId ? ' · ☁️ salvo' : ''}</div>
   </div>`;
 
   const main = document.getElementById('bracket-main-inner');
   main.innerHTML = BRACKET.rounds.map((round, ri) => `
     <div class="bracket-col">
-      <div class="bracket-col-title">${round.name}</div>
+      <div class="bracket-col-title">${escapeRoomText(round.name)}</div>
       ${round.matches.map((m, mi) => `
         <div class="match-card">
           <div class="match-player ${m.winner && m.winner.id === m.p1.id ? 'winner' : m.winner ? 'loser' : ''}">
-            <span class="match-player-av">${m.p1.av || m.p1.avatar || '🌄'}</span>${m.p1.name}
-            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p1.id ? m.score : '–'}</span>` : ''}
+            <span class="match-player-av">${escapeRoomText(m.p1.av || m.p1.avatar || '🌄')}</span>${escapeRoomText(m.p1.name)}
+            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p1.id ? escapeRoomText(m.score) : '–'}</span>` : ''}
           </div>
           <div class="match-vs">vs</div>
           <div class="match-player ${m.winner && m.winner.id === m.p2.id ? 'winner' : m.winner ? 'loser' : ''}">
-            <span class="match-player-av">${m.p2.av || m.p2.avatar || '🌄'}</span>${m.p2.name}
-            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p2.id ? m.score : '–'}</span>` : ''}
+            <span class="match-player-av">${escapeRoomText(m.p2.av || m.p2.avatar || '🌄')}</span>${escapeRoomText(m.p2.name)}
+            ${m.score ? `<span class="match-score">${m.winner && m.winner.id === m.p2.id ? escapeRoomText(m.score) : '–'}</span>` : ''}
           </div>
           ${!m.winner ? `<div style="padding:.3rem;text-align:center"><button onclick="playBracketMatch(${ri},${mi})" style="background:var(--gold);color:#fff;border:none;border-radius:999px;padding:.25rem .7rem;cursor:pointer;font-size:.72rem;font-weight:700">Jogar</button></div>` : ''}
         </div>`).join('')}
@@ -4431,7 +4468,7 @@ function renderBracketInner() {
     main.innerHTML += `<div style="text-align:center;align-self:center;padding:1rem">
       <div style="font-size:2.5rem">🏆</div>
       <div style="font-weight:700;font-size:.85rem">Campeão!</div>
-      <div style="font-size:1rem">${champion.av || champion.avatar || '🌄'} ${champion.name}</div>
+      <div style="font-size:1rem">${escapeRoomText(champion.av || champion.avatar || '🌄')} ${escapeRoomText(champion.name)}</div>
     </div>`;
   }
 
@@ -5169,6 +5206,7 @@ async function renderOnlineHistory() {
     updateHomeCTA();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
+    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   }
 
   function readNewPassword(id, errorId) {
@@ -5591,6 +5629,7 @@ async function renderOnlineHistory() {
     if (u) updateLoggedScreen();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
+    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   };
 
 })();
@@ -5901,15 +5940,17 @@ function ensureSocket() {
   });
 
   sio.on('game_over', (data) => {
-    if (!sioGameActive && !leavingOnlineMatch) return;
-    sioGameActive = false;
-    sioRoom = null;
-    sessionStorage.removeItem('truco_active_room');
-    stopOnlineStateSync();
-    for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
+    const lateLeftResult = !sioGameActive && !leavingOnlineMatch && leftResultPending();
+    if (!sioGameActive && !leavingOnlineMatch && !lateLeftResult) return;
+    releaseOnlineTable();
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
     // Quem saiu recebe o resultado depois da confirmação da saída (leaveOnlineMatch).
     if (leavingOnlineMatch) { leftOnlineResult = { isMe, data }; return; }
+    // Resultado que chegou depois da confirmação da saída: a mesa já foi liberada.
+    if (lateLeftResult) {
+      awaitingLeftResult = null;
+      return showOnlineGameOver(isMe, data, !!data.left && !isMe);
+    }
     closeOnlineModal('m-leave-online');
     showOnlineGameOver(isMe, data);
   });
@@ -8386,6 +8427,19 @@ function sendOnlineChat() {
 
 let leavingOnlineMatch = false;
 let leftOnlineResult = null;
+// Saída confirmada sem o resultado ainda: o game_over que chegar até este prazo é desta mesa.
+let awaitingLeftResult = null;
+function leftResultPending() {
+  return !!awaitingLeftResult && Date.now() < awaitingLeftResult.until;
+}
+// Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
+function releaseOnlineTable() {
+  sioGameActive = false;
+  sioRoom = null;
+  sessionStorage.removeItem('truco_active_room');
+  stopOnlineStateSync();
+  for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
+}
 function confirmLeaveOnlineMatch() {
   if (!sioGameActive) {
     show('online-lobby');
@@ -8410,27 +8464,40 @@ function leaveOnlineMatch(button) {
   if (!sio?.connected) return toast('Aguarde a reconexão para sair da mesa.', 'warn');
   leavingOnlineMatch = true;
   leftOnlineResult = null;
+  awaitingLeftResult = null;
   button.disabled = true;
   sio.timeout(10000).emit('leave_match', {}, (error, result) => {
     leavingOnlineMatch = false;
     button.disabled = false;
-    if ((error || !result?.ok) && sioGameActive) {
-      leftOnlineResult = null;
-      return toast(result?.error || 'Não foi possível confirmar a saída.', 'warn');
+    const left = leftOnlineResult;
+    leftOnlineResult = null;
+    const confirmed = !error && result?.ok === true;
+    // A saída não foi aceita e a partida segue: continua na mesa.
+    if (!confirmed && sioGameActive && !left) {
+      // A recusa pode ser porque a partida acabou agora (o adversário saiu antes, ou a mão
+      // final fechou): o aviso de fim chega logo depois e mostra o resultado oficial. Só avisa
+      // que a saída falhou se a partida continuar.
+      const msg = result?.error || 'Não foi possível confirmar a saída.';
+      setTimeout(() => { if (sioGameActive) toast(msg, 'warn'); }, 1500);
+      return;
     }
+    // Saída confirmada (ou a partida já acabou): a mesa local é liberada mesmo que o
+    // resultado ainda não tenha chegado.
+    releaseOnlineTable();
     closeOnlineModal('m-leave-online');
     document.getElementById('og-chat-panel').hidden = true;
     document.getElementById('og-chat-toggle').setAttribute('aria-expanded', 'false');
     show('online-lobby');
     setOnlineLobbyMode('browse');
     refreshActiveRooms();
-    const left = leftOnlineResult;
-    leftOnlineResult = null;
-    if (left) showOnlineGameOver(left.isMe, left.data, true);
-    // Sem o placar final (ele chega depois da confirmação), o aviso do fim chega pelo game_over;
-    // se nada chegar, ao menos fica claro o que aconteceu.
-    else setTimeout(() => {
-      if (!document.getElementById('m-online-gameover')) toast('Você saiu da mesa. A vitória ficou com o adversário.', 'warn');
+    // O motivo exibido é o do servidor: "você saiu" só quando esta saída encerrou a partida.
+    // Se o adversário saiu antes ou a partida terminou durante o pedido, vale o resultado dela.
+    if (left) return showOnlineGameOver(left.isMe, left.data, confirmed && !!left.data.left && !left.isMe);
+    if (!confirmed) return;
+    awaitingLeftResult = { until: Date.now() + 15000 };
+    setTimeout(() => {
+      if (!leftResultPending() || document.getElementById('m-online-gameover')) return;
+      toast('Você saiu da mesa. A vitória ficou com o adversário.', 'warn');
     }, 3000);
   });
 }

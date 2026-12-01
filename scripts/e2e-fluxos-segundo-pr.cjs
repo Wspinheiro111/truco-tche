@@ -219,9 +219,237 @@ async function escapeDoNome(browser) {
   await context.close();
 }
 
+
+async function loginAs(page, user) {
+  await page.evaluate(async u => {
+    const res = await window.trpcMutation('localAuth.login', { email: u.email, password: 'senha-de-teste-123' });
+    window.saveLocalUser(res.user);
+  }, user);
+}
+
+async function createBracketUI(page, name, prefix) {
+  await page.evaluate(({ name, prefix }) => {
+    show('tourney-scr'); switchTourneyTab('bracket');
+    if (BRACKET.rounds.length) resetBracket();
+    document.getElementById('bracket-name-input').value = name;
+    for (let i = 0; i < 4; i++) { const el = document.getElementById('bp-name-' + i); if (el) el.value = `${prefix}${i}`; }
+    return createBracketTournament();
+  }, { name, prefix });
+  await page.waitForFunction(() => document.getElementById('bracket-view-inner').style.display === 'block' && BRACKET.dbId, null, { timeout: 10000 }).catch(() => {});
+}
+
+const bracketState = page => page.evaluate(() => ({
+  view: document.getElementById('bracket-view-inner').style.display,
+  rounds: BRACKET.rounds.length,
+  main: document.getElementById('bracket-main-inner').innerText,
+  header: document.getElementById('bracket-header-inner').innerText,
+}));
+
+// P2-14-01: a chave de A sai ao trocar de conta sem recarregar; a de B aparece, mesmo com busca pendente.
+async function chaveTrocaDeConta(browser) {
+  const { context, page } = await newPage(browser, 'chave troca de conta');
+  const userA = await register(page, 'ChaveA');
+  await createBracketUI(page, 'Chave de A', 'Alfa');
+  const a1 = await bracketState(page);
+  check('troca de conta: chave de A criada', /Alfa1/.test(a1.main));
+  const userB = await register(page, 'ChaveB');
+  await page.waitForTimeout(1500);
+  const b0 = await bracketState(page);
+  check('troca de conta: a chave de A sai ao entrar B (sem recarregar)', !/Alfa/.test(b0.main) && b0.rounds === 0 && b0.view !== 'block', `tela ${b0.view}, rodadas ${b0.rounds}`);
+  await createBracketUI(page, 'Chave de B', 'Beta');
+  await loginAs(page, userA);
+  await page.waitForTimeout(2000);
+  const a2 = await bracketState(page);
+  check('troca de conta: ao voltar para A, a chave de A volta', /Alfa1/.test(a2.main) && !/Beta/.test(a2.main) && a2.view === 'block', a2.header.replace(/\s+/g, ' '));
+
+  // Busca de A pendente quando B entra: vale a chave de B.
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => typeof window.trpcQuery === 'function');
+  await page.route('**/api/trpc/tournament.getActive**', async route => { await new Promise(r => setTimeout(r, 2500)); await route.continue(); });
+  await page.evaluate(() => { show('tourney-scr'); switchTourneyTab('bracket'); });
+  await page.waitForTimeout(200);
+  await loginAs(page, userB);
+  await page.waitForTimeout(6000);
+  const b1 = await bracketState(page);
+  check('troca de conta com busca pendente: aparece a chave de B, não a de A', /Beta1/.test(b1.main) && !/Alfa/.test(b1.main) && b1.view === 'block', `tela ${b1.view}; ${b1.header.replace(/\s+/g, ' ')}`);
+  await page.unroute('**/api/trpc/tournament.getActive**');
+  await context.close();
+}
+
+// P2-14-02: nomes da chave (criada e restaurada) aparecem literais.
+async function chaveTextoLiteral(browser) {
+  const { context, page } = await newPage(browser, 'chave texto');
+  await register(page, 'Literal');
+  await page.evaluate(() => {
+    show('tourney-scr'); switchTourneyTab('bracket');
+    document.getElementById('bracket-name-input').value = '<i>Copa</i> & cia';
+    const names = ['<b>Tom</b> & Jerry', 'Peão "1"', "D'Ávila", '<img src=x onerror="window.__xss=1">'];
+    for (let i = 0; i < 4; i++) { const el = document.getElementById('bp-name-' + i); if (el) el.value = names[i]; }
+    return createBracketTournament();
+  });
+  await page.waitForFunction(() => document.getElementById('bracket-view-inner').style.display === 'block' && BRACKET.dbId, null, { timeout: 10000 }).catch(() => {});
+  const look = () => page.evaluate(() => {
+    const root = document.getElementById('bracket-view-inner');
+    return { text: root.innerText, tags: root.querySelectorAll('b,i,img').length, xss: !!window.__xss };
+  });
+  const created = await look();
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.waitForFunction(() => typeof window.trpcQuery === 'function');
+  await page.evaluate(() => { show('tourney-scr'); switchTourneyTab('bracket'); });
+  await page.waitForFunction(() => document.getElementById('bracket-view-inner').style.display === 'block', null, { timeout: 8000 }).catch(() => {});
+  const restored = await look();
+  for (const [label, r] of [['criada', created], ['restaurada', restored]]) {
+    check(`chave ${label}: nomes como texto literal`, r.tags === 0 && !r.xss && r.text.includes('<b>Tom</b> & Jerry') && r.text.includes('<i>Copa</i> & cia') && r.text.includes('<img src=x'),
+      `${r.tags} elementos criados pelos nomes`);
+  }
+  await context.close();
+}
+
+// P2-14-03: login em outra aba atualiza o Histórico desta; só partidas da conta aparecem.
+async function historicoOutraAba(browser) {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const p1 = await context.newPage();
+  p1.on('pageerror', e => jsErrors.push(`aba 1: ${e.message}`));
+  await p1.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await p1.waitForFunction(() => typeof window.saveLocalUser === 'function');
+  const userA = await register(p1, 'AbaA');
+  await p1.evaluate(a => {
+    const fixed = [
+      { player1Id: a.id, player2Id: 900001, player1Name: a.name, player2Name: 'Adversário de A', scoreP1: 12, scoreP2: 4, winnerId: a.id, playedAt: new Date().toISOString(), mode: '1v1', durationSeconds: 300 },
+      { player1Id: 900002, player2Id: 900003, player1Name: 'Fulano', player2Name: 'Partida alheia', scoreP1: 3, scoreP2: 12, winnerId: 900003, playedAt: new Date().toISOString(), mode: '1v1', durationSeconds: 200 },
+    ];
+    const real = window.trpcQuery;
+    window.trpcQuery = (path, input) => path === 'online.matchHistory' ? Promise.resolve(fixed) : real(path, input);
+    show('history-scr'); renderHistory();
+  }, userA);
+  await p1.waitForTimeout(800);
+  const before = await p1.evaluate(() => document.getElementById('history-body').innerText);
+  check('histórico: partida da conta aparece', /Adversário de A/.test(before));
+  check('histórico: partida de que a conta não participou não aparece', !/Partida alheia|Fulano/.test(before), before.replace(/\s+/g, ' ').slice(0, 160));
+  const p2 = await context.newPage();
+  await p2.goto(BASE_URL, { waitUntil: 'networkidle' });
+  await p2.waitForFunction(() => typeof window.saveLocalUser === 'function');
+  const userB = await register(p2, 'AbaB');
+  await p1.waitForTimeout(1500);
+  const after = await p1.evaluate(() => ({ id: window.localUser && window.localUser.id, text: document.getElementById('history-body').innerText }));
+  check('histórico: login em outra aba troca a conta desta aba', after.id === userB.id, `conta ${after.id}, esperada ${userB.id}`);
+  check('histórico: login em outra aba tira as partidas da conta anterior', !/Adversário de A/.test(after.text) && !/Partida alheia/.test(after.text), after.text.replace(/\s+/g, ' ').slice(0, 120));
+  await p2.evaluate(() => window.saveLocalUser(null));
+  await p1.waitForTimeout(1000);
+  const out = await p1.evaluate(() => ({ id: window.localUser, text: document.getElementById('history-body').innerText }));
+  check('histórico: saída em outra aba deixa esta aba sem conta', out.id === null && /Entre na sua conta/.test(out.text));
+  await context.close();
+}
+
+async function onlinePair(browser, tagA, tagB) {
+  const a = await newPage(browser, tagA);
+  const b = await newPage(browser, tagB);
+  await register(a.page, tagA);
+  await register(b.page, tagB);
+  for (const p of [a.page, b.page]) {
+    await p.reload({ waitUntil: 'networkidle' });
+    await p.waitForFunction(() => typeof openOnlineLobby === 'function');
+    await p.evaluate(() => openOnlineLobby());
+    await p.waitForFunction(() => typeof sioAuthenticated !== 'undefined' && sioAuthenticated, null, { timeout: 15000 });
+  }
+  await a.page.evaluate(() => socketCreateRoom());
+  await a.page.waitForFunction(() => !!sioRoom, null, { timeout: 10000 });
+  const code = await a.page.evaluate(() => sioRoom);
+  await b.page.evaluate(code => joinActiveRoom(code), code);
+  await a.page.waitForFunction(() => sioGameActive, null, { timeout: 15000 });
+  await b.page.waitForFunction(() => sioGameActive, null, { timeout: 15000 });
+  return { a, b, code };
+}
+const gameOverText = page => page.evaluate(() => document.getElementById('m-online-gameover')?.innerText.replace(/\s+/g, ' ') || '');
+
+// P2-14-04: os dois saem ao mesmo tempo; cada um vê o motivo oficial, sem contradição.
+async function saidaConcorrente(browser) {
+  // "lenta": as respostas dos pedidos demoram (rede lenta), e o aviso de fim chega antes delas,
+  // inclusive para quem teve a saída recusada porque a partida já tinha acabado.
+  for (const mode of ['simultânea', 'lenta']) {
+  const { a, b } = await onlinePair(browser, 'Sai' + mode[0].toUpperCase() + 'A', 'Sai' + mode[0].toUpperCase() + 'B');
+  for (const [p, slow] of [[a.page, mode === 'lenta'], [b.page, mode === 'lenta']]) {
+    await p.evaluate(slow => {
+      window.__leaveSent = 0;
+      window.__toasts = [];
+      const t = window.toast;
+      window.toast = function(msg) { window.__toasts.push(String(msg)); return t.apply(this, arguments); };
+      const emit = sio.emit;
+      sio.emit = function(ev, ...rest) {
+        if (ev === 'leave_match') {
+          window.__leaveSent++;
+          const cb = rest[rest.length - 1];
+          if (slow && typeof cb === 'function') rest[rest.length - 1] = (...args) => setTimeout(() => cb(...args), 2000);
+        }
+        return emit.call(this, ev, ...rest);
+      };
+      confirmLeaveOnlineMatch();
+    }, slow);
+    await p.waitForSelector('#m-leave-online');
+  }
+  // Os dois pedidos saem juntos, antes que o aviso de fim de um feche o diálogo do outro.
+  await Promise.all([a.page, b.page].map(p => p.evaluate(() => document.querySelector('#m-leave-online .mb-no').click())));
+  await Promise.all([a.page, b.page].map(p => p.waitForSelector('#m-online-gameover', { timeout: 8000 }).catch(() => {})));
+  await a.page.waitForTimeout(500);
+  const ta = await gameOverText(a.page), tb = await gameOverText(b.page);
+  const win = /Vitória/.test(ta) ? ta : tb, lose = /Vitória/.test(ta) ? tb : ta;
+  const sent = await Promise.all([a.page, b.page].map(p => p.evaluate(() => window.__leaveSent)));
+  check(`saídas (${mode}): os dois pedidos de saída foram enviados`, sent[0] === 1 && sent[1] === 1, `A ${sent[0]}, B ${sent[1]}`);
+  check(`saídas (${mode}): um vê vitória e o outro derrota`, /Vitória/.test(win) && /Derrota/.test(lose), `A: ${ta} | B: ${tb}`);
+  check(`saídas (${mode}): quem venceu não lê "Você saiu"`, /Vitória/.test(win) && !/Você saiu/.test(win) && /saída da mesa/.test(win), win);
+  check(`saídas (${mode}): quem perdeu lê que saiu`, /Derrota/.test(lose) && /Você saiu/.test(lose), lose);
+  await a.page.waitForTimeout(2500);
+  const toasts = (await Promise.all([a.page, b.page].map(p => p.evaluate(() => window.__toasts)))).flat();
+  check(`saídas (${mode}): nenhum aviso de falha na saída depois do fim`, !toasts.some(m => /indisponível|Não foi possível|Tente novamente/.test(m)), toasts.join(' | ').slice(0, 160));
+  await a.context.close(); await b.context.close();
+  }
+}
+
+// P2-14-05: a mesa é liberada logo após a confirmação, com o resultado atrasado ou sem ele.
+async function saidaSemAviso(browser) {
+  for (const mode of ['atrasa', 'não chega']) {
+    const { a, b } = await onlinePair(browser, 'Lib' + (mode === 'atrasa' ? 'A' : 'N'), 'Fica' + (mode === 'atrasa' ? 'A' : 'N'));
+    await a.page.evaluate(mode => {
+      const fns = sio.listeners('game_over');
+      sio.off('game_over');
+      if (mode === 'atrasa') sio.on('game_over', d => setTimeout(() => fns.forEach(f => f(d)), 4000));
+    }, mode);
+    await a.page.evaluate(() => confirmLeaveOnlineMatch());
+    await a.page.waitForSelector('#m-leave-online');
+    await a.page.click('#m-leave-online .mb-no');
+    await a.page.waitForFunction(() => !document.getElementById('m-leave-online'), null, { timeout: 8000 }).catch(() => {});
+    await a.page.waitForTimeout(300);
+    const st = await a.page.evaluate(() => ({ active: sioGameActive, room: sioRoom, saved: sessionStorage.getItem('truco_active_room'), lobby: document.getElementById('online-lobby').classList.contains('on') }));
+    check(`saída com resultado que ${mode}: mesa liberada logo após a confirmação`, st.active === false && !st.room && !st.saved && st.lobby, JSON.stringify(st));
+    await a.page.waitForTimeout(mode === 'atrasa' ? 5000 : 3500);
+    if (mode === 'atrasa') {
+      const t = await gameOverText(a.page);
+      check('saída com resultado que atrasa: o resultado aparece quando chega', /Derrota/.test(t) && /Você saiu/.test(t), t);
+    } else {
+      const toastText = await a.page.evaluate(() => [...document.querySelectorAll('.toast, #toast, [class*="toast"]')].map(e => e.innerText).join(' | '));
+      check('saída sem resultado: aviso de que saiu', /Você saiu da mesa/.test(toastText), toastText.slice(0, 120));
+    }
+    await a.context.close(); await b.context.close();
+  }
+}
+
+// P3-14-01: o botão do Perfil reflete o Histórico unificado.
+async function rotuloPerfil(browser) {
+  const { context, page } = await newPage(browser, 'perfil');
+  await register(page, 'Perfil');
+  const labels = await page.evaluate(() => {
+    show('profile-scr');
+    if (typeof renderLegacyProfile === 'function') renderLegacyProfile();
+    return [...document.querySelectorAll('button[onclick*="history-scr"]')].map(b => b.innerText.trim());
+  });
+  check('perfil: botão do Histórico diz "Histórico", não "Hist. vs IA"', labels.length > 0 && labels.every(l => !/vs IA/.test(l)) && labels.some(l => /📋 Histórico/.test(l)), labels.join(' / '));
+  await context.close();
+}
+
 (async () => {
   const browser = await chromium.launch();
-  const all = { tutorialSemConta, chaveRecarregada, saidaDaMesa, historicoSemConta, escapeDoNome };
+  const all = { tutorialSemConta, chaveRecarregada, saidaDaMesa, historicoSemConta, escapeDoNome,
+    chaveTrocaDeConta, chaveTextoLiteral, historicoOutraAba, saidaConcorrente, saidaSemAviso, rotuloPerfil };
   for (const [name, fn] of Object.entries(all)) {
     if (SO && !SO.includes(name)) continue;
     try { await fn(browser); } catch (e) { check(`${name}: erro no teste`, false, e.message.split('\n')[0]); }
