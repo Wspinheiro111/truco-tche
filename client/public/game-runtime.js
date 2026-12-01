@@ -115,7 +115,7 @@ function applyNetMove(data){
   }else if(data.action==='accept_truco'){
     closeModal('m-truco');
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
-    renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nt==='hu'?'ph-play':'ph-wait');
+    renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='ai')setTimeout(()=>aiPlay(pickCard()),900);
   }else if(data.action==='refuse_truco'){
     closeModal('m-truco');
@@ -201,16 +201,16 @@ function resolveEnvido(accept){
       if(TT_G.phase==='game_over')return;
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
-      addHist((winner==='hu'?'Você':'Bagual')+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
-      toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':'Bagual ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
+      addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
+      toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':aiName()+' ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
       renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
       afterEnvido(nextPhase,nextTurn);
     },2900);
   }else{
     const winner=TT_G.envChal,pts=envRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
-    addHist('Envido não-querido. '+(winner==='hu'?'Você':'Bagual')+' +'+pts+'pt'+(pts>1?'s':''));
-    toast(winner==='hu'?'Envido seu! +'+pts+' 🎯':'Bagual leva +'+pts,winner==='hu'?'win':'info');
+    addHist('Envido não-querido. '+(winner==='hu'?'Você':aiNameHtml())+' +'+pts+'pt'+(pts>1?'s':''));
+    toast(winner==='hu'?'Envido seu! +'+pts+' 🎯':aiName()+' leva +'+pts,winner==='hu'?'win':'info');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
     afterEnvido(nextPhase,nextTurn);
   }
@@ -624,7 +624,7 @@ function deal(){
   }
   SFX.deal();
   renderAll();updateManoIndicator();
-  setPh(thisMano==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',thisMano==='hu'?'ph-play':'ph-wait');
+  setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
   if(thisMano==='hu')startTimer();
   // Card deal animation then trigger AI if needed
   setTimeout(()=>{
@@ -661,7 +661,7 @@ function humanPlay(idx){
     if(!aiAlready)TT_G.turn='ai';
     renderAll();
     if(aiAlready){checkRound();}
-    else{setPh('⏳ Bagual pensa...','ph-wait');setTimeout(aiTurn,aiDelay(900));}
+    else{setPh('⏳ '+aiName()+' pensa...','ph-wait');setTimeout(aiTurn,aiDelay(900));}
   }
   // Save game state after move
   setTimeout(saveGameState,100);
@@ -686,9 +686,9 @@ function checkRound(){
     else if(huC.card.tv>aiC.card.tv)winner='hu';
     else winner='draw';
     TT_G.rw.push(winner);
-    const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':'Bagual ganhou a rodada.');
+    const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiNameHtml()+' ganhou a rodada.');
     addHist(roundMessage);
-    setPh(winner==='draw'?'⚖ Empate na vaza':(winner==='hu'?'🏆 Você ganhou a vaza!':'🏆 Bagual ganhou a vaza.'),winner==='hu'?'ph-play':'ph-wait');
+    setPh(winner==='draw'?'⚖ Empate na vaza':(winner==='hu'?'🏆 Você ganhou a vaza!':'🏆 '+aiName()+' ganhou a vaza.'),winner==='hu'?'ph-play':'ph-wait');
     if(winner==='hu')SFX.win();else if(winner==='ai')SFX.lose();
     if(winner==='draw')showCoachTip('round_draw');
     renderPips();
@@ -700,8 +700,8 @@ function checkRound(){
       const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;
       // Record hand end
       TT_G.replay.push({type:'hand_end',data:{winner:hw,pts},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
-      addHist((hw==='hu'?'Você':'Bagual')+' ganhou a mão! +'+pts+'pt');
-      toast(hw==='hu'?'Mão sua! +'+pts+' 🏆':'Bagual ganhou +'+pts,hw==='hu'?'win':'lose');
+      addHist((hw==='hu'?'Você':aiNameHtml())+' ganhou a mão! +'+pts+'pt');
+      toast(hw==='hu'?'Mão sua! +'+pts+' 🏆':aiName()+' ganhou +'+pts,hw==='hu'?'win':'lose');
       if(hw==='hu')SFX.win();else SFX.lose();
       renderScores();
       if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}
@@ -713,7 +713,7 @@ function checkRound(){
       const nt=winner==='draw'?TT_G.handMano:winner;
       TT_G.table=[];TT_G.turn=nt;
       renderAll();
-      setPh(nt==='hu'?'\u25b6 Sua vez':'\u23f3 Bagual pensa...',nt==='hu'?'ph-play':'ph-wait');
+      setPh(nt==='hu'?'\u25b6 Sua vez':'\u23f3 '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
       if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
     }
   },1850);
@@ -903,6 +903,10 @@ function endGame(winner){
 //  GAME STATE
 // ══════════════════════════════════════════════════════════════
 let TT_G={};
+// Nome do personagem da partida contra a máquina, para as mensagens da mesa.
+function aiName(){return (TT_G&&TT_G.char&&TT_G.char.name)||'Adversário';}
+// Mesmo nome, escapado para uso dentro de innerHTML.
+function aiNameHtml(){return String(aiName()).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let _tt=null;
 
 /* ──── ENVIDO SCORING RULES ────
@@ -1364,10 +1368,10 @@ function humanFlor(action){
 
 function humanFold(){
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
-  if(!confirm('Correr da mão? O bagual leva 1 ponto.'))return;
+  if(!confirm('Correr da mão? '+aiName()+' leva 1 ponto.'))return;
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
-  addHist('Você correu. Bagual +1pt.');toast('Você correu! Bagual +1 🏳','lose');
+  addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
   renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
   setTimeout(deal,1200);
 }
@@ -1411,7 +1415,7 @@ function acceptTruco(){
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nt==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nt='hu';
   TT_G.phase='playing';TT_G.turn=nt;
-  renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nt==='hu'?'ph-play':'ph-wait');
+  renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
   if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
 }
 
@@ -1419,8 +1423,8 @@ function refuseTruco(){
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
-  addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':'Bagual'} +${pts}pt`);
-  toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`Bagual leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
+  addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
+  toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
   renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   setTimeout(deal,1200);
 }
@@ -1535,7 +1539,7 @@ function afterEnvido(nextPhase,nextTurn){
     if(nextTurn==='ai'&&aiAlreadyPlayed) nextTurn='hu';
     else if(nextTurn==='hu'&&huAlreadyPlayed) nextTurn='ai';
     TT_G.phase='playing';TT_G.turn=nextTurn;
-    renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
+    renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
     if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
   }
 }
@@ -1548,7 +1552,7 @@ function showFlorChallenge(){
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
   document.getElementById('mf-ttl').textContent='Flor!';
   document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou Flor!`;
-  document.getElementById('mf-stakes').innerHTML=`<strong>${TT_G.flBet}pts</strong> em jogo · Recusar = ${florRefusePts()}pts pro bagual`;
+  document.getElementById('mf-stakes').innerHTML=`<strong>${TT_G.flBet}pts</strong> em jogo · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`;
   let html=`<div class="mb-row">
     <button class="mb mb-yes" onclick="resolveFlor(true);closeModal('m-flor')">Quero!</button>
     <button class="mb mb-no" onclick="resolveFlor(false);closeModal('m-flor')">Não quero (−${florRefusePts()}pts)</button>
@@ -1570,14 +1574,14 @@ function resolveFlor(accept){
     SFX.reveal();
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
     TT_G.score[winner]+=TT_G.flBet;TT_G.envRes=true;
-    addHist(`${winner==='hu'?'Você':'Bagual'} ganhou a Flor! +${TT_G.flBet}pts`);
-    toast(winner==='hu'?`Flor sua! +${TT_G.flBet} 🌸`:`Bagual ganhou a Flor +${TT_G.flBet}`,winner==='hu'?'win':'lose');
+    addHist(`${winner==='hu'?'Você':aiNameHtml()} ganhou a Flor! +${TT_G.flBet}pts`);
+    toast(winner==='hu'?`Flor sua! +${TT_G.flBet} 🌸`:`${aiName()} ganhou a Flor +${TT_G.flBet}`,winner==='hu'?'win':'lose');
     renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   }else{
     const winner=TT_G.florChal,pts=florRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
-    addHist(`Flor não-querida. ${winner==='hu'?'Você':'Bagual'} +${pts}pts`);
-    toast(winner==='hu'?`Flor sua! +${pts} 🌸`:`Bagual leva Flor +${pts}`,winner==='hu'?'win':'lose');
+    addHist(`Flor não-querida. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pts`);
+    toast(winner==='hu'?`Flor sua! +${pts} 🌸`:`${aiName()} leva Flor +${pts}`,winner==='hu'?'win':'lose');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   }
   // Flor cantada em resposta a um Truco: volta para a resposta do Truco, como o Envido
@@ -1591,7 +1595,7 @@ function resolveFlor(accept){
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nextTurn==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nextTurn='hu';
   TT_G.phase='playing';TT_G.turn=nextTurn;
-  renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
+  renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
   if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
 }
 
@@ -1762,7 +1766,7 @@ function aiRespondTruco(){
   if(accept){
     addHist(`${TT_G.char.name} aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} aceitou! 🔥`,'info');SFX.click();
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
-    renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',nt==='hu'?'ph-play':'ph-wait');
+    renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
   }else{
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
@@ -2063,7 +2067,7 @@ function checkSavedGame(){
       document.getElementById('opp-sb').textContent=`${ch.loc} · ${ch.style}`;
       show('game');
       renderAll();updateManoIndicator();
-      setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ Bagual pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
+      setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
       if(TT_G.turn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(1100));
       return true;
     }
@@ -2296,7 +2300,7 @@ function renderTournament() {
     const current = i === t.round;
     const won = t.results && t.results[i] === 'win';
     const score = t.scores && t.scores[i];
-    return `<div style="display:flex;align-items:center;gap:.75rem;padding:.75rem;background:var(--surf);border:1.5px solid ${current ? 'var(--gold-bdr)' : done ? won ? 'var(--green-bdr)' : 'var(--red-bdr)' : 'var(--bdr)'};border-radius:var(--r2);margin-bottom:.5rem;opacity:${i > t.round ? .5 : 1}">
+    return `<div class="piq-card" style="display:flex;align-items:center;gap:.75rem;padding:.75rem;background:var(--surf);border:1.5px solid ${current ? 'var(--gold-bdr)' : done ? won ? 'var(--green-bdr)' : 'var(--red-bdr)' : 'var(--bdr)'};border-radius:var(--r2);margin-bottom:.5rem;opacity:${i > t.round ? .5 : 1}">
       <span style="font-size:1.6rem">${ch.av}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.85rem">${ch.name}</div>
@@ -2327,7 +2331,7 @@ function renderTournament() {
     ${t.syncConflict ? `<div id="tourney-sync-conflict" style="text-align:center;font-size:.75rem;color:var(--red);background:var(--surf);border:1px dashed var(--red-bdr);border-radius:var(--r2);padding:.5rem;margin-bottom:.6rem">⚠️ O servidor não aceitou o resultado da rodada ${Number(t.syncConflict.round) + 1}. Ele ficou guardado neste aparelho e o torneio precisa ser conferido.</div>` : ''}
     ${t.pending && t.pending.length && t.syncWaiting && !t.syncConflict ?`<div id="tourney-sync-wait" style="text-align:center;font-size:.75rem;color:var(--txt2);background:var(--surf);border:1px dashed var(--gold-bdr);border-radius:var(--r2);padding:.5rem;margin-bottom:.6rem">⏳ Resultado aguardando sincronização com o servidor…</div>` : ''}
     ${rounds}
-    ${isOver ?`<div style="text-align:center;padding:1rem;background:var(--surf);border-radius:var(--r2);border:1.5px solid ${t.wins === t.opponents.length ? 'var(--gold-bdr)' : 'var(--bdr)'}">
+    ${isOver ?`<div class="piq-card" style="text-align:center;padding:1rem;background:var(--surf);border-radius:var(--r2);border:1.5px solid ${t.wins === t.opponents.length ? 'var(--gold-bdr)' : 'var(--bdr)'}">
       <div style="font-size:3rem">${t.wins === t.opponents.length ? '🏆' : '🎖️'}</div>
       <div style="font-size:1.1rem;font-weight:700;margin:.3rem 0">${t.wins === t.opponents.length ? 'Campeão do Pago!' : 'Torneio finalizado'}</div>
       <div style="color:var(--txt2);font-size:.8rem">${t.wins} vitórias de ${t.opponents.length}</div>
@@ -4031,7 +4035,7 @@ function renderReplayFrame(idx) {
     `<div class="replay-mini-card"><img src="${cimg(c)}" alt="${c.rank} ${c.suit}"></div>`
   ).join('');
 
-  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':'Bagual'} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada' };
+  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada' };
   document.querySelector('.replay-info').innerHTML =
     `Evento ${idx+1}/${events.length}: <strong>${typeLabels[ev.type]||ev.type}</strong> · Placar: ${ev.score?.hu||0}×${ev.score?.ai||0}`;
 }
@@ -5108,6 +5112,20 @@ async function renderOnlineHistory() {
     if (el) { el.textContent = msg; el.classList.remove('hidden'); }
   }
 
+  // A validação do servidor (Zod) devolve a lista de problemas em JSON como texto da
+  // mensagem. Mostra só a primeira mensagem legível, nunca o JSON.
+  function readableErrorMessage(e) {
+    const raw = String(e?.message || '').trim();
+    if (!raw.startsWith('[') && !raw.startsWith('{')) return raw || 'Não foi possível concluir. Tente de novo.';
+    try {
+      const parsed = JSON.parse(raw);
+      const issues = Array.isArray(parsed) ? parsed : [parsed];
+      const first = issues.find(issue => issue && typeof issue.message === 'string' && issue.message.trim());
+      if (first) return first.message.trim();
+    } catch (_) { /* não é JSON: cai na mensagem genérica abaixo */ }
+    return 'Não foi possível concluir. Confira os dados e tente de novo.';
+  }
+
   // ─── States list ───
   const BR_STATES = [
     'AC','AL','AP','AM','BA','CE','DF','ES','GO','MA','MT','MS','MG','PA',
@@ -5173,7 +5191,7 @@ async function renderOnlineHistory() {
         laShowScreen('la-logged');
       }
     } catch (e) {
-      showError('rg-error', e.message);
+      showError('rg-error', readableErrorMessage(e));
     } finally {
       btn.disabled = false; btn.textContent = 'Criar minha conta';
     }

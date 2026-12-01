@@ -1,0 +1,152 @@
+OK    [claro 390px] tema aplicado — body.dark=false
+OK    [claro 390px] há modais estáticos para medir — m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user
+NÃO MEDIDO [claro 390px] m-create-tournament — fica dentro do lobby online conectado; o PR não altera esse modal
+OK    [claro 390px] contraste do modal m-auth / la-login — 1 área(s), 13 itens medidos
+OK    [claro 390px] contraste do modal m-auth / la-register — 1 área(s), 26 itens medidos
+OK    [claro 390px] contraste do modal m-auth / la-forgot — 1 área(s), 8 itens medidos
+OK    [claro 390px] contraste do modal m-auth / la-logged — 1 área(s), 8 itens medidos
+OK    [claro 390px] contraste do modal m-history — 1 área(s), 12 itens medidos
+FALHA [claro 390px] contraste do modal m-sponsor-form — 1 área(s), 23 itens medidos
+        3.29 < 4.5 texto "A prévia aparece depois de escolher o arquivo" (r0>div:2>div:6>div:2)
+OK    [claro 390px] borda de foco dourada no formulário de patrocinador — 8 campos, dourado=rgb(200, 150, 10)
+OK    [claro 390px] contraste do modal m-delete-user — 1 área(s), 4 itens medidos
+OK    [claro 390px] erro de cadastro legível — "Informe um e-mail válido"
+FALHA [claro 390px] contraste da trilha dos Piquetes — 1 área(s), 18 itens medidos
+        3.25 < 4.5 texto "🤠 Piquetes" (r0>div:2>button:1)
+        3.41 < 4.5 texto "Torneio dos Piquetes" (r0>div:3>div:1>div:1>div:1)
+        3.69 < 4.5 texto "Alegrete · ★" (r0>div:3>div:1>div:2>div:2>div:2)
+        3.25 < 4.5 texto "Jogar" (r0>div:3>div:1>div:2>div:3>button:1)
+        3.50 < 4.5 texto "Prenda" (r0>div:3>div:1>div:3>div:2>div:1)
+        1.79 < 4.5 texto "Porto Alegre · ★" (r0>div:3>div:1>div:3>div:2>div:2)
+FALHA [claro 390px] contraste da chave de torneio — 2 área(s), 12 itens medidos
+        3.69 < 4.5 texto "vs" (r0>div:2)
+        3.25 < 4.5 texto "Jogar" (r0>div:4>button:1)
+        3.69 < 4.5 texto "vs" (r1>div:2)
+        3.25 < 4.5 texto "Jogar" (r1>div:4>button:1)
+OK    [claro 390px] confirmação de correr usa o nome do personagem — "Correr da mão? Prenda leva 1 ponto."
+OK    [claro 390px] Flor: recusa usa o nome do personagem — "3pts em jogo · Recusar = 3pts para Prenda"
+OK    [claro 390px] Flor: nome escapado no HTML — "3pts em jogo · Recusar = 3pts para Teste <i>&</i>"
+OK    [claro 390px] sem personagem, o nome é "Adversário" — Adversário
+OK    [claro 390px] nenhuma mensagem da mesa com "bagual" — 9 mensagens
+OK    [claro 390px] mensagens com o nome da Prenda — ⏳ Prenda pensa... | Prenda ganhou a rodada. | 🏆 Prenda ganhou a vaza.
+OK    [claro 390px] histórico da partida sem "bagual" e com "Prenda" — "Você correu. Prenda +1pt.Prenda ganhou a rodada."
+FALHA [claro 390px] rodada vencida pela máquina: nome literal no histórico, sem criar HTML — rodadas=["ai"]; histórico="Teste & ganhou a rodada."
+OK    [claro 390px] replay: nome literal no rótulo da jogada, sem criar HTML — "Evento 1/1: Teste <i>&</i> jogou · Placar: 0×0"
+OK    [claro 390px] fase da mesa recebe o nome puro (textContent) — "⏳ Teste <i>&</i> pensa..."
+FALHA [claro 390px] contraste do Truco (offline) — 1 área(s), 7 itens medidos
+        4.46 < 4.5 texto "2 pontos" (r0>div:4>strong:1)
+OK    [claro 390px] aviso não cobre os botões do Truco (offline) — 3 botões (Quero!, Correr (1pt), ⬆ Retruco!); aviso termina em 53px, folha começa em 542px
+FALHA [claro 390px] contraste do Cantar Envido (offline) — 1 área(s), 11 itens medidos
+        2.92 < 4.5 texto "Aceito: 2pts · Recusado: 1pt para você" (r0>div:5>button:1>span:1)
+        2.92 < 4.5 texto "Aceito: 3pts · Recusado: 1pt para você" (r0>div:5>button:2>span:1)
+        2.92 < 4.5 texto "Aceito: 12pts · Recusado: 1pt para você" (r0>div:5>button:3>span:1)
+OK    [claro 390px] aviso não cobre os botões do Cantar Envido (offline) — 4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 402px
+FALHA [claro 390px] contraste do Envido (offline) — 1 área(s), 7 itens medidos
+        3.69 < 4.5 texto "Você cantou — Prenda decide..." (r0>div:4)
+        4.46 < 4.5 texto "2pts" (r0>div:6>strong:1)
+        3.69 < 4.5 texto "🤔" (r0>div:7>div:1>span:1)
+        3.69 < 4.5 texto "Prenda está pensando" (r0>div:7>div:1)
+FALHA [claro 390px] contraste da Flor (offline) — 1 área(s), 7 itens medidos
+        3.69 < 4.5 texto "Prenda cantou Flor!" (r0>div:4)
+        4.46 < 4.5 texto "3pts" (r0>div:5>strong:1)
+OK    [claro 390px] aviso não cobre os botões da Flor (offline) — 2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 561px
+FALHA [claro 390px] contraste da tela final (offline) — 1 área(s), 18 itens medidos
+        3.25 < 4.5 texto "🎆 VITÓRIA!" (r0>span:1)
+        1.15 < 3 texto "🏆" (r0>span:2)
+        3.69 < 4.5 texto "Você dominou Prenda e levou a partida!" (r0>div:4)
+        3.10 < 4.5 texto "Placar final" (r0>div:5>span:1)
+        4.46 < 4.5 texto "+120" (r0>div:6>div:1>div:1)
+        3.10 < 4.5 texto "XP" (r0>div:6>div:1>div:2)
+OK    [claro 390px] aviso não cobre os botões da tela final (offline) — 4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 826px, folha começa em 0px
+FALHA [claro 390px] contraste do Truco online — 1 área(s), 7 itens medidos
+        3.69 < 4.5 texto "Adversário fez o pedido" (r0>div:2)
+        4.46 < 4.5 texto "2 pontos" (r0>div:3>strong:1)
+OK    [claro 390px] aviso não cobre os botões do Truco (online) — 3 botões (Aceitar, Pedir Retruco · 3 pontos, Correr); aviso termina em 53px, folha começa em 532px
+OK    [claro 390px] guia escondido com modal aberto e de volta ao fechar — com modal: none; depois: block
+OK    [claro 390px] aviso volta para baixo sem modal aberto — bottom=17.6px
+OK    [claro 390px] contraste da tela final online — 1 área(s), 4 itens medidos
+OK    [claro 390px] aviso não cobre "Voltar ao Lobby" (tela final online) — 1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 586px
+OK    [claro 390px] replay usa o nome do personagem — "Evento 2/5: Prenda jogou · Placar: 0×0"
+OK    [escuro 390px] tema aplicado — body.dark=true
+OK    [escuro 390px] há modais estáticos para medir — m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user
+NÃO MEDIDO [escuro 390px] m-create-tournament — fica dentro do lobby online conectado; o PR não altera esse modal
+OK    [escuro 390px] contraste do modal m-auth / la-login — 1 área(s), 13 itens medidos
+OK    [escuro 390px] contraste do modal m-auth / la-register — 1 área(s), 26 itens medidos
+OK    [escuro 390px] contraste do modal m-auth / la-forgot — 1 área(s), 8 itens medidos
+OK    [escuro 390px] contraste do modal m-auth / la-logged — 1 área(s), 8 itens medidos
+OK    [escuro 390px] contraste do modal m-history — 1 área(s), 12 itens medidos
+FALHA [escuro 390px] contraste do modal m-sponsor-form — 1 área(s), 23 itens medidos
+        3.29 < 4.5 texto "A prévia aparece depois de escolher o arquivo" (r0>div:2>div:6>div:2)
+        2.60 < 4.5 texto "Cancelar" (r0>div:3>button:2)
+OK    [escuro 390px] borda de foco dourada no formulário de patrocinador — 8 campos, dourado=rgb(200, 150, 10)
+FALHA [escuro 390px] contraste do modal m-delete-user — 1 área(s), 4 itens medidos
+        2.60 < 4.5 texto "Excluir" (r0>div:4>button:1)
+OK    [escuro 390px] erro de cadastro legível — "Informe um e-mail válido"
+FALHA [escuro 390px] contraste da trilha dos Piquetes — 1 área(s), 18 itens medidos
+        3.25 < 4.5 texto "🤠 Piquetes" (r0>div:2>button:1)
+        2.85 < 4.5 texto "Torneio dos Piquetes" (r0>div:3>div:1>div:1>div:1)
+        2.97 < 4.5 texto "Alegrete · ★" (r0>div:3>div:1>div:2>div:2>div:2)
+        3.25 < 4.5 texto "Jogar" (r0>div:3>div:1>div:2>div:3>button:1)
+        1.67 < 4.5 texto "Porto Alegre · ★" (r0>div:3>div:1>div:3>div:2>div:2)
+FALHA [escuro 390px] contraste da chave de torneio — 2 área(s), 12 itens medidos
+        2.97 < 4.5 texto "vs" (r0>div:2)
+        3.25 < 4.5 texto "Jogar" (r0>div:4>button:1)
+        2.97 < 4.5 texto "vs" (r1>div:2)
+        3.25 < 4.5 texto "Jogar" (r1>div:4>button:1)
+OK    [escuro 390px] confirmação de correr usa o nome do personagem — "Correr da mão? Prenda leva 1 ponto."
+OK    [escuro 390px] Flor: recusa usa o nome do personagem — "3pts em jogo · Recusar = 3pts para Prenda"
+OK    [escuro 390px] Flor: nome escapado no HTML — "3pts em jogo · Recusar = 3pts para Teste <i>&</i>"
+OK    [escuro 390px] sem personagem, o nome é "Adversário" — Adversário
+OK    [escuro 390px] nenhuma mensagem da mesa com "bagual" — 14 mensagens
+OK    [escuro 390px] mensagens com o nome da Prenda — ⏳ Prenda pensa... | Prenda ganhou a rodada. | 🏆 Prenda ganhou a vaza.
+OK    [escuro 390px] histórico da partida sem "bagual" e com "Prenda" — "Você correu. Prenda +1pt.Você aceitou o Truco!Prenda cantou Truco!Prenda ganhou a rodada."
+FALHA [escuro 390px] rodada vencida pela máquina: nome literal no histórico, sem criar HTML — rodadas=["ai"]; histórico="Teste & ganhou a rodada."
+OK    [escuro 390px] replay: nome literal no rótulo da jogada, sem criar HTML — "Evento 1/1: Teste <i>&</i> jogou · Placar: 0×0"
+OK    [escuro 390px] fase da mesa recebe o nome puro (textContent) — "⏳ Teste <i>&</i> pensa..."
+FALHA [escuro 390px] contraste do Truco (offline) — 1 área(s), 7 itens medidos
+        3.42 < 4.5 texto "2 pontos" (r0>div:4>strong:1)
+        2.60 < 4.5 texto "Correr (1pt)" (r0>div:5>div:1>button:2)
+        3.08 < 4.5 texto "⬆ Retruco!" (r0>div:5>button:2)
+OK    [escuro 390px] aviso não cobre os botões do Truco (offline) — 3 botões (Quero!, Correr (1pt), ⬆ Retruco!); aviso termina em 53px, folha começa em 542px
+FALHA [escuro 390px] contraste do Cantar Envido (offline) — 1 área(s), 11 itens medidos
+        1.73 < 4.5 texto "Seus pontos de envido:" (r0>div:4)
+        1.73 < 4.5 texto "27" (r0>div:4>strong:1)
+        3.08 < 4.5 texto "Envido" (r0>div:5>button:1)
+        2.23 < 4.5 texto "Aceito: 2pts · Recusado: 1pt para você" (r0>div:5>button:1>span:1)
+        3.08 < 4.5 texto "Real Envido" (r0>div:5>button:2)
+        2.23 < 4.5 texto "Aceito: 3pts · Recusado: 1pt para você" (r0>div:5>button:2>span:1)
+OK    [escuro 390px] aviso não cobre os botões do Cantar Envido (offline) — 4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 402px
+FALHA [escuro 390px] contraste do Envido (offline) — 1 área(s), 7 itens medidos
+        2.97 < 4.5 texto "Você cantou — Prenda decide..." (r0>div:4)
+        3.42 < 4.5 texto "2pts" (r0>div:6>strong:1)
+        2.97 < 4.5 texto "🤔" (r0>div:7>div:1>span:1)
+        2.97 < 4.5 texto "Prenda está pensando" (r0>div:7>div:1)
+FALHA [escuro 390px] contraste da Flor (offline) — 1 área(s), 7 itens medidos
+        2.97 < 4.5 texto "Prenda cantou Flor!" (r0>div:4)
+        3.42 < 4.5 texto "3pts" (r0>div:5>strong:1)
+        2.60 < 4.5 texto "Não quero (−3pts)" (r0>div:6>div:1>button:2)
+OK    [escuro 390px] aviso não cobre os botões da Flor (offline) — 2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 561px
+FALHA [escuro 390px] contraste da tela final (offline) — 1 área(s), 18 itens medidos
+        3.25 < 4.5 texto "🎆 VITÓRIA!" (r0>span:1)
+        2.97 < 4.5 texto "Você dominou Prenda e levou a partida!" (r0>div:4)
+        3.16 < 4.5 texto "Placar final" (r0>div:5>span:1)
+        3.42 < 4.5 texto "+120" (r0>div:6>div:1>div:1)
+        3.16 < 4.5 texto "XP" (r0>div:6>div:1>div:2)
+        3.42 < 4.5 texto "🪙+50" (r0>div:6>div:2>div:1)
+OK    [escuro 390px] aviso não cobre os botões da tela final (offline) — 4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 826px, folha começa em 0px
+FALHA [escuro 390px] contraste do Truco online — 1 área(s), 7 itens medidos
+        2.97 < 4.5 texto "Adversário fez o pedido" (r0>div:2)
+        3.42 < 4.5 texto "2 pontos" (r0>div:3>strong:1)
+        3.08 < 4.5 texto "Pedir Retruco · 3 pontos" (r0>div:4>button:2)
+        2.60 < 4.5 texto "Correr" (r0>div:4>button:3)
+OK    [escuro 390px] aviso não cobre os botões do Truco (online) — 3 botões (Aceitar, Pedir Retruco · 3 pontos, Correr); aviso termina em 53px, folha começa em 532px
+OK    [escuro 390px] guia escondido com modal aberto e de volta ao fechar — com modal: none; depois: block
+OK    [escuro 390px] aviso volta para baixo sem modal aberto — bottom=17.6px
+FALHA [escuro 390px] contraste da tela final online — 1 área(s), 4 itens medidos
+        2.65 < 3 texto "Derrota" (r0>div:2)
+OK    [escuro 390px] aviso não cobre "Voltar ao Lobby" (tela final online) — 1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 586px
+OK    [escuro 390px] replay usa o nome do personagem — "Evento 2/5: Prenda jogou · Placar: 0×0"
+OK    [todos 0px] sem erro de JavaScript
+
+79 verificações, 57 passaram, 22 com problema.
+Não medidos (listados acima, com o motivo): m-create-tournament em 2 combinações de tema e largura.

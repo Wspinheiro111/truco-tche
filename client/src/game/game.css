@@ -2085,3 +2085,46 @@ body, .scr {
   outline: 2px solid #aee2c0;
   outline-offset: 1px;
 }
+
+/* ══════════════════════════════════════════
+   CONTRASTE EM SUPERFÍCIES CLARAS
+   O tema galpão deixa o texto herdado em creme, pensado para a madeira escura.
+   As folhas dos modais e os cartões da chave de torneio continuam claros
+   (var(--surf)), então o texto herdado neles volta a ser o escuro do tema.
+   As telas de conta (.la-sheet) foram desenhadas para fundo escuro: ganham
+   a madeira escura atrás, e o texto creme delas fica legível.
+══════════════════════════════════════════ */
+.sheet { color: var(--txt); }
+.match-card { color: var(--txt); }
+/* Cartões da trilha dos Piquetes: texto escuro na folha clara; no modo escuro
+   mantém o creme de antes, que já tinha contraste (inclusive no cartão esmaecido). */
+.piq-card { color: var(--txt); }
+.dark .piq-card { color: var(--tg-cream); }
+.la-sheet {
+  background: linear-gradient(160deg, var(--tg-bg2) 0%, var(--tg-bg) 100%);
+  color: var(--tg-cream);
+  border-top: 1px solid var(--tg-gold-dark);
+}
+.la-sheet .la-input::placeholder { color: rgba(245,239,224,.6); }
+.sheet:not(.la-sheet) .la-input {
+  background: var(--surf2);
+  border-color: var(--bdr2);
+  color: var(--txt);
+}
+.sheet:not(.la-sheet) .la-input::placeholder { color: var(--txt2); opacity: 1; }
+.sheet:not(.la-sheet) .la-input:focus { border-color: var(--tg-gold); }
+
+/* Avisos rápidos sobem para o topo enquanto um modal está aberto, para não
+   cobrir os botões de decisão (Aceitar, Correr, Voltar ao Lobby) da folha de baixo. */
+body:has(.modal:not(.hidden)) .toast {
+  top: calc(1.1rem + env(safe-area-inset-top, 0px));
+  bottom: auto;
+}
+
+/* O guia da primeira partida espera atrás de um pedido de Truco, Envido ou Flor:
+   enquanto o modal está aberto, o balão e o escurecimento somem e voltam depois. */
+body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
+
+/* Aviso de ação irreversível: vermelho escuro na folha clara, claro na folha escura. */
+.sh-warn { color: var(--red); }
+.dark .sh-warn { color: #ff8080; }
