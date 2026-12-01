@@ -16,8 +16,28 @@ function loadExternalScript(src: string): Promise<void> {
 }
 
 type SocketLike = { on: (event: string, cb: (...args: any[]) => void) => unknown };
-const createdSockets: SocketLike[] = [];
+/** Sockets vivos. O que foi encerrado de vez sai daqui (não fica preso na memória). */
+const createdSockets = new Set<SocketLike>();
 const socketHooks: Array<(socket: SocketLike) => void> = [];
+
+/** Motivos de desconexão sem volta: o socket não reconecta sozinho depois deles. */
+const FINAL_DISCONNECT = new Set(["io client disconnect", "io server disconnect"]);
+
+/** Quantos sockets o registro guarda agora (para teste). */
+export function trackedSocketCount(): number {
+  return createdSockets.size;
+}
+
+/** Registra um socket criado: ganchos rodam já, e ele sai do registro ao encerrar de vez. */
+export function trackSocket(socket: SocketLike): void {
+  createdSockets.add(socket);
+  socket.on("disconnect", (reason: unknown) => {
+    if (FINAL_DISCONNECT.has(String(reason))) createdSockets.delete(socket);
+  });
+  for (const hook of socketHooks) {
+    try { hook(socket); } catch (error) { console.warn("[Socket] Gancho falhou", error); }
+  }
+}
 
 /**
  * Chama `hook` para cada socket criado pelo jogo, na hora da criação (e para os que
@@ -25,18 +45,13 @@ const socketHooks: Array<(socket: SocketLike) => void> = [];
  */
 export function onSocketCreated(hook: (socket: SocketLike) => void): void {
   socketHooks.push(hook);
-  for (const socket of createdSockets) hook(socket);
+  for (const socket of Array.from(createdSockets)) hook(socket);
 }
 
 function withSocketHooks(factory: (...args: unknown[]) => SocketLike) {
   const wrapped = function (this: unknown, ...args: unknown[]) {
     const socket = factory.apply(this, args);
-    if (socket && typeof socket.on === "function") {
-      createdSockets.push(socket);
-      for (const hook of socketHooks) {
-        try { hook(socket); } catch (error) { console.warn("[Socket] Gancho falhou", error); }
-      }
-    }
+    if (socket && typeof socket.on === "function") trackSocket(socket);
     return socket;
   };
   // O runtime usa io.Manager e afins: mantém as propriedades da fábrica original.

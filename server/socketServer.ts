@@ -24,8 +24,7 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { gateUntilRelease, holdUntil, pickOpeningSponsor, releaseInfo } from "./sponsorCountdown";
-import type { PublicSponsor } from "./sponsorRules";
+import { gateUntilRelease, holdUntil, pickOpeningSponsor, registerTimeSync, releaseInfo, restampAfterPersist } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -447,6 +446,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!code) return null;
       return rooms.get(code)?.state ?? teamRooms.get(code)?.state ?? null;
     });
+    registerTimeSync(socket);
     // Send current stats to new connection
     setTimeout(() => {
       const totalOnline = getTotalOnlinePlayers(socketToUser.values());
@@ -2255,16 +2255,21 @@ async function startGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceGameStarted(io, room, opening?.sponsor ?? null);
+  // Gravação lenta não come a contagem: a liberação passa para depois dela.
+  room.state = restampAfterPersist(room.state!);
+  announceGameStarted(io, room);
 }
 
-/** Patrocinador e hora de liberação que vão no game_started (nada sem patrocinador). */
-function openingPayload(state: GameState | TeamGameState | null, sponsor: PublicSponsor | null) {
+/**
+ * Patrocinador e hora de liberação que vão no game_started, tirados do estado da
+ * partida (também quando outra instância adota a partida gravada). Nada sem contagem.
+ */
+function openingPayload(state: GameState | TeamGameState | null) {
   const info = releaseInfo(state);
-  return sponsor && "sponsorReleaseAt" in info ? { sponsor, ...info } : {};
+  return "sponsorReleaseAt" in info ? info : {};
 }
 
-function announceGameStarted(io: Server, room: RoomData, sponsor: PublicSponsor | null = null) {
+function announceGameStarted(io: Server, room: RoomData) {
   const code = room.code;
   playersInGame += 2; // Atomic counter: 2 players entered an active game
 
@@ -2275,7 +2280,7 @@ function announceGameStarted(io: Server, room: RoomData, sponsor: PublicSponsor 
   io.to(code).emit("game_started", {
     names: room.nameMap,
     mode: room.mode,
-    ...openingPayload(room.state, sponsor),
+    ...openingPayload(room.state),
   });
   // Pequeno delay para garantir que o cliente processou o game_started e
   // mostrou a tela antes de receber o estado do jogo.
@@ -2428,13 +2433,14 @@ async function startTeamGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  announceTeamGameStarted(io, room, opening?.sponsor ?? null);
+  room.state = restampAfterPersist(room.state!);
+  announceTeamGameStarted(io, room);
 }
 
-function announceTeamGameStarted(io: Server, room: TeamRoomData, sponsor: PublicSponsor | null = null) {
+function announceTeamGameStarted(io: Server, room: TeamRoomData) {
   const code = room.code;
   playersInGame += room.maxPlayers;
-  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), ...openingPayload(room.state, sponsor) });
+  io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), ...openingPayload(room.state) });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 

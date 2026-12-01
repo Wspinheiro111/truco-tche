@@ -137,40 +137,108 @@ export function runCountdown(durationMs: number, onTick: (n: number) => void, on
   };
 }
 
+// ─── Relógio do servidor ──────────────────────────────────────────────────
+// O navegador pergunta a hora ao servidor (time_sync) e mede ida e volta, como o
+// NTP: diferença = hora do servidor − meio do caminho. Com ela, "agora no servidor"
+// sai do relógio deste aparelho, e o atraso de rede de cada evento não conta.
+
+/** Uma medida: ida e volta e diferença de relógio (servidor − aparelho). */
+export function clockSample(t0: number, serverNow: number, t1: number): { rtt: number; offset: number } {
+  return { rtt: t1 - t0, offset: serverNow - (t0 + t1) / 2 };
+}
+
+let clockOffset: number | null = null;
+let bestRtt = Infinity;
+
+/** Hora do servidor agora, pela diferença medida; null se ainda não mediu. */
+function serverTime(now: number, offset: number | null, floor: number): number | null {
+  if (offset === null) return null;
+  // Um evento nunca chega antes de sair: a hora de envio é o piso.
+  return Math.max(floor, now + offset);
+}
+
 /**
- * Quanto falta para a liberação, no relógio deste aparelho. O servidor manda a hora
- * de liberação e a hora dele no envio; a diferença corrige relógio adiantado ou
- * atrasado. Evento atrasado conta só o que sobra, nunca uma contagem cheia de novo.
+ * Quanto falta para a liberação. Com o relógio acertado (offset), conta a partir
+ * de agora no servidor, então evento atrasado na rede mostra só o que sobra. Sem
+ * medida ainda, usa a hora de envio do evento (o melhor que se sabe).
  */
-export function remainingUntilRelease(data: unknown, now: number): number {
+export function remainingUntilRelease(data: unknown, now: number, offset: number | null = null): number {
   const d = data as { sponsorReleaseAt?: unknown; serverNow?: unknown } | null;
   const releaseAt = Number(d?.sponsorReleaseAt);
   const serverNow = Number(d?.serverNow);
   if (!Number.isFinite(releaseAt) || !Number.isFinite(serverNow)) return 0;
-  return Math.max(0, Math.min(COUNTDOWN_SECONDS * 1000, releaseAt - serverNow));
+  const at = serverTime(now, offset, serverNow) ?? serverNow;
+  return Math.max(0, Math.min(COUNTDOWN_SECONDS * 1000, releaseAt - at));
+}
+
+/**
+ * Quanto resta da vez agora, pelo prazo do servidor (hora de envio + tempo que
+ * restava). Na liberação isso dá 30s menos o atraso real, não 30s inventados.
+ * Sem relógio acertado, desconta o tempo desde que o estado chegou.
+ */
+export function turnLeftAt(
+  state: { turnTimeoutMs?: unknown; turnTimeLeftMs?: unknown; serverNow?: unknown },
+  now: number,
+  offset: number | null,
+  receivedAt: number,
+): number {
+  const total = Number(state.turnTimeoutMs);
+  const left = Number(state.turnTimeLeftMs);
+  const sent = Number(state.serverNow);
+  if (!Number.isFinite(total) || !Number.isFinite(left) || !Number.isFinite(sent)) return Number.isFinite(total) ? total : 0;
+  const at = serverTime(now, offset, sent) ?? sent + (now - receivedAt);
+  return Math.max(0, Math.min(total, sent + left - at));
+}
+
+type AckSocket = { emit: (event: string, data: unknown, ack: (r: unknown) => void) => unknown; connected?: boolean };
+
+function syncClock(socket: AckSocket, samples = 3) {
+  bestRtt = Infinity;
+  let n = 0;
+  const once = () => {
+    const t0 = Date.now();
+    socket.emit("time_sync", {}, (r: unknown) => {
+      const t1 = Date.now();
+      const sn = Number((r as { serverNow?: unknown } | null)?.serverNow);
+      if (Number.isFinite(sn)) {
+        const s = clockSample(t0, sn, t1);
+        // Fica a medida com menor ida e volta: é a mais precisa.
+        if (s.rtt <= bestRtt) {
+          bestRtt = s.rtt;
+          clockOffset = s.offset;
+        }
+      }
+      if (++n < samples) setTimeout(once, 250);
+    });
+  };
+  once();
 }
 
 // ─── Lista de patrocinadores (com prazo) ──────────────────────────────────
 
 let sponsorCache: { at: number; list: SlotSponsor[] } | null = null;
-let sponsorFetch: Promise<SlotSponsor[]> | null = null;
+let sponsorFetch: Promise<SlotSponsor[] | null> | null = null;
 
 /** Painel salvou ou apagou: a próxima leitura busca de novo. */
 export function invalidateSponsors(): void {
   sponsorCache = null;
 }
 
-function refreshSponsors(): Promise<SlotSponsor[]> {
+/** Busca a lista. null = não deu para buscar (diferente de lista vazia). */
+function refreshSponsors(): Promise<SlotSponsor[] | null> {
   if (sponsorFetch) return sponsorFetch;
   sponsorFetch = (async () => {
     try {
-      const list = usableSponsors(await window.trpcQuery?.("sponsor.listActive"));
+      const raw = await window.trpcQuery?.("sponsor.listActive");
+      if (!Array.isArray(raw)) throw new Error("lista inválida");
+      const list = usableSponsors(raw);
       sponsorCache = { at: Date.now(), list };
       return list;
     } catch {
-      return []; // sem lista nova, nada de anúncio velho
+      return null;
     } finally {
       sponsorFetch = null;
+      sponsorsSettled();
     }
   })();
   return sponsorFetch;
@@ -181,9 +249,48 @@ function freshSponsors(): SlotSponsor[] | null {
   return sponsorCache && Date.now() - sponsorCache.at < SPONSOR_CACHE_MS ? sponsorCache.list : null;
 }
 
+/** Lista dentro do prazo; buscar falhou = nada (anúncio velho não aparece). */
 function getSponsors(): Promise<SlotSponsor[]> {
   const fresh = freshSponsors();
-  return fresh ? Promise.resolve(fresh) : refreshSponsors();
+  return fresh ? Promise.resolve(fresh) : refreshSponsors().then(list => list ?? []);
+}
+
+/** Tempo máximo que a primeira mão espera a lista chegar (cache frio). */
+export const LIST_WAIT_MS = 1_500;
+
+/**
+ * Lista para a primeira mão: a do prazo, ou a que chegar em até `ms`. null = não
+ * se sabe (demorou ou falhou): a partida começa sem anúncio em vez de travar.
+ */
+export function sponsorsWithin<T>(fetch: () => Promise<T | null>, ms: number, timers: Pick<Timers, "setTimeout" | "clearTimeout"> = realTimers): Promise<T | null> {
+  return new Promise(resolve => {
+    let done = false;
+    const t = timers.setTimeout(() => {
+      if (!done) {
+        done = true;
+        resolve(null);
+      }
+    }, ms);
+    fetch().then(
+      v => {
+        if (done) return;
+        done = true;
+        timers.clearTimeout(t);
+        resolve(v);
+      },
+      () => {
+        if (done) return;
+        done = true;
+        timers.clearTimeout(t);
+        resolve(null);
+      },
+    );
+  });
+}
+
+/** Assinatura de tudo que o jogo mostra de um patrocinador: muda qualquer campo, muda a assinatura. */
+export function sponsorSignature(list: Array<Partial<SlotSponsor>>): string {
+  return JSON.stringify(list.map(s => [s.id, s.name, s.mediaUrl, s.mediaType ?? "image", s.linkUrl ?? null, s.plan ?? "bronze"]));
 }
 
 // ─── DOM ──────────────────────────────────────────────────────────────────
@@ -232,7 +339,8 @@ const wide = () => window.matchMedia(`(min-width:${SIDE_MIN_WIDTH}px)`).matches;
 
 // 1. Contagem no início da partida ────────────────────────────────────────
 
-type Opening = { id: number; screen: "game" | "online-game"; cancel: () => void };
+/** Abertura em curso: esperando a lista (pending) ou contando. */
+type Opening = { id: number; screen: "game" | "online-game"; cancel: () => void; pending?: boolean };
 let opening: Opening | null = null;
 let openingSeq = 0;
 
@@ -303,9 +411,14 @@ function openCountdown(s: SlotSponsor | null, durationMs: number, screen: Openin
 // depois de startGame (o torneio local, por exemplo) continua funcionando.
 let openingArmed = false;
 
+const gameScreenOn = () => !!document.getElementById("game")?.classList.contains("on");
+
 function startGameWrapper(orig: AnyFn) {
   return function (this: unknown, ...args: unknown[]) {
-    cancelOpening(); // partida nova substitui qualquer contagem anterior
+    // Clique repetido na mesma largada (a tela da contagem ou a espera da lista
+    // ainda abertas): ignora. Uma partida, uma abertura, uma exibição, uma mão.
+    if (opening && opening.screen === "game") return undefined;
+    cancelOpening(); // contagem online aberta não segura uma partida contra a máquina
     openingArmed = true;
     try {
       return orig.apply(this, args);
@@ -319,34 +432,59 @@ function dealWrapper(orig: AnyFn) {
   return function (this: unknown, ...args: unknown[]) {
     if (!openingArmed) return orig.apply(this, args);
     openingArmed = false; // só a primeira mão da partida
-    const list = freshSponsors();
-    if (!list) void refreshSponsors(); // lista velha: sem espera agora, fresca na próxima
-    const s = list ? weightedPick(list) : null;
-    if (!s) return orig.apply(this, args); // sem patrocinador, sem espera
     const self = this;
-    openCountdown(s, COUNTDOWN_SECONDS * 1000, "game", () => {
-      if (document.getElementById("game")?.classList.contains("on")) orig.apply(self, args);
+    const begin = (list: SlotSponsor[]) => {
+      const s = weightedPick(list);
+      if (!s) return orig.apply(self, args); // lista vazia: sem patrocinador, sem espera
+      openCountdown(s, COUNTDOWN_SECONDS * 1000, "game", () => {
+        if (gameScreenOn()) orig.apply(self, args);
+      });
+    };
+    const list = freshSponsors();
+    if (list) return begin(list);
+
+    // Lista ainda não conhecida (abriu agora, ou venceu o prazo): não é o mesmo que
+    // "sem patrocinador". Espera até LIST_WAIT_MS; se não vier, começa sem anúncio.
+    const id = ++openingSeq;
+    opening = { id, screen: "game", cancel: () => {}, pending: true };
+    refreshSide();
+    void sponsorsWithin(refreshSponsors, LIST_WAIT_MS).then(got => {
+      if (opening?.id !== id) return; // saiu da tela ou outra partida
+      opening = null;
+      if (!gameScreenOn()) return;
+      if (got) begin(got);
+      else orig.apply(self, args);
+      refreshSide();
     });
   };
 }
 
 // Online: o servidor decide. Ouvinte posto na criação do socket, então o
 // primeiro evento da conexão nunca se perde.
-function onlineOpening(data: unknown) {
+// O servidor manda a peça escolhida para a partida (também na reconexão), então
+// a contagem mostra sempre o mesmo patrocinador, com ou sem lista no navegador.
+function onlineOpening(data: unknown, countImpression: boolean) {
   const d = data as { sponsor?: unknown; sponsorId?: unknown } | null;
-  const remaining = remainingUntilRelease(data, Date.now());
+  const remaining = remainingUntilRelease(data, Date.now(), clockOffset);
   if (remaining < 300) return;
   const sent = usableSponsors(d?.sponsor ? [d.sponsor] : [])[0];
   const id = Number(d?.sponsorId);
   const s = sent ?? sponsorCache?.list.find(x => x.id === id) ?? null;
-  openCountdown(s, remaining, "online-game", () => {}, !!sent);
+  openCountdown(s, remaining, "online-game", () => {}, countImpression && !!sent);
 }
 
-function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) => unknown }) {
-  socket.on("game_started", (data: unknown) => onlineOpening(data));
+function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) => unknown; emit?: unknown; connected?: boolean }) {
+  // Acerta o relógio a cada conexão (e já, se o socket chegou conectado).
+  const ack = socket as unknown as AckSocket;
+  if (typeof socket.emit === "function") {
+    socket.on("connect", () => syncClock(ack));
+    if (socket.connected) syncClock(ack);
+  }
+  // A exibição conta uma vez, no início da partida; reconexão não conta de novo.
+  socket.on("game_started", (data: unknown) => onlineOpening(data, true));
   // Reconexão ou sincronização durante a contagem: mostra só o que falta.
   socket.on("game_state", (data: unknown) => {
-    if (!opening && (data as { sponsorReleaseAt?: unknown } | null)?.sponsorReleaseAt) onlineOpening(data);
+    if (!opening && (data as { sponsorReleaseAt?: unknown } | null)?.sponsorReleaseAt) onlineOpening(data, false);
   });
 }
 
@@ -356,13 +494,17 @@ function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) 
  */
 function renderOnlineWrapper(orig: AnyFn) {
   return function (this: unknown, ...args: unknown[]) {
-    const state = args[0] as { sponsorReleaseAt?: number; turnTimeoutMs?: number } | null;
-    const remaining = remainingUntilRelease(state, Date.now());
+    const state = args[0] as { sponsorReleaseAt?: number; turnTimeoutMs?: number; turnTimeLeftMs?: number; serverNow?: number } | null;
+    const receivedAt = Date.now();
+    const remaining = remainingUntilRelease(state, receivedAt, clockOffset);
     if (!state || remaining <= 0) return orig.apply(this, args);
     const r = orig.apply(this, [{ ...state, turnTimeoutMs: 0 }, ...args.slice(1)]);
     const self = this;
     setTimeout(() => {
-      if (window.sioGameState === state) orig.apply(self, [{ ...state, turnTimeLeftMs: state.turnTimeoutMs }, ...args.slice(1)]);
+      // Na liberação, a barra mostra o que resta de verdade do prazo do servidor.
+      if (window.sioGameState === state) {
+        orig.apply(self, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...args.slice(1)]);
+      }
     }, remaining);
     return r;
   };
@@ -391,13 +533,21 @@ export function sideHasRoom(
 type Side = {
   gen: number;
   el: HTMLElement;
+  /** Tela (mesa) que o carrossel acompanha; trocou de mesa, monta de novo. */
+  screen: HTMLElement;
   list: SlotSponsor[];
   unique: SlotSponsor[];
+  sig: string;
   idx: number;
   timer: ReturnType<typeof setInterval> | null;
+  geometryTimer: ReturnType<typeof setInterval> | null;
   observer: MutationObserver | null;
+  resizeObserver: ResizeObserver | null;
   visible: boolean;
 };
+
+/** Conferência de espaço de garantia, para mudanças de tamanho sem mutação na mesa (CSS, fonte, animação). */
+export const SIDE_GEOMETRY_CHECK_MS = 1_000;
 
 let side: Side | null = null;
 let sideGen = 0;
@@ -453,10 +603,30 @@ function stopSide() {
   sideGen++;
   if (side) {
     if (side.timer) clearInterval(side.timer);
+    if (side.geometryTimer) clearInterval(side.geometryTimer);
     side.observer?.disconnect();
+    side.resizeObserver?.disconnect();
     side.el.classList.remove("on", "blocked");
   }
   side = null;
+}
+
+function restartSide() {
+  stopSide();
+  void startSide();
+}
+
+/**
+ * Lista nova chegou (ou não deu para buscar): o carrossel acompanha na hora.
+ * Mudou qualquer campo público (nome, mídia, tipo, link, plano), monta de novo.
+ * Lista vencida e sem como renovar: some, para não mostrar link velho.
+ */
+function sponsorsSettled() {
+  const st = side;
+  if (!st) return;
+  const fresh = freshSponsors();
+  if (!fresh) return stopSide();
+  if (sponsorSignature(fresh) !== st.sig) restartSide();
 }
 
 async function startSide() {
@@ -476,7 +646,10 @@ async function startSide() {
   const list = weightedOrder(unique);
   const el = sideEl();
   // Começa num ponto sorteado: nenhum patrocinador sai sempre na frente.
-  const st: Side = { gen, el, list, unique, idx: Math.floor(Math.random() * list.length), timer: null, observer: null, visible: false };
+  const st: Side = {
+    gen, el, screen, list, unique, sig: sponsorSignature(unique), idx: Math.floor(Math.random() * list.length),
+    timer: null, geometryTimer: null, observer: null, resizeObserver: null, visible: false,
+  };
   side = st;
   renderSlide(st);
   el.classList.add("on", "blocked");
@@ -486,13 +659,13 @@ async function startSide() {
     if (side !== st) return;
     if (!activeScreen() || !wide()) return stopSide();
     const fresh = freshSponsors();
-    if (fresh && fresh.map(s => s.id + (s.plan ?? "")).join() !== st.unique.map(s => s.id + (s.plan ?? "")).join()) {
-      // Painel mudou (desativou, venceu, trocou plano): recomeça com a lista nova.
+    if (!fresh) {
+      // Lista vencida: não mostra o que pode estar velho; volta quando renovar.
       stopSide();
-      void startSide();
+      void refreshSponsors().then(() => refreshSide());
       return;
     }
-    if (!fresh) void refreshSponsors();
+    if (sponsorSignature(fresh) !== st.sig) return restartSide(); // painel mudou algo
     st.idx = (st.idx + 1) % st.list.length;
     renderSlide(st);
     evaluateSide(true);
@@ -509,11 +682,25 @@ async function startSide() {
       if (side === st) evaluateSide(false);
     });
   });
-  st.observer.observe(screen, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style"] });
+  st.observer.observe(screen, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["class", "style"] });
+  // Mudança de tamanho sem mutação (a mesa encolhe, fonte carrega, CSS muda):
+  // ResizeObserver na mesa e, de garantia, uma conferência por segundo.
+  if (typeof ResizeObserver === "function") {
+    st.resizeObserver = new ResizeObserver(() => {
+      if (side === st) evaluateSide(false);
+    });
+    st.resizeObserver.observe(screen);
+  }
+  st.geometryTimer = setInterval(() => {
+    if (side === st) evaluateSide(false);
+  }, SIDE_GEOMETRY_CHECK_MS);
 }
 
 function refreshSide() {
-  if (!activeScreen() || !wide()) return stopSide();
+  const screen = activeScreen();
+  if (!screen || !wide()) return stopSide();
+  // Passou direto de uma mesa para outra: o observador vai para a mesa nova.
+  if (side && side.screen !== screen) return restartSide();
   if (side) evaluateSide(false);
   else void startSide();
 }

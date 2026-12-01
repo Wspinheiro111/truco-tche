@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   COUNTDOWN_SECONDS,
   brToday,
+  clockSample,
   clicksFromMetrics,
   daysUntil,
   expiringSoon,
@@ -11,14 +12,19 @@ import {
   weightedOrder,
   parseBrlToCents,
   SIDE_CAROUSEL_MS,
+  LIST_WAIT_MS,
   SPONSOR_CACHE_MS,
   remainingUntilRelease,
+  sponsorSignature,
+  sponsorsWithin,
+  turnLeftAt,
   runCountdown,
   safeHttpsUrl,
   sideHasRoom,
   usableSponsors,
   weightedPick,
 } from "./sponsorSlots";
+import { trackSocket, trackedSocketCount } from "./socket";
 
 /** Relógio de mentira: avança o tempo e dispara o que venceu. */
 function fakeClock() {
@@ -115,6 +121,73 @@ describe("espaços de patrocinador", () => {
     expect(remainingUntilRelease({ sponsorReleaseAt: 999_000, serverNow: 0 }, 0)).toBe(5000);
     expect(remainingUntilRelease({ names: {} }, 0)).toBe(0);
     expect(remainingUntilRelease(null, 0)).toBe(0);
+  });
+
+  it("relógio do servidor: mede ida e volta e desconta metade", () => {
+    // Saiu às 1000, servidor respondeu 50.400 (relógio dele 49.200 adiantado), voltou às 1400.
+    expect(clockSample(1000, 50_400, 1400)).toEqual({ rtt: 400, offset: 49_200 });
+  });
+
+  it("evento atrasado na rede conta só o que sobra, pelo relógio acertado", () => {
+    // Servidor enviou às 102.000 (libera às 106.000). Aparelho com relógio 1.000.000 atrás
+    // recebeu 2s depois: agora no servidor = 104.000, faltam 2s, não 4s.
+    const offset = 1_000_000;
+    const event = { sponsorReleaseAt: 106_000, serverNow: 102_000 };
+    expect(remainingUntilRelease(event, 104_000 - offset, offset)).toBe(2000);
+    // Sem medida ainda: usa a hora de envio.
+    expect(remainingUntilRelease(event, 0, null)).toBe(4000);
+    // Medida ruim que "voltaria no tempo" não passa da hora de envio.
+    expect(remainingUntilRelease(event, 0, 0)).toBe(4000);
+  });
+
+  it("barra de tempo na liberação mostra o prazo real do servidor, não 30s inventados", () => {
+    // Enviado às 102.000 com 34s de vez (libera às 106.000, vez até 136.000).
+    const st = { turnTimeoutMs: 30_000, turnTimeLeftMs: 34_000, serverNow: 102_000 };
+    // Liberou no aparelho com 2s de atraso: restam 28s, não 30s.
+    expect(turnLeftAt(st, 108_000, 0, 102_000)).toBe(28_000);
+    // Sem relógio medido: desconta desde que chegou (chegou às 102.500, agora 106.500).
+    expect(turnLeftAt(st, 106_500, null, 102_500)).toBe(30_000);
+    expect(turnLeftAt({ turnTimeoutMs: 30_000 }, 0, null, 0)).toBe(30_000);
+  });
+
+  it("primeira mão espera a lista até o limite; falha ou demora começa sem anúncio", async () => {
+    const clock = fakeClock();
+    const later = <T,>(v: T, ms: number) => () => new Promise<T>(r => clock.timers.setTimeout(() => r(v), ms));
+    const results: unknown[] = [];
+    void sponsorsWithin(later([{ id: 1 }], 800), LIST_WAIT_MS, clock.timers).then(v => results.push(["lenta", v]));
+    void sponsorsWithin(later([], 100), LIST_WAIT_MS, clock.timers).then(v => results.push(["vazia", v]));
+    void sponsorsWithin(later(null, 200), LIST_WAIT_MS, clock.timers).then(v => results.push(["falhou", v]));
+    void sponsorsWithin(later([{ id: 2 }], 5000), LIST_WAIT_MS, clock.timers).then(v => results.push(["demorou", v]));
+    for (let t = 0; t < 6000; t += 50) {
+      clock.advance(50);
+      await Promise.resolve();
+      await Promise.resolve();
+    }
+    expect(results).toEqual([["vazia", []], ["falhou", null], ["lenta", [{ id: 1 }]], ["demorou", null]]);
+  });
+
+  it("carrossel percebe mudança em qualquer campo público", () => {
+    const a = { id: 1, name: "A", mediaUrl: "https://cdn/a.png", mediaType: "image" as const, linkUrl: "https://a", plan: "ouro" as const };
+    const base = sponsorSignature([a]);
+    for (const change of [{ name: "B" }, { mediaUrl: "https://cdn/b.png" }, { mediaType: "video" as const }, { linkUrl: "https://b" }, { plan: "prata" as const }]) {
+      expect(sponsorSignature([{ ...a, ...change }])).not.toBe(base);
+    }
+    expect(sponsorSignature([{ ...a }])).toBe(base);
+  });
+
+  it("socket encerrado de vez sai do registro; queda com reconexão fica", () => {
+    const make = () => {
+      const handlers: Record<string, (r: unknown) => void> = {};
+      return { on: (e: string, cb: (r: unknown) => void) => { handlers[e] = cb; }, fire: (e: string, r: unknown) => handlers[e]?.(r) };
+    };
+    const before = trackedSocketCount();
+    const a = make(), b = make(), c = make();
+    trackSocket(a); trackSocket(b); trackSocket(c);
+    expect(trackedSocketCount()).toBe(before + 3);
+    a.fire("disconnect", "io client disconnect");
+    b.fire("disconnect", "io server disconnect");
+    c.fire("disconnect", "transport close"); // reconecta sozinho: continua
+    expect(trackedSocketCount()).toBe(before + 1);
   });
 
   it("sorteio da partida contra a máquina respeita o peso, sem vantagem pro primeiro da lista", () => {

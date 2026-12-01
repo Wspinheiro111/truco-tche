@@ -14,19 +14,40 @@ export const SPONSOR_COUNTDOWN_MS = 5_000;
 /** Mesmo prazo do cache do jogo: patrocinador desativado sai em até 30s. */
 export const SPONSOR_CACHE_MS = 30_000;
 
-/** Estado de partida com a hora de liberação do patrocínio (ms desde 1970). */
-export type Releasable = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number };
+/**
+ * Estado de partida com a hora de liberação do patrocínio (ms desde 1970) e a peça
+ * pública escolhida para ela (só os 6 campos do DTO: nunca dados internos). A peça
+ * fica no estado para a reconexão mostrar o mesmo patrocinador, mesmo que o painel
+ * mude ou o navegador não tenha a lista.
+ */
+export type Releasable = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number; sponsorAd?: PublicSponsor };
 
 /** Segura a primeira vez até `releaseAt`: o relógio da vez começa a partir dela. */
-export function holdUntil<T extends Releasable>(state: T, opening: { releaseAt: number; sponsor: { id: number } } | null): T {
+export function holdUntil<T extends Releasable>(state: T, opening: { releaseAt: number; sponsor: PublicSponsor } | null): T {
   if (!opening) return state;
   return {
     ...state,
     sponsorReleaseAt: opening.releaseAt,
     sponsorId: opening.sponsor.id,
+    sponsorAd: publicSponsor(opening.sponsor),
     turnStartedAt: Math.max(state.turnStartedAt, opening.releaseAt),
   };
 }
+
+/**
+ * Depois de gravar a partida: se a gravação demorou e sobraria menos que a contagem
+ * inteira, a liberação (e o começo da vez) passa para agora + contagem. Assim o banco
+ * lento não come o tempo do anúncio. Só empurra para frente, nunca adianta.
+ */
+export function restampAfterPersist<T extends Releasable>(state: T, now = Date.now()): T {
+  if (typeof state.sponsorReleaseAt !== "number") return state;
+  const releaseAt = now + SPONSOR_COUNTDOWN_MS;
+  if (state.sponsorReleaseAt >= releaseAt - RESTAMP_TOLERANCE_MS) return state;
+  return { ...state, sponsorReleaseAt: releaseAt, turnStartedAt: Math.max(state.turnStartedAt, releaseAt) };
+}
+
+/** Diferença tolerada antes de empurrar a liberação (gravação rápida não mexe em nada). */
+export const RESTAMP_TOLERANCE_MS = 150;
 
 /** A partida ainda está na contagem do patrocinador? */
 export function isBeforeRelease(state: Partial<Releasable> | null | undefined, now = Date.now()): boolean {
@@ -35,9 +56,24 @@ export function isBeforeRelease(state: Partial<Releasable> | null | undefined, n
 
 /** Campos que o cliente usa para mostrar a contagem no ritmo do servidor. */
 export function releaseInfo(state: Partial<Releasable> | null | undefined, now = Date.now()) {
-  return isBeforeRelease(state, now)
-    ? { sponsorReleaseAt: state!.sponsorReleaseAt!, sponsorId: state!.sponsorId, serverNow: now }
-    : { serverNow: now };
+  if (!isBeforeRelease(state, now)) return { serverNow: now };
+  return {
+    sponsorReleaseAt: state!.sponsorReleaseAt!,
+    sponsorId: state!.sponsorId,
+    ...(state!.sponsorAd ? { sponsor: publicSponsor(state!.sponsorAd) } : {}),
+    serverNow: now,
+  };
+}
+
+/**
+ * Hora do servidor para o navegador acertar o relógio (estilo NTP: o cliente mede
+ * ida e volta e desconta metade). Sem dados de entrada; responde só a hora.
+ */
+export function registerTimeSync(socket: { on: (event: string, handler: (...args: any[]) => unknown) => unknown }) {
+  socket.on("time_sync", (...args: unknown[]) => {
+    const cb = args.at(-1);
+    if (typeof cb === "function") cb({ serverNow: Date.now() });
+  });
 }
 
 /** Eventos de jogo bloqueados durante a contagem. Sair da partida continua livre. */
@@ -101,11 +137,17 @@ async function runningSponsors(now: number): Promise<PublicSponsor[]> {
 
 /**
  * Patrocinador desta partida e hora de liberação, ou nada se não houver
- * patrocinador valendo hoje (aí não há contagem nem espera).
+ * patrocinador valendo hoje (aí não há contagem nem espera). A hora de liberação
+ * é marcada depois da consulta ao banco: consulta lenta não come os 5 segundos.
+ * `clock` existe para os testes.
+ *
+ * Limite conhecido: o rodízio fica na memória de cada instância do servidor e
+ * recomeça quando ela reinicia. A proporção 3/2/1 vale por instância, não é uma
+ * contagem global persistida, e não deve ser prometida em contrato como tal.
  */
-export async function pickOpeningSponsor(now = Date.now()): Promise<{ sponsor: PublicSponsor; releaseAt: number } | null> {
-  const sponsor = rotation(await runningSponsors(now));
-  return sponsor ? { sponsor, releaseAt: now + SPONSOR_COUNTDOWN_MS } : null;
+export async function pickOpeningSponsor(clock: () => number = Date.now): Promise<{ sponsor: PublicSponsor; releaseAt: number } | null> {
+  const sponsor = rotation(await runningSponsors(clock()));
+  return sponsor ? { sponsor, releaseAt: clock() + SPONSOR_COUNTDOWN_MS } : null;
 }
 
 export function resetSponsorCountdownCache(): void {

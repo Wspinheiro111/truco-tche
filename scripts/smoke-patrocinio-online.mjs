@@ -1,11 +1,15 @@
 // Patrocínio de ponta a ponta contra um servidor de verdade e um banco DESCARTÁVEL.
 //
+//   TT_E2E_AUTORIZO=apagar-dados-de-teste \
 //   DATABASE_URL=mysql://tt:tt@127.0.0.1:33306/truco_teste BASE_URL=http://127.0.0.1:3130 \
 //     node scripts/smoke-patrocinio-online.mjs
 //
-// Servidor recém-iniciado (a lista de patrocinadores fica 30s guardada nele).
-// Recusa rodar se DATABASE_URL não apontar para 127.0.0.1/localhost: grava usuários,
-// patrocinadores e partidas, e muda o papel de um usuário para admin.
+// Só roda com a trava de scripts/lib/banco-descartavel.mjs (autorização explícita,
+// servidor e banco nesta máquina, nome de banco de teste, tabela-marca criada com
+// scripts/e2e-banco-descartavel.sql e servidor gravando no mesmo banco). Precisa do
+// banco sem patrocinador ativo e do servidor recém-iniciado (lista guardada 30s).
+// Cria usuários, patrocinadores e partidas desta execução (marcados com o número
+// dela), torna admin só o usuário que ele mesmo criou, e no fim apaga só o que criou.
 //
 // Cobre: painel (8 campos gravados, CNPJ alfanumérico, recusa de documento errado,
 // permissão de admin), lista pública só com nome/mídia/link/plano, partida 1x1 e 2x2
@@ -14,17 +18,24 @@
 import { io } from "socket.io-client";
 import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
+import { checkMarker, checkSameDatabase, checkTargets, refuse } from "./lib/banco-descartavel.mjs";
 
-const baseUrl = process.env.BASE_URL || "http://127.0.0.1:3130";
+const baseUrl = process.env.BASE_URL || "";
 const dbUrl = process.env.DATABASE_URL || "";
-if (!["127.0.0.1", "localhost"].includes(new URL(dbUrl || "mysql://x").hostname)) {
-  console.error("Este teste só roda contra banco local descartável (DATABASE_URL em 127.0.0.1).");
-  process.exit(2);
-}
+const targetProblems = checkTargets({ baseUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO });
+if (targetProblems.length) refuse(targetProblems);
 const runId = Date.now();
+const RUN_DOMAIN = `e2e-${runId}.test`;
+/** Nome de patrocinador desta execução: só estes são apagados no fim. */
+const N = name => `[e2e ${runId}] ${name}`;
+const created = { users: new Set(), rooms: new Set(), sponsors: new Set() };
 const sockets = [];
 const log = (...a) => console.log("•", ...a);
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// Banco lento (teste de atraso de gravação) deixa cada passo mais demorado.
+const WAIT_MS = Number(process.env.E2E_TIMEOUT_MS || 8000);
+/** Espera que pode ficar sem uso se a etapa falhar antes: não derruba o script. */
+const quiet = promises => { promises.forEach(p => p.catch(() => {})); return promises; };
 const PUBLIC_KEYS = ["id", "linkUrl", "mediaType", "mediaUrl", "name", "plan"];
 
 async function call(method, path, input, cookie) {
@@ -44,7 +55,7 @@ async function call(method, path, input, cookie) {
 const query = (path, input, cookie) => call("GET", path, input, cookie);
 const mutate = (path, input, cookie) => call("POST", path, input, cookie);
 
-function waitFor(socket, event, timeoutMs = 8000, match = () => true) {
+function waitFor(socket, event, timeoutMs = WAIT_MS, match = () => true) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => { socket.off(event, h); reject(new Error(`Timeout aguardando ${event}`)); }, timeoutMs);
     const h = data => { if (!match(data)) return; clearTimeout(timer); socket.off(event, h); resolve(data); };
@@ -54,18 +65,20 @@ function waitFor(socket, event, timeoutMs = 8000, match = () => true) {
 async function connect(user, cookie) {
   const socket = io(baseUrl, { path: "/api/socketio", extraHeaders: { cookie }, transports: ["websocket"], reconnection: false });
   await waitFor(socket, "connect");
-  const auth = await socket.timeout(6000).emitWithAck("auth", { userId: user.id, userName: user.name });
+  const auth = await socket.timeout(WAIT_MS).emitWithAck("auth", { userId: user.id, userName: user.name });
   assert.equal(auth?.success, true, `auth: ${auth?.error}`);
   sockets.push(socket);
   return socket;
 }
 async function newUser(label) {
   const n = Math.floor(Math.random() * 900000 + 100000);
-  const reg = await mutate("localAuth.register", { name: `${label} ${runId}`, email: `${label.toLowerCase().replace(/\W/g, "")}-${runId}@test.local`, pin: String(n), city: "Porto Alegre", state: "RS" });
+  const email = `${label.toLowerCase().replace(/\W/g, "")}-${created.users.size}@${RUN_DOMAIN}`;
+  const reg = await mutate("localAuth.register", { name: `${label} ${runId}`, email, pin: String(n), city: "Porto Alegre", state: "RS" });
   assert.ok(reg.data?.user?.id, `cadastro ${label}: ${JSON.stringify(reg.error)}`);
-  return { user: reg.data.user, cookie: reg.cookie };
+  created.users.add(reg.data.user.id);
+  return { user: reg.data.user, cookie: reg.cookie, email };
 }
-const emit = (socket, event, data) => socket.timeout(6000).emitWithAck(event, data);
+const emit = (socket, event, data) => socket.timeout(WAIT_MS).emitWithAck(event, data);
 const brToday = (offsetDays = 0) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" })
   .format(new Date(Date.now() + offsetDays * 86_400_000));
 
@@ -82,11 +95,46 @@ async function step(name, fn) {
 }
 
 const db = await mysql.createConnection({ uri: dbUrl, ssl: {} });
-// Banco descartável: começa sem patrocinador. Rodar com o servidor recém-iniciado
-// (ele guarda a lista por 30s).
-await db.execute("DELETE FROM `sponsorEvents`");
-await db.execute("DELETE FROM `sponsors`");
+{
+  const problems = await checkMarker(db);
+  if (problems.length) { await db.end(); refuse(problems); }
+  // O servidor grava neste mesmo banco? (um cadastro desta execução tem que aparecer aqui)
+  const probe = await newUser("Sonda Banco");
+  const same = await checkSameDatabase(db, probe.email);
+  if (same.length) { await db.end(); refuse(same); }
+  // Nada é apagado para "limpar o terreno": o banco precisa já estar sem patrocinador ativo.
+  const pub = await query("sponsor.listActive");
+  if (!Array.isArray(pub.data) || pub.data.length) {
+    await db.end();
+    refuse(["o banco tem patrocinador ativo que não é desta execução; este teste não apaga nada que não criou"]);
+  }
+}
 const report = {};
+
+/** Apaga só o que esta execução criou (patrocinadores marcados, salas e usuários dela). */
+async function cleanup() {
+  const leftovers = [];
+  const del = async (sql, values) => {
+    try { await db.query(sql, values); } catch (e) { leftovers.push(`${sql.split(" WHERE")[0]}: ${e.code ?? e.message}`); }
+  };
+  const [own] = await db.query("SELECT id FROM `sponsors` WHERE `name` LIKE ?", [`[e2e ${runId}] %`]);
+  const sponsorIds = own.map(r => r.id);
+  if (sponsorIds.length) {
+    await del("DELETE FROM `sponsorEvents` WHERE `sponsorId` IN (?)", [sponsorIds]);
+    await del("DELETE FROM `sponsors` WHERE `id` IN (?)", [sponsorIds]);
+  }
+  const rooms = Array.from(created.rooms);
+  if (rooms.length) {
+    for (const t of ["activeOnlineGamePlayers", "activeOnlineGames", "inPersonTables"]) await del(`DELETE FROM \`${t}\` WHERE \`roomCode\` IN (?)`, [rooms]);
+    await del("DELETE FROM `onlineRooms` WHERE `code` IN (?)", [rooms]);
+  }
+  const users = Array.from(created.users);
+  if (users.length) {
+    await del("DELETE FROM `userNotifications` WHERE `userId` IN (?)", [users]);
+    await del("DELETE FROM `users` WHERE `id` IN (?) AND `email` LIKE ?", [users, `%@${RUN_DOMAIN}`]);
+  }
+  return leftovers;
+}
 
 // Aceita resposta do servidor com a recusa da contagem.
 function assertBlocked(reply, what) {
@@ -100,8 +148,9 @@ async function oneVsOne(label) {
   const gs = await connect(guest.user, guest.cookie);
   const room = await emit(hs, "create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
   assert.ok(room?.code, "sala criada");
-  const started = [waitFor(hs, "game_started"), waitFor(gs, "game_started")];
-  const states = [waitFor(hs, "game_state"), waitFor(gs, "game_state")];
+  created.rooms.add(room.code);
+  const started = quiet([waitFor(hs, "game_started"), waitFor(gs, "game_started")]);
+  const states = quiet([waitFor(hs, "game_state"), waitFor(gs, "game_state")]);
   const joined = await emit(gs, "join_room", { code: room.code });
   assert.equal(joined?.success, true, `join: ${joined?.error}`);
   const [hStart, gStart] = await Promise.all(started);
@@ -126,16 +175,28 @@ try {
     m.hs.disconnect(); m.gs.disconnect();
   });
 
+  await step("relógio do servidor responde (time_sync)", async () => {
+    const u = await newUser("Relogio");
+    const sock = await connect(u.user, u.cookie);
+    const t0 = Date.now();
+    const r = await sock.timeout(3000).emitWithAck("time_sync", {});
+    const t1 = Date.now();
+    assert.ok(typeof r?.serverNow === "number" && r.serverNow >= t0 - 50 && r.serverNow <= t1 + 50, `hora do servidor: ${JSON.stringify(r)}`);
+    sock.disconnect();
+    log("time_sync devolve a hora do servidor");
+  });
+
   // ── 2. Painel: permissões, 8 campos, CNPJ alfanumérico, persistência ────
   const admin = await newUser("Admin Painel");
-  await db.execute("UPDATE `users` SET `role` = 'admin' WHERE `id` = ?", [admin.user.id]);
+  // Só o usuário que esta execução acabou de criar vira admin (confere o e-mail dela).
+  await db.execute("UPDATE `users` SET `role` = 'admin' WHERE `id` = ? AND `email` LIKE ?", [admin.user.id, `%@${RUN_DOMAIN}`]);
   const plain = await newUser("Jogador Comum");
   let goldId = null;
   await step("painel só para admin", async () => {
   for (const [who, cookie] of [["anônimo", undefined], ["jogador comum", plain.cookie]]) {
     const list = await query("sponsor.listAll", undefined, cookie);
     assert.ok(list.error, `${who} não pode listar o painel`);
-    const created = await mutate("sponsor.create", { name: "Invasor", mediaUrl: "https://cdn.example/x.png" }, cookie);
+    const created = await mutate("sponsor.create", { name: N("Invasor"), mediaUrl: "https://cdn.example/x.png" }, cookie);
     assert.ok(created.error, `${who} não pode criar patrocinador`);
     const metrics = await query("sponsor.metrics", undefined, cookie);
     assert.ok(metrics.error, `${who} não pode ver métricas`);
@@ -145,21 +206,21 @@ try {
 
   await step("painel grava os 8 campos e confere CNPJ", async () => {
 
-  const badDoc = await mutate("sponsor.create", { name: "Doc errado", mediaUrl: "https://cdn.example/x.png", document: "12.ABC.345/01DE-36" }, admin.cookie);
+  const badDoc = await mutate("sponsor.create", { name: N("Doc errado"), mediaUrl: "https://cdn.example/x.png", document: "12.ABC.345/01DE-36" }, admin.cookie);
   assert.ok(badDoc.error, "CNPJ com dígito errado é recusado no servidor");
   const goldInput = {
-    name: "Erva-Mate Pampa", mediaUrl: "https://cdn.example/pampa.png", mediaType: "image", linkUrl: "https://pampa.example/",
+    name: N("Erva-Mate Pampa"), mediaUrl: "https://cdn.example/pampa.png", mediaType: "image", linkUrl: "https://pampa.example/",
     active: true, displayOrder: 1, dailyImpressionGoal: 500, startDate: null, endDate: brToday(3),
     sponsorshipValueCents: 150000, plan: "ouro", document: "11.222.333/0001-81", paymentStatus: "pago",
     contactName: "Ana Souza", contactPhone: "(55) 99999-1234", contactEmail: "ana@pampa.example", notes: "Renova em março",
   };
   assert.equal((await mutate("sponsor.create", goldInput, admin.cookie)).data?.success, true, "criar patrocinador ouro");
-  assert.equal((await mutate("sponsor.create", { name: "Selaria Bronze", mediaUrl: "https://cdn.example/selaria.png", plan: "bronze" }, admin.cookie)).data?.success, true);
-  assert.equal((await mutate("sponsor.create", { name: "Vencido Ontem", mediaUrl: "https://cdn.example/v.png", endDate: brToday(-1), plan: "ouro" }, admin.cookie)).data?.success, true);
-  assert.equal((await mutate("sponsor.create", { name: "Desligado", mediaUrl: "https://cdn.example/d.png", active: false, plan: "ouro" }, admin.cookie)).data?.success, true);
+  assert.equal((await mutate("sponsor.create", { name: N("Selaria Bronze"), mediaUrl: "https://cdn.example/selaria.png", plan: "bronze" }, admin.cookie)).data?.success, true);
+  assert.equal((await mutate("sponsor.create", { name: N("Vencido Ontem"), mediaUrl: "https://cdn.example/v.png", endDate: brToday(-1), plan: "ouro" }, admin.cookie)).data?.success, true);
+  assert.equal((await mutate("sponsor.create", { name: N("Desligado"), mediaUrl: "https://cdn.example/d.png", active: false, plan: "ouro" }, admin.cookie)).data?.success, true);
 
   const all = (await query("sponsor.listAll", undefined, admin.cookie)).data;
-  const gold = all.find(s => s.name === "Erva-Mate Pampa");
+  const gold = all.find(s => s.name === N("Erva-Mate Pampa"));
   assert.ok(gold, "patrocinador gravado");
   goldId = gold.id;
   const expected = { sponsorshipValueCents: 150000, plan: "ouro", document: "11222333000181", paymentStatus: "pago", contactName: "Ana Souza", contactPhone: "(55) 99999-1234", contactEmail: "ana@pampa.example", notes: "Renova em março" };
@@ -192,7 +253,7 @@ try {
 
   // Lista pública: só os que valem hoje, só nome, mídia, link e plano.
   const pub = await query("sponsor.listActive");
-  assert.deepEqual(pub.data.map(s => s.name).sort(), ["Erva-Mate Pampa", "Selaria Bronze"]);
+  assert.deepEqual(pub.data.map(s => s.name).sort(), [N("Erva-Mate Pampa"), N("Selaria Bronze")].sort());
   for (const s of pub.data) assert.deepEqual(Object.keys(s).sort(), PUBLIC_KEYS);
   report.listaPublica = pub.data;
   log("lista pública: só os 2 valendo hoje, com", PUBLIC_KEYS.join(", "));
@@ -210,7 +271,8 @@ try {
     assertBlocked(await emit(m.turn.socket, "play_card", { cardId: card }), "play_card de quem tem a vez");
     for (const s of [m.hStart, m.gStart]) {
       assert.deepEqual(Object.keys(s.sponsor).sort(), PUBLIC_KEYS, "game_started leva só os dados públicos");
-      assert.ok(s.sponsorReleaseAt - s.serverNow > 4000 && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
+      // Banco ou gravação lentos não comem a contagem: sai com ~5s cheios.
+      assert.ok(s.sponsorReleaseAt - s.serverNow >= 4850 && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
     }
     assert.equal(m.hStart.sponsorReleaseAt, m.gStart.sponsorReleaseAt, "os dois recebem a mesma hora");
     const releaseAt = m.hStart.sponsorReleaseAt;
@@ -224,78 +286,94 @@ try {
     assertBlocked(await emit(m.turn.socket, "fold_hand", {}), "fold_hand");
     log("1x1: carta, Truco, Envido, Flor e correr recusados durante a contagem");
 
-    // Reconexão no meio da contagem: mesma hora de liberação, só o que falta.
+    // Reconexão no meio da contagem: mesma hora de liberação, só o que falta, e o
+    // MESMO patrocinador, mesmo que o painel tenha mudado nome e imagem nesse meio-tempo.
+    const original = m.hStart.sponsor;
+    assert.equal((await mutate("sponsor.update", { id: original.id, name: N("Nome Trocado"), mediaUrl: "https://cdn.example/trocada.png" }, admin.cookie)).data?.success, true);
+    const restoreSponsor = () => mutate("sponsor.update", { id: original.id, name: original.name, mediaUrl: original.mediaUrl }, admin.cookie);
+    let gs2 = null;
+    try {
     m.gs.disconnect();
     await sleep(1200);
-    const gs2 = await connect(m.guest.user, m.guest.cookie);
-    const restored = waitFor(gs2, "game_state");
+    gs2 = await connect(m.guest.user, m.guest.cookie);
+    const [restored] = quiet([waitFor(gs2, "game_state")]);
     const rec = await emit(gs2, "reconnect_game", {});
     assert.equal(rec?.success, true, `reconexão: ${rec?.error}`);
     const rs = await restored;
     assert.equal(rs.sponsorReleaseAt, releaseAt, "reconexão traz a mesma liberação");
     assert.ok(rs.sponsorReleaseAt - rs.serverNow < 4000, `reconexão mostra só o que falta: ${rs.sponsorReleaseAt - rs.serverNow}`);
     assert.deepEqual(rs.myHand.map(c => c.id), m.gState.myHand.map(c => c.id), "mão preservada");
+    assert.deepEqual(rs.sponsor, original, "reconexão traz o patrocinador original da partida");
+    } finally {
+      // Volta o nome e a imagem mesmo se a conferência falhar (as próximas etapas usam o nome).
+      assert.equal((await restoreSponsor()).data?.success, true);
+    }
     const guestSocket = m.turn.socket === m.gs ? gs2 : null;
     log("1x1: reconexão no meio da contagem mostra só o que falta");
 
     const wait = releaseAt - Date.now() + 150;
     if (wait > 0) await sleep(wait);
     const turnSocket = guestSocket ?? m.turn.socket;
-    const next = waitFor(m.hs, "game_state");
+    const [next] = quiet([waitFor(m.hs, "game_state")]);
     const ok = await emit(turnSocket, "play_card", { cardId: card });
     assert.equal(ok?.error, undefined, `jogada depois da contagem: ${JSON.stringify(ok)}`);
     const after = await next;
     assert.equal(after.sponsorReleaseAt, undefined, "depois da liberação o estado não leva mais contagem");
-    report.umContraUm = { sala: m.room.code, patrocinador: m.hStart.sponsor.name, plano: m.hStart.sponsor.plan, recusadas: 6, reconexao: "ok", jogadaDepois: "aceita" };
+    report.umContraUm = { sala: m.room.code, patrocinador: m.hStart.sponsor.name, plano: m.hStart.sponsor.plan, faltavamNoInicio: m.hStart.sponsorReleaseAt - m.hStart.serverNow, recusadas: 6, reconexao: "mesmo patrocinador", jogadaDepois: "aceita" };
     log("1x1: jogada aceita assim que a contagem termina");
     m.hs.disconnect(); gs2.disconnect();
   });
 
-  // ── 4. 2x2 com patrocinador ─────────────────────────────────────────────
-  await step("2x2: servidor segura a partida na contagem", async () => {
-    const players = [];
-    for (let i = 1; i <= 4; i++) {
-      const u = await newUser(`Dupla ${i}`);
-      players.push({ ...u, socket: await connect(u.user, u.cookie) });
-    }
-    const table = await emit(players[0].socket, "create_in_person_table", { mode: "2v2" });
-    assert.equal(table?.success, true, `mesa: ${table?.error}`);
-    const started = players.map(p => waitFor(p.socket, "game_started"));
-    const states = players.map(p => waitFor(p.socket, "game_state"));
-    for (const p of players.slice(1)) {
-      const r = await emit(p.socket, "join_room", { code: table.code, inPersonToken: table.inviteToken });
-      assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
-    }
-    const starts = await Promise.all(started);
-    const st = await Promise.all(states);
-    const turnIdx = st.findIndex(s => s.turn === s.myRole);
-    assert.ok(turnIdx >= 0, "alguém tem a vez");
-    const turn = players[turnIdx];
-    const card = st[turnIdx].myHand[0].id;
-    assertBlocked(await emit(turn.socket, "team_play_card", { cardId: card }), "team_play_card");
-    for (const s of starts) assert.deepEqual(Object.keys(s.sponsor ?? {}).sort(), PUBLIC_KEYS, "os 4 recebem o patrocinador");
-    const releaseAt = starts[0].sponsorReleaseAt;
-    assert.ok(starts.every(s => s.sponsorReleaseAt === releaseAt), "mesma liberação para os 4");
-    assertBlocked(await emit(turn.socket, "team_action", { type: "call_truco" }), "team_action truco");
-    assertBlocked(await emit(turn.socket, "team_action", { type: "call_envido", action: "envido" }), "team_action envido");
-    log("2x2: carta e chamadas recusadas durante a contagem");
-    const wait = releaseAt - Date.now() + 150;
-    if (wait > 0) await sleep(wait);
-    const ok = await emit(turn.socket, "team_play_card", { cardId: card });
-    assert.equal(ok?.ok, true, `jogada 2x2 depois da contagem: ${JSON.stringify(ok)}`);
-    report.duplas = { mesa: table.code, patrocinador: starts[0].sponsor.name, recusadas: 3, jogadaDepois: "aceita" };
-    log("2x2: jogada aceita assim que a contagem termina");
-  });
+  // ── 4. Equipes com patrocinador (2x2 e 3x3) ──────────────────────────────
+  for (const [mode, count] of [["2v2", 4], ["3v3", 6]]) {
+    await step(`${mode}: servidor segura a partida na contagem`, async () => {
+      const players = [];
+      for (let i = 1; i <= count; i++) {
+        const u = await newUser(`Mesa ${mode} ${i}`);
+        players.push({ ...u, socket: await connect(u.user, u.cookie) });
+      }
+      const table = await emit(players[0].socket, "create_in_person_table", { mode });
+      assert.equal(table?.success, true, `mesa: ${table?.error}`);
+      created.rooms.add(table.code);
+      const started = quiet(players.map(p => waitFor(p.socket, "game_started")));
+      const states = quiet(players.map(p => waitFor(p.socket, "game_state")));
+      for (const p of players.slice(1)) {
+        const r = await emit(p.socket, "join_room", { code: table.code, inPersonToken: table.inviteToken });
+        assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
+      }
+      const starts = await Promise.all(started);
+      const st = await Promise.all(states);
+      const turnIdx = st.findIndex(s => s.turn === s.myRole);
+      assert.ok(turnIdx >= 0, "alguém tem a vez");
+      const turn = players[turnIdx];
+      const card = st[turnIdx].myHand[0].id;
+      assertBlocked(await emit(turn.socket, "team_play_card", { cardId: card }), "team_play_card");
+      for (const s of starts) assert.deepEqual(Object.keys(s.sponsor ?? {}).sort(), PUBLIC_KEYS, `os ${count} recebem o patrocinador`);
+      const releaseAt = starts[0].sponsorReleaseAt;
+      assert.ok(starts.every(s => s.sponsorReleaseAt === releaseAt), `mesma liberação para os ${count}`);
+      assert.ok(st.every(s => s.sponsor && s.sponsor.id === starts[0].sponsor.id), "game_state das equipes leva o mesmo patrocinador");
+      assertBlocked(await emit(turn.socket, "team_action", { type: "call_truco" }), "team_action truco");
+      assertBlocked(await emit(turn.socket, "team_action", { type: "call_envido", action: "envido" }), "team_action envido");
+      log(`${mode}: carta e chamadas recusadas durante a contagem`);
+      const wait = releaseAt - Date.now() + 150;
+      if (wait > 0) await sleep(wait);
+      const ok = await emit(turn.socket, "team_play_card", { cardId: card });
+      assert.equal(ok?.ok, true, `jogada ${mode} depois da contagem: ${JSON.stringify(ok)}`);
+      report[mode] = { mesa: table.code, jogadores: count, patrocinador: starts[0].sponsor.name, recusadas: 3, jogadaDepois: "aceita" };
+      log(`${mode}: jogada aceita assim que a contagem termina`);
+      players.forEach(p => p.socket.disconnect());
+    });
+  }
 
   // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────
   await step("campanha desligada sai e plano alterado vale em até 30s", async () => {
     const all = (await query("sponsor.listAll", undefined, admin.cookie)).data;
-    const gold = all.find(s => s.name === "Erva-Mate Pampa");
-    const bronze = all.find(s => s.name === "Selaria Bronze");
+    const gold = all.find(s => s.name === N("Erva-Mate Pampa"));
+    const bronze = all.find(s => s.name === N("Selaria Bronze"));
     assert.equal((await mutate("sponsor.update", { id: gold.id, active: false }, admin.cookie)).data?.success, true);
     assert.equal((await mutate("sponsor.update", { id: bronze.id, plan: "prata" }, admin.cookie)).data?.success, true);
     const pub = (await query("sponsor.listActive")).data;
-    assert.deepEqual(pub.map(s => [s.name, s.plan]), [["Selaria Bronze", "prata"]], "lista pública muda na hora");
+    assert.deepEqual(pub.map(s => [s.name, s.plan]), [[N("Selaria Bronze"), "prata"]], "lista pública muda na hora");
     log("esperando 31s o prazo da lista do servidor…");
     await sleep(31_000);
     const seen = [];
@@ -304,8 +382,8 @@ try {
       seen.push([m.hStart.sponsor?.name, m.hStart.sponsor?.plan]);
       m.hs.disconnect(); m.gs.disconnect();
     }
-    assert.deepEqual(seen, [["Selaria Bronze", "prata"], ["Selaria Bronze", "prata"], ["Selaria Bronze", "prata"]], `partidas depois da mudança: ${JSON.stringify(seen)}`);
-    report.mudancaNoPainel = { desligado: "Erva-Mate Pampa", planoNovo: "prata", partidas: seen };
+    assert.deepEqual(seen, [[N("Selaria Bronze"), "prata"], [N("Selaria Bronze"), "prata"], [N("Selaria Bronze"), "prata"]], `partidas depois da mudança: ${JSON.stringify(seen)}`);
+    report.mudancaNoPainel = { desligado: N("Erva-Mate Pampa"), planoNovo: "prata", partidas: seen };
     log("desligado não aparece mais e o plano novo vale nas partidas seguintes");
   });
 
@@ -314,6 +392,9 @@ try {
   process.exitCode = ok ? 0 : 1;
 } finally {
   sockets.forEach(s => s.disconnect());
+  const leftovers = await cleanup();
+  if (leftovers.length) console.log("Sobrou do teste (apagar à mão no banco descartável):", leftovers);
+  else log("limpeza: apagado só o que esta execução criou");
   await db.end();
 }
 process.exit(process.exitCode ?? 0);

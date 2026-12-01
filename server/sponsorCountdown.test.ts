@@ -12,8 +12,10 @@ import {
   holdUntil,
   isBeforeRelease,
   pickOpeningSponsor,
+  registerTimeSync,
   releaseInfo,
   resetSponsorCountdownCache,
+  restampAfterPersist,
 } from "./sponsorCountdown";
 
 /** Socket de mentira: guarda os handlers e deixa disparar eventos como o cliente. */
@@ -38,7 +40,7 @@ function fakeSocket() {
   return { socket, fire, emitted };
 }
 
-const sponsor = { id: 7, name: "Erva-Mate Pampa", mediaUrl: "https://cdn/a.png", plan: "ouro" as const };
+const sponsor = { id: 7, name: "Erva-Mate Pampa", mediaUrl: "https://cdn/a.png", mediaType: "image" as const, linkUrl: null, plan: "ouro" as const };
 
 describe("liberação da partida patrocinada (servidor)", () => {
   beforeEach(() => {
@@ -50,6 +52,10 @@ describe("liberação da partida patrocinada (servidor)", () => {
     const state = { turnStartedAt: 1_000, phase: "playing" };
     const held = holdUntil(state, { releaseAt: 6_000, sponsor });
     expect(held).toMatchObject({ turnStartedAt: 6_000, sponsorReleaseAt: 6_000, sponsorId: 7, phase: "playing" });
+    // A peça escolhida fica na partida, só com os campos públicos.
+    expect(held.sponsorAd).toEqual(sponsor);
+    const leaky = holdUntil(state, { releaseAt: 6_000, sponsor: { ...sponsor, notes: "x", document: "1" } as never });
+    expect(Object.keys(leaky.sponsorAd!).sort()).toEqual(["id", "linkUrl", "mediaType", "mediaUrl", "name", "plan"]);
     expect(holdUntil(state, null)).toBe(state);
     expect(isBeforeRelease(held, 5_999)).toBe(true);
     expect(isBeforeRelease(held, 6_000)).toBe(false);
@@ -84,13 +90,13 @@ describe("liberação da partida patrocinada (servidor)", () => {
 
   it("game_started e game_state levam a hora de liberação só durante a contagem", () => {
     const state = holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor });
-    expect(releaseInfo(state, 2_000)).toEqual({ sponsorReleaseAt: 6_000, sponsorId: 7, serverNow: 2_000 });
+    expect(releaseInfo(state, 2_000)).toEqual({ sponsorReleaseAt: 6_000, sponsorId: 7, sponsor, serverNow: 2_000 });
     expect(releaseInfo(state, 6_000)).toEqual({ serverNow: 6_000 });
   });
 
   it("sem patrocinador valendo, nada de contagem nem espera", async () => {
     listActiveSponsors.mockResolvedValue([{ ...sponsor, startDate: "2099-01-01", endDate: null }]);
-    expect(await pickOpeningSponsor(Date.parse("2026-12-01T15:00:00Z"))).toBeNull();
+    expect(await pickOpeningSponsor(() => Date.parse("2026-12-01T15:00:00Z"))).toBeNull();
     resetSponsorCountdownCache();
     listActiveSponsors.mockRejectedValue(new Error("Database not available"));
     expect(await pickOpeningSponsor()).toBeNull();
@@ -105,15 +111,15 @@ describe("liberação da partida patrocinada (servidor)", () => {
     const now = Date.parse("2026-12-01T15:00:00Z");
     const picks: number[] = [];
     for (let i = 0; i < 600; i++) {
-      const opening = await pickOpeningSponsor(now);
+      const opening = await pickOpeningSponsor(() => now);
       expect(opening!.releaseAt).toBe(now + SPONSOR_COUNTDOWN_MS);
       expect(Object.keys(opening!.sponsor).sort()).toEqual(["id", "linkUrl", "mediaType", "mediaUrl", "name", "plan"]);
       picks.push(opening!.sponsor.id);
     }
     const count = (id: number) => picks.filter(p => p === id).length;
     expect([count(1), count(2), count(3)]).toEqual([300, 200, 100]);
-    // Em toda janela de 6 partidas: 3 ouro, 2 prata, 1 bronze.
-    for (let i = 0; i + 6 <= 600; i += 6) {
+    // Em toda janela deslizante de 6 partidas seguidas (não só blocos): 3 ouro, 2 prata, 1 bronze.
+    for (let i = 0; i + 6 <= 600; i++) {
       const w = picks.slice(i, i + 6);
       expect([w.filter(p => p === 1).length, w.filter(p => p === 2).length, w.filter(p => p === 3).length]).toEqual([3, 2, 1]);
     }
@@ -122,6 +128,33 @@ describe("liberação da partida patrocinada (servidor)", () => {
   it("campanha que termina hoje no horário de Brasília ainda vale à noite (UTC já virou o dia)", async () => {
     listActiveSponsors.mockResolvedValue([{ ...sponsor, startDate: null, endDate: "2026-12-01" }]);
     // 01/12 às 22h em Brasília = 02/12 01h em UTC.
-    expect(await pickOpeningSponsor(Date.parse("2026-12-02T01:00:00Z"))).not.toBeNull();
+    expect(await pickOpeningSponsor(() => Date.parse("2026-12-02T01:00:00Z"))).not.toBeNull();
+  });
+
+  it("marca a liberação depois da consulta ao banco: consulta lenta não come os 5s", async () => {
+    let now = 10_000;
+    listActiveSponsors.mockImplementation(async () => {
+      now += 1_800; // banco demorou 1,8s
+      return [{ ...sponsor, startDate: null, endDate: null }];
+    });
+    const opening = await pickOpeningSponsor(() => now);
+    expect(opening!.releaseAt).toBe(11_800 + SPONSOR_COUNTDOWN_MS);
+  });
+
+  it("gravação lenta empurra a liberação para frente, nunca para trás", () => {
+    const held = holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor });
+    // Gravou em 50ms: nada muda.
+    expect(restampAfterPersist(held, 1_050)).toBe(held);
+    // Gravou em 1,2s: sobrariam 3,8s; passa a liberar 5s depois de agora, e a vez também.
+    expect(restampAfterPersist(held, 2_200)).toMatchObject({ sponsorReleaseAt: 7_200, turnStartedAt: 7_200, sponsorAd: sponsor });
+    // Sem patrocinador, nada.
+    const plain = { turnStartedAt: 1_000 };
+    expect(restampAfterPersist(plain, 9_000)).toBe(plain);
+  });
+
+  it("responde a hora do servidor para o navegador acertar o relógio", () => {
+    const { socket, fire } = fakeSocket();
+    registerTimeSync(socket);
+    return fire("time_sync", {}).then(r => expect(Math.abs((r as { serverNow: number }).serverNow - Date.now())).toBeLessThan(1000));
   });
 });
