@@ -105,13 +105,16 @@ const realTimers: Timers = {
   now: () => Date.now(),
 };
 
+/** Cancela a contagem (sem chamar onDone) e, com retime, muda quanto falta. */
+export type CountdownControl = (() => void) & { retime: (durationMs: number) => void };
+
 /**
  * Contagem até um horário: chama onTick(5..1) conforme o relógio e onDone uma vez
  * quando chega a hora. Devolve um cancelador que NÃO chama onDone: cancelar não
- * começa partida nenhuma.
+ * começa partida nenhuma. `retime` acerta o fim (relógio do servidor medido depois).
  */
-export function runCountdown(durationMs: number, onTick: (n: number) => void, onDone: () => void, timers: Timers = realTimers): () => void {
-  const endAt = timers.now() + Math.max(0, durationMs);
+export function runCountdown(durationMs: number, onTick: (n: number) => void, onDone: () => void, timers: Timers = realTimers): CountdownControl {
+  let endAt = timers.now() + Math.max(0, durationMs);
   let handle: unknown = null;
   let over = false;
   let shown = 0;
@@ -131,10 +134,19 @@ export function runCountdown(durationMs: number, onTick: (n: number) => void, on
     handle = timers.setTimeout(step, Math.max(16, remaining - (n - 1) * 1000));
   };
   step();
-  return () => {
+  const cancel = () => {
     over = true;
     if (handle !== null) timers.clearTimeout(handle);
   };
+  return Object.assign(cancel, {
+    retime(ms: number) {
+      if (over) return;
+      endAt = timers.now() + Math.max(0, ms);
+      if (handle !== null) timers.clearTimeout(handle);
+      handle = null;
+      step();
+    },
+  });
 }
 
 // ─── Relógio do servidor ──────────────────────────────────────────────────
@@ -149,6 +161,9 @@ export function clockSample(t0: number, serverNow: number, t1: number): { rtt: n
 
 let clockOffset: number | null = null;
 let bestRtt = Infinity;
+/** Rodada de medição atual: resposta de rodada ou conexão anterior é descartada. */
+let clockGen = 0;
+let clockSocket: unknown = null;
 
 /** Hora do servidor agora, pela diferença medida; null se ainda não mediu. */
 function serverTime(now: number, offset: number | null, floor: number): number | null {
@@ -192,13 +207,24 @@ export function turnLeftAt(
 
 type AckSocket = { emit: (event: string, data: unknown, ack: (r: unknown) => void) => unknown; connected?: boolean };
 
-function syncClock(socket: AckSocket, samples = 3) {
+/**
+ * Mede o relógio na conexão `socket` (3 idas e voltas, fica a menor). Cada conexão
+ * começa do zero: a diferença da conexão anterior deixa de valer e as respostas que
+ * ainda chegarem dela (ou de uma rodada anterior desta) são descartadas. Cada medida
+ * aceita chama onUpdate, que acerta a contagem que já estiver aberta.
+ */
+export function syncClock(socket: AckSocket, samples = 3, onUpdate: () => void = onClockUpdate, timers: Timers = realTimers) {
+  const gen = ++clockGen;
+  clockSocket = socket;
+  clockOffset = null;
   bestRtt = Infinity;
   let n = 0;
   const once = () => {
-    const t0 = Date.now();
+    if (gen !== clockGen) return;
+    const t0 = timers.now();
     socket.emit("time_sync", {}, (r: unknown) => {
-      const t1 = Date.now();
+      if (gen !== clockGen || clockSocket !== socket) return; // resposta velha
+      const t1 = timers.now();
       const sn = Number((r as { serverNow?: unknown } | null)?.serverNow);
       if (Number.isFinite(sn)) {
         const s = clockSample(t0, sn, t1);
@@ -206,12 +232,30 @@ function syncClock(socket: AckSocket, samples = 3) {
         if (s.rtt <= bestRtt) {
           bestRtt = s.rtt;
           clockOffset = s.offset;
+          onUpdate();
         }
       }
-      if (++n < samples) setTimeout(once, 250);
+      if (++n < samples) timers.setTimeout(once, 250);
     });
   };
   once();
+}
+
+/** Diferença de relógio aceita agora (servidor − aparelho); null = ainda sem medida. */
+export function currentClockOffset(): number | null {
+  return clockOffset;
+}
+
+/**
+ * Chegou uma medida (a primeira de uma conexão nova, ou uma melhor): a contagem online
+ * aberta e a barra da liberação passam a usar o relógio do servidor medido.
+ */
+function onClockUpdate() {
+  const o = opening;
+  if (o && o.screen === "online-game" && o.release && o.retime) {
+    o.retime(remainingUntilRelease(o.release, Date.now(), clockOffset));
+  }
+  releaseRender?.reschedule();
 }
 
 // ─── Lista de patrocinadores (com prazo) ──────────────────────────────────
@@ -224,12 +268,27 @@ export function invalidateSponsors(): void {
   sponsorCache = null;
 }
 
+/** Uma busca da lista que não responde é dada como falha depois disto. */
+export const SPONSOR_FETCH_TIMEOUT_MS = 8_000;
+/** Lista vencida: nova tentativa de busca no máximo a cada tanto (API fora do ar). */
+const SPONSOR_RETRY_MS = 5_000;
+let lastSponsorAttempt = 0;
+
+/** Promessa que falha se `p` não responder em `ms` (a busca pendurada não prende nada). */
+export function withTimeout<T>(p: Promise<T>, ms: number, timers: Pick<Timers, "setTimeout" | "clearTimeout"> = realTimers): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const t = timers.setTimeout(() => reject(new Error("tempo esgotado")), ms);
+    p.then(v => { timers.clearTimeout(t); resolve(v); }, e => { timers.clearTimeout(t); reject(e); });
+  });
+}
+
 /** Busca a lista. null = não deu para buscar (diferente de lista vazia). */
 function refreshSponsors(): Promise<SlotSponsor[] | null> {
   if (sponsorFetch) return sponsorFetch;
+  lastSponsorAttempt = Date.now();
   sponsorFetch = (async () => {
     try {
-      const raw = await window.trpcQuery?.("sponsor.listActive");
+      const raw = await withTimeout(Promise.resolve(window.trpcQuery?.("sponsor.listActive")), SPONSOR_FETCH_TIMEOUT_MS);
       if (!Array.isArray(raw)) throw new Error("lista inválida");
       const list = usableSponsors(raw);
       sponsorCache = { at: Date.now(), list };
@@ -340,7 +399,15 @@ const wide = () => window.matchMedia(`(min-width:${SIDE_MIN_WIDTH}px)`).matches;
 // 1. Contagem no início da partida ────────────────────────────────────────
 
 /** Abertura em curso: esperando a lista (pending) ou contando. */
-type Opening = { id: number; screen: "game" | "online-game"; cancel: () => void; pending?: boolean };
+type Opening = {
+  id: number;
+  screen: "game" | "online-game";
+  cancel: () => void;
+  pending?: boolean;
+  /** Contagem online: dados da liberação, para acertar quando o relógio for medido. */
+  release?: unknown;
+  retime?: (durationMs: number) => void;
+};
 let opening: Opening | null = null;
 let openingSeq = 0;
 
@@ -387,7 +454,7 @@ function openCountdown(s: SlotSponsor | null, durationMs: number, screen: Openin
   document.body.appendChild(ov);
   if (s && countImpression && !document.hidden) track(s.id, "impression");
 
-  const cancel = runCountdown(
+  const control = runCountdown(
     durationMs,
     n => {
       num.textContent = String(n);
@@ -403,7 +470,7 @@ function openCountdown(s: SlotSponsor | null, durationMs: number, screen: Openin
       refreshSide();
     },
   );
-  opening = { id, screen, cancel };
+  opening = { id, screen, cancel: control, retime: control.retime };
 }
 
 // Contra o computador: a partida (TT_G) é criada na hora, como sempre, e só a
@@ -471,6 +538,7 @@ function onlineOpening(data: unknown, countImpression: boolean) {
   const id = Number(d?.sponsorId);
   const s = sent ?? sponsorCache?.list.find(x => x.id === id) ?? null;
   openCountdown(s, remaining, "online-game", () => {}, countImpression && !!sent);
+  if (opening) opening.release = data;
 }
 
 function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) => unknown; emit?: unknown; connected?: boolean }) {
@@ -488,13 +556,16 @@ function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) 
   });
 }
 
-/**
- * Barra de tempo online: durante a contagem ela fica escondida e, na liberação,
- * aparece cheia (30s), no ritmo do servidor.
- */
+/** Redesenho da barra marcado para a liberação (um só; o estado novo substitui o velho). */
+let releaseRender: { timer: ReturnType<typeof setTimeout>; reschedule: () => void } | null = null;
+
 /** Quando cada estado da contagem chegou (o runtime redesenha o mesmo estado depois). */
 const countdownStateReceivedAt = new WeakMap<object, number>();
 
+/**
+ * Barra de tempo online: durante a contagem ela fica escondida e, na liberação,
+ * aparece com o que resta do prazo do servidor.
+ */
 function renderOnlineWrapper(orig: AnyFn) {
   return function (this: unknown, ...args: unknown[]) {
     const state = args[0] as { sponsorReleaseAt?: number; turnTimeoutMs?: number; turnTimeLeftMs?: number; serverNow?: number } | null;
@@ -508,12 +579,27 @@ function renderOnlineWrapper(orig: AnyFn) {
     }
     const r = orig.apply(this, [{ ...state, turnTimeoutMs: 0 }, ...args.slice(1)]);
     const self = this;
-    setTimeout(() => {
-      // Na liberação, a barra mostra o que resta de verdade do prazo do servidor.
+    const rest = args.slice(1);
+    // Na liberação, a barra mostra o que resta de verdade do prazo do servidor. Se o
+    // relógio for medido (ou remedido) antes disso, a hora do redesenho é recalculada.
+    if (releaseRender) clearTimeout(releaseRender.timer);
+    const fire = () => {
+      const left = remainingUntilRelease(state, Date.now(), clockOffset);
+      if (left > 20) return schedule(left);
+      releaseRender = null;
       if (window.sioGameState === state) {
-        orig.apply(self, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...args.slice(1)]);
+        orig.apply(self, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...rest]);
       }
-    }, remaining);
+    };
+    const schedule = (ms: number) => {
+      const entry = { timer: setTimeout(fire, ms), reschedule: () => {} };
+      entry.reschedule = () => {
+        clearTimeout(entry.timer);
+        fire();
+      };
+      releaseRender = entry;
+    };
+    schedule(remaining);
     return r;
   };
 }
@@ -578,6 +664,8 @@ function sideEl(): HTMLElement {
 function sideCanShow(el: HTMLElement): boolean {
   const screen = activeScreen();
   if (!screen || !wide() || opening || document.hidden) return false;
+  // Lista vencida (busca pendente, falhando ou pendurada): anúncio velho não aparece.
+  if (!freshSponsors()) return false;
   const panel = el.getBoundingClientRect();
   const parts = Array.from(screen.querySelectorAll<HTMLElement>(TABLE_PARTS))
     .filter(p => !el.contains(p))
@@ -716,7 +804,10 @@ async function startSide() {
     st.resizeObserver.observe(screen);
   }
   st.geometryTimer = setInterval(() => {
-    if (side === st) evaluateSide(false);
+    if (side !== st) return;
+    // Na mesma conferência de 1s: lista vencida esconde já e pede outra (com folga).
+    if (!freshSponsors() && !sponsorFetch && !document.hidden && Date.now() - lastSponsorAttempt >= SPONSOR_RETRY_MS) void refreshSponsors();
+    evaluateSide(false);
   }, SIDE_GEOMETRY_CHECK_MS);
 }
 

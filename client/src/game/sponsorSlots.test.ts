@@ -3,6 +3,8 @@ import {
   COUNTDOWN_SECONDS,
   brToday,
   clockSample,
+  currentClockOffset,
+  syncClock,
   clicksFromMetrics,
   daysUntil,
   expiringSoon,
@@ -17,6 +19,8 @@ import {
   remainingUntilRelease,
   sponsorSignature,
   sponsorsWithin,
+  SPONSOR_FETCH_TIMEOUT_MS,
+  withTimeout,
   turnLeftAt,
   runCountdown,
   safeHttpsUrl,
@@ -175,19 +179,125 @@ describe("espaços de patrocinador", () => {
     expect(sponsorSignature([{ ...a }])).toBe(base);
   });
 
-  it("socket encerrado de vez sai do registro; queda com reconexão fica", () => {
-    const make = () => {
-      const handlers: Record<string, (r: unknown) => void> = {};
-      return { on: (e: string, cb: (r: unknown) => void) => { handlers[e] = cb; }, fire: (e: string, r: unknown) => handlers[e]?.(r) };
+  it("busca da lista pendurada falha no prazo; a que responde passa", async () => {
+    const clock = fakeClock();
+    expect(SPONSOR_FETCH_TIMEOUT_MS).toBeLessThan(SPONSOR_CACHE_MS);
+    const hung = withTimeout(new Promise<never>(() => {}), SPONSOR_FETCH_TIMEOUT_MS, clock.timers);
+    const outcome = hung.then(() => "ok", () => "falhou");
+    clock.advance(SPONSOR_FETCH_TIMEOUT_MS - 1);
+    await Promise.resolve();
+    clock.advance(1);
+    expect(await outcome).toBe("falhou");
+    expect(await withTimeout(Promise.resolve([1]), 10, clock.timers)).toEqual([1]);
+    expect(clock.pendingCount()).toBe(0);
+  });
+
+  /** Socket que guarda os acks de time_sync para responder quando o teste quiser. */
+  const ackSocket = () => {
+    const acks: Array<(r: unknown) => void> = [];
+    return { acks, emit: (_e: string, _d: unknown, ack: (r: unknown) => void) => { acks.push(ack); } };
+  };
+
+  it("relógio: resposta de conexão anterior é descartada e a conexão nova começa do zero", () => {
+    const clock = fakeClock();
+    let updates = 0;
+    const onUpdate = () => { updates++; };
+    const oldSock = ackSocket();
+    syncClock(oldSock, 3, onUpdate, clock.timers);
+    clock.advance(100);
+    oldSock.acks[0]({ serverNow: 50 + 600_000 }); // aparelho 10 min atrasado
+    expect(currentClockOffset()).toBe(600_000);
+    // Reconectou: a medida da conexão antiga deixa de valer até a primeira desta.
+    const newSock = ackSocket();
+    syncClock(newSock, 3, onUpdate, clock.timers);
+    expect(currentClockOffset()).toBeNull();
+    clock.advance(250);
+    expect(oldSock.acks.length).toBe(1); // a rodada antiga não pergunta de novo
+    oldSock.acks[0]({ serverNow: 999_999_999 }); // resposta atrasada da conexão velha
+    expect(currentClockOffset()).toBeNull();
+    // Primeira medida da conexão nova (aparelho 10 min adiantado agora): vale e avisa.
+    clock.advance(40);
+    newSock.acks[0]({ serverNow: (100 + 390) / 2 - 600_000 }); // pergunta às 100, resposta às 390
+    expect(currentClockOffset()).toBe(-600_000);
+    expect(updates).toBe(2);
+  });
+
+  it("partida aberta antes da primeira medida: a contagem é acertada quando a medida chega", () => {
+    const clock = fakeClock();
+    let done = 0;
+    // O evento saiu do servidor às 1000 com liberação às 6000 e chegou 1s atrasado.
+    const control = runCountdown(5000, () => {}, () => done++, clock.timers);
+    clock.advance(1000);
+    // Relógio medido: faltam 4000 no servidor (não 5000).
+    control.retime(remainingUntilRelease({ sponsorReleaseAt: 6000, serverNow: 1000 }, 1000, 1000));
+    clock.advance(3990);
+    expect(done).toBe(0);
+    clock.advance(20);
+    expect(done).toBe(1);
+    // Contagem cancelada não volta a correr com retime.
+    const c2 = runCountdown(5000, () => {}, () => done++, clock.timers);
+    c2();
+    c2.retime(10);
+    clock.advance(100);
+    expect(done).toBe(1);
+  });
+
+  it("relógios locais diferentes: com a diferença medida, sobra o mesmo tempo para todos", () => {
+    const release = { sponsorReleaseAt: 1_000_000 + 5000, serverNow: 1_000_000 };
+    for (const skew of [-600_000, -1500, 0, 1500, 3_600_000]) {
+      // Aparelho com o relógio deslocado; a medida dá a diferença de volta.
+      const deviceNow = 1_000_000 + 1200 + skew; // 1,2s depois do envio, no relógio do aparelho
+      const offset = clockSample(deviceNow - 40, 1_000_000 + 1200, deviceNow + 40).offset;
+      expect(remainingUntilRelease(release, deviceNow, offset)).toBe(3800);
+    }
+  });
+
+  /** Socket como o do socket.io: off() sem argumento apaga todos os ouvintes. */
+  const makeSocket = () => {
+    let handlers: Record<string, Array<(r: unknown) => void>> = {};
+    return {
+      on(e: string, cb: (r: unknown) => void) { (handlers[e] ??= []).push(cb); },
+      off() { handlers = {}; },
+      fire(e: string, r: unknown) { for (const cb of handlers[e] ?? []) cb(r); },
+      disconnect() { this.fire("disconnect", "io client disconnect"); return this; },
+      connect() { return this; },
     };
+  };
+
+  it("socket encerrado de vez sai do registro; queda com reconexão fica", () => {
     const before = trackedSocketCount();
-    const a = make(), b = make(), c = make();
+    const a = makeSocket(), b = makeSocket(), c = makeSocket();
     trackSocket(a); trackSocket(b); trackSocket(c);
     expect(trackedSocketCount()).toBe(before + 3);
-    a.fire("disconnect", "io client disconnect");
+    a.disconnect();
     b.fire("disconnect", "io server disconnect");
     c.fire("disconnect", "transport close"); // reconecta sozinho: continua
     expect(trackedSocketCount()).toBe(before + 1);
+    c.disconnect();
+    expect(trackedSocketCount()).toBe(before);
+  });
+
+  it("aposentadoria do runtime (old.off() e depois old.disconnect()) solta o socket, mesa após mesa", () => {
+    const before = trackedSocketCount();
+    let current = makeSocket();
+    trackSocket(current);
+    for (let mesa = 0; mesa < 5; mesa++) {
+      // Como retireSocketForLeftTable + dropRetiredSocket: off() apaga os ouvintes, depois encerra.
+      const old = current;
+      old.off();
+      old.on("game_over", () => {});
+      current = makeSocket();
+      trackSocket(current);
+      old.off();
+      old.disconnect();
+    }
+    expect(trackedSocketCount()).toBe(before + 1);
+    // Reaberto (sio.connect() no mesmo objeto): volta ao registro.
+    current.disconnect();
+    expect(trackedSocketCount()).toBe(before);
+    current.connect();
+    expect(trackedSocketCount()).toBe(before + 1);
+    current.disconnect();
   });
 
   it("sorteio da partida contra a máquina respeita o peso, sem vantagem pro primeiro da lista", () => {

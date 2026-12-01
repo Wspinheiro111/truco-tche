@@ -49,6 +49,52 @@ export function restampAfterPersist<T extends Releasable>(state: T, now = Date.n
 /** Diferença tolerada antes de empurrar a liberação (gravação rápida não mexe em nada). */
 export const RESTAMP_TOLERANCE_MS = 150;
 
+/** O que a partida precisa para gravar a liberação empurrada (o socketServer liga no banco). */
+export type ReleaseStore<S> = {
+  /** Grava o estado se a versão no banco ainda for `expectedVersion` (true = gravou). */
+  update: (code: string, expectedVersion: number, state: S) => Promise<boolean>;
+  /** Snapshot que está no banco agora. */
+  latest: (code: string) => Promise<{ state: S; version: number } | null>;
+};
+
+/**
+ * Depois de criar o snapshot: se a gravação demorou, a liberação empurrada é GRAVADA
+ * antes de qualquer anúncio, com o controle de versão do snapshot. Uma regravação só
+ * (a liberação nova já conta a partir de agora; não há laço). Ao terminar, a memória
+ * é igual ao banco:
+ * - gravou: estado empurrado, versão + 1;
+ * - outra gravação passou na frente: fica o que está no banco;
+ * - falhou (erro ou nada no banco): estado e versão zerados e o erro sobe, para a
+ *   tentativa seguinte adotar o snapshot gravado. Nada é anunciado nesse caso.
+ */
+export async function persistReleaseRestamp<S extends Releasable>(
+  room: { code: string; state: S | null; snapshotVersion: number | null },
+  store: ReleaseStore<S>,
+  now = Date.now(),
+): Promise<"unchanged" | "saved" | "adopted"> {
+  const current = room.state;
+  const expected = room.snapshotVersion;
+  if (!current || expected === null) return "unchanged";
+  const restamped = restampAfterPersist(current, now);
+  if (restamped === current) return "unchanged";
+  try {
+    if (await store.update(room.code, expected, restamped)) {
+      room.state = restamped;
+      room.snapshotVersion = expected + 1;
+      return "saved";
+    }
+    const latest = await store.latest(room.code);
+    if (!latest) throw new Error(`snapshot da sala ${room.code} sumiu ao gravar a liberação`);
+    room.state = latest.state;
+    room.snapshotVersion = latest.version;
+    return "adopted";
+  } catch (error) {
+    room.state = null;
+    room.snapshotVersion = null;
+    throw error;
+  }
+}
+
 /** A partida ainda está na contagem do patrocinador? */
 export function isBeforeRelease(state: Partial<Releasable> | null | undefined, now = Date.now()): boolean {
   return !!state && typeof state.sponsorReleaseAt === "number" && now < state.sponsorReleaseAt;

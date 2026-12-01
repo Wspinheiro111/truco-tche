@@ -5,8 +5,8 @@ Só roda num ambiente DESCARTÁVEL, com a mesma trava do smoke (scripts/lib/banc
     MARIADB_SOCKET=/caminho/mysqld.sock MARIADB_DB=truco_teste CHROMIUM_PATH=... \\
     python scripts/e2e-patrocinio.py
 - BASE_URL só em 127.0.0.1/localhost; o banco precisa ter nome de teste e a tabela-marca
-  tt_banco_descartavel (scripts/e2e-banco-descartavel.sql); o servidor tem que gravar
-  nesse mesmo banco (confere o cadastro feito pelo teste).
+  tt_banco_descartavel (scripts/e2e-banco-descartavel.sql); o servidor tem que usar
+  esse mesmo banco (a sonda é gravada aqui e o servidor só faz login dela).
 - O banco precisa estar sem patrocinador ativo: o teste cria os dele (nome com o número
   da execução), torna admin só o usuário que ele mesmo cadastrou, e no fim apaga só o
   que criou.
@@ -86,6 +86,38 @@ def N(name):
     return f"[e2e {RUN}] {name}"
 
 
+NOT_SAME_DATABASE = "o servidor em BASE_URL não usa este banco (não achou o usuário-sonda gravado aqui)"
+
+
+def probe_same_database():
+    """Confere que o servidor usa ESTE banco sem fazer o servidor gravar nada antes.
+
+    A sonda é gravada aqui (banco já conferido pela marca) e o servidor só faz login
+    dela. Num banco diferente o login não acha ninguém e nada é gravado lá.
+    """
+    import urllib.request
+    email = f"sonda-banco@{DOMAIN}"
+    pin = str(100000 + int(uuid.uuid4().int % 900000))
+    repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    pin_hash = subprocess.run(["node", "-e", "process.stdout.write(require('bcryptjs').hashSync(process.argv[1], 4))", pin],
+                              cwd=repo, check=True, capture_output=True, text=True).stdout
+    sql("INSERT INTO users (openId, name, email, pinHash, loginMethod) VALUES (?, ?, ?, ?, 'local')",
+        f"local:{email}", f"Sonda Banco {RUN}", email, pin_hash)
+    user_id = int(sql("SELECT id FROM users WHERE email = ?", email)[0][0])
+    created_users.add(user_id)
+    req = urllib.request.Request(f"{BASE}/api/trpc/localAuth.login", data=json.dumps({"json": {"email": email, "pin": pin}}).encode(),
+                                 headers={"content-type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r:
+            got = json.loads(r.read()).get("result", {}).get("data", {}).get("json", {}).get("user", {}).get("id")
+    except Exception:  # noqa: BLE001
+        got = None
+    if got != user_id:
+        sql("DELETE FROM users WHERE id = ? AND email LIKE ?", user_id, f"%@{DOMAIN}")
+        return [NOT_SAME_DATABASE]
+    return []
+
+
 # ── Ajudantes ────────────────────────────────────────────────────────────────
 SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="200"><rect width="200" height="200" fill="#f0b93a"/><text x="100" y="110" font-size="26" text-anchor="middle">Patrocinador</text></svg>'
 VIDEO = b""
@@ -102,9 +134,11 @@ INIT = """(() => {
     const c = cfg();
     const wait = ms => new Promise(r => setTimeout(r, ms || 0));
     const json = body => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+    if (c.hang) return new Promise(() => {});
     if (c.fail) return wait(c.delay).then(() => new Response('{"error":{"json":{"message":"fora do ar"}}}', { status: 500, headers: { 'content-type': 'application/json' } }));
     if (c.empty) return wait(c.delay).then(() => json({ result: { data: { json: [] } } }));
     return wait(c.delay).then(() => of.call(this, input, init)).then(r => {
+      if (r.ok) window.__spOkAt = Date.now();
       if (!c.only) return r;
       return r.json().then(j => { j.result.data.json = j.result.data.json.filter(s => s.id === c.only); return json(j); });
     });
@@ -203,7 +237,7 @@ def main():
     problems = check_targets()
     if problems:
         refuse(problems)
-    problems = check_marker()
+    problems = check_marker() or probe_same_database()
     if problems:
         refuse(problems)
     if shutil.which("ffmpeg"):
@@ -218,9 +252,7 @@ def main():
         # ── Admin do teste, conferência do banco e patrocinadores desta execução ──
         actx = new_context(browser, {"width": 1440, "height": 1000})
         admin, _ = open_page(actx, "admin", errors)
-        admin_email = register(admin, "Admin Navegador")
-        if sql("SELECT COUNT(*) FROM users WHERE email = ?", admin_email) != [["1"]]:
-            refuse(["o servidor em BASE_URL não grava neste banco (o cadastro do teste não apareceu aqui)"])
+        register(admin, "Admin Navegador")
         if admin.evaluate("window.trpcQuery('sponsor.listActive')"):
             refuse(["o banco tem patrocinador ativo que não é desta execução; este teste não apaga nada que não criou"])
         uid = admin.evaluate("window.localUser.id")
@@ -438,6 +470,35 @@ def main():
                 mut("sponsor.update", {"id": s["id"], "linkUrl": s["linkUrl"]})
             return f"link novo no carrossel ({took_link}); com a lista fora do ar sumiu em {gone:.0f}s; voltou quando a lista voltou"
         step("carrossel troca nome/mídia/link e some com lista vencida (P2-04)", dados_novos)
+
+        def lista_pendurada():
+            visible = "(() => { const e = document.getElementById('tt-sponsor-side'); return !!e && e.classList.contains('on') && !e.classList.contains('blocked'); })()"
+            page.wait_for_function(visible, timeout=40_000, polling=200)
+            # A busca da lista passa a nunca responder: o anúncio sai quando a lista vence.
+            page.evaluate("window.__spSet({hang: true})")
+            ok_at = page.evaluate("window.__spOkAt")
+            page.wait_for_function(f"!{visible}", timeout=45_000, polling=100)
+            hid_at = page.evaluate("Date.now()")
+            late = hid_at - (ok_at + 30_000)
+            check(late <= 1_500, f"anúncio continuou {late}ms depois de a lista vencer")
+            hidden_from = time.monotonic()
+            # Troca de tela e volta de aba escondida não trazem de volta o anúncio vencido.
+            page.evaluate("show('game'); window.dispatchEvent(new Event('resize'))")
+            page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange'))")
+            page.wait_for_timeout(1_000)
+            page.evaluate("Object.defineProperty(document, 'hidden', {configurable: true, get: () => false}); document.dispatchEvent(new Event('visibilitychange'))")
+            page.wait_for_timeout(9_000)
+            check(not page.evaluate(visible), "anúncio vencido voltou com troca de tela ou volta da aba")
+            n = len(impressions(events, hidden_from))
+            check(n == 0, f"contou {n} exibição(ões) com a lista vencida")
+            # A API volta: o carrossel volta sozinho (busca pendurada desiste em 8s, nova tentativa).
+            page.evaluate("window.__spSet({})")
+            t0 = time.monotonic()
+            page.wait_for_function(visible, timeout=30_000, polling=200)
+            back = time.monotonic() - t0
+            check(len(impressions(events, t0)) >= 1, "voltou sem contar a exibição")
+            return f"sumiu {max(0, late)}ms depois de a lista vencer (busca pendurada); 0 exibições vencido; voltou {back:.1f}s depois de a API responder"
+        step("carrossel com a busca da lista pendurada (P2-04)", lista_pendurada)
         page.close()
 
         def video_e_celular():
@@ -472,23 +533,40 @@ def main():
             pages, ctxs = [], []
             for seat in (1, 2):
                 c = new_context(browser, {"width": 1440, "height": 900})
+                if seat == 2:
+                    # Convidado com o relógio do aparelho 10 minutos adiantado.
+                    c.add_init_script("(() => { const n = Date.now.bind(Date); Date.now = () => n() + 600000; })()")
                 pg, _ = open_page(c, f"online-{seat}", errors)
                 register(pg, f"Online Patrocínio {seat}")
                 pages.append(pg)
                 ctxs.append(c)
             host, guest = pages
-            # Rede lenta no convidado: 1s em cada sentido (eventos, respostas e envios).
+            # Rede lenta no convidado: 1s em cada sentido (eventos, respostas e envios). A medida
+            # do relógio leva +3,5s na ida E na volta (simétrico, não distorce a medida): a
+            # partida começa ANTES da 1ª medida, que chega com a contagem já aberta.
             patched = guest.evaluate("""() => { const S = window.io && window.io.Socket; if (!S) return false;
                 const L = 1000, oe = S.prototype.onevent, oa = S.prototype.onack, em = S.prototype.emit;
                 S.prototype.onevent = function (p) { setTimeout(() => oe.call(this, p), L); };
                 S.prototype.onack = function (p) { setTimeout(() => oa.call(this, p), L); };
-                S.prototype.emit = function (...a) { setTimeout(() => em.apply(this, a), L); return this; };
+                S.prototype.emit = function (...a) {
+                  let out = L;
+                  if (a[0] === 'time_sync' && typeof a[a.length - 1] === 'function') {
+                    const ack = a[a.length - 1], D = 3500;
+                    out = L + D;
+                    a[a.length - 1] = (...r) => setTimeout(() => {
+                      window.__syncAcks = (window.__syncAcks || 0) + 1;
+                      if (!window.__firstAckAt) window.__firstAckAt = performance.now();
+                      ack(...r);
+                    }, D);
+                  }
+                  setTimeout(() => em.apply(this, a), out); return this; };
                 return true; }""")
             check(patched, "não deu para simular atraso no socket do convidado")
-            # Reconecta já com a rede lenta, para o relógio ser medido nessas condições.
-            guest.evaluate("sio.disconnect(); sio.connect()")
+            # Reconecta com a rede lenta: a medida do relógio recomeça nessa conexão.
+            guest.evaluate("window.__syncAcks = 0; window.__firstAckAt = 0; sio.disconnect(); sio.connect()")
             guest.wait_for_function("window.sio && window.sio.connected && window.sioAuthenticated", timeout=20_000)
-            guest.wait_for_timeout(7500)  # 3 medidas de ida e volta (~2s cada)
+            guest.evaluate("""() => { window.__overlayAt = 0; const iv = setInterval(() => {
+                if (document.getElementById('tt-sponsor-countdown')) { window.__overlayAt = performance.now(); clearInterval(iv); } }, 20); }""")
             host.evaluate("openOnlineLobby()")
             host.evaluate("socketCreateRoom()")
             host.wait_for_function("/^[A-Z0-9]{4}$/.test(document.getElementById('sio-rcode').textContent.trim())")
@@ -498,6 +576,7 @@ def main():
             guest.evaluate("code => { document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", room)
             for pg in pages:
                 pg.wait_for_function("window.sioGameState?.myHand?.length === 3", timeout=20_000)
+            guest.wait_for_function("window.__overlayAt > 0", timeout=10_000)
             probe = """() => ({overlay: !!document.getElementById('tt-sponsor-countdown'), title: document.querySelector('.tt-sp-count-ttl')?.textContent || null,
                 releaseAt: window.sioGameState && window.sioGameState.sponsorReleaseAt,
                 timer: getComputedStyle(document.getElementById('og-turn-timer')).display})"""
@@ -535,13 +614,16 @@ def main():
                 pg.evaluate("""() => { window.__relBar = null; const iv = setInterval(() => {
                     const t = document.getElementById('og-turn-timer'), b = document.getElementById('og-turn-timer-bar');
                     if (document.getElementById('tt-sponsor-countdown') || !t || !b || getComputedStyle(t).display !== 'block') return;
-                    window.__relBar = {t: Date.now(), width: parseFloat(b.style.width)}; clearInterval(iv); }, 20); }""")
+                    window.__relBar = {t: performance.timeOrigin + performance.now(), width: parseFloat(b.style.width)}; clearInterval(iv); }, 20); }""")
             # Na liberação os dois fecham juntos (convidado com 1s de atraso nos dois sentidos).
             guest.wait_for_function("!document.getElementById('tt-sponsor-countdown')", timeout=9000, polling=50)
             guest_closed = now_ms() - release
             host.wait_for_function("!document.getElementById('tt-sponsor-countdown')", timeout=9000, polling=50)
             host_closed = now_ms() - release
             check(abs(guest_closed) <= 400, f"convidado com 1s de atraso fechou {guest_closed}ms em relação ao servidor")
+            # A primeira medida do relógio chegou com a contagem do convidado já aberta.
+            first_ack, overlay_at = guest.evaluate("[window.__firstAckAt, window.__overlayAt]")
+            check(first_ack > overlay_at, f"a 1ª medida do relógio chegou antes da contagem abrir ({first_ack:.0f} x {overlay_at:.0f})")
             check(abs(host_closed) <= 400, f"anfitrião fechou {host_closed}ms em relação ao servidor")
             for pg in pages:
                 pg.wait_for_function("window.__relBar", timeout=3000)
@@ -559,7 +641,7 @@ def main():
             actor.wait_for_function("n => window.sioGameState.myHand.length < n", arg=before, timeout=10_000)
             for c in ctxs:
                 c.close()
-            return (f"sala {room}: {note}; fecharam {host_closed}ms (anfitrião) e {guest_closed}ms (convidado, 1s de atraso) após a liberação; "
+            return (f"sala {room}: partida começou antes da 1ª medida do relógio do convidado (aparelho +10 min); {note}; fecharam {host_closed}ms (anfitrião) e {guest_closed}ms (convidado, 1s de atraso) após a liberação; "
                     f"barra ao fechar: {bars[0]['width']}% (esperado {bars[0]['esperado']}%) e {bars[1]['width']}% (esperado {bars[1]['esperado']}%); carta jogada")
         step("online: atraso de 1s, recarga com lista fria e painel mudando, relógio do servidor (P2-03, P2-14)", online)
 

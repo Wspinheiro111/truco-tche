@@ -15,24 +15,40 @@ function loadExternalScript(src: string): Promise<void> {
   return promise;
 }
 
-type SocketLike = { on: (event: string, cb: (...args: any[]) => void) => unknown };
-/** Sockets vivos. O que foi encerrado de vez sai daqui (não fica preso na memória). */
+type SocketLike = { on: (event: string, cb: (...args: any[]) => void) => unknown } & Partial<Record<"disconnect" | "close" | "connect" | "open", (...args: any[]) => unknown>>;
+/** Sockets vivos. O que foi encerrado sai daqui (não fica preso na memória). */
 const createdSockets = new Set<SocketLike>();
 const socketHooks: Array<(socket: SocketLike) => void> = [];
-
-/** Motivos de desconexão sem volta: o socket não reconecta sozinho depois deles. */
-const FINAL_DISCONNECT = new Set(["io client disconnect", "io server disconnect"]);
 
 /** Quantos sockets o registro guarda agora (para teste). */
 export function trackedSocketCount(): number {
   return createdSockets.size;
 }
 
-/** Registra um socket criado: ganchos rodam já, e ele sai do registro ao encerrar de vez. */
+/**
+ * Registra um socket criado: ganchos rodam já, e ele sai do registro ao ser encerrado.
+ * O runtime aposenta a conexão com `old.off(); old.disconnect()`, e o off() apaga
+ * qualquer ouvinte: por isso a saída fica no próprio disconnect()/close() do socket,
+ * não num ouvinte. Se o mesmo socket for reaberto (connect/open), volta ao registro.
+ */
 export function trackSocket(socket: SocketLike): void {
   createdSockets.add(socket);
+  const wrap = (name: "disconnect" | "close" | "connect" | "open", tracked: boolean) => {
+    const orig = socket[name];
+    if (typeof orig !== "function") return;
+    socket[name] = function (this: unknown, ...args: unknown[]) {
+      if (tracked) createdSockets.add(socket);
+      else createdSockets.delete(socket);
+      return orig.apply(this, args);
+    };
+  };
+  wrap("disconnect", false);
+  wrap("close", false);
+  wrap("connect", true);
+  wrap("open", true);
+  // Servidor encerrou de vez (sem reconexão automática): também sai.
   socket.on("disconnect", (reason: unknown) => {
-    if (FINAL_DISCONNECT.has(String(reason))) createdSockets.delete(socket);
+    if (String(reason) === "io server disconnect") createdSockets.delete(socket);
   });
   for (const hook of socketHooks) {
     try { hook(socket); } catch (error) { console.warn("[Socket] Gancho falhou", error); }

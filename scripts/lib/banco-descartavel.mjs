@@ -7,9 +7,12 @@
 //   3. o nome do banco diz que é de teste (teste, test, e2e ou descartavel);
 //   4. o banco tem a tabela-marca tt_banco_descartavel com o texto exato abaixo
 //      (criada à mão com scripts/e2e-banco-descartavel.sql, só num banco jogável fora);
-//   5. o servidor em BASE_URL grava neste mesmo banco (confere um cadastro do teste).
+//   5. o servidor em BASE_URL usa este mesmo banco: a sonda é gravada aqui e o
+//      servidor só a lê (login); o servidor não grava nada antes dessa confirmação.
 // Um host local sozinho não basta: pode ser túnel ou proxy para um banco real.
 // Os scripts só apagam o que eles mesmos criaram nesta execução.
+
+import bcrypt from "bcryptjs";
 
 export const MARKER_TABLE = "tt_banco_descartavel";
 export const MARKER_TEXT = "banco descartável de teste do Truco Tchê: pode apagar";
@@ -43,10 +46,35 @@ export async function checkMarker(conn) {
   }
 }
 
-/** Confere que o servidor grava neste banco: o cadastro feito pelo teste tem que estar aqui. */
-export async function checkSameDatabase(conn, email) {
-  const [rows] = await conn.query("SELECT id FROM `users` WHERE `email` = ?", [email]);
-  return rows.length === 1 ? [] : ["o servidor em BASE_URL não grava neste banco (o cadastro do teste não apareceu aqui)"];
+export const NOT_SAME_DATABASE = "o servidor em BASE_URL não usa este banco (não achou o usuário-sonda gravado aqui)";
+
+/**
+ * Confere que o servidor usa ESTE banco sem fazer o servidor gravar nada antes:
+ * o teste grava um usuário-sonda direto aqui (banco já conferido pela marca) e pede
+ * login dele ao servidor. Num banco diferente o login não acha ninguém e nada é
+ * gravado lá (login sem usuário só lê). Devolve o id da sonda para a limpeza final.
+ */
+export async function probeSameDatabase(conn, { baseUrl, runId, runDomain, fetchImpl = fetch }) {
+  const email = `sonda-banco@${runDomain}`;
+  const pin = String(100000 + Math.floor(Math.random() * 900000));
+  const pinHash = await bcrypt.hash(pin, 4);
+  const [res] = await conn.query(
+    "INSERT INTO `users` (`openId`, `name`, `email`, `pinHash`, `loginMethod`) VALUES (?, ?, ?, ?, 'local')",
+    [`local:${email}`, `Sonda Banco ${runId}`, email, pinHash],
+  );
+  const userId = res.insertId;
+  let loggedId = null;
+  try {
+    const r = await fetchImpl(`${baseUrl}/api/trpc/localAuth.login`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ json: { email, pin } }),
+    });
+    loggedId = (await r.json())?.result?.data?.json?.user?.id ?? null;
+  } catch {
+    loggedId = null;
+  }
+  return { userId, problems: loggedId === userId ? [] : [NOT_SAME_DATABASE] };
 }
 
 export function refuse(problems) {

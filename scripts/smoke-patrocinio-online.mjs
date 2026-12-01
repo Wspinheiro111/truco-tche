@@ -18,11 +18,20 @@
 import { io } from "socket.io-client";
 import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
-import { checkMarker, checkSameDatabase, checkTargets, refuse } from "./lib/banco-descartavel.mjs";
+import { checkMarker, checkTargets, probeSameDatabase, refuse } from "./lib/banco-descartavel.mjs";
 
 const baseUrl = process.env.BASE_URL || "";
 const dbUrl = process.env.DATABASE_URL || "";
-const targetProblems = checkTargets({ baseUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO });
+// Opcional: segunda instância do servidor, no MESMO banco (retomada da sala pelo snapshot).
+const secondUrl = process.env.E2E_SECOND_URL || "";
+// Opcional (com banco lento): o banco recusa a regravação da liberação (gatilho de teste).
+const faultRelease = process.env.E2E_FALHA_LIBERACAO === "1";
+// O servidor em BASE_URL usa banco lento (teste de atraso de gravação).
+const slowDb = process.env.E2E_BANCO_LENTO === "1";
+const targetProblems = [
+  ...checkTargets({ baseUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO }),
+  ...(secondUrl ? checkTargets({ baseUrl: secondUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO }).map(p => `E2E_SECOND_URL: ${p}`) : []),
+];
 if (targetProblems.length) refuse(targetProblems);
 const runId = Date.now();
 const RUN_DOMAIN = `e2e-${runId}.test`;
@@ -62,8 +71,8 @@ function waitFor(socket, event, timeoutMs = WAIT_MS, match = () => true) {
     socket.on(event, h);
   });
 }
-async function connect(user, cookie) {
-  const socket = io(baseUrl, { path: "/api/socketio", extraHeaders: { cookie }, transports: ["websocket"], reconnection: false });
+async function connect(user, cookie, url = baseUrl) {
+  const socket = io(url, { path: "/api/socketio", extraHeaders: { cookie }, transports: ["websocket"], reconnection: false });
   await waitFor(socket, "connect");
   const auth = await socket.timeout(WAIT_MS).emitWithAck("auth", { userId: user.id, userName: user.name });
   assert.equal(auth?.success, true, `auth: ${auth?.error}`);
@@ -98,10 +107,15 @@ const db = await mysql.createConnection({ uri: dbUrl, ssl: {} });
 {
   const problems = await checkMarker(db);
   if (problems.length) { await db.end(); refuse(problems); }
-  // O servidor grava neste mesmo banco? (um cadastro desta execução tem que aparecer aqui)
-  const probe = await newUser("Sonda Banco");
-  const same = await checkSameDatabase(db, probe.email);
-  if (same.length) { await db.end(); refuse(same); }
+  // O servidor usa este mesmo banco? A sonda é gravada AQUI e só lida pelo servidor
+  // (login): num banco diferente nada é gravado lá.
+  const probe = await probeSameDatabase(db, { baseUrl, runId, runDomain: RUN_DOMAIN });
+  created.users.add(probe.userId);
+  if (probe.problems.length) {
+    await db.query("DELETE FROM `users` WHERE `id` = ? AND `email` LIKE ?", [probe.userId, `%@${RUN_DOMAIN}`]);
+    await db.end();
+    refuse(probe.problems);
+  }
   // Nada é apagado para "limpar o terreno": o banco precisa já estar sem patrocinador ativo.
   const pub = await query("sponsor.listActive");
   if (!Array.isArray(pub.data) || pub.data.length) {
@@ -136,6 +150,25 @@ async function cleanup() {
   return leftovers;
 }
 
+/** Snapshot gravado da sala: a fonte de verdade de qualquer outra instância. */
+async function snapshotOf(code) {
+  const [[row]] = await db.execute("SELECT stateJson, turnDeadline, version, lastEventId FROM `activeOnlineGames` WHERE `roomCode` = ?", [code]);
+  if (!row) return null;
+  return { state: JSON.parse(row.stateJson), turnDeadline: row.turnDeadline ? new Date(row.turnDeadline).getTime() : null, version: row.version, lastEventId: row.lastEventId };
+}
+
+/** O que está gravado é o que foi anunciado: liberação, começo da vez e prazo da vez. */
+async function assertSnapshotMatches(code, announcedRelease, label, snapshot = null) {
+  const snap = snapshot ?? await snapshotOf(code);
+  assert.ok(snap, `${label}: snapshot gravado`);
+  assert.equal(snap.state.sponsorReleaseAt, announcedRelease, `${label}: liberação gravada ${snap.state.sponsorReleaseAt} x anunciada ${announcedRelease}`);
+  assert.equal(snap.state.turnStartedAt, announcedRelease, `${label}: começo da vez gravado = liberação anunciada`);
+  const deadline = announcedRelease + snap.state.turnTimeoutMs;
+  // A coluna turnDeadline guarda segundos inteiros.
+  assert.ok(snap.turnDeadline !== null && Math.abs(snap.turnDeadline - deadline) < 1000, `${label}: prazo gravado ${snap.turnDeadline} x ${deadline}`);
+  return { versao: snap.version, evento: snap.lastEventId, liberacao: announcedRelease };
+}
+
 // Aceita resposta do servidor com a recusa da contagem.
 function assertBlocked(reply, what) {
   assert.deepEqual(reply, { error: "A partida começa quando a contagem do patrocinador terminar.", code: "match_not_started" }, `${what} deveria ser recusado na contagem`);
@@ -151,6 +184,11 @@ async function oneVsOne(label) {
   created.rooms.add(room.code);
   const started = quiet([waitFor(hs, "game_started"), waitFor(gs, "game_started")]);
   const states = quiet([waitFor(hs, "game_state"), waitFor(gs, "game_state")]);
+  // Todos os game_started recebidos (um só por jogador, nunca um anúncio fora do banco).
+  const startLog = [];
+  hs.on("game_started", d => startLog.push(["host", d, Date.now()]));
+  gs.on("game_started", d => startLog.push(["guest", d, Date.now()]));
+  const joinedAt = Date.now();
   const joined = await emit(gs, "join_room", { code: room.code });
   assert.equal(joined?.success, true, `join: ${joined?.error}`);
   const [hStart, gStart] = await Promise.all(started);
@@ -158,7 +196,7 @@ async function oneVsOne(label) {
   const byRole = { [hState.myRole]: { socket: hs, state: hState, user: host }, [gState.myRole]: { socket: gs, state: gState, user: guest } };
   const turn = byRole[hState.turn];
   const other = byRole[hState.turn === "p1" ? "p2" : "p1"];
-  return { room, hs, gs, hStart, gStart, hState, gState, turn, other, host, guest };
+  return { room, hs, gs, hStart, gStart, hState, gState, turn, other, host, guest, startLog, joinedAt };
 }
 
 try {
@@ -271,11 +309,13 @@ try {
     assertBlocked(await emit(m.turn.socket, "play_card", { cardId: card }), "play_card de quem tem a vez");
     for (const s of [m.hStart, m.gStart]) {
       assert.deepEqual(Object.keys(s.sponsor).sort(), PUBLIC_KEYS, "game_started leva só os dados públicos");
-      // Banco ou gravação lentos não comem a contagem: sai com ~5s cheios.
-      assert.ok(s.sponsorReleaseAt - s.serverNow >= 4850 && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
+      // Gravação lenta não come a contagem: a liberação é empurrada e gravada antes do
+      // anúncio. Só o tempo dessa única regravação sai dos 5s (banco rápido: ~0).
+      assert.ok(s.sponsorReleaseAt - s.serverNow >= (slowDb ? 4000 : 4850) && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
     }
     assert.equal(m.hStart.sponsorReleaseAt, m.gStart.sponsorReleaseAt, "os dois recebem a mesma hora");
     const releaseAt = m.hStart.sponsorReleaseAt;
+    const gravado = await assertSnapshotMatches(m.room.code, releaseAt, "1x1");
     assert.equal(m.hState.sponsorReleaseAt, releaseAt, "game_state leva a liberação");
     assert.ok(m.hState.turnTimeLeftMs > 34_000, `relógio da vez só corre depois da contagem: ${m.hState.turnTimeLeftMs}`);
 
@@ -319,7 +359,7 @@ try {
     assert.equal(ok?.error, undefined, `jogada depois da contagem: ${JSON.stringify(ok)}`);
     const after = await next;
     assert.equal(after.sponsorReleaseAt, undefined, "depois da liberação o estado não leva mais contagem");
-    report.umContraUm = { sala: m.room.code, patrocinador: m.hStart.sponsor.name, plano: m.hStart.sponsor.plan, faltavamNoInicio: m.hStart.sponsorReleaseAt - m.hStart.serverNow, recusadas: 6, reconexao: "mesmo patrocinador", jogadaDepois: "aceita" };
+    report.umContraUm = { sala: m.room.code, gravado, patrocinador: m.hStart.sponsor.name, plano: m.hStart.sponsor.plan, faltavamNoInicio: m.hStart.sponsorReleaseAt - m.hStart.serverNow, recusadas: 6, reconexao: "mesmo patrocinador", jogadaDepois: "aceita" };
     log("1x1: jogada aceita assim que a contagem termina");
     m.hs.disconnect(); gs2.disconnect();
   });
@@ -351,6 +391,7 @@ try {
       for (const s of starts) assert.deepEqual(Object.keys(s.sponsor ?? {}).sort(), PUBLIC_KEYS, `os ${count} recebem o patrocinador`);
       const releaseAt = starts[0].sponsorReleaseAt;
       assert.ok(starts.every(s => s.sponsorReleaseAt === releaseAt), `mesma liberação para os ${count}`);
+      const gravado = await assertSnapshotMatches(table.code, releaseAt, mode);
       assert.ok(st.every(s => s.sponsor && s.sponsor.id === starts[0].sponsor.id), "game_state das equipes leva o mesmo patrocinador");
       assertBlocked(await emit(turn.socket, "team_action", { type: "call_truco" }), "team_action truco");
       assertBlocked(await emit(turn.socket, "team_action", { type: "call_envido", action: "envido" }), "team_action envido");
@@ -359,9 +400,127 @@ try {
       if (wait > 0) await sleep(wait);
       const ok = await emit(turn.socket, "team_play_card", { cardId: card });
       assert.equal(ok?.ok, true, `jogada ${mode} depois da contagem: ${JSON.stringify(ok)}`);
-      report[mode] = { mesa: table.code, jogadores: count, patrocinador: starts[0].sponsor.name, recusadas: 3, jogadaDepois: "aceita" };
+      report[mode] = { mesa: table.code, gravado, jogadores: count, patrocinador: starts[0].sponsor.name, recusadas: 3, jogadaDepois: "aceita" };
       log(`${mode}: jogada aceita assim que a contagem termina`);
       players.forEach(p => p.socket.disconnect());
+    });
+  }
+
+  // ── 4b. Retomada pelo snapshot em outra instância (mesmo banco) ─────────
+  if (secondUrl) {
+    await step("1x1: outra instância refaz a sala do banco e segura até a hora anunciada", async () => {
+      const m = await oneVsOne("Outra Instancia 1x1");
+      const releaseAt = m.hStart.sponsorReleaseAt;
+      assert.ok(releaseAt, "partida com contagem");
+      // Lido agora; conferido no fim (antes, a etapa mostra o efeito de uma divergência).
+      const snapStart = await snapshotOf(m.room.code);
+      m.hs.disconnect(); m.gs.disconnect();
+      // Os dois voltam pela OUTRA instância, que não tem a sala na memória: só o banco.
+      const back = {};
+      for (const who of [m.host, m.guest]) {
+        const sock = await connect(who.user, who.cookie, secondUrl);
+        const [st] = quiet([waitFor(sock, "game_state")]);
+        const rec = await emit(sock, "reconnect_game", {});
+        assert.equal(rec?.success, true, `reconexão na outra instância: ${rec?.error}`);
+        const state = await st;
+        back[state.myRole] = { socket: sock, state };
+      }
+      const view = Object.values(back)[0].state;
+      const otherRelease = view.sponsorReleaseAt;
+      const turn = back[view.turn];
+      const card = turn.state.myHand[0].id;
+      assert.ok(Date.now() < releaseAt - 400, `retomada ainda dentro da contagem (faltam ${releaseAt - Date.now()}ms)`);
+      assertBlocked(await emit(turn.socket, "play_card", { cardId: card }), "play_card na outra instância");
+      const almost = releaseAt - Date.now() - 300;
+      if (almost > 0) await sleep(almost);
+      assertBlocked(await emit(turn.socket, "play_card", { cardId: card }), "play_card 300ms antes da hora anunciada");
+      const wait = releaseAt - Date.now() + 150;
+      if (wait > 0) await sleep(wait);
+      const ok = await emit(turn.socket, "play_card", { cardId: card });
+      assert.equal(ok?.error, undefined, `jogada depois da hora anunciada: ${JSON.stringify(ok)}`);
+      assert.equal(otherRelease, releaseAt, "outra instância usa a liberação anunciada");
+      const gravado = await assertSnapshotMatches(m.room.code, releaseAt, "1x1 (antes da retomada)", snapStart);
+      report.outraInstancia1x1 = { sala: m.room.code, gravado, recusadas: 2, jogadaDepois: "aceita" };
+      log("1x1: outra instância refez a sala do banco e segurou até a hora anunciada");
+      Object.values(back).forEach(b => b.socket.disconnect());
+    });
+
+    await step("2v2: outra instância refaz a mesa do banco e segura até a hora anunciada", async () => {
+      const players = [];
+      for (let i = 1; i <= 4; i++) {
+        const u = await newUser(`Outra Instancia 2v2 ${i}`);
+        players.push({ ...u, socket: await connect(u.user, u.cookie) });
+      }
+      const table = await emit(players[0].socket, "create_in_person_table", { mode: "2v2" });
+      assert.equal(table?.success, true, `mesa: ${table?.error}`);
+      created.rooms.add(table.code);
+      const started = quiet(players.map(p => waitFor(p.socket, "game_started")));
+      for (const p of players.slice(1)) {
+        const r = await emit(p.socket, "join_room", { code: table.code, inPersonToken: table.inviteToken });
+        assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
+      }
+      const releaseAt = (await Promise.all(started))[0].sponsorReleaseAt;
+      assert.ok(releaseAt, "mesa com contagem");
+      const snapStart = await snapshotOf(table.code);
+      players.forEach(p => p.socket.disconnect());
+      const back = [];
+      for (const p of players) {
+        const sock = await connect(p.user, p.cookie, secondUrl);
+        const [st] = quiet([waitFor(sock, "game_state")]);
+        const rec = await emit(sock, "reconnect_game", {});
+        assert.equal(rec?.success, true, `reconexão na outra instância: ${rec?.error}`);
+        back.push({ socket: sock, state: await st });
+      }
+      const otherReleases = back.map(b => b.state.sponsorReleaseAt);
+      const turn = back.find(b => b.state.turn === b.state.myRole);
+      assert.ok(turn, "alguém tem a vez");
+      const card = turn.state.myHand[0].id;
+      assert.ok(Date.now() < releaseAt - 400, `retomada ainda dentro da contagem (faltam ${releaseAt - Date.now()}ms)`);
+      assertBlocked(await emit(turn.socket, "team_play_card", { cardId: card }), "team_play_card na outra instância");
+      const almost = releaseAt - Date.now() - 300;
+      if (almost > 0) await sleep(almost);
+      assertBlocked(await emit(turn.socket, "team_play_card", { cardId: card }), "team_play_card 300ms antes da hora anunciada");
+      const wait = releaseAt - Date.now() + 150;
+      if (wait > 0) await sleep(wait);
+      const ok = await emit(turn.socket, "team_play_card", { cardId: card });
+      assert.equal(ok?.ok, true, `jogada depois da hora anunciada: ${JSON.stringify(ok)}`);
+      assert.ok(otherReleases.every(r => r === releaseAt), `outra instância usa a liberação anunciada: ${otherReleases} x ${releaseAt}`);
+      const gravado = await assertSnapshotMatches(table.code, releaseAt, "2v2 (antes da retomada)", snapStart);
+      report.outraInstancia2v2 = { mesa: table.code, gravado, recusadas: 2, jogadaDepois: "aceita" };
+      log("2v2: outra instância refez a mesa do banco e segurou até a hora anunciada");
+      back.forEach(b => b.socket.disconnect());
+    });
+  }
+
+  // ── 4c. O banco recusa a regravação da liberação ─────────────────────────
+  if (faultRelease) {
+    await step("falha ao gravar a liberação: nenhum anúncio diferente do banco", async () => {
+      // Gatilho só neste banco descartável (marca conferida no início) e só para a
+      // regravação da liberação; apagado no fim mesmo se a etapa falhar.
+      await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+      await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+      try {
+        const m = await oneVsOne("Falha Liberacao");
+        await sleep(1500);
+        const snap = await snapshotOf(m.room.code);
+        assert.equal(snap.lastEventId, "game_started", "a regravação da liberação foi recusada pelo banco (gatilho)");
+        // O anúncio só sai depois da nova tentativa, que adota o que está gravado.
+        const delay = Math.min(...m.startLog.map(([, , at]) => at)) - m.joinedAt;
+        assert.ok(delay >= 2500, `anúncio veio da nova tentativa (${delay}ms depois da entrada)`);
+        assert.deepEqual(m.startLog.map(([who]) => who).sort(), ["guest", "host"], `um game_started por jogador: ${m.startLog.length}`);
+        for (const [, d] of m.startLog) {
+          if (d.sponsorReleaseAt !== undefined) assert.equal(d.sponsorReleaseAt, snap.state.sponsorReleaseAt, "anunciado = gravado");
+          else assert.ok(snap.state.sponsorReleaseAt <= Date.now(), "sem contagem anunciada: a liberação gravada já tinha passado");
+        }
+        const card = m.turn.state.myHand[0].id;
+        const reply = await emit(m.turn.socket, "play_card", { cardId: card });
+        if (Date.now() < snap.state.sponsorReleaseAt - 200) assertBlocked(reply, "jogada antes da liberação gravada");
+        report.falhaNaLiberacao = { sala: m.room.code, eventoGravado: snap.lastEventId, versao: snap.version, anuncioDepoisMs: delay, anuncios: m.startLog.length };
+        log("falha ao gravar a liberação: nova tentativa anunciou só o que estava no banco");
+        m.hs.disconnect(); m.gs.disconnect();
+      } finally {
+        await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+      }
     });
   }
 

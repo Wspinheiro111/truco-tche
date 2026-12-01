@@ -11,6 +11,7 @@ import {
   gateUntilRelease,
   holdUntil,
   isBeforeRelease,
+  persistReleaseRestamp,
   pickOpeningSponsor,
   registerTimeSync,
   releaseInfo,
@@ -150,6 +151,68 @@ describe("liberação da partida patrocinada (servidor)", () => {
     // Sem patrocinador, nada.
     const plain = { turnStartedAt: 1_000 };
     expect(restampAfterPersist(plain, 9_000)).toBe(plain);
+  });
+
+  describe("liberação empurrada é gravada antes do anúncio (memória = banco)", () => {
+    type St = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number };
+    const held = () => holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor }) as St;
+    /** Banco de mentira com versão, como updateActiveOnlineGame. */
+    function fakeStore(initial: St, opts: { failUpdate?: boolean; failLatest?: boolean; bumpBefore?: St } = {}) {
+      const db = { state: JSON.parse(JSON.stringify(initial)) as St, version: 1, writes: 0 };
+      const store = {
+        update: vi.fn(async (_code: string, expected: number, state: St) => {
+          db.writes++;
+          if (opts.failUpdate) throw new Error("banco caiu");
+          if (opts.bumpBefore) { db.state = opts.bumpBefore; db.version = 2; }
+          if (db.version !== expected) return false;
+          db.state = JSON.parse(JSON.stringify(state)); db.version++;
+          return true;
+        }),
+        latest: vi.fn(async () => {
+          if (opts.failLatest) throw new Error("leitura falhou");
+          return { state: db.state, version: db.version };
+        }),
+      };
+      return { db, store };
+    }
+
+    it("gravação rápida: não regrava nada", async () => {
+      const room = { code: "R1", state: held(), snapshotVersion: 1 };
+      const { db, store } = fakeStore(room.state);
+      expect(await persistReleaseRestamp(room, store, 1_050)).toBe("unchanged");
+      expect(db.writes).toBe(0);
+      expect(room.state).toEqual(db.state);
+    });
+
+    it("gravação lenta: grava a liberação nova (uma vez só) e a memória fica igual ao banco", async () => {
+      const room = { code: "R1", state: held(), snapshotVersion: 1 };
+      const { db, store } = fakeStore(room.state);
+      expect(await persistReleaseRestamp(room, store, 2_200)).toBe("saved");
+      expect(db.writes).toBe(1);
+      expect(db.state).toMatchObject({ sponsorReleaseAt: 7_200, turnStartedAt: 7_200 });
+      expect(room.state).toEqual(db.state);
+      expect(room.snapshotVersion).toBe(db.version);
+    });
+
+    it("outra gravação passou na frente: adota o banco, sem nova tentativa", async () => {
+      const other = { ...held(), sponsorReleaseAt: 6_000 };
+      const room = { code: "R1", state: held(), snapshotVersion: 1 };
+      const { db, store } = fakeStore(room.state, { bumpBefore: other });
+      expect(await persistReleaseRestamp(room, store, 2_200)).toBe("adopted");
+      expect(db.writes).toBe(1);
+      expect(room.state).toEqual(db.state);
+      expect(room.snapshotVersion).toBe(2);
+    });
+
+    it("falha ao gravar ou ao reler: zera a sala e o erro sobe (nada é anunciado)", async () => {
+      for (const opts of [{ failUpdate: true }, { failLatest: true, bumpBefore: held() }]) {
+        const room = { code: "R1", state: held() as St | null, snapshotVersion: 1 as number | null };
+        const { store } = fakeStore(room.state!, opts);
+        await expect(persistReleaseRestamp(room as { code: string; state: St | null; snapshotVersion: number | null }, store, 2_200)).rejects.toThrow();
+        expect(room.state).toBeNull();
+        expect(room.snapshotVersion).toBeNull();
+      }
+    });
   });
 
   it("responde a hora do servidor para o navegador acertar o relógio", () => {

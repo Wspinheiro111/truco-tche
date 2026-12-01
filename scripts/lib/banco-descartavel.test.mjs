@@ -1,7 +1,7 @@
 // node --test scripts/lib/banco-descartavel.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { AUTH_VALUE, MARKER_TEXT, checkMarker, checkSameDatabase, checkTargets } from "./banco-descartavel.mjs";
+import { AUTH_VALUE, MARKER_TEXT, NOT_SAME_DATABASE, checkMarker, checkTargets, probeSameDatabase } from "./banco-descartavel.mjs";
 
 const ok = { baseUrl: "http://127.0.0.1:3130", dbUrl: "mysql://tt:tt@127.0.0.1:33306/truco_teste", auth: AUTH_VALUE };
 
@@ -29,7 +29,23 @@ test("tabela-marca: precisa existir com o texto exato", async () => {
   assert.equal((await checkMarker(fakeConn(new Error("no such table")))).length, 1);
 });
 
-test("servidor e banco precisam ser o mesmo", async () => {
-  assert.deepEqual(await checkSameDatabase(fakeConn([{ id: 1 }]), "x@e2e.test"), []);
-  assert.equal((await checkSameDatabase(fakeConn([]), "x@e2e.test")).length, 1);
+test("sonda: grava só no banco conferido e o servidor só faz login (nenhuma gravação antes)", async () => {
+  for (const [serverFinds, expected] of [[true, []], [false, [NOT_SAME_DATABASE]]]) {
+    const inserts = [];
+    const conn = { query: async (sql, values) => { inserts.push({ sql, values }); return [{ insertId: 77 }]; } };
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, body: JSON.parse(init.body) });
+      return { json: async () => (serverFinds ? { result: { data: { json: { user: { id: 77 } } } } } : { error: { json: { message: "E-mail, senha ou PIN incorretos." } } }) };
+    };
+    const r = await probeSameDatabase(conn, { baseUrl: "http://127.0.0.1:3130", runId: 1, runDomain: "e2e-1.test", fetchImpl });
+    assert.deepEqual(r.problems, expected);
+    assert.equal(r.userId, 77);
+    assert.equal(inserts.length, 1);
+    assert.match(inserts[0].sql, /^INSERT INTO `users`/);
+    assert.equal(inserts[0].values[2], "sonda-banco@e2e-1.test");
+    // O servidor só recebe o login da sonda (sem cadastro, sem nenhuma outra chamada).
+    assert.deepEqual(calls.map(c => c.url), ["http://127.0.0.1:3130/api/trpc/localAuth.login"]);
+    assert.equal(calls[0].body.json.email, "sonda-banco@e2e-1.test");
+  }
 });

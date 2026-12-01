@@ -24,7 +24,7 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { gateUntilRelease, holdUntil, pickOpeningSponsor, registerTimeSync, releaseInfo, restampAfterPersist } from "./sponsorCountdown";
+import { gateUntilRelease, holdUntil, persistReleaseRestamp, pickOpeningSponsor, registerTimeSync, releaseInfo, type ReleaseStore } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -2228,8 +2228,7 @@ async function startGame(io: Server, code: string) {
   // multiple games start simultaneously. crypto.randomInt is Node 14.10+.
   const seed = randomInt(2147483646) + 1; // range [1, 2^31-2]
   let state = createGameState(seed);
-  // Com patrocinador ativo, a primeira vez só começa depois da contagem de 5s.
-  // Com patrocinador valendo, a primeira vez só é liberada depois da contagem.
+  // Com patrocinador valendo, a primeira vez só é liberada depois da contagem de 5s.
   const opening = await pickOpeningSponsor();
   state = holdUntil(dealHand(state), opening);
   room.state = state;
@@ -2255,9 +2254,27 @@ async function startGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  // Gravação lenta não come a contagem: a liberação passa para depois dela.
-  room.state = restampAfterPersist(room.state!);
+  // Gravação lenta não come a contagem: a liberação empurrada é gravada antes do anúncio.
+  await persistReleaseRestamp(room, releaseStore<GameState>());
   announceGameStarted(io, room);
+}
+
+/** Liga a regravação da liberação ao snapshot (mesma checagem de versão das jogadas). */
+function releaseStore<S extends GameState | TeamGameState>(): ReleaseStore<S> {
+  return {
+    update: (code, expectedVersion, state) => updateActiveOnlineGame(code, expectedVersion, {
+      stateJson: JSON.stringify(state),
+      turnDeadline: getTurnDeadline(state),
+      lastEventId: "sponsor_release",
+      player1ReconnectedAt: undefined,
+      player2ReconnectedAt: undefined,
+      status: "active",
+    }),
+    latest: async code => {
+      const row = await getActiveOnlineGameByRoom(code);
+      return row ? { state: JSON.parse(row.stateJson) as S, version: row.version } : null;
+    },
+  };
 }
 
 /**
@@ -2433,7 +2450,7 @@ async function startTeamGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
-  room.state = restampAfterPersist(room.state!);
+  await persistReleaseRestamp(room, releaseStore<TeamGameState>());
   announceTeamGameStarted(io, room);
 }
 
