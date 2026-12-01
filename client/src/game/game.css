@@ -2119,3 +2119,7 @@ body:has(.modal:not(.hidden)) .toast {
 /* O guia da primeira partida espera atrás de um pedido de Truco, Envido ou Flor:
    enquanto o modal está aberto, o balão e o escurecimento somem e voltam depois. */
 body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
+
+/* Aviso de ação irreversível: vermelho escuro na folha clara, claro na folha escura. */
+.sh-warn { color: var(--red); }
+.dark .sh-warn { color: #ff8080; }

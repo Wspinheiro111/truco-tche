@@ -4,6 +4,7 @@
 // cobrem os botões de decisão. Cria uma conta de teste descartável (@teste.invalid).
 //
 // Uso: BASE_URL=http://localhost:3001/ node scripts/e2e-contraste-mensagens.cjs
+//      (TEMA=escuro para rodar com o modo escuro ligado)
 const { chromium } = require('playwright');
 
 const BASE = process.env.BASE_URL || 'http://localhost:3001/';
@@ -57,7 +58,13 @@ function lowContrast({ rootSelector, minText }) {
   const pageErrors = [];
   page.on('pageerror', e => pageErrors.push(e.message));
   await page.goto(BASE, { waitUntil: 'domcontentloaded' });
+  // TEMA=escuro repete tudo com o modo escuro das configurações ligado.
+  if (process.env.TEMA === 'escuro') {
+    await page.evaluate(() => localStorage.setItem('truco_dark', '1'));
+    await page.reload({ waitUntil: 'domcontentloaded' });
+  }
   await page.waitForTimeout(2500);
+  console.log(`Tema: ${process.env.TEMA === 'escuro' ? 'escuro' : 'claro'}`);
 
   // 1. Contraste de todos os modais estáticos e das telas de conta.
   const modalIds = await page.evaluate(() => [...document.querySelectorAll('.modal[id]')].map(m => m.id));
