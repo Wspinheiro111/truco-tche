@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, pinResetTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 import mysql from 'mysql2/promise';
@@ -175,7 +175,7 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// ─── Local Auth (email + 6-digit PIN) ───────────────────────────────────────
+// ─── Conta local (e-mail e senha) ───────────────────────────────────────
 
 /**
  * Sugestão 9: Normaliza o nome da cidade (trim + title case) para garantir
@@ -547,7 +547,7 @@ export async function createLocalUser(data: {
   phone?: string;
   state?: string;
   city?: string;
-  pinHash: string;
+  passwordHash: string;
 }) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
@@ -560,7 +560,7 @@ export async function createLocalUser(data: {
     phone: data.phone ?? null,
     state: data.state ?? null,
     city: normalizedCity,
-    pinHash: data.pinHash,
+    passwordHash: data.passwordHash,
     loginMethod: 'local',
     // lastSignedIn left null — will be set on first real login
   });
@@ -662,68 +662,132 @@ export function checkAccountLocked(user: { lockedUntil?: Date | null }) {
   return { locked: false };
 }
 
-// ─── Sugestão 3: PIN Reset Tokens persistidos no banco ───────────────────────
+// ─── Links de redefinição de senha persistidos no banco ─────────────────────
 
 /**
- * Stores a PIN reset token in the database with a 15-minute expiry.
+ * Stores a password reset token in the database with a 15-minute expiry.
  * Invalidates any existing unused tokens for this user first.
  */
-export async function createPinResetToken(userId: number, token: string) {
+export async function createPasswordResetToken(userId: number, token: string) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   // Mark old tokens for this user as used
-  await db.update(pinResetTokens)
+  await db.update(passwordResetTokens)
     .set({ used: true })
-    .where(and(eq(pinResetTokens.userId, userId), eq(pinResetTokens.used, false)));
+    .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.used, false)));
 
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-  await db.insert(pinResetTokens).values({ token, userId, expiresAt, used: false });
+  await db.insert(passwordResetTokens).values({ token, userId, expiresAt, used: false });
 }
 
 /**
- * Retrieves and validates a PIN reset token.
+ * Retrieves and validates a password reset token.
  * Returns the token record if valid, or null if expired/used/not found.
  */
-export async function getPinResetToken(token: string) {
+export async function getPasswordResetToken(token: string) {
   const db = await getDb();
   if (!db) return null;
 
   const result = await db.select()
-    .from(pinResetTokens)
+    .from(passwordResetTokens)
     .where(and(
-      eq(pinResetTokens.token, token),
-      eq(pinResetTokens.used, false),
-      gt(pinResetTokens.expiresAt, new Date()),
+      eq(passwordResetTokens.token, token),
+      eq(passwordResetTokens.used, false),
+      gt(passwordResetTokens.expiresAt, new Date()),
     ))
     .limit(1);
 
   return result.length > 0 ? result[0] : null;
 }
 
-export async function resetLocalCredential(userId: number, token: string, pinHash: string) {
+export async function resetLocalCredential(userId: number, token: string, passwordHash: string) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   return db.transaction(async tx => {
-    const [claimed] = await tx.update(pinResetTokens)
+    const [claimed] = await tx.update(passwordResetTokens)
       .set({ used: true })
       .where(and(
-        eq(pinResetTokens.userId, userId),
-        eq(pinResetTokens.token, token),
-        eq(pinResetTokens.used, false),
-        gt(pinResetTokens.expiresAt, new Date()),
+        eq(passwordResetTokens.userId, userId),
+        eq(passwordResetTokens.token, token),
+        eq(passwordResetTokens.used, false),
+        gt(passwordResetTokens.expiresAt, new Date()),
       ));
     if (claimed.affectedRows !== 1) return false;
 
+    // Trocar a senha derruba as sessões abertas em outros aparelhos.
     await tx.update(users).set({
-      pinHash,
+      passwordHash,
       updatedAt: new Date(),
       failedLoginAttempts: 0,
       lockedUntil: null,
+      sessionVersion: sql`${users.sessionVersion} + 1`,
     }).where(eq(users.id, userId));
     return true;
   });
+}
+
+// ─── Confirmação de e-mail ───────────────────────────────────────────────────
+
+export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Guarda só o SHA-256 do link; links anteriores do mesmo jogador deixam de valer. */
+export async function createEmailVerificationToken(userId: number, email: string, tokenHash: string) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const now = new Date();
+  await db.update(emailVerificationTokens)
+    .set({ usedAt: now })
+    .where(and(eq(emailVerificationTokens.userId, userId), isNull(emailVerificationTokens.usedAt)));
+  await db.insert(emailVerificationTokens).values({
+    tokenHash,
+    userId,
+    email: email.toLowerCase(),
+    expiresAt: new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS),
+  });
+}
+
+/**
+ * Consome o link e marca o e-mail como confirmado, numa transação.
+ * Só confirma se o e-mail da conta ainda for o mesmo para o qual o link foi enviado.
+ * Devolve o id do jogador, ou null se o link for inválido, usado ou vencido.
+ */
+export async function consumeEmailVerificationToken(tokenHash: string): Promise<number | null> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const now = new Date();
+    const [entry] = await tx.select().from(emailVerificationTokens)
+      .where(and(
+        eq(emailVerificationTokens.tokenHash, tokenHash),
+        isNull(emailVerificationTokens.usedAt),
+        gt(emailVerificationTokens.expiresAt, now),
+      ))
+      .limit(1);
+    if (!entry) return null;
+    const [claimed] = await tx.update(emailVerificationTokens)
+      .set({ usedAt: now })
+      .where(and(eq(emailVerificationTokens.id, entry.id), isNull(emailVerificationTokens.usedAt)));
+    if (claimed.affectedRows !== 1) return null;
+    const [updated] = await tx.update(users)
+      .set({ emailVerifiedAt: now, updatedAt: now })
+      .where(and(eq(users.id, entry.userId), eq(users.email, entry.email)));
+    return updated.affectedRows === 1 ? entry.userId : null;
+  });
+}
+
+// ─── Sessões ──────────────────────────────────────────────────────────────────
+
+/** Invalida todas as sessões do jogador e devolve a nova versão. */
+export async function bumpSessionVersion(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.update(users)
+    .set({ sessionVersion: sql`${users.sessionVersion} + 1`, updatedAt: new Date() })
+    .where(eq(users.id, userId));
+  const user = await getUserById(userId);
+  return user?.sessionVersion ?? 0;
 }
 
 // ─── Match History ────────────────────────────────────────────────────────────
@@ -987,8 +1051,9 @@ export async function deleteUserById(userId: number) {
   if (!db) throw new Error('Database not available');
   // Delete matches
   await db.delete(matches).where(eq(matches.userId, userId));
-  // Delete pin reset tokens
-  await db.delete(pinResetTokens).where(eq(pinResetTokens.userId, userId));
+  // Delete password reset and email confirmation links
+  await db.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, userId));
+  await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
   // Delete user
   await db.delete(users).where(eq(users.id, userId));
 }

@@ -15,7 +15,7 @@ import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, call
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, sql } from "drizzle-orm";
-import { sdk } from "./_core/sdk";
+import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
@@ -113,6 +113,24 @@ export function emitRulesTestFailureToAdmins(alert: RulesTestFailureAlert): bool
   if (!socketIo) return false;
   socketIo.to("admins").emit("rules_test_failure", alert);
   return true;
+}
+
+/**
+ * Derruba as conexões em tempo real de um jogador nesta instância, depois de
+ * "sair de todos os aparelhos". Ao reconectar, o socket precisa de uma sessão válida.
+ */
+export function disconnectUserSockets(userId: number): number {
+  if (!socketIo) return 0;
+  let count = 0;
+  for (const [socketId, info] of Array.from(socketToUser.entries())) {
+    if (info.userId !== userId) continue;
+    const socket = socketIo.sockets.sockets.get(socketId);
+    if (socket) {
+      socket.disconnect(true);
+      count++;
+    }
+  }
+  return count;
 }
 
 // Atomic counter: tracks players currently in an active (playing) game.
@@ -467,12 +485,18 @@ export function initSocketServer(httpServer: HttpServer): Server {
           // JWT is valid — use the verified openId to look up the real userId in DB
           // This prevents a malicious client from passing a different userId
           const d = await getDb();
-          const dbRows = d ? await d.select({ id: users.id, name: users.name, role: users.role })
+          const dbRows = d ? await d.select({ id: users.id, name: users.name, role: users.role, sessionVersion: users.sessionVersion })
             .from(users)
             .where(eq(users.openId, session.openId))
             .limit(1)
             .catch(() => []) : [];
           const dbUser = dbRows[0] ?? null;
+
+          if (dbUser && !isSessionCurrent(session.sessionVersion, dbUser.sessionVersion)) {
+            console.warn(`[Socket] Auth rejected for socket ${socket.id}: session revoked`);
+            cb?.({ success: false, error: 'Invalid session' });
+            return;
+          }
 
           if (dbUser) {
             // Use the DB-verified userId and name — ignore what the client sent

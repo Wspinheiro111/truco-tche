@@ -6,9 +6,9 @@ async function trpc(path, input) { const response = await fetch(`${baseUrl}/api/
 function waitFor(socket, event) { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(`Timeout ${event}`)), 8000); socket.once(event, data => { clearTimeout(timer); resolve(data); }); }); }
 async function connectAndAuth(user, cookie) { const socket = io(baseUrl, { path: "/api/socketio", extraHeaders: { cookie }, transports: ["websocket"] }); await waitFor(socket, "connect"); const auth = await new Promise(resolve => socket.emit("auth", { userId: user.id, userName: user.name }, resolve)); if (!auth?.success) throw new Error("Auth falhou"); return socket; }
 
-const hostReg = await trpc("localAuth.register", { name: `Atomic Host ${runId}`, email: `atomic-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-const guestAReg = await trpc("localAuth.register", { name: `Atomic Guest A ${runId}`, email: `atomic-a-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
-const guestBReg = await trpc("localAuth.register", { name: `Atomic Guest B ${runId}`, email: `atomic-b-${runId}@test.local`, pin: "333333", city: "Pelotas", state: "RS" });
+const hostReg = await trpc("localAuth.register", { name: `Atomic Host ${runId}`, email: `atomic-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+const guestAReg = await trpc("localAuth.register", { name: `Atomic Guest A ${runId}`, email: `atomic-a-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
+const guestBReg = await trpc("localAuth.register", { name: `Atomic Guest B ${runId}`, email: `atomic-b-${runId}@test.local`, password: "senha-333333", city: "Pelotas", state: "RS" });
 const host = await connectAndAuth(hostReg.data.user, hostReg.cookie);
 const guestA = await connectAndAuth(guestAReg.data.user, guestAReg.cookie);
 const guestB = await connectAndAuth(guestBReg.data.user, guestBReg.cookie);

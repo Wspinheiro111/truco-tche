@@ -989,7 +989,7 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 @media(max-width:360px){:root{--cw:66px;--ch:105px}.ai-bk{width:34px;height:54px}.sb{font-size:.62rem;padding:.3rem .6rem}}
 
 /* ══════════════════════════════════════════
-   LOCAL AUTH SYSTEM — Cadastro / Login / PIN
+   LOCAL AUTH SYSTEM — Cadastro / Login / Nova senha
 ══════════════════════════════════════════ */
 .la-sheet { max-height: 92vh; overflow-y: auto; padding: 1.2rem 1.4rem 2rem; }
 .la-screen { display: flex; flex-direction: column; gap: 0; }
@@ -1022,35 +1022,6 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .la-input::placeholder { color: rgba(245,239,224,.35); }
 .la-select { appearance: none; cursor: pointer; }
 .la-select option { background: #1a2a1a; color: var(--tg-cream); }
-/* PIN digits */
-.la-pin-row {
-  display: flex;
-  gap: .5rem;
-  justify-content: center;
-  margin: .2rem 0;
-}
-.la-pin-digit {
-  width: 44px;
-  height: 52px;
-  text-align: center;
-  font-size: 1.4rem;
-  font-weight: 700;
-  font-family: monospace;
-  background: rgba(255,255,255,.08);
-  border: 2px solid rgba(200,150,10,.35);
-  border-radius: 8px;
-  color: var(--tg-gold);
-  caret-color: var(--tg-gold);
-  transition: border-color .15s, box-shadow .15s;
-  -webkit-text-security: disc;
-}
-.la-pin-digit:focus {
-  outline: none;
-  border-color: var(--tg-gold);
-  box-shadow: 0 0 0 3px rgba(200,150,10,.2);
-  background: rgba(200,150,10,.08);
-}
-.la-pin-digit.filled { border-color: var(--tg-gold); background: rgba(200,150,10,.1); }
 /* Buttons */
 .la-btn {
   width: 100%;
@@ -2571,3 +2542,117 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 /* Nas duplas e trios, a vaza ganha no meio da mesa encolhe junto com a mesa. */
 #online-game.team-mode #og-won-team .g2-mini .tc{width:min(clamp(40px,10.5vw,58px),9cqh)}
 @media (max-height:760px){#online-game.team-mode #og-won-team .g2-mini-lbl{display:none}}
+
+/* ══════════════════════════════════════════════════════════════
+   CONTA (entrar, criar conta, nova senha, confirmação de e-mail)
+   Mesmas cores e formas da mesa nova: madeira escura, faixa de
+   feltro no topo, títulos dourados em Georgia e botões em pílula.
+══════════════════════════════════════════════════════════════ */
+#m-auth .la-sheet{
+  --la-cream:#fbf1dc;--la-gold:#f2b938;--la-gold-d:#a8781a;--la-rust:#e07a5f;
+  --la-ink:#2a1a0e;--la-muted:#d8c3a0;--la-line:#8a6a3c;--la-field:#2b1a0f;
+  position:relative;
+  background:
+    repeating-linear-gradient(90deg,rgba(0,0,0,.14) 0 2px,transparent 2px 80px),
+    linear-gradient(180deg,#3d2718 0%,#2b1a0f 100%);
+  color:var(--la-cream);
+  border-top:2px solid var(--la-line);
+  padding:1rem 1.1rem 1.6rem;
+}
+#m-auth .la-close{
+  position:absolute;top:.7rem;right:.7rem;z-index:2;width:2.25rem;height:2.25rem;border-radius:50%;
+  display:grid;place-items:center;background:rgba(10,30,18,.6);border:1.5px solid var(--la-line);
+  color:var(--la-cream);font-size:1rem;line-height:1;cursor:pointer;
+}
+#m-auth .la-close:hover{border-color:var(--la-gold);color:var(--la-gold)}
+#m-auth .la-header{
+  margin:0 0 1rem;padding:1rem 2.4rem .95rem;border-radius:22px;
+  background:radial-gradient(ellipse at 50% 30%,#2a7049 0%,#1d5536 60%,#123c25 100%);
+  box-shadow:inset 0 0 28px rgba(0,0,0,.3),0 6px 16px rgba(0,0,0,.35);
+}
+#m-auth .la-ico{font-size:2.1rem;margin-bottom:.25rem}
+#m-auth .la-ttl{
+  margin:0;font-family:Georgia,'Times New Roman',serif;font-size:1.45rem;font-weight:700;
+  color:var(--la-gold);letter-spacing:0;text-shadow:none;
+}
+#m-auth .la-sub{font-size:.85rem;color:var(--la-muted);margin-top:.25rem}
+#m-auth .la-body{gap:.75rem}
+#m-auth .la-lbl{font-size:.78rem;font-weight:700;color:var(--la-muted);text-transform:none;letter-spacing:0}
+#m-auth .la-req{color:var(--la-rust)}
+#m-auth .la-hint{font-size:.76rem;color:var(--la-muted)}
+#m-auth .la-center{text-align:center;margin:0;line-height:1.45}
+#m-auth .la-input{
+  background:var(--la-field);border:1.5px solid var(--la-line);border-radius:12px;
+  color:var(--la-cream);font-size:1rem;padding:.7rem .85rem;min-height:2.9rem;
+}
+#m-auth .la-input::placeholder{color:rgba(251,241,220,.55)}
+#m-auth .la-input:focus{outline:none;border-color:var(--la-gold);box-shadow:0 0 0 3px rgba(242,185,56,.25)}
+#m-auth .la-input[aria-invalid="true"]{border-color:var(--la-rust);box-shadow:0 0 0 3px rgba(224,122,95,.25)}
+#m-auth .la-select option{background:var(--la-field);color:var(--la-cream)}
+#m-auth .la-pass{position:relative;display:flex}
+#m-auth .la-pass .la-input{padding-right:5.6rem}
+#m-auth .la-eye{
+  position:absolute;right:.35rem;top:50%;transform:translateY(-50%);
+  min-height:2.2rem;padding:0 .75rem;border-radius:999px;border:0;cursor:pointer;
+  background:rgba(242,185,56,.14);color:var(--la-gold);font-size:.8rem;font-weight:800;font-family:inherit;
+}
+#m-auth .la-eye:hover{background:rgba(242,185,56,.24)}
+#m-auth .la-eye:focus-visible,#m-auth .la-link:focus-visible,#m-auth .la-btn:focus-visible,#m-auth .la-close:focus-visible{
+  outline:3px solid var(--la-gold);outline-offset:2px;
+}
+#m-auth .la-btn{
+  min-height:3rem;padding:.7rem 1rem;border-radius:999px;font-family:inherit;font-size:1rem;font-weight:800;
+  letter-spacing:0;transition:transform .15s,box-shadow .15s,background .15s;
+}
+#m-auth .la-btn-primary{background:var(--la-gold);color:var(--la-ink);box-shadow:0 6px 16px rgba(0,0,0,.35)}
+#m-auth .la-btn-primary:hover{transform:translateY(-1px);background:#f6c75a;box-shadow:0 8px 20px rgba(0,0,0,.4)}
+#m-auth .la-btn-primary:disabled{opacity:.65;cursor:wait;transform:none}
+#m-auth .la-btn-secondary{background:rgba(10,30,18,.7);color:var(--la-cream);border:1.5px solid var(--la-line)}
+#m-auth .la-btn-secondary:hover{border-color:var(--la-gold);color:var(--la-gold)}
+#m-auth .la-btn-danger{background:rgba(224,122,95,.16);color:#ffb5a1;border:1.5px solid rgba(224,122,95,.6)}
+#m-auth .la-btn-danger:hover{background:rgba(224,122,95,.26)}
+#m-auth .la-btn-ghost{background:transparent;color:var(--la-muted);border:1.5px dashed rgba(216,195,160,.45);font-size:.9rem}
+#m-auth .la-btn-ghost:hover{color:var(--la-cream);border-color:var(--la-muted)}
+#m-auth .la-btn-ghost:disabled,#m-auth .la-btn-secondary:disabled,#m-auth .la-btn-danger:disabled{opacity:.6;cursor:wait}
+#m-auth .la-btn-google{
+  display:flex;align-items:center;justify-content:center;gap:.55rem;
+  background:#fff;color:#1f1f1f;border:1.5px solid #dadce0;box-shadow:0 3px 10px rgba(0,0,0,.25);
+}
+#m-auth .la-btn-google:hover{background:#f6f6f6}
+#m-auth .la-divider{display:flex;align-items:center;gap:.6rem;color:var(--la-muted);font-size:.78rem}
+#m-auth .la-divider::before,#m-auth .la-divider::after{content:'';flex:1;height:1px;background:rgba(216,195,160,.3)}
+#m-auth .la-links{gap:.45rem;align-items:center;font-size:.88rem;margin-top:.15rem}
+#m-auth .la-link{
+  background:none;border:0;padding:.35rem .2rem;cursor:pointer;font:inherit;font-weight:700;
+  color:var(--la-gold);text-decoration:underline;text-underline-offset:3px;
+}
+#m-auth .la-link:hover{color:#f6c75a}
+#m-auth .la-sep{color:var(--la-muted)}
+#m-auth .la-error{
+  background:rgba(224,122,95,.14);border:1.5px solid rgba(224,122,95,.65);border-radius:12px;
+  color:#ffc8b8;font-size:.88rem;font-weight:600;padding:.6rem .8rem;text-align:left;line-height:1.45;
+}
+#m-auth .la-info-msg,#m-auth .la-info-box{
+  background:rgba(10,30,18,.75);border:1.5px solid #2a7049;border-radius:12px;
+  color:#d6f0dc;font-size:.88rem;padding:.6rem .8rem;line-height:1.45;text-align:left;margin:0 0 .75rem;
+}
+#m-auth .la-body .la-info-box{margin:0}
+#m-auth .la-user-card{background:rgba(10,30,18,.55);border:1.5px solid var(--la-line);border-radius:16px;padding:.85rem .95rem}
+#m-auth .la-uc-lbl{font-size:.8rem;color:var(--la-muted);white-space:nowrap;flex-shrink:0}
+#m-auth .la-uc-val{font-size:.86rem;color:var(--la-cream);overflow-wrap:anywhere}
+#m-auth .la-badge{
+  display:inline-block;margin-left:.3rem;padding:.08rem .5rem;border-radius:999px;font-size:.7rem;font-weight:800;
+  background:rgba(224,122,95,.2);color:#ffc8b8;border:1px solid rgba(224,122,95,.6);white-space:nowrap;
+}
+#m-auth .la-badge.ok{background:rgba(242,185,56,.18);color:var(--la-gold);border-color:var(--la-gold-d)}
+#m-auth .la-verify-box{
+  display:flex;flex-direction:column;gap:.55rem;padding:.85rem .95rem;border-radius:16px;
+  background:rgba(242,185,56,.1);border:1.5px dashed rgba(242,185,56,.55);
+}
+#m-auth .hidden{display:none!important}
+#m-auth .la-verify-title{font-family:Georgia,'Times New Roman',serif;font-size:1.05rem;font-weight:700;color:var(--la-gold)}
+#m-auth .la-verify-text{margin:0;font-size:.88rem;line-height:1.45;color:var(--la-cream)}
+@media (max-width:380px){
+  #m-auth .la-row{flex-direction:column;gap:.75rem}
+  #m-auth .la-header{padding:.85rem 2.2rem .8rem}
+}

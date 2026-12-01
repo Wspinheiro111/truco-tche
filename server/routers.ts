@@ -67,11 +67,11 @@ export const appRouter = router({
     /**
      * Unlinks Google from the current user's account.
      * Restores the local:email openId format and clears googleLinked.
-     * Only available if the user has a PIN set (so they can still log in).
+     * Only available if the user has a password (so they can still log in).
      */
     unlinkGoogle: protectedProcedure.mutation(async ({ ctx }) => {
-      if (!ctx.user.pinHash) {
-        throw new Error('Não é possível desvincular: você não tem um PIN configurado. Configure um PIN antes de desvincular o Google.');
+      if (!ctx.user.passwordHash) {
+        throw new Error('Não é possível desvincular: sua conta não tem senha. Crie uma senha em "Esqueci minha senha" antes de desvincular o Google.');
       }
       await unlinkGoogleAccount(ctx.user.id);
       return { success: true };

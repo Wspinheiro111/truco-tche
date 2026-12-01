@@ -1,89 +1,224 @@
 /**
- * Email service for Truco Tchê
- * Sends transactional emails (recuperação de senha, welcome, etc.)
- * Uses nodemailer with SMTP configuration from environment variables.
- * If SMTP is not configured, falls back to console logging (development mode).
+ * E-mails transacionais do Truco Tchê, enviados pela API do Resend.
+ *
+ * Variáveis de ambiente:
+ * - RESEND_API_KEY: chave da conta no Resend (obrigatória em produção).
+ * - EMAIL_FROM: remetente, ex. "Truco Tchê <nao-responda@trucotche.com.br>".
+ *   O domínio precisa estar verificado no Resend (SPF e DKIM no DNS).
+ * - EMAIL_REPLY_TO (opcional): endereço que recebe as respostas dos jogadores.
+ * - PUBLIC_APP_URL: endereço público do jogo, usado nos links dos e-mails.
+ *
+ * Sem RESEND_API_KEY ou EMAIL_FROM nada quebra: o servidor avisa no log ao subir,
+ * cada envio devolve `not_configured` e as telas explicam que o e-mail não saiu.
+ * Em desenvolvimento, o link vai para o console no lugar do e-mail.
  */
-import nodemailer from 'nodemailer';
 
-function createTransporter() {
-  const host = process.env.SMTP_HOST;
-  const port = parseInt(process.env.SMTP_PORT ?? '587');
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS;
-  const from = process.env.SMTP_FROM ?? 'Truco Tchê <noreply@trucotche.com>';
+const RESEND_ENDPOINT = 'https://api.resend.com/emails';
+const SEND_TIMEOUT_MS = 10_000;
+export const DEFAULT_PUBLIC_APP_URL = 'https://novotrucotche.manus.space';
 
-  if (!host || !user || !pass) {
-    // Development fallback: log to console
-    return null;
-  }
+export type EmailMessage = {
+  to: string;
+  subject: string;
+  html: string;
+  text: string;
+  /** Evita e-mail duplicado se a mesma chamada for repetida (cabeçalho Idempotency-Key). */
+  idempotencyKey?: string;
+};
 
-  return nodemailer.createTransport({
-    host,
-    port,
-    secure: port === 465,
-    auth: { user, pass },
-  });
+export type EmailResult =
+  | { ok: true; id: string | null; devLogged?: boolean }
+  | { ok: false; reason: 'not_configured' | 'send_failed' };
+
+type EmailConfig = { apiKey: string; from: string; replyTo: string | null };
+
+export function getEmailConfig(env: NodeJS.ProcessEnv = process.env): EmailConfig | null {
+  const apiKey = env.RESEND_API_KEY?.trim();
+  const from = env.EMAIL_FROM?.trim();
+  if (!apiKey || !from) return null;
+  return { apiKey, from, replyTo: env.EMAIL_REPLY_TO?.trim() || null };
 }
 
-export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin: string): Promise<boolean> {
-  const url = new URL("/", origin);
-  url.searchParams.set("resetToken", resetToken);
-  const resetUrl = url.href;
-  const transporter = createTransporter();
+export function isEmailConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return getEmailConfig(env) !== null;
+}
 
-  const safeName = name.replace(/[&<>]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[char] ?? char));
-  const html = `
-    <!DOCTYPE html>
-    <html lang="pt-BR">
-    <head><meta charset="UTF-8"><title>Redefinição de senha - Truco Tchê</title></head>
-    <body style="font-family: Georgia, serif; background: #1a0e06; color: #f0e0c0; padding: 40px 20px; margin: 0;">
-      <div style="max-width: 480px; margin: 0 auto; background: #2a1a0e; border: 2px solid #8b6508; border-radius: 16px; padding: 32px;">
-        <h1 style="font-size: 2rem; color: #c8960a; text-align: center; margin: 0 0 8px;">🃏 Truco Tchê</h1>
-        <p style="text-align: center; color: #c8b898; font-style: italic; margin: 0 0 24px;">O Desafio do Pago Virtual</p>
-        <hr style="border: 1px solid #3d2a1a; margin-bottom: 24px;">
-        <p style="margin: 0 0 12px;">Olá, <strong style="color: #c8960a;">${safeName}</strong>!</p>
-        <p style="margin: 0 0 20px; line-height: 1.6;">Recebemos uma solicitação para redefinir a senha da sua conta no Truco Tchê. Clique no botão abaixo para criar uma nova senha:</p>
-        <div style="text-align: center; margin: 28px 0;">
-          <a href="${resetUrl}" style="background: linear-gradient(135deg, #c8960a, #8b6508); color: #fff; font-weight: 700; font-size: 1rem; padding: 14px 32px; border-radius: 10px; text-decoration: none; display: inline-block; box-shadow: 0 4px 16px rgba(200,150,10,.3);">
-            🔑 Redefinir minha senha
-          </a>
-        </div>
-        <p style="margin: 0 0 8px; font-size: 0.85rem; color: #c8b898;">Ou copie e cole este link no seu navegador:</p>
-        <p style="background: #1a0e06; border: 1px solid #3d2a1a; border-radius: 8px; padding: 10px 14px; font-size: 0.8rem; word-break: break-all; color: #c8960a; margin: 0 0 20px;">${resetUrl}</p>
-        <hr style="border: 1px solid #3d2a1a; margin-bottom: 20px;">
-        <p style="font-size: 0.8rem; color: #806040; margin: 0; line-height: 1.5;">
-          ⚠️ Este link é válido por <strong>15 minutos</strong>. Se você não solicitou a redefinição, ignore este e-mail — sua conta permanece segura.<br><br>
-          Bom jogo, tchê! 🤠
-        </p>
-      </div>
-    </body>
-    </html>
-  `;
+/** Envio possível: Resend configurado, ou desenvolvimento (o link vai para o console). */
+export function canSendEmail(env: NodeJS.ProcessEnv = process.env): boolean {
+  return isEmailConfigured(env) || env.NODE_ENV === 'development';
+}
 
-  const text = `Olá, ${name}!\n\nRedefinição de senha - Truco Tchê\n\nAcesse o link abaixo para criar uma nova senha (válido por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail.`;
+export function getPublicAppUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return env.PUBLIC_APP_URL?.trim() || DEFAULT_PUBLIC_APP_URL;
+}
 
-  if (!transporter) {
-    if (process.env.NODE_ENV !== "development") return false;
-    // Development mode: log to console instead of sending
-    console.log(`\n[EMAIL - DEV MODE] PIN Reset for ${to}`);
-    console.log(`Reset URL: ${resetUrl}`);
-    console.log(`Token: ${resetToken}\n`);
-    return true;
+/** Aviso único ao subir o servidor, para a falta de configuração aparecer no log. */
+export function logEmailConfigStatus(env: NodeJS.ProcessEnv = process.env): void {
+  if (isEmailConfigured(env)) {
+    console.log('[Email] Resend configurado: e-mails de confirmação, boas-vindas e recuperação ativos.');
+    return;
   }
+  const missing = [!env.RESEND_API_KEY?.trim() && 'RESEND_API_KEY', !env.EMAIL_FROM?.trim() && 'EMAIL_FROM']
+    .filter(Boolean)
+    .join(' e ');
+  console.warn(`[Email] AVISO: ${missing} ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.`);
+}
+
+export async function sendEmail(message: EmailMessage, fetchImpl: typeof fetch = fetch): Promise<EmailResult> {
+  const config = getEmailConfig();
+  if (!config) {
+    if (process.env.NODE_ENV === 'development') {
+      console.log(`\n[Email - desenvolvimento] Para: ${message.to}\nAssunto: ${message.subject}\n${message.text}\n`);
+      return { ok: true, id: null, devLogged: true };
+    }
+    console.warn(`[Email] Envio ignorado (Resend não configurado): "${message.subject}".`);
+    return { ok: false, reason: 'not_configured' };
+  }
+
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${config.apiKey}`,
+    'Content-Type': 'application/json',
+  };
+  if (message.idempotencyKey) headers['Idempotency-Key'] = message.idempotencyKey;
 
   try {
-    const from = process.env.SMTP_FROM ?? 'Truco Tchê <noreply@trucotche.com>';
-    await transporter.sendMail({
-      from,
-      to,
-      subject: '🔑 Redefinição de senha - Truco Tchê',
-      text,
-      html,
+    // RESEND_API_URL só existe para testes de ponta a ponta apontarem para um servidor falso.
+    const endpoint = process.env.RESEND_API_URL?.trim() || RESEND_ENDPOINT;
+    const response = await fetchImpl(endpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        from: config.from,
+        to: [message.to],
+        subject: message.subject,
+        html: message.html,
+        text: message.text,
+        ...(config.replyTo ? { reply_to: config.replyTo } : {}),
+      }),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
-    return true;
+    if (!response.ok) {
+      // O corpo do erro do Resend explica a causa (domínio não verificado, chave inválida...).
+      const detail = await response.text().catch(() => '');
+      console.error(`[Email] Resend recusou "${message.subject}" (HTTP ${response.status}): ${detail.slice(0, 300)}`);
+      return { ok: false, reason: 'send_failed' };
+    }
+    const data = await response.json().catch(() => null) as { id?: unknown } | null;
+    return { ok: true, id: typeof data?.id === 'string' ? data.id : null };
   } catch (error) {
-    console.error('[Email] Failed to send recuperação de senha email:', error);
-    return false;
+    console.error(`[Email] Falha ao enviar "${message.subject}":`, error instanceof Error ? error.message : error);
+    return { ok: false, reason: 'send_failed' };
   }
+}
+
+// ─── Modelos ──────────────────────────────────────────────────────────────────
+
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[char] ?? char));
+}
+
+function appLink(origin: string, params: Record<string, string> = {}): string {
+  const url = new URL('/', origin);
+  for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
+  return url.href;
+}
+
+/**
+ * Layout comum, nas cores da mesa nova: madeira escura em volta, cartão de couro,
+ * faixa de feltro verde no topo, dourado nos títulos e no botão.
+ */
+function layout(options: { title: string; greeting: string; paragraphs: string[]; button?: { label: string; url: string }; footer: string }): string {
+  const { title, greeting, paragraphs, button, footer } = options;
+  const body = paragraphs.map(p => `<p style="margin:0 0 14px;line-height:1.6;color:#fbf1dc;font-size:15px;">${p}</p>`).join('');
+  const cta = button ? `
+        <div style="text-align:center;margin:26px 0 18px;">
+          <a href="${escapeHtml(button.url)}" style="background:#f2b938;color:#2a1a0e;font-weight:800;font-size:16px;padding:14px 30px;border-radius:999px;text-decoration:none;display:inline-block;">${escapeHtml(button.label)}</a>
+        </div>
+        <p style="margin:0 0 6px;font-size:13px;color:#d8c3a0;">Se o botão não abrir, copie este endereço no navegador:</p>
+        <p style="margin:0 0 18px;font-size:12px;word-break:break-all;color:#f2b938;background:#2b1a0f;border-radius:10px;padding:10px 12px;">${escapeHtml(button.url)}</p>` : '';
+  return `<!DOCTYPE html>
+<html lang="pt-BR">
+<head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapeHtml(title)}</title></head>
+<body style="margin:0;padding:28px 14px;background:#2b1a0f;font-family:Arial,Helvetica,sans-serif;">
+  <div style="max-width:520px;margin:0 auto;background:#4a2c17;border:2px solid #8a6a3c;border-radius:22px;overflow:hidden;">
+    <div style="background:#1d5536;padding:22px 24px;text-align:center;">
+      <div style="font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;color:#f2b938;">Truco Tchê</div>
+      <div style="font-size:13px;color:#d8c3a0;margin-top:4px;">O Desafio do Pago Virtual</div>
+    </div>
+    <div style="padding:26px 24px 22px;">
+      <p style="margin:0 0 14px;font-size:17px;color:#fbf1dc;">${greeting}</p>
+      ${body}${cta}
+      <p style="margin:18px 0 0;padding-top:14px;border-top:1px solid #8a6a3c;font-size:12px;line-height:1.5;color:#d8c3a0;">${footer}</p>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
+function greet(name: string): string {
+  return `Olá, <strong style="color:#f2b938;">${escapeHtml(name)}</strong>!`;
+}
+
+export function buildPasswordResetEmail(name: string, resetUrl: string) {
+  return {
+    subject: 'Redefinir sua senha do Truco Tchê',
+    html: layout({
+      title: 'Redefinir senha',
+      greeting: greet(name),
+      paragraphs: ['Recebemos um pedido para criar uma nova senha na sua conta do Truco Tchê.'],
+      button: { label: 'Criar nova senha', url: resetUrl },
+      footer: 'O link vale por 15 minutos e só pode ser usado uma vez. Ao trocar a senha, as sessões abertas em outros aparelhos são encerradas. Se não foi você, ignore este e-mail: sua senha continua a mesma.',
+    }),
+    text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma nova senha na sua conta do Truco Tchê.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail: sua senha continua a mesma.`,
+  };
+}
+
+export function buildVerificationEmail(name: string, verifyUrl: string) {
+  return {
+    subject: 'Confirme seu e-mail no Truco Tchê',
+    html: layout({
+      title: 'Confirmar e-mail',
+      greeting: greet(name),
+      paragraphs: ['Falta só um passo: confirme que este e-mail é seu para garantir a recuperação da conta e receber os avisos de campeonatos.'],
+      button: { label: 'Confirmar meu e-mail', url: verifyUrl },
+      footer: 'O link vale por 24 horas. Se você não criou uma conta no Truco Tchê, ignore este e-mail.',
+    }),
+    text: `Olá, ${name}!\n\nConfirme seu e-mail no Truco Tchê abrindo este link (vale por 24 horas):\n${verifyUrl}\n\nSe você não criou uma conta, ignore este e-mail.`,
+  };
+}
+
+export function buildWelcomeEmail(name: string, appUrl: string) {
+  return {
+    subject: 'Bem-vindo ao Truco Tchê, tchê!',
+    html: layout({
+      title: 'Bem-vindo',
+      greeting: greet(name),
+      paragraphs: [
+        'Seu e-mail está confirmado e a conta está pronta. Agora é puxar o banquinho e chegar na mesa.',
+        'Treine contra o Gauchão, desafie a gauchada online em 1×1, duplas ou trios e acompanhe sua posição no ranking.',
+      ],
+      button: { label: 'Jogar agora', url: appUrl },
+      footer: 'Você recebeu este e-mail porque confirmou uma conta no Truco Tchê. Bom jogo!',
+    }),
+    text: `Olá, ${name}!\n\nSeu e-mail está confirmado e a conta está pronta.\nJogue agora: ${appUrl}\n\nBom jogo!`,
+  };
+}
+
+// ─── Envios ───────────────────────────────────────────────────────────────────
+
+export async function sendPasswordResetEmail(to: string, name: string, resetToken: string, origin = getPublicAppUrl()): Promise<EmailResult> {
+  const message = buildPasswordResetEmail(name, appLink(origin, { resetToken }));
+  return sendEmail({ to, ...message });
+}
+
+export async function sendVerificationEmail(to: string, name: string, verifyToken: string, origin = getPublicAppUrl()): Promise<EmailResult> {
+  const message = buildVerificationEmail(name, appLink(origin, { verifyEmail: verifyToken }));
+  return sendEmail({ to, ...message });
+}
+
+export async function sendWelcomeEmail(to: string, name: string, userId: number, origin = getPublicAppUrl()): Promise<EmailResult> {
+  const message = buildWelcomeEmail(name, appLink(origin));
+  return sendEmail({ to, ...message, idempotencyKey: `welcome-${userId}` });
 }

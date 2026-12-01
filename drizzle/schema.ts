@@ -22,11 +22,16 @@ export const users = mysqlTable("users", {
   phone: varchar("phone", { length: 20 }),
   state: varchar("state", { length: 2 }),
   city: varchar("city", { length: 100 }),
-  pinHash: varchar("pinHash", { length: 255 }),
+  /** Hash bcrypt da senha. A coluna mantém o nome antigo para não exigir renomeação em produção. */
+  passwordHash: varchar("pinHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   googleLinked: boolean("googleLinked").default(false).notNull(),
   failedLoginAttempts: int("failedLoginAttempts").default(0).notNull(),
   lockedUntil: timestamp("lockedUntil"),
+  /** Quando o jogador confirmou o e-mail pelo link. Nulo enquanto não confirmar. */
+  emailVerifiedAt: timestamp("emailVerifiedAt"),
+  /** Sobe a cada "sair de todos os aparelhos" ou troca de senha: sessões antigas deixam de valer. */
+  sessionVersion: int("sessionVersion").default(0).notNull(),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -61,9 +66,9 @@ export type Match = typeof matches.$inferSelect;
 export type InsertMatch = typeof matches.$inferInsert;
 
 /**
- * PIN reset tokens table
+ * Links de redefinição de senha (a tabela mantém o nome antigo em produção).
  */
-export const pinResetTokens = mysqlTable("pinResetTokens", {
+export const passwordResetTokens = mysqlTable("pinResetTokens", {
   id: int("id").autoincrement().primaryKey(),
   token: varchar("token", { length: 128 }).notNull().unique(),
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -75,8 +80,25 @@ export const pinResetTokens = mysqlTable("pinResetTokens", {
   userIdIdx: index("userId_idx").on(table.userId),
 }));
 
-export type PinResetToken = typeof pinResetTokens.$inferSelect;
-export type InsertPinResetToken = typeof pinResetTokens.$inferInsert;
+export type PasswordResetToken = typeof passwordResetTokens.$inferSelect;
+export type InsertPasswordResetToken = typeof passwordResetTokens.$inferInsert;
+
+/**
+ * Links de confirmação de e-mail. Só o SHA-256 do token fica no banco.
+ */
+export const emailVerificationTokens = mysqlTable("emailVerificationTokens", {
+  id: int("id").autoincrement().primaryKey(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 320 }).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  usedAt: timestamp("usedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  userIdx: index("email_verification_user_idx").on(table.userId),
+}));
+
+export type EmailVerificationToken = typeof emailVerificationTokens.$inferSelect;
 
 // ─── Tournament Tables ────────────────────────────────────────────────────────
 

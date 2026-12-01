@@ -13,6 +13,7 @@ import { registerStorageProxy } from "./storageProxy";
 import { registerPublicTournamentRoutes } from "../publicTournament";
 import { pushConfigHandler } from "../pushConfig";
 import { tournamentRemindersHandler } from "../tournamentReminders";
+import { logEmailConfigStatus } from "../email";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -68,6 +69,7 @@ async function startServer() {
 
   // Initialize Socket.io for multiplayer
   initSocketServer(server);
+  logEmailConfigStatus();
 
   // Development uses Vite's history fallback; production serves dist/public and
   // falls back to client/index.html only for non-API routes. Socket.IO remains

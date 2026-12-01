@@ -65,7 +65,7 @@ def open_player(browser, mode, seat, contexts, errors):
     contexts.append(context)
     response = context.request.post(BASE + "/api/trpc/localAuth.register", data={
         "json": {"name": f"Teste {mode} {seat}", "email": f"{uuid.uuid4().hex}@test.local",
-                 "pin": "123456", "city": "Pelotas", "state": "RS"}
+                 "password": "senha-123456", "city": "Pelotas", "state": "RS"}
     })
     assert response.ok, f"Cadastro do assento {seat}: HTTP {response.status}"
     page = context.new_page()

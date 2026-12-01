@@ -1209,13 +1209,13 @@ async function loadGoogleLinkStatus() {
 
     if (status.googleLinked) {
       statusEl.innerHTML = `${googleSvg}<span style="font-size:.8rem;color:var(--green);font-weight:600">✓ Google vinculado</span><span style="font-size:.7rem;color:var(--txt3)">(${status.email || ''})</span>`;
-      // Só mostra botão de desvincular se tiver PIN (método local)
+      // Só mostra botão de desvincular se a conta tiver senha (método local)
       const localUser = window.localUser;
-      const hasPin = localUser && localUser.loginMethod === 'local';
-      if (hasPin) {
+      const hasPassword = localUser && localUser.loginMethod === 'local';
+      if (hasPassword) {
         actionsEl.innerHTML = `<button onclick="confirmUnlinkGoogle()" style="width:100%;background:transparent;border:1px solid var(--red);color:var(--red);padding:.4rem .75rem;border-radius:var(--r);cursor:pointer;font-size:.75rem;font-family:inherit">Desvincular Google</button>`;
       } else {
-        actionsEl.innerHTML = `<div style="font-size:.7rem;color:var(--txt3)">Para desvincular, configure um PIN primeiro.</div>`;
+        actionsEl.innerHTML = `<div style="font-size:.7rem;color:var(--txt3)">Para desvincular, crie uma senha primeiro em "Esqueci minha senha".</div>`;
       }
     } else {
       statusEl.innerHTML = `${googleSvg}<span style="font-size:.8rem;color:var(--txt2)">Google não vinculado</span>`;
@@ -1236,7 +1236,7 @@ async function linkWithGoogle() {
 }
 
 async function confirmUnlinkGoogle() {
-  if (!confirm('Bah tchê, tem certeza que quer desvincular o Google? Você precisará do seu PIN para entrar.')) return;
+  if (!confirm('Bah tchê, tem certeza que quer desvincular o Google? Você precisará da sua senha para entrar.')) return;
   const btn = document.querySelector('#google-link-actions button');
   if (btn) { btn.disabled = true; btn.textContent = 'Desvinculando...'; }
   try {
@@ -5291,15 +5291,39 @@ async function renderOnlineHistory() {
 
   function readNewPassword(id, errorId) {
     const password = document.getElementById(id).value;
-    if (password.length < 8 || !password.trim() || new TextEncoder().encode(password).length > 72) {
-      showError(errorId, 'Crie uma senha com pelo menos 8 caracteres e até 72 bytes.');
+    if (password.length < 8 || !password.trim()) {
+      showError(errorId, 'Crie uma senha com pelo menos 8 caracteres.', id);
+      return null;
+    }
+    if (new TextEncoder().encode(password).length > 72) {
+      showError(errorId, 'A senha ficou longa demais: use no máximo 72 caracteres (letras com acento contam em dobro).', id);
       return null;
     }
     if (password !== document.getElementById(id + '-confirm').value) {
-      showError(errorId, 'As senhas precisam ser iguais.');
+      showError(errorId, 'As duas senhas não estão iguais. Digite de novo a confirmação.', id + '-confirm');
       return null;
     }
     return password;
+  }
+
+  const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+  /** Mostra ou esconde a senha do campo ao lado do botão. */
+  window.laTogglePassword = function(button) {
+    const input = document.getElementById(button.getAttribute('aria-controls'));
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.setAttribute('aria-pressed', String(show));
+    button.setAttribute('aria-label', show ? 'Esconder senha' : 'Mostrar senha');
+    button.textContent = show ? 'Esconder' : 'Mostrar';
+  };
+
+  function resetPasswordToggles() {
+    document.querySelectorAll('#m-auth .la-eye').forEach(button => {
+      const input = document.getElementById(button.getAttribute('aria-controls'));
+      if (input && input.type !== 'password') window.laTogglePassword(button);
+    });
   }
 
   // ─── Screen switching ───
@@ -5309,17 +5333,37 @@ async function renderOnlineHistory() {
     if (el) el.classList.remove('hidden');
     // Clear errors
     document.querySelectorAll('.la-error').forEach(e => { e.classList.add('hidden'); e.textContent = ''; });
+    document.querySelectorAll('#m-auth [aria-invalid="true"]').forEach(input => input.removeAttribute('aria-invalid'));
+    resetPasswordToggles();
   };
 
-  function showError(id, msg) {
+  /** Mostra o erro na caixa do formulário e, se indicado, marca e foca o campo com problema. */
+  function showError(id, msg, fieldId) {
     const el = document.getElementById(id);
     if (el) { el.textContent = msg; el.classList.remove('hidden'); }
+    const form = el ? el.closest('form, .la-body') : null;
+    if (form) form.querySelectorAll('[aria-invalid="true"]').forEach(input => input.removeAttribute('aria-invalid'));
+    const field = fieldId ? document.getElementById(fieldId) : null;
+    if (field) {
+      field.setAttribute('aria-invalid', 'true');
+      field.focus();
+    }
+  }
+
+  function clearError(id) {
+    const el = document.getElementById(id);
+    if (el) { el.textContent = ''; el.classList.add('hidden'); }
   }
 
   // A validação do servidor (Zod) devolve a lista de problemas em JSON como texto da
   // mensagem. Mostra só a primeira mensagem legível, nunca o JSON.
   function readableErrorMessage(e) {
     const raw = String(e?.message || '').trim();
+    // Queda de rede chega como erro do fetch, em inglês: troca por uma frase clara.
+    if (/failed to fetch|networkerror|load failed|network request failed/i.test(raw)) {
+      return 'Sem conexão com o servidor. Confira a internet e tente de novo.';
+    }
+    if (e instanceof SyntaxError) return 'O servidor não respondeu como esperado. Tente de novo em instantes.';
     if (!raw.startsWith('[') && !raw.startsWith('{')) return raw || 'Não foi possível concluir. Tente de novo.';
     try {
       const parsed = JSON.parse(raw);
@@ -5357,19 +5401,22 @@ async function renderOnlineHistory() {
     const phone = document.getElementById('rg-phone')?.value.trim();
     const state = document.getElementById('rg-state')?.value;
     const city = document.getElementById('rg-city')?.value.trim();
+
+    if (!name || name.length < 2) return showError('rg-error', 'Informe seu nome com pelo menos 2 letras.', 'rg-name');
+    if (/[<>]/.test(name) || /[<>]/.test(city || '')) return showError('rg-error', 'Use apenas letras, números e pontuação simples no nome e na cidade.', /[<>]/.test(name) ? 'rg-name' : 'rg-city');
+    if (!email) return showError('rg-error', 'Informe seu e-mail.', 'rg-email');
+    if (!EMAIL_FORMAT.test(email)) return showError('rg-error', 'Confira o e-mail: ele precisa ter o formato nome@provedor.com.', 'rg-email');
     const password = readNewPassword('rg-password', 'rg-error');
     if (password === null) return;
 
-    if (!name || name.length < 2) return showError('rg-error', 'Informe seu nome (mínimo 2 caracteres)');
-    if (!email || !email.includes('@')) return showError('rg-error', 'Informe um e-mail válido');
-
     const btn = document.getElementById('rg-submit');
-    btn.disabled = true; btn.textContent = 'Criando...';
+    btn.disabled = true; btn.textContent = 'Criando sua conta…';
 
     try {
       const data = await trpcMutation('localAuth.register', { name, email, phone: phone || undefined, state: state || undefined, city: city || undefined, password });
       resetSocketSession();
       saveLocalUser(data.user);
+      showVerificationNotice(data.verificationEmail, data.user.email);
       updateLoggedScreen();
       updateHomeCTA();
       if (typeof loadPilasBalance === 'function') loadPilasBalance();
@@ -5395,7 +5442,8 @@ async function renderOnlineHistory() {
         laShowScreen('la-logged');
       }
     } catch (e) {
-      showError('rg-error', readableErrorMessage(e));
+      const message = readableErrorMessage(e);
+      showError('rg-error', message, /e-mail/i.test(message) ? 'rg-email' : undefined);
     } finally {
       btn.disabled = false; btn.textContent = 'Criar minha conta';
     }
@@ -5406,11 +5454,12 @@ async function renderOnlineHistory() {
     const email = document.getElementById('li-email')?.value.trim();
     const password = document.getElementById('li-password').value;
 
-    if (!email || !email.includes('@')) return showError('li-error', 'Informe um e-mail válido');
-    if (!password) return showError('li-error', 'Informe sua senha ou PIN.');
+    if (!email) return showError('li-error', 'Informe seu e-mail.', 'li-email');
+    if (!EMAIL_FORMAT.test(email)) return showError('li-error', 'Confira o e-mail: ele precisa ter o formato nome@provedor.com.', 'li-email');
+    if (!password) return showError('li-error', 'Informe sua senha.', 'li-password');
 
     const btn = document.getElementById('li-submit');
-    btn.disabled = true; btn.textContent = 'Entrando...';
+    btn.disabled = true; btn.textContent = 'Entrando…';
 
     try {
       const data = await trpcMutation('localAuth.login', { email, password });
@@ -5444,7 +5493,7 @@ async function renderOnlineHistory() {
         laShowScreen('la-logged');
       }
     } catch (e) {
-      showError('li-error', e.message);
+      showError('li-error', readableErrorMessage(e));
     } finally {
       btn.disabled = false; btn.textContent = 'Entrar';
     }
@@ -5452,55 +5501,135 @@ async function renderOnlineHistory() {
 
   window.localShowRecoveryRequest = function() {
     resetToken = null;
-    document.getElementById('la-forgot-step1').style.display = 'block';
+    document.getElementById('la-forgot-step1').style.display = '';
     document.getElementById('la-forgot-step2').style.display = 'none';
+    const notice = document.getElementById('fp-notice');
+    if (notice) { notice.textContent = ''; notice.classList.add('hidden'); }
+    const loginEmail = document.getElementById('li-email')?.value.trim();
+    const fpEmail = document.getElementById('fp-email');
+    if (fpEmail && !fpEmail.value && loginEmail) fpEmail.value = loginEmail;
     laShowScreen('la-forgot');
   };
 
-  // ─── Recuperação de acesso ───
-  window.localForgotPin = async function() {
+  // ─── Pedir link de nova senha ───
+  window.localRequestPasswordReset = async function() {
     const email = document.getElementById('fp-email')?.value.trim();
-    if (!email || !email.includes('@')) return showError('fp-error', 'Informe um e-mail válido');
+    if (!email) return showError('fp-error', 'Informe o e-mail da sua conta.', 'fp-email');
+    if (!EMAIL_FORMAT.test(email)) return showError('fp-error', 'Confira o e-mail: ele precisa ter o formato nome@provedor.com.', 'fp-email');
+    clearError('fp-error');
 
-    const btn = document.querySelector('#la-forgot-step1 .la-btn-primary');
-    if (btn) { btn.disabled = true; btn.textContent = 'Enviando...'; }
+    const btn = document.getElementById('fp-request');
+    if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
     try {
-      const { message } = await trpcMutation('localAuth.forgotPin', { email });
+      const { message } = await trpcMutation('localAuth.requestPasswordReset', { email });
       const notice = document.getElementById('fp-notice');
       notice.textContent = message;
       notice.classList.remove('hidden');
     } catch (e) {
-      showError('fp-error', e.message);
+      showError('fp-error', readableErrorMessage(e));
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = 'Enviar link por e-mail'; }
     }
   };
 
-  // ─── Redefinir senha ───
-  window.localResetPin = async function() {
-    if (!resetToken) return showError('fp-error2', 'Abra o link recebido no seu e-mail.');
+  // ─── Criar a nova senha pelo link ───
+  window.localResetPassword = async function() {
+    if (!resetToken) return showError('fp-error2', 'Abra o link que chegou no seu e-mail para criar a nova senha.');
     const newPassword = readNewPassword('fp-password', 'fp-error2');
     if (newPassword === null) return;
 
     const button = document.getElementById('fp-submit');
-    button.disabled = true;
+    button.disabled = true; button.textContent = 'Salvando…';
     try {
-      await trpcMutation('localAuth.resetPin', { resetToken, newPassword });
+      const data = await trpcMutation('localAuth.resetPassword', { resetToken, newPassword });
       resetToken = null;
-      // Fetch profile after reset (auto-login)
-      const profile = await trpcQuery('localAuth.profile');
       resetSocketSession();
-      saveLocalUser(profile);
+      saveLocalUser(data.user);
       laShowScreen('la-logged');
       updateLoggedScreen();
+      toast('Senha nova salva. Os outros aparelhos precisarão entrar de novo.', 'win');
       document.getElementById('fp-password').value = '';
       document.getElementById('fp-password-confirm').value = '';
-      document.getElementById('la-forgot-step1').style.display = 'block';
+      document.getElementById('la-forgot-step1').style.display = '';
       document.getElementById('la-forgot-step2').style.display = 'none';
     } catch (e) {
-      showError('fp-error2', e.message);
+      showError('fp-error2', readableErrorMessage(e));
     } finally {
-      button.disabled = false;
+      button.disabled = false; button.textContent = 'Salvar nova senha';
+    }
+  };
+
+  // ─── Confirmação de e-mail ───
+  // Aviso que fica na tela da conta até o e-mail ser confirmado.
+  let verificationNotice = '';
+  function showVerificationNotice(delivery, email) {
+    if (delivery === 'sent') {
+      verificationNotice = `Enviamos um link para ${email}. Abra-o para confirmar a conta (vale por 24 horas). Confira também o spam.`;
+    } else if (delivery === 'not_configured') {
+      verificationNotice = 'Sua conta foi criada, mas o envio de e-mails ainda não está ativo no Truco Tchê. Você já pode jogar; a confirmação fica para depois.';
+    } else {
+      verificationNotice = 'Sua conta foi criada, mas o e-mail de confirmação não saiu agora. Tente reenviar em alguns minutos.';
+    }
+  }
+
+  window.localResendVerification = async function() {
+    const btn = document.getElementById('la-verify-resend');
+    if (btn) { btn.disabled = true; btn.textContent = 'Enviando…'; }
+    try {
+      const data = await trpcMutation('localAuth.resendVerification', {});
+      if (data.alreadyVerified) {
+        saveLocalUser({ ...localUser, emailVerified: true });
+        toast('Seu e-mail já está confirmado.', 'win');
+      } else {
+        showVerificationNotice(data.verificationEmail, localUser && localUser.email);
+        if (data.verificationEmail === 'sent') toast('Link de confirmação reenviado.', 'win');
+      }
+      updateLoggedScreen();
+    } catch (e) {
+      verificationNotice = readableErrorMessage(e);
+      updateLoggedScreen();
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Reenviar e-mail de confirmação'; }
+    }
+  };
+
+  let verifyOutcome = null;
+  async function verifyEmailFromLink(token) {
+    openModal('m-auth');
+    laShowScreen('la-verify');
+    const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+    const button = document.getElementById('lv-continue');
+    if (button) button.disabled = true;
+    try {
+      const data = await trpcMutation('localAuth.verifyEmail', { token });
+      verifyOutcome = 'ok';
+      set('lv-ico', '✅');
+      set('lv-ttl', 'E-mail confirmado!');
+      set('lv-sub', data.welcomeEmail === 'sent'
+        ? 'Tudo certo, tchê. Mandamos um e-mail de boas-vindas.'
+        : 'Tudo certo, tchê. Sua conta está confirmada.');
+      if (localUser && data.sameAccount) saveLocalUser({ ...localUser, emailVerified: true });
+    } catch (e) {
+      verifyOutcome = 'error';
+      set('lv-ico', '⚠️');
+      set('lv-ttl', 'Não deu para confirmar');
+      set('lv-sub', '');
+      showError('lv-error', readableErrorMessage(e));
+    } finally {
+      if (button) { button.disabled = false; button.focus(); }
+    }
+  }
+
+  window.localAfterVerify = function() {
+    if (localUser) {
+      laShowScreen('la-logged');
+      updateLoggedScreen();
+    } else if (verifyOutcome === 'ok') {
+      const info = document.getElementById('la-login-info');
+      laShowScreen('la-login');
+      if (info) { info.textContent = 'E-mail confirmado. Entre com sua senha.'; info.classList.remove('hidden'); }
+    } else {
+      laShowScreen('la-login');
     }
   };
 
@@ -5515,6 +5644,24 @@ async function renderOnlineHistory() {
     resetSocketSession();
     saveLocalUser(null);
     laShowScreen('la-login');
+  };
+
+  window.localLogoutAllDevices = async function() {
+    if (!confirm('Sair de todos os aparelhos? A conta será fechada em todos os celulares e computadores, inclusive neste, e você precisará entrar de novo com a senha.')) return;
+    const btn = document.getElementById('la-logout-all');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saindo…'; }
+    try {
+      await trpcMutation('localAuth.logoutAllDevices', {});
+      resetSocketSession();
+      saveLocalUser(null);
+      laShowScreen('la-login');
+      const info = document.getElementById('la-login-info');
+      if (info) { info.textContent = 'Pronto: a conta saiu de todos os aparelhos. Entre de novo para continuar.'; info.classList.remove('hidden'); }
+    } catch (e) {
+      toast(readableErrorMessage(e), 'warn');
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = 'Sair de todos os aparelhos'; }
+    }
   };
 
   // ─── Login com Google via Manus OAuth ───
@@ -5548,6 +5695,23 @@ async function renderOnlineHistory() {
     s('la-uc-phone', localUser.phone || '—');
     const loc = [localUser.city, localUser.state].filter(Boolean).join(' – ');
     s('la-uc-loc', loc || '—');
+
+    // Selo do e-mail e caixa de confirmação. Contas antigas no navegador podem não
+    // trazer o campo: só mostra "aguardando" quando o servidor disse que falta.
+    const verified = localUser.emailVerified !== false;
+    const badge = document.getElementById('la-uc-email-status');
+    if (badge) {
+      badge.textContent = verified ? 'Confirmado' : 'Não confirmado';
+      badge.classList.toggle('ok', verified);
+      badge.classList.toggle('hidden', localUser.emailVerified === undefined);
+    }
+    const box = document.getElementById('la-verify-box');
+    if (box) box.classList.toggle('hidden', verified);
+    if (!verified) {
+      s('la-verify-text', verificationNotice || `Enviamos um link para ${localUser.email || 'o seu e-mail'}. Abra-o para confirmar a conta. Não chegou? Confira o spam ou peça outro.`);
+    } else {
+      verificationNotice = '';
+    }
   }
 
   // ─── Home CTA ───
@@ -5679,10 +5843,19 @@ async function renderOnlineHistory() {
       openModal('m-auth');
       laShowScreen('la-forgot');
       document.getElementById('la-forgot-step1').style.display = 'none';
-      document.getElementById('la-forgot-step2').style.display = 'block';
-      document.getElementById('fp-instructions').textContent = 'Crie uma nova senha para acessar sua conta.';
+      document.getElementById('la-forgot-step2').style.display = '';
+      document.getElementById('fp-instructions').textContent = 'Crie uma nova senha para a sua conta. Ao salvar, os outros aparelhos saem da conta.';
     }
-    checkSession();
+    // Link de confirmação de e-mail: confirma depois de conferir a sessão, para
+    // atualizar o selo da conta aberta neste navegador.
+    const verifyToken = url.searchParams.get('verifyEmail');
+    if (verifyToken) {
+      url.searchParams.delete('verifyEmail');
+      history.replaceState({}, '', url);
+    }
+    checkSession().finally(() => {
+      if (verifyToken) verifyEmailFromLink(verifyToken);
+    });
   }
 
   if (document.readyState === 'loading') {

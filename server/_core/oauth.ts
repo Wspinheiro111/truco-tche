@@ -55,9 +55,11 @@ export function registerOAuthRoutes(app: Express) {
         lastSignedIn: new Date(),
       });
 
+      const signedUser = await db.getUserByOpenId(finalOpenId);
       const sessionToken = await sdk.createSessionToken(finalOpenId, {
         name: userInfo.name || "",
         expiresInMs: ONE_YEAR_MS,
+        sessionVersion: signedUser?.sessionVersion ?? 0,
       });
 
       const cookieOptions = getSessionCookieOptions(req);

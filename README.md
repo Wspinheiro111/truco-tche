@@ -255,9 +255,21 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 
 ### Acesso com e-mail e senha
 
-O cadastro no jogo usa e-mail e senha. Jogadores já cadastrados podem digitar seu PIN de seis dígitos no campo **Senha ou PIN**. O link de recuperação permite criar uma nova senha para a mesma conta.
+O cadastro no jogo usa e-mail e senha (o antigo PIN de seis dígitos foi removido). Depois do cadastro o jogador recebe um link para confirmar o e-mail (vale 24 horas) e, ao confirmar, um e-mail de boas-vindas. O link de "Esqueci minha senha" vale 15 minutos; trocar a senha encerra as sessões nos outros aparelhos. Na tela da conta, "Sair de todos os aparelhos" encerra todas as sessões, inclusive a atual.
 
-Para enviar a recuperação em produção, configure `PUBLIC_APP_URL` com a URL pública do jogo e `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` e `SMTP_FROM` com os dados do provedor de e-mail. Em desenvolvimento, sem SMTP, o link aparece no log local do servidor.
+Além do bloqueio por conta (5 senhas erradas = 15 minutos), há limites por IP: 20 senhas erradas em 15 minutos, 10 cadastros por hora, 10 pedidos de nova senha em 15 minutos (3 por hora para o mesmo e-mail) e 3 reenvios da confirmação em 15 minutos. Os contadores ficam na memória do servidor.
+
+Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
+
+| Variável | Para quê |
+|---|---|
+| `RESEND_API_KEY` | Chave da API do Resend. |
+| `EMAIL_FROM` | Remetente, por exemplo `Truco Tchê <nao-responda@trucotche.com.br>`. O domínio precisa estar verificado no Resend. |
+| `EMAIL_REPLY_TO` | Opcional: endereço que recebe as respostas. |
+| `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. |
+| `TRUSTED_PROXY_HOPS` | Opcional (padrão `1`): quantos proxies acrescentam o `X-Forwarded-For` na frente do servidor. Use `0` sem proxy. |
+
+Sem `RESEND_API_KEY` ou `EMAIL_FROM` o servidor avisa no log ao subir, o cadastro funciona e avisa que a confirmação não saiu, e "Esqueci minha senha" explica que o envio de e-mails não está ativo. Em desenvolvimento, sem chave, os links aparecem no log local do servidor.
 
 ## Executar em desenvolvimento
 
@@ -333,10 +345,18 @@ BASE_URL=http://localhost:3000 python scripts/e2e-team-browser.py
 
 O teste de duplas e trios também pede Truco no meio da segunda vaza e corre, para conferir que a mesa volta à última vaza concluída com a carta vencedora em destaque. Parte das cartas é jogada com Tab, Enter e Espaço.
 
-O teste de acesso confere cadastro com senha, saída, senha errada, login, a entrada de uma conta antiga com PIN, a autorização e a retirada do WhatsApp, a partida contra o Gauchão e uma partida online 1×1 com reconexão, recusa de Truco e placar final:
+O teste de acesso confere cadastro com senha, saída, senha errada, login, a recusa do cadastro antigo com PIN, a autorização e a retirada do WhatsApp, a partida contra o Gauchão e uma partida online 1×1 com reconexão, recusa de Truco e placar final:
 
 ```bash
 BASE_URL=http://localhost:3000 python scripts/e2e-acesso-1v1.py
+```
+
+O teste da conta confere a confirmação de e-mail, o reenvio, as boas-vindas, a nova senha pelo e-mail, "Sair de todos os aparelhos" e o limite por IP. Ele sobe um Resend falso na porta 4010; suba o servidor apontando para ele:
+
+```bash
+RESEND_API_KEY=re_teste EMAIL_FROM="Truco Tchê <nao-responda@trucotche.com.br>" \
+RESEND_API_URL=http://127.0.0.1:4010/emails PUBLIC_APP_URL=http://localhost:3000 pnpm dev
+BASE_URL=http://localhost:3000 python scripts/e2e-conta-email.py
 ```
 
 Para usar um Chromium já instalado, defina `CHROMIUM_PATH` com o caminho do executável.
