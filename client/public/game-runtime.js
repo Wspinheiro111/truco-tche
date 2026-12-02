@@ -6616,10 +6616,22 @@ function ensureSocket() {
   let tournamentMatchMonitor = null;
   function enterTournamentMatch(data) {
     if (!data?.roomCode) return;
+    // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
+    const takeSeat = () => {
+      // O resultado da rodada anterior não pode ficar por cima da mesa nova.
+      closeOnlineModal('m-online-gameover');
+      sioRoom = data.roomCode;
+      noteOnlineTableEntered();
+      sessionStorage.setItem('truco_active_room', data.roomCode);
+      sioRole = data.role === 'host' ? 'p1' : 'p2';
+      sioOpponentName = data.opponentName || sioOpponentName;
+    };
     if (data.status === 'playing') {
       show('online-game');
       sio.emit('reconnect_game', {}, (result) => {
-        if (!result?.success) toast(result?.error || 'Confronto iniciado; sincronizando a mesa...', 'info');
+        if (!result?.success) { toast(result?.error || 'Confronto iniciado; sincronizando a mesa...', 'info'); return; }
+        takeSeat();
+        if (result.role) sioRole = result.role;
       });
       return;
     }
@@ -6631,6 +6643,7 @@ function ensureSocket() {
         toast(result?.error || 'Não foi possível preparar teu confronto do torneio.', 'warn');
         return;
       }
+      takeSeat();
       toast(`🏆 Confronto pronto contra ${data.opponentName || 'adversário'}!`, 'win');
       show('online-game');
       // Quando os jogadores estiverem em instâncias diferentes, o snapshot

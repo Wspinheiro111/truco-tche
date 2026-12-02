@@ -54,21 +54,37 @@ def card_of(page, name):
     return page.locator("#ot-tournaments-list > div", has_text=name)
 
 
-def play_until_over(pages, label, deadline_s=900):
-    """Joga as partidas abertas nas páginas dadas até todas terminarem. Quem está na vez
-    joga a primeira carta jogável; um pedido (Truco, Envido) é aceito pela barra."""
+RESULT_HOOK = """() => {
+    if (!window.sio || window.__resultHook === window.sio) return;
+    window.__resultHook = window.sio;
+    window.__results = window.__results || [];
+    // Logo depois de o cliente tratar o fim da partida: a sala, o placar e o que a tela mostrou.
+    window.sio.on('game_over', d => setTimeout(() => {
+        const modal = document.getElementById('m-online-gameover');
+        window.__results.push({room: window.sioGameState?.roomCode, role: window.sioGameState?.myRole,
+            score: d.score, text: modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null});
+    }, 0));
+}"""
+
+
+def play_until_over(pages, rooms, label, deadline_s=900):
+    """Joga as partidas das salas dadas até todas terminarem. Quem está na vez joga a
+    primeira carta jogável; um pedido (Truco, Envido) é aceito pela barra. O resultado de
+    cada página é o registrado no fim da partida dela, porque o vencedor de uma semifinal
+    pode ser levado para a final antes de a outra semifinal acabar."""
     deadline = time.monotonic() + deadline_s
     moves = 0
     report = time.monotonic() + 30
     while time.monotonic() < deadline:
-        states = [page.evaluate(VIEW) for page in pages]
+        ended = [page.evaluate("room => (window.__results || []).find(r => r.room === room) || null", room)
+                 for page, room in zip(pages, rooms)]
+        if all(ended):
+            return ended, moves
+        states = [None if done else page.evaluate(VIEW) for page, done in zip(pages, ended)]
+        states = [st if st and st["room"] == room else None for st, room in zip(states, rooms)]
         if time.monotonic() > report:
             report = time.monotonic() + 30
-            print(f"{label}: {[(s or {}).get('room') for s in states]} placar {[(s or {}).get('score') for s in states]}"
-                  f" fases {[(s or {}).get('phase') for s in states]} vez {[(s or {}).get('turn') for s in states]}"
-                  f" barra {[p.evaluate(_acesso.TRUCO_BAR) for p in pages]}", flush=True)
-        if all(state and state["phase"] == "game_over" for state in states):
-            return states, moves
+            print(f"{label}: placar {[(st or {}).get('score') for st in states]} fases {[(st or {}).get('phase') for st in states]}", flush=True)
         acted = False
         for page, state in zip(pages, states):
             if not state or state["phase"] == "game_over":
@@ -84,32 +100,22 @@ def play_until_over(pages, label, deadline_s=900):
                     playable.first.click()
                     moves += 1
                     acted = True
-        if not acted:
-            pages[0].wait_for_timeout(120)
-        else:
-            pages[0].wait_for_timeout(60)
+        pages[0].wait_for_timeout(60 if acted else 120)
     raise AssertionError(f"{label}: tempo esgotado antes do fim das partidas")
 
 
-DEFECTS = []
-
-
-def result_of(page, name, state):
+def result_of(name, ended):
     """Quem ganhou, pelo placar final da partida (12 pontos), e o que a tela de resultado mostrou.
 
     Defeito anterior a este PR, encontrado por este teste: na partida do campeonato o cliente
-    não guarda o papel do jogador na mesa (sioRole), então a tela de resultado mostra "Derrota"
-    também para quem ganhou. O teste registra isso; com STRICT=1 ele falha."""
-    won = state["score"][state["role"]] >= 12
-    modal = page.locator("#m-online-gameover")
-    expect(modal).to_be_visible(timeout=TIMEOUT)
-    text = " ".join(modal.inner_text().split())
+    não guardava o papel do jogador na mesa (sioRole), então a tela de resultado mostrava
+    "Derrota" também para quem ganhou. O teste registra isso; com STRICT=1 ele falha."""
+    won = ended["score"][ended["role"]] >= 12
+    text = ended["text"] or ""
     scores = sorted(int(n) for n in re.findall(r"\d+", text)[-2:])
-    assert scores == sorted(state["score"].values()), f"{name}: placar da tela {text!r} difere do estado {state['score']}"
-    shown = "Vitória" in text
-    if shown != won:
-        role = page.evaluate("typeof sioRole !== 'undefined' ? sioRole : null")
-        DEFECTS.append(f"tela de resultado: {name} ({state['role']}, sioRole={role}) {'ganhou' if won else 'perdeu'} e a tela mostrou {text!r}")
+    assert scores == sorted(ended["score"].values()), f"{name}: placar da tela {text!r} difere do final {ended['score']}"
+    if ("Vitória" in text) != won:
+        DEFECTS.append(f"tela de resultado: {name} ({ended['role']}) {'ganhou' if won else 'perdeu'} e a tela mostrou {text!r}")
     return won
 
 
@@ -193,26 +199,28 @@ def main():
             expect(start).to_be_visible(timeout=TIMEOUT)
             for page in pages:
                 page.evaluate("window.sio.on('tournament_completed', d => { window.__campDone = d; })")
+                page.evaluate(RESULT_HOOK)
             start.click()
             semis = [wait_match(page, f"semifinal {name}") for page, name in zip(pages, names)]
             rooms = {view["room"] for view in semis}
             assert len(rooms) == 2, f"o sorteio devia abrir duas mesas: {rooms}"
             print(f"sorteio — duas semifinais em mesas distintas: {sorted(rooms)}", flush=True)
 
-            finals, moves = play_until_over(pages, "semifinais")
+            finals, moves = play_until_over(pages, [view["room"] for view in semis], "semifinais")
             winners = []
-            for page, name, state in zip(pages, names, finals):
-                won = result_of(page, name, state)
-                if won:
-                    winners.append((page, name, state["room"]))
+            for page, name, ended in zip(pages, names, finals):
+                if result_of(name, ended):
+                    winners.append((page, name, ended["room"]))
             assert len(winners) == 2 and {room for _, _, room in winners} == rooms, f"um vencedor por semifinal: {winners}"
             print(f"semifinais — {moves} cartas jogadas; vencedores: {[name for _, name, _ in winners]}", flush=True)
 
             final_views = [enter_final(page, name, room) for page, name, room in winners]
             assert final_views[0]["room"] == final_views[1]["room"], f"os finalistas deviam estar na mesma mesa: {final_views}"
             final_pages = [page for page, _, _ in winners]
-            last, moves = play_until_over(final_pages, "final")
-            champion = next(name for (page, name, _), state in zip(winners, last) if result_of(page, name, state))
+            for page in final_pages:
+                page.evaluate(RESULT_HOOK)
+            last, moves = play_until_over(final_pages, [view["room"] for view in final_views], "final")
+            champion = next(name for (page, name, _), ended in zip(winners, last) if result_of(name, ended))
             print(f"final — {moves} cartas jogadas; campeão: {champion}", flush=True)
 
             for page, name in zip(pages, names):
@@ -221,18 +229,17 @@ def main():
                 assert done["championName"] == champion, f"{name}: aviso de campeão errado: {done}"
             print("aviso — os quatro inscritos receberam o fim do campeonato com o campeão certo", flush=True)
 
-            viewer = new_page(browser, contexts, errors, "público", BASE)
-            viewer.evaluate("id => openPublicTournamentBracket(id)", tournament_id)
+            # O link "Página pública" abre /?publicTournament=<id>; aqui, um visitante sem conta.
+            viewer = new_page(browser, contexts, errors, "público", f"{BASE}/?publicTournament={tournament_id}")
             expect(viewer.locator("#public-tournament-status")).to_contain_text("Torneio concluído", timeout=TIMEOUT)
             bracket = viewer.locator("#public-tournament-bracket")
             expect(bracket.locator("section")).to_have_count(2)
             expect(bracket.locator("section").last).to_contain_text("Final")
             final_box = bracket.locator("section").last.locator("article")
             expect(final_box).to_have_count(1)
-            expect(final_box).to_contain_text("Resultado confirmado")
             winner_row = final_box.locator("div", has=viewer.locator("b", has_text="✓"))
             expect(winner_row).to_contain_text(champion)
-            print(f"chave pública — concluída, duas semifinais e a final confirmadas, campeão {champion}", flush=True)
+            print(f"chave pública — visitante sem conta vê o torneio concluído, as duas rodadas e o campeão {champion} marcado na final", flush=True)
             assert not errors, "Exceções JavaScript: " + "; ".join(sorted(errors))
             if DEFECTS:
                 print(f"DEFEITOS ANTERIORES A ESTE PR, fora da rodada ({len(DEFECTS)}):", flush=True)

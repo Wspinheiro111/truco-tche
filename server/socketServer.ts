@@ -2876,10 +2876,10 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   // descartado porque a versão mudou.
   oneVsOneTasks(io, room).run("record_result", () => recordOnlineResult(io, room), { durable: true });
 
-  if (left) {
-    for (const id of [room.userMap.p1, room.userMap.p2]) {
-      if (userToRoom.get(id) === room.code) userToRoom.delete(id);
-    }
+  // A partida acabou: os dois ficam livres para outra mesa (a próxima rodada do
+  // campeonato, a sala de um amigo). Antes isso só acontecia quando alguém saía.
+  for (const id of [room.userMap.p1, room.userMap.p2]) {
+    if (userToRoom.get(id) === room.code) userToRoom.delete(id);
   }
 
   // Cleanup after delay
