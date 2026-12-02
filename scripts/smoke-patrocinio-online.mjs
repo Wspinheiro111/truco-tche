@@ -1028,7 +1028,9 @@ try {
               gameStartedPorJogador: perPlayer(startLog, count),
               anunciadoAntesDaNovaTentativa: startsAtFailure,
               patrocinador: first?.sponsor?.name ?? null,
-              faltavamNoAnuncio: first ? first.sponsorReleaseAt - startLog[0][2] : null,
+              faltavamNoAnuncio: first ? atFailure.state.sponsorReleaseAt - startLog[0][2] : null,
+              contagemNoAnuncio: first ? first.sponsorReleaseAt !== undefined : null,
+              patrocinadorGravado: atFailure.state.sponsorAd?.name ?? null,
               avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
               jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
             };
@@ -1039,9 +1041,17 @@ try {
             assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
             assert.equal(after.version, atFailure.version, "nada gravado na snapshot pela nova tentativa");
             assert.equal(JSON.stringify(after.state), JSON.stringify(atFailure.state), "mesmas cartas, mesmo patrocinador, mesmo prazo");
-            for (const [who, d] of startLog) {
-              assert.equal(d.sponsorReleaseAt, atFailure.state.sponsorReleaseAt, `${who}: prazo anunciado = gravado`);
-              assert.equal(d.sponsor?.name, first.sponsor?.name, `${who}: mesmo patrocinador`);
+            // O prazo é o gravado e não muda. Se a nova tentativa anunciar depois dele (banco
+            // lento: 3s de espera mais as idas ao banco), o game_started sai sem contagem,
+            // como qualquer partida já liberada (releaseInfo).
+            const releaseAt = atFailure.state.sponsorReleaseAt;
+            for (const [who, d, at] of startLog) {
+              if (d.sponsorReleaseAt === undefined) {
+                assert.ok(at >= releaseAt - 50, `${who}: game_started sem contagem antes do prazo gravado (${releaseAt - at}ms antes)`);
+              } else {
+                assert.equal(d.sponsorReleaseAt, releaseAt, `${who}: prazo anunciado = gravado`);
+                assert.equal(d.sponsor?.name, first.sponsor?.name, `${who}: mesmo patrocinador`);
+              }
             }
             assert.ok(inGameAfter - inGameBefore <= count, `contador somou mais de uma vez: ${inGameBefore} → ${inGameAfter}`);
             log(`conferência falhou (${path} ${mode}): nova tentativa anunciou uma vez, mesma partida gravada`);
