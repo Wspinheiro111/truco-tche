@@ -14,7 +14,14 @@
  *    duas instâncias do servidor): o 1º para logo depois do DELETE, com a transação aberta
  *    (barreira scripts/lib/barreira-banco.mjs só nele); o 2º, com outro conjunto de assentos,
  *    tem de ficar em espera de trava até o 1º terminar, e o fim tem de ser inteiro o
- *    conjunto do último, sem mistura, perda ou duplicação; numa sala diferente o 2º não espera;
+ *    conjunto do último, sem mistura, perda ou duplicação;
+ *  - salas diferentes e salas vizinhas no índice: no MySQL/MariaDB uma pode esperar a outra
+ *    (travas de intervalo, plano que varre a tabela); se esperar, é só pela transação do
+ *    processo 1, termina sem erro logo depois (o deadlock é refeito pelo servidor) e as duas
+ *    salas ficam inteiras;
+ *  - o processo filho recusa antes de gravar (sem autorização, banco fora da máquina, URL com
+ *    parâmetros, sem a tabela-marca, marca errada), e o controle dos filhos (erro ao abrir,
+ *    prazos, RESULT inválido, parar);
  *  - 90 regravações disparadas juntas no MESMO processo (mesmo pool): sem erro.
  * O meio da regravação com leitores de fora e a reconexão são cobertos em
  * scripts/smoke-patrocinio-online.mjs (seção 4h). Só apaga o que criou.
@@ -34,9 +41,29 @@ const problems: string[] = [];
 if (process.env.TT_E2E_AUTORIZO !== "apagar-dados-de-teste") problems.push("falta TT_E2E_AUTORIZO=apagar-dados-de-teste");
 let parsed: URL | null = null;
 try { parsed = new URL(dbUrl); } catch { /* inválida */ }
+// Só um formato inequívoco: mysql://usuario:senha@host[:porta]/banco, sem parâmetros nem #.
+// Parâmetros na URL (?host=..., ?database=...) podem mudar o destino num leitor de URL e não
+// no outro; aqui são recusados antes de qualquer conexão.
+if (!parsed || parsed.protocol !== "mysql:") problems.push("DATABASE_URL precisa ser mysql://");
+if (parsed && (parsed.search || parsed.hash || dbUrl.includes("?") || dbUrl.includes("#"))) problems.push("DATABASE_URL não pode ter parâmetros (?) nem #");
+if (parsed && parsed.port && !/^\d+$/.test(parsed.port)) problems.push("porta inválida em DATABASE_URL");
 if (!parsed || !["127.0.0.1", "localhost"].includes(parsed.hostname)) problems.push("DATABASE_URL precisa ser local");
+if (!/^\/[A-Za-z0-9_]+$/.test(parsed?.pathname ?? "")) problems.push("o nome do banco em DATABASE_URL precisa ser um nome simples");
 if (!/(^|_)(teste|test|e2e|descartavel)(_|$)/i.test(parsed?.pathname.replace(/^\//, "") ?? "")) problems.push("o nome do banco precisa dizer que é de teste");
 if (problems.length) { console.error("Recusado:", problems); process.exit(2); }
+/**
+ * O destino exatamente como server/db.ts (createPool) o tira da URL: host, porta (3306 se
+ * faltar), usuário, senha e banco, campo a campo, com SSL. A conferência da marca e o pai usam
+ * este mesmo destino; assim o banco conferido é o banco em que saveActiveOnlineGamePlayers grava.
+ */
+const target = {
+  host: parsed!.hostname,
+  port: parsed!.port ? parseInt(parsed!.port) : 3306,
+  user: parsed!.username,
+  password: parsed!.password,
+  database: parsed!.pathname.replace(/^\//, ""),
+  ssl: {},
+};
 
 type Seat = { userId: number; userName: string; seat: number; team: "A" | "B" };
 const self = fileURLToPath(import.meta.url);
@@ -45,7 +72,7 @@ const barrierLib = path.join(path.dirname(self), "lib", "barreira-banco.mjs");
 // A marca do banco descartável é conferida antes de qualquer gravação, também no processo
 // filho (que roda este mesmo arquivo): sem ela, nada é gravado e o processo sai com 2.
 {
-  const guard = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+  const guard = await mysql.createConnection(target);
   let marker: string[];
   try { marker = await checkMarker(guard); } finally { await guard.end(); }
   if (marker.length) { console.error("Recusado:", marker); process.exit(2); }
@@ -54,6 +81,9 @@ const barrierLib = path.join(path.dirname(self), "lib", "barreira-banco.mjs");
 // Modos de teste do próprio controle dos processos filhos (não gravam nada no banco).
 if (process.argv[2] === "dormir") { await new Promise(r => setTimeout(r, 120_000)); process.exit(0); }
 if (process.argv[2] === "sair-sem-resultado") { console.log("INICIO " + Date.now()); process.exit(3); }
+if (process.argv[2] === "resultado-invalido") { console.log("INICIO " + Date.now()); console.log("RESULT {nao-e-json"); process.exit(0); }
+if (process.argv[2] === "resultado-errado") { console.log("INICIO " + Date.now()); console.log('RESULT {"ok":"sim"}'); process.exit(0); }
+if (process.argv[2] === "resultado-no-stderr") { console.log("INICIO " + Date.now()); console.error('RESULT {"ok":true,"fim":1}'); process.exit(0); }
 if (process.argv[2] === "dormir-depois-de-comecar") { console.log("INICIO " + Date.now()); await new Promise(r => setTimeout(r, 120_000)); process.exit(0); }
 
 // Processo filho: grava os assentos de uma sala e responde numa linha RESULT. Diz numa linha
@@ -116,6 +146,7 @@ function spawnChild(args: string[], opts: { barrierDir?: string; env?: NodeJS.Pr
   const execArgv = opts.barrierDir ? [...process.execArgv, "--import", barrierLib] : process.execArgv;
   const env = opts.env ?? { ...process.env, E2E_BARREIRA_DIR: opts.barrierDir ?? "" };
   let out = "";
+  let err = "";
   let exited = false;
   let startResolve!: (at: number) => void;
   let startReject!: (e: Error) => void;
@@ -136,23 +167,32 @@ function spawnChild(args: string[], opts: { barrierDir?: string; env?: NodeJS.Pr
     const m = out.match(/^INICIO (\d+)$/m);
     if (m) { clearTimeout(startTimer); startResolve(Number(m[1])); }
   });
-  child.stderr?.on("data", chunk => { out += chunk; });
-  child.on("error", error => {
-    clearTimeout(startTimer);
-    clearTimeout(doneTimer);
-    exited = true;
-    fail(new Error(`erro ao abrir o processo: ${error.message}`));
-    closeResolve({ code: null, signal: null, out });
-  });
+  child.stderr?.on("data", chunk => { err += chunk; });
+  // Erro do processo (não abriu, sinal não entregue...): rejeita início e resultado, mas NÃO
+  // conta como fechado; o fechamento só vale no "close" (que o Node emite também depois de um
+  // erro ao abrir).
+  child.on("error", error => fail(new Error(`erro ao abrir o processo: ${error.message}`)));
   child.on("close", (code, signal) => {
     clearTimeout(startTimer);
     clearTimeout(doneTimer);
     exited = true;
-    const line = out.split("\n").find(l => l.startsWith("RESULT "));
-    startReject(new Error(`processo saiu (${code ?? signal}) sem começar`));
-    if (line) doneResolve(JSON.parse(line.slice(7)));
-    else doneReject(new Error(`processo saiu com ${code ?? signal} sem resultado`));
-    closeResolve({ code, signal, out });
+    try {
+      startReject(new Error(`processo saiu (${code ?? signal}) sem começar`));
+      // O protocolo é só a saída padrão; a de erro nunca conta como RESULT.
+      const line = out.split("\n").find(l => l.startsWith("RESULT "));
+      if (!line) {
+        doneReject(new Error(`processo saiu com ${code ?? signal} sem resultado`));
+      } else {
+        let result: unknown;
+        try { result = JSON.parse(line.slice(7)); } catch { result = null; }
+        const r = result as Partial<Result> | null;
+        const valid = !!r && typeof r === "object" && typeof r.ok === "boolean" && typeof r.fim === "number" && Number.isFinite(r.fim) && (r.erro === undefined || typeof r.erro === "string");
+        if (valid) doneResolve(r as Result);
+        else doneReject(new Error(`resultado inválido do processo: ${line.slice(0, 80)}`));
+      }
+    } finally {
+      closeResolve({ code, signal, out: out + err });
+    }
   });
   const handle: Child = {
     started,
@@ -185,11 +225,14 @@ async function settleChildren(dir: string) {
   fs.rmSync(path.join(dir, "liberar"), { force: true });
 }
 
-const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+const conn = await mysql.createConnection(target);
 
 const run = Date.now().toString(36);
 const code = `S${run.slice(-5).toUpperCase()}`;
 const code2 = `T${run.slice(-5).toUpperCase()}`;
+// Na ordem do índice: code < code3 (vizinha de code) < fence < code2.
+const code3 = `${code}0`;
+const fence = `${code}Z`;
 const trigger = `tt_e2e_assentos_${run}`;
 const userIds: number[] = [];
 const results: Array<{ etapa: string; ok: boolean; erro?: string }> = [];
@@ -207,10 +250,13 @@ const barrierDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-assentos-"));
 const trxOf = async (thread: number) => {
   try {
     const [rows] = await conn.query(
-      "SELECT t.`trx_state` AS estado, b.`trx_mysql_thread_id` AS travadaPor FROM information_schema.INNODB_TRX t " +
+      "SELECT t.`trx_state` AS estado, b.`trx_mysql_thread_id` AS travadaPor, l.`lock_mode` AS modo, l.`lock_table` AS tabela, l.`lock_index` AS indice, l.`lock_data` AS chave " +
+      "FROM information_schema.INNODB_TRX t " +
       "LEFT JOIN information_schema.INNODB_LOCK_WAITS w ON w.`requesting_trx_id` = t.`trx_id` " +
+      "LEFT JOIN information_schema.INNODB_LOCKS l ON l.`lock_id` = w.`blocking_lock_id` " +
       "LEFT JOIN information_schema.INNODB_TRX b ON b.`trx_id` = w.`blocking_trx_id` WHERE t.`trx_mysql_thread_id` = ?", [thread]);
-    return (rows as any[]).map(r => ({ estado: String(r.estado), travadaPor: r.travadaPor === null ? null : Number(r.travadaPor) }));
+    // travadaPor: conexão da transação que trava; trava: a trava que ela segura (para o relatório).
+    return (rows as any[]).map(r => ({ estado: String(r.estado), travadaPor: r.travadaPor === null ? null : Number(r.travadaPor), trava: r.modo ? `${r.modo} ${r.tabela} ${r.indice} ${r.chave}` : null }));
   } catch (error) {
     throw new Error(`não deu para ler information_schema.INNODB_TRX (o usuário do banco de teste precisa de PROCESS): ${(error as Error)?.message}`);
   }
@@ -234,6 +280,18 @@ try {
   } as any);
   const second: Seat[] = userIds.slice(4, 8).map((userId, i) => ({ userId, userName: names[i + 4], seat: i + 1, team: (i % 2 === 0 ? "A" : "B") as "A" | "B" }));
   await saveActiveOnlineGamePlayers(code2, second);
+  // Sala-cerca entre a sala 1 e a sala 2 no índice (roomCode, seat). No MariaDB/MySQL em
+  // REPEATABLE READ, o DELETE da sala 1 trava também o intervalo até o próximo registro do
+  // índice. A cerca deixa a etapa "salas diferentes" sobre salas que NÃO são vizinhas; as
+  // vizinhas (code3, logo depois de code) têm etapa própria.
+  for (const room of [fence, code3]) {
+    await createActiveOnlineGame({
+      roomCode: room, player1Id: userIds[4], player1Name: names[4], player2Id: userIds[5], player2Name: names[5],
+      stateJson: "{}", version: 1, status: "active", turnDeadline: null, lastEventId: "e2e_assentos",
+    } as any);
+  }
+  await saveActiveOnlineGamePlayers(fence, second.slice(0, 1));
+  await saveActiveOnlineGamePlayers(code3, second);
   await saveActiveOnlineGamePlayers(code, first);
   const original = await seatsOf();
   const check = async (etapa: string, fn: () => Promise<void>) => {
@@ -266,6 +324,12 @@ try {
     const remote = new URL(dbUrl);
     remote.hostname = "10.255.255.1";
     await refuses("banco fora da máquina", { ...childEnv, DATABASE_URL: remote.toString() });
+  });
+  await check("filho com parâmetros na URL do banco: recusa e não grava", async () => {
+    // Um leitor de URL podia ir para o destino do parâmetro e outro não; recusado antes de conectar.
+    await refuses("?database= na URL", { ...childEnv, DATABASE_URL: `${dbUrl}?database=outro_banco` });
+    await refuses("?host= na URL", { ...childEnv, DATABASE_URL: `${dbUrl}?host=10.255.255.1` });
+    await refuses("# na URL", { ...childEnv, DATABASE_URL: `${dbUrl}#x` });
   });
   await check("filho sem a tabela-marca: recusa e não grava", async () => {
     const aside = `${MARKER_TABLE}_e2e_${run}`;
@@ -323,6 +387,18 @@ try {
     await child.started;
     await assert.rejects(child.done, /saiu com 3 sem resultado/);
     assert.equal((await child.closed).code, 3);
+  });
+  await check("controle dos filhos: RESULT inválido é recusado", async () => {
+    for (const [mode, label] of [["resultado-invalido", "JSON quebrado"], ["resultado-errado", "campos errados"]]) {
+      const child = spawnChild([mode]);
+      await child.started;
+      await assert.rejects(child.done, /resultado inválido/, label);
+      assert.equal((await child.closed).code, 0, `${label}: fechou`);
+    }
+    // RESULT na saída de erro não vale.
+    const child = spawnChild(["resultado-no-stderr"]);
+    await assert.rejects(child.done, /sem resultado/);
+    assert.match((await child.closed).out, /RESULT/, "a linha estava só na saída de erro");
   });
   await check("controle dos filhos: parar espera o processo fechar", async () => {
     const child = spawnChild(["dormir-depois-de-comecar"]);
@@ -388,7 +464,7 @@ try {
     // Espera a transação DESSA conexão entrar em espera de trava (ou o processo 2 terminar,
     // que seria a falha). INNODB_TRX é um cache que o servidor só refaz se ninguém o leu nos
     // últimos 100ms, por isso a leitura a cada 250ms.
-    let twoTrx: Array<{ estado: string; travadaPor: number | null }> = [];
+    let twoTrx: Array<{ estado: string; travadaPor: number | null; trava: string | null }> = [];
     const waitUntil = Date.now() + 10_000;
     while (!two.exited && Date.now() < waitUntil) {
       twoTrx = await trxOf(threadTwo);
@@ -423,7 +499,12 @@ try {
   }
 
   try {
-    // Salas diferentes: com o processo 1 parado na sala 1, o processo 2 grava a sala 2 sem esperar.
+    // Salas diferentes (não vizinhas: a sala-cerca fica entre elas no índice), com o processo
+    // 1 parado na sala 1. O MySQL/MariaDB NÃO garante que o processo 2 não espere: conforme o
+    // plano que o otimizador escolher, o DELETE da sala 2 pode varrer a tabela e esbarrar nas
+    // linhas que o processo 1 está apagando (visto: trava X na PRIMARY de uma linha da sala 1,
+    // 1 vez em 6). O que se exige: se esperar, é só pela transação do processo 1, termina sem
+    // erro logo depois da liberação e as duas salas ficam inteiras.
     await saveActiveOnlineGamePlayers(code, first);
     fs.writeFileSync(path.join(barrierDir, "ativa"), "delete:activeOnlineGamePlayers");
     const X: Seat[] = first.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
@@ -433,24 +514,76 @@ try {
       if (one.exited || Date.now() > parkedUntil) throw new Error("o processo 1 não parou depois do DELETE");
       await sleep(20);
     }
+    const [threadOne] = one.threads();
     const Z: Seat[] = second.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
     const two = writer(code2, Z);
     const startedAt = await two.started;
-    const r2 = await Promise.race([two.done, sleep(10_000).then(() => null)]);
+    const early = await Promise.race([two.done, sleep(3_000).then(() => null)]);
+    // Se o processo 2 ainda não terminou, registra em que trava ele está, antes de liberar.
+    const twoTrx = early ? [] : await Promise.all(two.threads().map(trxOf)).then(x => x.flat());
     const stillParked = fs.existsSync(path.join(barrierDir, "parado"));
+    const releasedAt = Date.now();
     fs.writeFileSync(path.join(barrierDir, "liberar"), "1");
-    const r1 = await one.done;
-    if (!r2) await two.stop();
-    console.log(JSON.stringify({ salasDiferentes: { processo2: r2 && { ...r2, duracaoMs: r2.fim - startedAt }, processo1AindaParado: stillParked, processo1: r1 } }));
-    assert.ok(r2, "o processo 2 (outra sala) não terminou em 10s");
-    assert.equal(r2.ok, true, `processo 2: ${r2.erro}`);
-    assert.equal(stillParked, true, "o processo 2 terminou com o processo 1 ainda parado");
+    const [r1, r2] = await Promise.all([one.done, two.done]);
+    const retries = ((await two.closed).out.match(/transação desfeita pelo banco \(\d+\), tentativa \d+/g) ?? []);
+    console.log(JSON.stringify({ salasDiferentes: { ordemNoIndice: [code, fence, code2], esperou: !early, refeitas: retries, transacaoDoProcesso2SeEsperou: twoTrx, conexaoProcesso1: threadOne, processo2: { ...r2, duracaoMs: r2.fim - startedAt, depoisDeLiberarMs: r2.fim - releasedAt }, processo1AindaParadoEm3s: stillParked, processo1: r1 } }));
+    assert.equal(stillParked, true, "o processo 1 seguia parado durante a observação");
     assert.equal(r1.ok, true, `processo 1: ${r1.erro}`);
+    assert.equal(r2.ok, true, `processo 2: ${r2.erro}`);
+    if (!early) {
+      assert.deepEqual([...new Set(twoTrx.map(t => t.travadaPor))], [threadOne], `quem trava o processo 2 é a transação do processo 1: ${JSON.stringify(twoTrx)}`);
+      assert.ok(r2.fim - releasedAt < 2_000, `o processo 2 terminou ${r2.fim - releasedAt}ms depois da liberação`);
+    }
     assert.deepEqual(plain(await seatsOf(code2)), plainSeats(Z), "sala 2 com os assentos do processo 2");
     assert.deepEqual(plain(await seatsOf(code)), plainSeats(X), "sala 1 com os assentos do processo 1");
-    results.push({ etapa: "dois processos, salas diferentes: um não espera o outro", ok: true });
+    results.push({ etapa: "dois processos, salas diferentes: se esperar, é só pelo 1º e termina sem erro", ok: true });
   } catch (e) {
-    results.push({ etapa: "dois processos, salas diferentes: um não espera o outro", ok: false, erro: String((e as Error)?.message ?? e).split("\n")[0] });
+    results.push({ etapa: "dois processos, salas diferentes: se esperar, é só pelo 1º e termina sem erro", ok: false, erro: String((e as Error)?.message ?? e).split("\n")[0] });
+  } finally {
+    await settleChildren(barrierDir);
+  }
+
+  try {
+    // Salas VIZINHAS no índice (code3 vem logo depois de code, sem registro no meio), a 2ª
+    // ainda sem assentos. No
+    // MariaDB/MySQL em REPEATABLE READ o processo 2 pode esperar a trava de intervalo do
+    // processo 1; o que se exige é: se esperar, é a transação do processo 1 que o trava, ele
+    // termina sem erro logo depois da liberação e as duas salas ficam inteiras.
+    await saveActiveOnlineGamePlayers(code, first);
+    fs.writeFileSync(path.join(barrierDir, "ativa"), "delete:activeOnlineGamePlayers");
+    const X: Seat[] = first.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
+    const one = writer(code, X, barrierDir);
+    const parkedUntil = Date.now() + 30_000;
+    while (!fs.existsSync(path.join(barrierDir, "parado"))) {
+      if (one.exited || Date.now() > parkedUntil) throw new Error("o processo 1 não parou depois do DELETE");
+      await sleep(20);
+    }
+    const [threadOne] = one.threads();
+    const W: Seat[] = second.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
+    // Sala vizinha ainda sem assentos (1ª gravação de uma partida nova): os assentos dela
+    // entram justo no intervalo que o DELETE do processo 1 travou.
+    await conn.query("DELETE FROM `activeOnlineGamePlayers` WHERE `roomCode` = ?", [code3]);
+    const two = writer(code3, W);
+    await two.started;
+    const early = await Promise.race([two.done, sleep(3_000).then(() => null)]);
+    const twoTrx = early ? [] : await Promise.all(two.threads().map(trxOf)).then(x => x.flat());
+    const releasedAt = Date.now();
+    fs.writeFileSync(path.join(barrierDir, "liberar"), "1");
+    const [r1, r2] = await Promise.all([one.done, two.done]);
+    // Avisos do servidor (saída de erro do filho) quando o banco desfez a transação e ela foi refeita.
+    const retries = ((await two.closed).out.match(/transação desfeita pelo banco \(\d+\), tentativa \d+/g) ?? []);
+    console.log(JSON.stringify({ salasVizinhas: { ordemNoIndice: [code, code3], esperou: !early, refeitas: retries, transacaoDoProcesso2: twoTrx, conexaoProcesso1: threadOne, processo1: r1, processo2: { ...r2, depoisDeLiberarMs: r2.fim - releasedAt } } }));
+    assert.equal(r1.ok, true, `processo 1: ${r1.erro}`);
+    assert.equal(r2.ok, true, `processo 2: ${r2.erro}`);
+    if (!early) {
+      assert.deepEqual([...new Set(twoTrx.map(t => t.travadaPor))], [threadOne], `quem trava o processo 2 é a transação do processo 1: ${JSON.stringify(twoTrx)}`);
+      assert.ok(r2.fim - releasedAt < 2_000, `o processo 2 terminou ${r2.fim - releasedAt}ms depois da liberação`);
+    }
+    assert.deepEqual(plain(await seatsOf(code)), plainSeats(X), "sala 1 com os assentos do processo 1");
+    assert.deepEqual(plain(await seatsOf(code3)), plainSeats(W), "sala vizinha com os assentos do processo 2");
+    results.push({ etapa: "dois processos, salas vizinhas no índice: se esperar, é só pelo 1º e termina sem erro", ok: true });
+  } catch (e) {
+    results.push({ etapa: "dois processos, salas vizinhas no índice: se esperar, é só pelo 1º e termina sem erro", ok: false, erro: String((e as Error)?.message ?? e).split("\n")[0] });
   } finally {
     await settleChildren(barrierDir);
   }
@@ -475,8 +608,8 @@ try {
   }
 } finally {
   await conn.query(`DROP TRIGGER IF EXISTS \`${trigger}\``);
-  await conn.query("DELETE FROM `activeOnlineGamePlayers` WHERE `roomCode` IN (?, ?)", [code, code2]);
-  await conn.query("DELETE FROM `activeOnlineGames` WHERE `roomCode` IN (?, ?)", [code, code2]);
+  await conn.query("DELETE FROM `activeOnlineGamePlayers` WHERE `roomCode` IN (?)", [[code, code2, code3, fence]]);
+  await conn.query("DELETE FROM `activeOnlineGames` WHERE `roomCode` IN (?)", [[code, code2, code3, fence]]);
   fs.rmSync(barrierDir, { recursive: true, force: true });
   if (userIds.length) await conn.query("DELETE FROM `users` WHERE `id` IN (?)", [userIds]);
   await conn.end();
