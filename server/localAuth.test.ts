@@ -188,14 +188,26 @@ describe('Cadastro, login e e-mails da conta', () => {
     expect(withAccount).toContain('Esqueci minha senha');
   });
 
+  // Os dois testes abaixo conferem o limite por IP, não o bcrypt. Sem conta, cada tentativa
+  // aceita compara contra o hash falso de custo 10 (~60 ms de CPU, de propósito: o mesmo
+  // tempo de uma senha errada); 20 delas somam ~1,3 s sozinhas e passavam de 5 s com os
+  // núcleos ocupados (medição em auditorias/pr-17-rodada-5-logs/). Aqui a comparação é
+  // trocada por uma contada, e o teste confere que ela acontece uma vez por tentativa
+  // aceita (nunca nas recusadas), sem depender da folga de CPU da máquina.
+  function countedCompare() {
+    return vi.spyOn(bcrypt, 'compare').mockImplementation(async () => false);
+  }
+
   it('pedidos de login simultâneos não passam juntos pelo limite do IP', async () => {
     vi.spyOn(db, 'getUserByEmail').mockResolvedValue(undefined);
+    const compare = countedCompare();
     const { caller } = createCaller({ ip: '198.51.100.70' });
     const attempts = AUTH_RATE_LIMITS.loginFailuresPerIp.limit + 15;
     const results = await Promise.all(Array.from({ length: attempts }, (_, i) =>
       caller.login({ email: `paralelo${i}@example.test`, password: 'qualquer' }).catch(e => e.code)));
     expect(results.filter(code => code === 'UNAUTHORIZED')).toHaveLength(AUTH_RATE_LIMITS.loginFailuresPerIp.limit);
     expect(results.filter(code => code === 'TOO_MANY_REQUESTS')).toHaveLength(15);
+    expect(compare).toHaveBeenCalledTimes(AUTH_RATE_LIMITS.loginFailuresPerIp.limit);
   });
 
   it('pedidos simultâneos para o mesmo e-mail não passam de 5 conferências de senha', async () => {
@@ -235,6 +247,7 @@ describe('Cadastro, login e e-mails da conta', () => {
   it('bloqueia o IP depois de muitas senhas erradas, mesmo trocando de conta', async () => {
     const { caller } = createCaller({ ip: '198.51.100.7' });
     vi.spyOn(db, 'getUserByEmail').mockResolvedValue(undefined);
+    const compare = countedCompare();
     for (let i = 0; i < AUTH_RATE_LIMITS.loginFailuresPerIp.limit; i++) {
       await expect(caller.login({ email: `conta${i}@example.test`, password: 'qualquer' }))
         .rejects.toMatchObject({ code: 'UNAUTHORIZED', message: expect.stringContaining('E-mail ou senha incorretos.') });
@@ -242,6 +255,7 @@ describe('Cadastro, login e e-mails da conta', () => {
     await expect(caller.login({ email, password: 'qualquer' })).rejects.toMatchObject({
       code: 'TOO_MANY_REQUESTS', message: expect.stringContaining('desta rede'),
     });
+    expect(compare).toHaveBeenCalledTimes(AUTH_RATE_LIMITS.loginFailuresPerIp.limit);
     // Outro endereço continua podendo tentar.
     const other = createCaller({ ip: '198.51.100.8' }).caller;
     await expect(other.login({ email, password: 'qualquer' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });

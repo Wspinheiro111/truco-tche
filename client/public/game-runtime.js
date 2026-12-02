@@ -5887,6 +5887,14 @@ async function renderOnlineHistory() {
       laShowScreen('la-login');
       setTimeout(() => toast('Este e-mail já tem conta no Truco Tchê. Entre com seu e-mail e senha; para usar o Google, vincule depois em Conta.', 'info', 7000), 300);
     }
+    // Pedido de login vindo das partes em React (client/src/const.ts: getLoginUrl): abre a
+    // tela de entrar do próprio app, onde o botão do Google pede ao servidor a ida com nonce.
+    if (url.searchParams.get('conta') === 'entrar') {
+      url.searchParams.delete('conta');
+      history.replaceState({}, '', url);
+      openModal('m-auth');
+      laShowScreen('la-login');
+    }
     // Volta de um pedido de vínculo que não pôde ser concluído (outro e-mail no Google,
     // sessão encerrada ou conta alterada no meio do caminho).
     if (url.searchParams.get('conta') === 'vinculo-recusado') {
@@ -8253,7 +8261,17 @@ function syncOnlineTrickHistory(state) {
     // dela). Numa retomada pode ter faltado estado no meio: só é a mesma mão se o placar
     // for o mesmo do último estado visto.
     const seen = store.seen;
-    const sameHand = Boolean(seen) && sameRoundWinsPrefix(seen.roundWins, roundWins) && (!recovering || seen.score === score);
+    // Uma sincronização pode chegar adiantada em relação aos avisos ao vivo, já com a mão
+    // encerrada: a última vaza e o ponto da mão vêm juntos, antes do aviso da vaza
+    // (round_result). O placar mudou, mas é a mesma mão: as vazas do servidor continuam
+    // as já vistas e a mesa está entre mãos (ou no fim da partida). As cartas de cada vaza
+    // guardada ainda passam pela conferência de onlineTricksForState. Só vale com a conexão
+    // de pé (sem queda nem reconexão), quando não dá para ter perdido uma mão inteira, e
+    // com exatamente uma vaza a mais do que a já vista.
+    const handJustEnded = (state.phase === 'between_hands' || state.phase === 'game_over')
+      && !store.gap && !state.reconnected
+      && Boolean(seen) && roundWins.length === seen.roundWins.length + 1;
+    const sameHand = Boolean(seen) && sameRoundWinsPrefix(seen.roundWins, roundWins) && (!recovering || seen.score === score || handJustEnded);
     if (!sameHand) store.tricks = [];
   }
   store.seen = { roundWins, score };

@@ -1,17 +1,16 @@
 export { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 
-// Generate login URL at runtime so redirect URI reflects the current origin.
-export const getLoginUrl = () => {
-  const oauthPortalUrl = import.meta.env.VITE_OAUTH_PORTAL_URL;
-  const appId = import.meta.env.VITE_APP_ID;
-  const redirectUri = `${window.location.origin}/api/oauth/callback`;
-  const state = btoa(redirectUri);
+/**
+ * Para onde mandar quem precisa entrar: a tela de login do próprio app.
+ *
+ * O login externo não é mais montado aqui: a ida precisa de um nonce gravado pelo
+ * servidor num cookie (auth.loginUrl / startGoogleLink), e um `state` feito no navegador
+ * seria recusado na volta. A tela de entrar do app pede esse endereço ao servidor.
+ */
+export const LOGIN_PATH = "/?conta=entrar";
 
-  const url = new URL(`${oauthPortalUrl}/app-auth`);
-  url.searchParams.set("appId", appId);
-  url.searchParams.set("redirectUri", redirectUri);
-  url.searchParams.set("state", state);
-  url.searchParams.set("type", "signIn");
+export const getLoginUrl = () => LOGIN_PATH;
 
-  return url.toString();
-};
+/** Já estamos indo para a tela de entrar? Evita redirecionar de novo para o mesmo lugar. */
+export const isOnLoginPath = () =>
+  typeof window !== "undefined" && new URLSearchParams(window.location.search).get("conta") === "entrar";
