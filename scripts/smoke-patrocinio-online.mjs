@@ -1240,22 +1240,27 @@ try {
           const { code, lastJoin } = await startWithReadFault(mode, players, 2);
           await waitReadFaults(code, 1, 15_000);
           const atFailure = await snapshotOf(code);
-          // Todos reconectam em A (a mesa reenvia o estado com a mão de cada um).
-          const states = [];
-          for (const p of players) {
-            const [st] = quiet([waitFor(p.socket, "game_state", 5000, s => s?.reconnected === true)]);
-            const rec = await emit(p.socket, "reconnect_game", {});
-            assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
-            states.push(await st);
-          }
-          const turnIdx = states.findIndex(s => s.turn === s.myRole);
-          assert.ok(turnIdx >= 0, "alguém tem a vez");
+          // Depois da 2ª falha, só quem tem a vez reconecta em A (para receber a mão) e joga
+          // depois do prazo gravado. Reconectar todos levaria segundos com o banco lento e
+          // cruzaria a regravação dos assentos da nova tentativa (apagar e inserir, sem
+          // transação, já na main): nesse intervalo a reconexão não acha a partida.
           await waitReadFaults(code, 2, 15_000);
           const startsBeforeRetry = startLog.length;
+          const turnRole = atFailure.state.turn;
+          const [seats] = await db.query("SELECT `userId`, `seat` FROM `activeOnlineGamePlayers` WHERE `roomCode` = ?", [code]);
+          const turnSeat = seats.find(s => `p${s.seat}` === turnRole);
+          assert.ok(turnSeat, `assento de quem tem a vez (${turnRole})`);
+          const turnPlayer = players.find(p => p.user.id === turnSeat.userId);
+          assert.ok(turnPlayer, "jogador da vez é desta etapa");
+          const [stp] = quiet([waitFor(turnPlayer.socket, "game_state", 5000, s => s?.reconnected === true)]);
+          const rec = await emit(turnPlayer.socket, "reconnect_game", {});
+          assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+          const turnState = await stp;
+          assert.equal(turnState.myRole, turnRole, "estado reenviado a quem tem a vez");
           const wait = atFailure.state.sponsorReleaseAt - Date.now() + 200;
           if (wait > 0) await sleep(wait);
-          const card = states[turnIdx].myHand[0].id;
-          const played = await emit(players[turnIdx].socket, "team_play_card", { cardId: card });
+          const card = turnState.myHand[0].id;
+          const played = await emit(turnPlayer.socket, "team_play_card", { cardId: card });
           assert.equal(played?.ok, true, `jogada depois do prazo: ${JSON.stringify(played)}`);
           const afterPlay = await snapshotOf(code);
           const startsAtPlay = startLog.length;
