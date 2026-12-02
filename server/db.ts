@@ -106,6 +106,23 @@ async function getRawPool() {
   return _pool;
 }
 
+/**
+ * Marca o último acesso de uma sessão já conferida (P1-17-02). Só atualiza, nunca insere:
+ * a linha é procurada pelo id e precisa ainda ter a mesma identidade (openId) e a mesma
+ * versão de sessão que foram conferidas. Devolve false se a conta mudou no meio (vínculo,
+ * desvínculo, nova senha ou "sair de todos"): a sessão não vale mais.
+ */
+export async function touchSessionUser(userId: number, openId: string, sessionVersion: number, at: Date): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const same = and(eq(users.id, userId), eq(users.openId, openId), eq(users.sessionVersion, sessionVersion));
+  const [result] = await db.update(users).set({ lastSignedIn: at }).where(same);
+  if (result.affectedRows > 0) return true;
+  // Sem linha alterada: ou a conta mudou, ou o horário gravado já era este. Confere qual.
+  const [still] = await db.select({ id: users.id }).from(users).where(same).limit(1);
+  return Boolean(still);
+}
+
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) {
     throw new Error("User openId is required for upsert");

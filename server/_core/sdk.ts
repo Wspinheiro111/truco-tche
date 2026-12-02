@@ -312,30 +312,12 @@ class SDKServer {
       return buildCronUser(userInfo);
     }
 
-    const sessionUserId = session.openId;
     const signedInAt = new Date();
-    let user = await db.getUserByOpenId(sessionUserId);
-
-    // If user not in DB, sync from OAuth server automatically
-    // Skip OAuth sync for local auth users (openId starts with 'local:')
-    if (!user && !sessionUserId.startsWith('local:')) {
-      try {
-        const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-        // Mesma regra da volta do login externo: um e-mail que já é de outra conta não
-        // vai para esta (EmailInUseError, e a sessão não vale).
-        await db.syncOAuthUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ? userInfo.email.toLowerCase() : null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
-        });
-        user = await db.getUserByOpenId(userInfo.openId);
-      } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
-        throw ForbiddenError("Failed to sync user info");
-      }
-    }
-
+    // Validar uma sessão nunca cria nem recria conta (P1-17-02). Uma identidade sem linha
+    // no banco (por exemplo, o openId do Google depois do desvínculo, ou o local depois do
+    // vínculo) não volta a existir por causa de um cookie antigo: quem precisa de conta
+    // passa pela volta do login externo, que cria e confere tudo na transação.
+    const user = await db.getUserByOpenId(session.openId);
     if (!user) {
       throw ForbiddenError("User not found");
     }
@@ -344,10 +326,11 @@ class SDKServer {
       throw ForbiddenError("Session revoked");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt,
-    });
+    // O último acesso é gravado pelo id, e só se a conta ainda tem a identidade e a versão
+    // conferidas acima. Se mudou entre a leitura e aqui, a sessão não vale.
+    if (!await db.touchSessionUser(user.id, user.openId, user.sessionVersion ?? 0, signedInAt)) {
+      throw ForbiddenError("Session revoked");
+    }
 
     return user;
   }
