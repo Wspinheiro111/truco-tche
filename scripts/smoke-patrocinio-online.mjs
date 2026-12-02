@@ -1335,9 +1335,11 @@ try {
           const parkedAt = await waitParked();
           const during = await seatsOf();
           const who = players[2];
-          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          // O estado da reconexão é obrigatório (sem ele a etapa falha): só o game_state
+          // marcado como reconexão desta sala, para este jogador.
+          const [st] = quiet([waitFor(who.socket, "game_state", 5000, d => d?.reconnected === true && d?.roomCode === code)]);
           const rec = await emit(who.socket, "reconnect_game", {});
-          await st.catch(() => null);
+          const state = await st.catch(error => ({ erro: String(error?.message ?? error) }));
           await releaseBarrier(parkedAt);
           await lastJoin.catch(() => null);
           await waitAllStarted(startLog, count);
@@ -1347,12 +1349,25 @@ try {
             assentosAntes: before.length,
             assentosNoMeio: during.length,
             reconexao3oAssento: rec?.success ? "ok" : rec?.error ?? null,
+            estadoDaReconexao: state?.erro ?? { sala: state.roomCode, papel: state.myRole, equipes: state.isTeamGame, participantes: state.participants?.length },
             assentosDepois: after.length,
             anunciosPorJogador: perPlayer(startLog, count),
           };
           assert.equal(during.length, count, `no meio da regravação a sala ficou com ${during.length} assento(s)`);
           assert.deepEqual(during, before, "no meio da regravação ficam os assentos antigos");
           assert.equal(rec?.success, true, `reconexão do 3º assento no meio da regravação: ${rec?.error}`);
+          assert.equal(state?.erro, undefined, `estado da reconexão não chegou: ${state?.erro}`);
+          const mine = before.find(([userId]) => userId === who.user.id);
+          assert.ok(mine, "o 3º jogador tem assento gravado");
+          assert.equal(state.roomCode, code, "estado da mesma sala");
+          assert.equal(state.isTeamGame, true, "estado de partida por equipes");
+          assert.equal(state.myRole, `p${mine[1]}`, `papel do jogador: ${state.myRole}`);
+          assert.equal(state.myName, who.user.name, "nome do jogador no estado");
+          assert.deepEqual(
+            [...state.participants].sort((a, b) => a.seat - b.seat).map(p => [p.userId, p.seat, p.team, p.role]),
+            before.map(([userId, seat, team]) => [userId, seat, team, `p${seat}`]),
+            "participantes do estado = assentos gravados",
+          );
           assert.deepEqual(after, before, "depois da regravação, os mesmos assentos (sem duplicar)");
           assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
           assert.equal(errors.length, 0, `sem aviso de erro: ${JSON.stringify(errors.map(([w, d]) => [w, d?.code ?? d?.message]))}`);
