@@ -375,7 +375,8 @@ try {
     const releaseAt = m.hStart.sponsorReleaseAt;
     const gravado = await assertSnapshotMatches(m.room.code, releaseAt, "1x1");
     assert.equal(m.hState.sponsorReleaseAt, releaseAt, "game_state leva a liberação");
-    assert.ok(m.hState.turnTimeLeftMs > 34_000, `relógio da vez só corre depois da contagem: ${m.hState.turnTimeLeftMs}`);
+    // 5s de contagem + 30s de vez, menos o que o início levou (banco a +250ms: ~1,2s).
+    assert.ok(m.hState.turnTimeLeftMs > (slowDb ? 33_000 : 34_000), `relógio da vez só corre depois da contagem: ${m.hState.turnTimeLeftMs}`);
 
     assertBlocked(await emit(m.other.socket, "play_card", { cardId: m.other.state.myHand[0].id }), "play_card de quem não tem a vez");
     assertBlocked(await emit(m.turn.socket, "call_truco", {}), "call_truco");
