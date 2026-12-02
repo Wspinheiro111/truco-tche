@@ -559,6 +559,20 @@ export const sponsors = mysqlTable("sponsors", {
   slideDuration: int("slideDuration").default(8).notNull(),
   /** Daily impression goal — when reached, admin is notified (0 = disabled) */
   dailyImpressionGoal: int("dailyImpressionGoal").default(0).notNull(),
+  /** Valor do patrocínio em centavos de R$ (só o painel vê; null = não informado) */
+  sponsorshipValueCents: int("sponsorshipValueCents"),
+  /** CNPJ ou CPF para nota ou recibo, só dígitos (só o painel vê) */
+  document: varchar("document", { length: 14 }),
+  /** Plano: ouro aparece 3x, prata 2x, bronze 1x no rodízio */
+  plan: mysqlEnum("plan", ["ouro", "prata", "bronze"]).notNull().default("bronze"),
+  /** Contato do patrocinador (só o painel vê) */
+  contactName: varchar("contactName", { length: 200 }),
+  contactPhone: varchar("contactPhone", { length: 40 }),
+  contactEmail: varchar("contactEmail", { length: 200 }),
+  /** Pagamento do patrocínio (só o painel vê) */
+  paymentStatus: mysqlEnum("paymentStatus", ["pendente", "pago"]).notNull().default("pendente"),
+  /** Observações internas (só o painel vê) */
+  notes: text("notes"),
   /** Campaign start date (null = always active) */
   startDate: date("startDate", { mode: "string" }),
   /** Campaign end date (null = no end) */
