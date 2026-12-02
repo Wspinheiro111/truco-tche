@@ -1306,6 +1306,64 @@ try {
         }
       });
     }
+
+    // ── 4h. Assentos regravados de uma vez só (PR dos assentos) ──
+    // A nova tentativa do início das equipes regrava os assentos (saveActiveOnlineGamePlayers).
+    // A barreira para logo depois do DELETE dos assentos, antes do INSERT. Nesse momento, quem
+    // lê os assentos de fora tem de ver os assentos antigos, e um jogador que não é o 1º nem
+    // o 2º assento tem de conseguir reconectar (antes: "No active game found").
+    for (const [mode, count] of [["2v2", 4], ["3v3", 6]]) {
+      await step(`assentos regravados ${mode}: no meio da regravação os assentos não somem e o 3º assento reconecta`, async () => {
+        await releaseFailure.arm();
+        const players = await playersFor(`Assentos ${mode}`, count);
+        const startLog = collect(tags(players), "game_started");
+        const errors = collect(tags(players), "game_error");
+        try {
+          const { code, lastJoin } = await startOnA(mode, players);
+          const until = Date.now() + WAIT_MS;
+          for (;;) {
+            const [[{ n }]] = await db.query("SELECT `n` FROM `tt_e2e_falhas`");
+            if (n === 0) break;
+            if (Date.now() > until) throw new Error("a 1ª tentativa não chegou ao fechamento");
+            await sleep(20);
+          }
+          const seatsOf = async () => (await db.query("SELECT `userId`, `seat`, `team` FROM `activeOnlineGamePlayers` WHERE `roomCode` = ? ORDER BY `seat`", [code]))[0]
+            .map(r => [Number(r.userId), Number(r.seat), r.team]);
+          const before = await seatsOf();
+          assert.equal(before.length, count, `assentos gravados na 1ª tentativa: ${before.length}`);
+          armBarrier("delete:activeOnlineGamePlayers");
+          const parkedAt = await waitParked();
+          const during = await seatsOf();
+          const who = players[2];
+          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          const rec = await emit(who.socket, "reconnect_game", {});
+          await st.catch(() => null);
+          await releaseBarrier(parkedAt);
+          await lastJoin.catch(() => null);
+          await waitAllStarted(startLog, count);
+          const after = await seatsOf();
+          report[`assentosRegravados${mode}`] = {
+            sala: code,
+            assentosAntes: before.length,
+            assentosNoMeio: during.length,
+            reconexao3oAssento: rec?.success ? "ok" : rec?.error ?? null,
+            assentosDepois: after.length,
+            anunciosPorJogador: perPlayer(startLog, count),
+          };
+          assert.equal(during.length, count, `no meio da regravação a sala ficou com ${during.length} assento(s)`);
+          assert.deepEqual(during, before, "no meio da regravação ficam os assentos antigos");
+          assert.equal(rec?.success, true, `reconexão do 3º assento no meio da regravação: ${rec?.error}`);
+          assert.deepEqual(after, before, "depois da regravação, os mesmos assentos (sem duplicar)");
+          assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
+          assert.equal(errors.length, 0, `sem aviso de erro: ${JSON.stringify(errors.map(([w, d]) => [w, d?.code ?? d?.message]))}`);
+          log(`assentos regravados ${mode}: ${during.length} assentos no meio, 3º assento reconectou, um anúncio por jogador`);
+        } finally {
+          disarmBarrier();
+          await releaseFailure.drop();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
   }
 
   // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────

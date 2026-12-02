@@ -525,8 +525,16 @@ export async function listInPersonTablePlayers(roomCode: string) {
 export async function saveActiveOnlineGamePlayers(roomCode: string, players: Array<{ userId: number; userName: string; seat: number; team: "A" | "B" }>): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
-  if (players.length) await db.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+  // Numa transação só: quem lê os assentos ao mesmo tempo (reconexão, partida ativa do
+  // usuário) vê os assentos antigos ou os novos, nunca a sala sem assentos entre o
+  // DELETE e o INSERT. Se o INSERT falhar, os assentos antigos ficam.
+  // A trava na linha da partida põe em fila duas regravações da mesma sala (duas
+  // instâncias ao mesmo tempo): sem ela, uma das duas cairia em deadlock.
+  await db.transaction(async tx => {
+    await tx.select({ roomCode: activeOnlineGames.roomCode }).from(activeOnlineGames).where(eq(activeOnlineGames.roomCode, roomCode)).for("update");
+    await tx.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
+    if (players.length) await tx.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+  });
 }
 
 export async function listActiveOnlineGamePlayers(roomCode: string) {
