@@ -1017,7 +1017,25 @@ try {
           const errors = collect(tags(players), "game_error");
           try {
             const { code, lastJoin } = await startWithReadFault(mode, players, 1);
+            const lastJoinSentAt = Date.now();
+            // Adoção: a leitura que falha só vem na nova tentativa, depois de a 1ª falhar no
+            // fechamento e de 3s de espera. A janela de 15s para a leitura conta a partir da
+            // falha do fechamento (como na adoção dos assentos, 4e), não da entrada do último
+            // jogador: com o banco lento, entrar na mesa e a 1ª tentativa já levam vários
+            // segundos, e a janela contada da entrada podia acabar antes da nova tentativa.
+            let closeFailedAt = null;
+            if (adoption) {
+              const closeUntil = Date.now() + 30_000;
+              for (;;) {
+                const [[{ n }]] = await db.query("SELECT `n` FROM `tt_e2e_falhas`");
+                if (n === 0) break;
+                if (Date.now() > closeUntil) throw new Error("a 1ª tentativa não chegou ao fechamento");
+                await sleep(20);
+              }
+              closeFailedAt = Date.now();
+            }
             await waitReadFaults(code, 1, 15_000);
+            const readFailedAt = readFaults(code)[0]?.em ?? null;
             const atFailure = await snapshotOf(code);
             const startsAtFailure = startLog.length;
             const until = Date.now() + 15_000;
@@ -1040,6 +1058,11 @@ try {
               patrocinadorGravado: atFailure.state.sponsorAd?.name ?? null,
               avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
               jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+              // Contados do envio da entrada do último jogador (onde a janela começava antes).
+              tempos: {
+                ultimaEntradaAteFalhaDoFechamentoMs: closeFailedAt === null ? null : closeFailedAt - lastJoinSentAt,
+                ultimaEntradaAteLeituraQueFalhouMs: readFailedAt === null ? null : readFailedAt - lastJoinSentAt,
+              },
             };
             assert.equal(readFaults(code).length, 1, "a leitura de confirmStart falhou uma vez");
             assert.equal(atFailure.status, "active", "partida gravada e ativa na falha");
