@@ -1113,7 +1113,13 @@ export async function issuePasswordResetForJob(
     const generation = own.length;
     await insertResetToken(tx, user, hashForGeneration(generation), PASSWORD_RESET_TTL_MS, job.id);
     return send(generation);
-  });
+    // READ COMMITTED: duas instâncias emitindo links de contas diferentes ao mesmo tempo
+    // davam impasse no MySQL (ER_LOCK_DEADLOCK em ~metade das tentativas), porque as
+    // buscas por userId em pinResetTokens travavam o mesmo intervalo do índice e cada uma
+    // esperava a outra para inserir. Nesse nível o InnoDB não trava intervalos nas buscas.
+    // A ordem continua garantida: o pedido e a linha da conta estão travados (FOR UPDATE),
+    // e todo caminho que grava links da conta trava a linha da conta antes.
+  }, { isolationLevel: 'read committed' });
 }
 
 /** Procura o link pelo SHA-256. Devolve null se for inválido, usado ou vencido. */

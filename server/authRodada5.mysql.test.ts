@@ -371,6 +371,29 @@ describe.skipIf(!mysqlTestUrl)("Rodada 5: sessões, fila e e-mail (MySQL real)",
       expect(new Set(sent.map(item => item.key))).toEqual(new Set(ids.map(id => passwordResetJobIdempotencyKey(id, 0))));
       h.restoreMocks();
     });
+
+    // Achado ao rodar a suíte no SHA final: o teste acima travava de vez em quando por 60 s.
+    // Duas instâncias gerando links de contas diferentes ao mesmo tempo davam impasse no
+    // MySQL (ER_LOCK_DEADLOCK), e o pedido perdedor ia para a fila de novo com espera.
+    it("duas instâncias gerando links de contas diferentes ao mesmo tempo não dão impasse", async () => {
+      await drain();
+      const failures: string[] = [];
+      for (let round = 0; round < 15; round++) {
+        for (let i = 0; i < 2; i++) {
+          const { email } = await addUser(`impasse-fila-${round}-${i}`, { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
+          await db.enqueuePasswordResetJob(email);
+        }
+        const jobs = [(await db.claimPasswordResetJob(60_000))!, (await db.claimPasswordResetJob(60_000))!];
+        const results = await Promise.allSettled(jobs.map(job =>
+          db.issuePasswordResetForJob(job, generation => sha256(`${TAG}-${job.id}-${generation}`), 60_000)));
+        for (const result of results) {
+          if (result.status === "rejected") failures.push(String((result.reason as { cause?: { code?: string } })?.cause?.code ?? result.reason));
+          else if (result.value.outcome !== "send") failures.push(result.value.outcome);
+        }
+        for (const job of jobs) await db.finishPasswordResetJob(job.id, job.attempts, "sent");
+      }
+      expect(failures).toEqual([]);
+    });
   });
 
   // ─── P2-17-12 ──────────────────────────────────────────────────────────────
