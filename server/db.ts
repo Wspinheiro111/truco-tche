@@ -979,6 +979,16 @@ function isTokenActive(entry: Pick<typeof passwordResetTokens.$inferSelect, 'use
 }
 
 /**
+ * Nível das transações que geram links de nova senha (P2-17-11). Em REPEATABLE READ, as
+ * buscas e a atualização por userId em pinResetTokens travam intervalos do índice, e duas
+ * contas diferentes emitindo ao mesmo tempo esperam uma pela outra para inserir
+ * (ER_LOCK_DEADLOCK). Em READ COMMITTED o InnoDB não trava intervalos nas buscas. A ordem
+ * continua garantida porque toda transação que grava links de uma conta trava antes a
+ * linha da conta (lockUserRow), e o hash do link é único no índice.
+ */
+const LINK_ISSUE_TX = { isolationLevel: 'read committed' } as const;
+
+/**
  * Guarda só o SHA-256 do link de nova senha, junto com o e-mail e o openId da conta
  * naquele momento. Os links anteriores do jogador deixam de valer.
  *
@@ -998,7 +1008,9 @@ export async function createPasswordResetToken(userId: number, tokenHash: string
     if (existing) return existing.userId === user.id && isTokenActive(existing, user, new Date());
     await insertResetToken(tx, user, tokenHash, ttlMs, null);
     return true;
-  });
+    // READ COMMITTED pelo mesmo motivo da fila (issuePasswordResetForJob): pedidos de
+    // contas diferentes ao mesmo tempo davam ER_LOCK_DEADLOCK (15 de 30 no teste da rodada 6).
+  }, LINK_ISSUE_TX);
 }
 
 /**
@@ -1024,7 +1036,8 @@ export async function createPinUpgradeToken(
     }
     await insertResetToken(tx, user, tokenHash, PIN_UPGRADE_TTL_MS, null);
     return true;
-  });
+    // READ COMMITTED: ver createPasswordResetToken (14 impasses em 30 no teste da rodada 6).
+  }, LINK_ISSUE_TX);
 }
 
 /** Folga mínima de prazo para reaproveitar o link de um pedido numa nova tentativa. */
@@ -1136,7 +1149,7 @@ export async function issuePasswordResetForJob(
     // esperava a outra para inserir. Nesse nível o InnoDB não trava intervalos nas buscas.
     // A ordem continua garantida: o pedido e a linha da conta estão travados (FOR UPDATE),
     // e todo caminho que grava links da conta trava a linha da conta antes.
-  }, { isolationLevel: 'read committed' });
+  }, LINK_ISSUE_TX);
 }
 
 /** Procura o link pelo SHA-256. Devolve null se for inválido, usado ou vencido. */
@@ -1236,18 +1249,37 @@ export async function claimPasswordResetJob(leaseMs: number): Promise<PasswordRe
     ) as unknown as [{ id: number }[]];
     const candidate = candidates[0];
     if (!candidate) return null;
-    const [claimed] = await pool.query(
-      `UPDATE passwordResetJobs
-          SET status = 'processing', attempts = attempts + 1, lockedUntil = NOW(3) + INTERVAL ? MICROSECOND
-        WHERE id = ? AND ${CLAIMABLE_JOB}`,
-      [leaseMs * 1000, candidate.id],
-    ) as unknown as [{ affectedRows: number }];
-    if (claimed.affectedRows !== 1) continue;
-    const [rows] = await pool.query(
-      'SELECT id, email, attempts, createdAt FROM passwordResetJobs WHERE id = ?',
-      [candidate.id],
-    ) as unknown as [{ id: number; email: string | null; attempts: number; createdAt: Date }[]];
-    const row = rows[0];
+    // Pegar o pedido e ler a tentativa concedida numa transação só, com a linha travada
+    // (P2-17-11): a tentativa devolvida é exatamente a que esta troca gravou, sem janela
+    // para outra instância retomar o pedido entre a troca e a leitura.
+    const conn = await pool.getConnection();
+    let row: { id: number; email: string | null; attempts: number; createdAt: Date } | undefined;
+    try {
+      await conn.beginTransaction();
+      const [locked] = await conn.query(
+        `SELECT id FROM passwordResetJobs WHERE id = ? AND ${CLAIMABLE_JOB} FOR UPDATE`,
+        [candidate.id],
+      ) as unknown as [{ id: number }[]];
+      if (locked.length === 1) {
+        await conn.query(
+          `UPDATE passwordResetJobs
+              SET status = 'processing', attempts = attempts + 1, lockedUntil = NOW(3) + INTERVAL ? MICROSECOND
+            WHERE id = ?`,
+          [leaseMs * 1000, candidate.id],
+        );
+        const [rows] = await conn.query(
+          'SELECT id, email, attempts, createdAt FROM passwordResetJobs WHERE id = ?',
+          [candidate.id],
+        ) as unknown as [{ id: number; email: string | null; attempts: number; createdAt: Date }[]];
+        row = rows[0];
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback().catch(() => undefined);
+      throw error;
+    } finally {
+      conn.release();
+    }
     if (!row) continue;
     if (row.email === null) {
       await finishPasswordResetJob(row.id, row.attempts, 'skipped');
@@ -1258,22 +1290,26 @@ export async function claimPasswordResetJob(leaseMs: number): Promise<PasswordRe
   return null;
 }
 
-/** Fecha o pedido e apaga o e-mail da linha. Só vale para quem ainda está com o pedido. */
+/**
+ * Fecha o pedido e apaga o e-mail da linha. Só vale para quem ainda está com o pedido:
+ * mesma tentativa e prazo correndo (P2-17-11). Com o prazo vencido, mesmo que ninguém
+ * tenha retomado, não fecha: o pedido volta a ficar disponível e quem o pegar termina.
+ */
 export async function finishPasswordResetJob(id: number, attempts: number, status: 'sent' | 'skipped' | 'failed'): Promise<boolean> {
   const pool = await getRawPool();
   const [result] = await pool.query(
-    "UPDATE passwordResetJobs SET status = ?, email = NULL, lockedUntil = NULL WHERE id = ? AND status = 'processing' AND attempts = ?",
+    "UPDATE passwordResetJobs SET status = ?, email = NULL, lockedUntil = NULL WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)",
     [status, id, attempts],
   ) as unknown as [{ affectedRows: number }];
   return result.affectedRows === 1;
 }
 
-/** Devolve o pedido para a fila, para tentar de novo depois de `delayMs`. */
+/** Devolve o pedido para a fila, para tentar de novo depois de `delayMs`. Mesmas condições de posse do fim. */
 export async function retryPasswordResetJob(id: number, attempts: number, delayMs: number): Promise<boolean> {
   const pool = await getRawPool();
   const [result] = await pool.query(
     `UPDATE passwordResetJobs SET status = 'pending', lockedUntil = NULL, nextAttemptAt = NOW(3) + INTERVAL ? MICROSECOND
-      WHERE id = ? AND status = 'processing' AND attempts = ?`,
+      WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)`,
     [delayMs * 1000, id, attempts],
   ) as unknown as [{ affectedRows: number }];
   return result.affectedRows === 1;
