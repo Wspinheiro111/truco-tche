@@ -641,6 +641,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
             if (dbUser.role === 'admin') socket.join('admins');
             broadcastOnlineStats();
             cb?.({ success: true });
+            // Conexão nova (recarga, outro aparelho, reconexão): o estado do campeonato vem já.
+            scheduleTournamentRelay(io);
             return;
           }
           // A valid JWT without a local row cannot safely be mapped to a numeric player.
@@ -672,6 +674,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         socketToUser.set(socket.id, { userId: localUser.id, userName: localUser.name || "Jogador" });
         broadcastOnlineStats();
         cb?.({ success: true });
+        scheduleTournamentRelay(io);
       } catch (err) {
         console.error(`[Socket] Auth error for socket ${socket.id}:`, err);
         cb?.({ success: false, error: 'Authentication failed' });
@@ -2999,56 +3002,79 @@ async function prepareTournamentRound(
   }
 }
 
-/** O que esta instância já repassou, por campeonato e jogador (`${tournamentId}:${userId}`). */
-const tournamentRelaySeen = new Map<string, RelaySeen>();
+/**
+ * O que esta instância já repassou a cada conexão: socket → campeonato → avisos (P2-17-15).
+ * A entrega é por conexão, não por jogador: uma página recarregada, um segundo aparelho ou
+ * um socket que caiu e voltou é uma conexão nova e recebe o estado completo do campeonato
+ * (início, chave, confronto aberto e, se acabou há pouco, o campeão).
+ */
+const tournamentRelaySeen = new Map<string, Map<number, RelaySeen>>();
 let tournamentRelayRunning = false;
+let tournamentRelayAgain = false;
+
+/** Repasse logo depois de uma autenticação, sem esperar a próxima volta do intervalo. */
+function scheduleTournamentRelay(io: Server) {
+  if (tournamentRelayRunning) { tournamentRelayAgain = true; return; }
+  void relayTournamentNotices(io).catch(error => console.error('[Tournament] Repasse de avisos falhou:', error));
+}
 
 /**
  * Repasse dos avisos do campeonato entre instâncias (ver tournamentRelay.ts): para cada
- * jogador ligado a esta instância e inscrito num campeonato em andamento (ou que acabou
- * há pouco), manda o que ele ainda não recebeu daqui, lido do banco.
+ * conexão autenticada nesta instância cujo jogador está num campeonato em andamento (ou
+ * que acabou há pouco), manda o que essa conexão ainda não recebeu, lido do banco.
  */
 async function relayTournamentNotices(io: Server) {
-  if (tournamentRelayRunning) return;
+  if (tournamentRelayRunning) { tournamentRelayAgain = true; return; }
   tournamentRelayRunning = true;
   try {
-    const socketsByUser = new Map<number, string[]>();
-    socketToUser.forEach((user, socketId) => {
-      const list = socketsByUser.get(user.userId) ?? [];
-      list.push(socketId);
-      socketsByUser.set(user.userId, list);
-    });
-    if (socketsByUser.size === 0) return;
-    const database = await getDb();
-    if (!database) return;
-    const rows = await database.select({
-      id: onlineTournaments.id,
-      status: onlineTournaments.status,
-      bracketData: onlineTournaments.bracketData,
-      completedAt: onlineTournaments.completedAt,
-      championCertificateUrl: onlineTournaments.championCertificateUrl,
-      userId: onlineTournamentPlayers.userId,
-    }).from(onlineTournamentPlayers)
-      .innerJoin(onlineTournaments, eq(onlineTournaments.id, onlineTournamentPlayers.tournamentId))
-      .where(and(
-        inArray(onlineTournamentPlayers.userId, Array.from(socketsByUser.keys())),
-        or(
-          eq(onlineTournaments.status, "active"),
-          and(eq(onlineTournaments.status, "completed"), gte(onlineTournaments.completedAt, new Date(Date.now() - TOURNAMENT_RELAY_COMPLETED_WINDOW_MS))),
-        ),
-      ));
-    const now = Date.now();
-    for (const row of rows) {
-      const key = `${row.id}:${row.userId}`;
-      const { events, seen } = planTournamentRelay(row, row.userId, tournamentRelaySeen.get(key) ?? emptyRelaySeen(), now);
-      tournamentRelaySeen.set(key, seen);
-      for (const socketId of socketsByUser.get(row.userId) ?? []) {
-        for (const { event, payload } of events) io.to(socketId).emit(event, payload);
-      }
-    }
-    if (tournamentRelaySeen.size > 5000) tournamentRelaySeen.clear();
+    do {
+      tournamentRelayAgain = false;
+      await relayTournamentNoticesOnce(io);
+    } while (tournamentRelayAgain);
   } finally {
     tournamentRelayRunning = false;
+  }
+}
+
+async function relayTournamentNoticesOnce(io: Server) {
+  const socketsByUser = new Map<number, string[]>();
+  socketToUser.forEach((user, socketId) => {
+    const list = socketsByUser.get(user.userId) ?? [];
+    list.push(socketId);
+    socketsByUser.set(user.userId, list);
+  });
+  // Conexões que saíram (ou perderam a sessão) deixam de ser acompanhadas.
+  tournamentRelaySeen.forEach((_seen, socketId) => { if (!socketToUser.has(socketId)) tournamentRelaySeen.delete(socketId); });
+  if (socketsByUser.size === 0) return;
+  const database = await getDb();
+  if (!database) return;
+  const rows = await database.select({
+    id: onlineTournaments.id,
+    status: onlineTournaments.status,
+    bracketData: onlineTournaments.bracketData,
+    completedAt: onlineTournaments.completedAt,
+    championCertificateUrl: onlineTournaments.championCertificateUrl,
+    userId: onlineTournamentPlayers.userId,
+  }).from(onlineTournamentPlayers)
+    .innerJoin(onlineTournaments, eq(onlineTournaments.id, onlineTournamentPlayers.tournamentId))
+    .where(and(
+      inArray(onlineTournamentPlayers.userId, Array.from(socketsByUser.keys())),
+      or(
+        eq(onlineTournaments.status, "active"),
+        and(eq(onlineTournaments.status, "completed"), gte(onlineTournaments.completedAt, new Date(Date.now() - TOURNAMENT_RELAY_COMPLETED_WINDOW_MS))),
+      ),
+    ));
+  const now = Date.now();
+  for (const row of rows) {
+    for (const socketId of socketsByUser.get(row.userId) ?? []) {
+      // Ainda é a mesma conexão do mesmo jogador? (o socket pode ter saído durante a consulta)
+      if (socketToUser.get(socketId)?.userId !== row.userId) continue;
+      const perSocket = tournamentRelaySeen.get(socketId) ?? new Map<number, RelaySeen>();
+      const { events, seen } = planTournamentRelay(row, row.userId, perSocket.get(row.id) ?? emptyRelaySeen(), now);
+      perSocket.set(row.id, seen);
+      tournamentRelaySeen.set(socketId, perSocket);
+      for (const { event, payload } of events) io.to(socketId).emit(event, payload);
+    }
   }
 }
 

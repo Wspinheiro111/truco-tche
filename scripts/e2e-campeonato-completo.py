@@ -5,6 +5,11 @@ Cada jogador se cadastra pela tela, o organizador cria o campeonato de 4 vagas p
 duas semifinais e a final são jogadas carta a carta pela mesa, e no fim a página pública
 da chave mostra o campeão. Com SECOND_URL, os jogadores 3 e 4 usam a segunda instância.
 
+Com RECONEXAO=1 (P2-17-15), o teste também troca as conexões no caminho: os dois
+finalistas recarregam a página entre a semifinal e a final; um eliminado entra num
+segundo aparelho; e, perto do fim da final, os sockets dos eliminados caem e voltam
+sozinhos. Todos ainda precisam entrar na final e receber o campeão certo.
+
 Use uma aplicação local e um banco descartável. Execute com
 'BASE_URL=http://localhost:3001 SECOND_URL=http://localhost:3002 python scripts/e2e-campeonato-completo.py'.
 CHROMIUM_PATH permite usar um Chromium já instalado.
@@ -21,12 +26,14 @@ from playwright.sync_api import expect, sync_playwright
 _spec = importlib.util.spec_from_file_location("e2e_acesso", pathlib.Path(__file__).with_name("e2e-acesso-1v1.py"))
 _acesso = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_acesso)
-ready, register_ui, VIEW = _acesso.ready, _acesso.register_ui, _acesso.VIEW
+ready, register_ui, login_ui, VIEW = _acesso.ready, _acesso.register_ui, _acesso.login_ui, _acesso.VIEW
 
 BASE = os.environ.get("BASE_URL", "http://localhost:3000").rstrip("/")
 SECOND = os.environ.get("SECOND_URL", BASE).rstrip("/")
 TIMEOUT = 15_000
 RUN = uuid.uuid4().hex[:6]
+RECONNECT = os.environ.get("RECONEXAO") == "1"
+DONE_HOOK = "window.sio.on('tournament_completed', d => { window.__campDone = d; })"
 
 
 def new_page(browser, contexts, errors, label, base):
@@ -70,7 +77,7 @@ RESULT_HOOK = """() => {
 }"""
 
 
-def play_until_over(pages, rooms, label, deadline_s=900):
+def play_until_over(pages, rooms, label, deadline_s=900, on_states=None):
     """Joga as partidas das salas dadas até todas terminarem. Quem está na vez joga a
     primeira carta jogável; um pedido (Truco, Envido) é aceito pela barra. O resultado de
     cada página é o registrado no fim da partida dela, porque o vencedor de uma semifinal
@@ -85,6 +92,8 @@ def play_until_over(pages, rooms, label, deadline_s=900):
             return ended, moves
         states = [None if done else page.evaluate(VIEW) for page, done in zip(pages, ended)]
         states = [st if st and st["room"] == room else None for st, room in zip(states, rooms)]
+        if on_states:
+            on_states(states)
         if time.monotonic() > report:
             report = time.monotonic() + 30
             print(f"{label}: placar {[(st or {}).get('score') for st in states]} fases {[(st or {}).get('phase') for st in states]}", flush=True)
@@ -201,7 +210,7 @@ def main():
             start = card_of(organizer, tournament).get_by_role("button", name="Sortear e iniciar")
             expect(start).to_be_visible(timeout=TIMEOUT)
             for page in pages:
-                page.evaluate("window.sio.on('tournament_completed', d => { window.__campDone = d; })")
+                page.evaluate(DONE_HOOK)
                 page.evaluate(RESULT_HOOK)
             start.click()
             semis = [wait_match(page, f"semifinal {name}") for page, name in zip(pages, names)]
@@ -217,20 +226,58 @@ def main():
             assert len(winners) == 2 and {room for _, _, room in winners} == rooms, f"um vencedor por semifinal: {winners}"
             print(f"semifinais — {moves} cartas jogadas; vencedores: {[name for _, name, _ in winners]}", flush=True)
 
+            watchers = list(zip(pages, names))
+            eliminated = [(page, name) for page, name in zip(pages, names) if page not in [w[0] for w in winners]]
+            if RECONNECT:
+                # Troca de conexão entre a semifinal e a final: os finalistas recarregam a página.
+                for page, name, _ in winners:
+                    page.reload(wait_until="domcontentloaded")
+                    ready(page)
+                    page.wait_for_function("window.sioAuthenticated", timeout=TIMEOUT * 2)
+                    page.evaluate(DONE_HOOK)
+                print("reconexão — os dois finalistas recarregaram a página entre a semifinal e a final", flush=True)
+                # Segundo aparelho de um eliminado, na instância dele.
+                elim_page, elim_name = eliminated[-1]
+                index = names.index(elim_name)
+                second = new_page(browser, contexts, errors, f"{elim_name} (2º aparelho)", BASE if index < 2 else SECOND)
+                login_ui(second, f"camp-{RUN}-{index + 1}@test.local", "senha-forte-123")
+                second.evaluate(DONE_HOOK)
+                watchers.append((second, f"{elim_name} (2º aparelho)"))
+                print(f"reconexão — {elim_name} entrou num segundo aparelho", flush=True)
+
             final_views = [enter_final(page, name, room) for page, name, room in winners]
             assert final_views[0]["room"] == final_views[1]["room"], f"os finalistas deviam estar na mesma mesa: {final_views}"
             final_pages = [page for page, _, _ in winners]
             for page in final_pages:
                 page.evaluate(RESULT_HOOK)
-            last, moves = play_until_over(final_pages, [view["room"] for view in final_views], "final")
+            dropped = []
+
+            def drop_before_champion(states):
+                # Perto do fim da final, os sockets dos eliminados caem e voltam sozinhos
+                # (conexões novas): o aviso do campeão ainda precisa chegar a eles.
+                if not RECONNECT or dropped:
+                    return
+                if max((max(st["score"].values()) for st in states if st and st.get("score")), default=0) >= 9:
+                    for page, name in eliminated:
+                        page.evaluate("() => { window.__oldSocketId = window.sio.id; window.sio.io.engine.close(); }")
+                        dropped.append(name)
+                    print(f"reconexão — perto do fim da final, os sockets de {dropped} caíram", flush=True)
+
+            last, moves = play_until_over(final_pages, [view["room"] for view in final_views], "final", on_states=drop_before_champion)
             champion = next(name for (page, name, _), ended in zip(winners, last) if result_of(name, ended))
             print(f"final — {moves} cartas jogadas; campeão: {champion}", flush=True)
 
-            for page, name in zip(pages, names):
+            for page, name in watchers:
                 done = page.wait_for_function("id => window.__campDone?.tournamentId === id && window.__campDone", arg=tournament_id,
                                               timeout=TIMEOUT).json_value()
                 assert done["championName"] == champion, f"{name}: aviso de campeão errado: {done}"
-            print("aviso — os quatro inscritos receberam o fim do campeonato com o campeão certo", flush=True)
+            if RECONNECT:
+                assert dropped, "a final acabou antes de derrubar os sockets dos eliminados"
+                for page, name in eliminated:
+                    assert page.evaluate("window.sio.id !== window.__oldSocketId && window.sio.connected"), f"{name}: o socket não foi trocado"
+                print(f"aviso — os quatro inscritos e o segundo aparelho receberam o campeão certo ({len(watchers)} conexões)", flush=True)
+            else:
+                print("aviso — os quatro inscritos receberam o fim do campeonato com o campeão certo", flush=True)
 
             # O link "Página pública" abre /?publicTournament=<id>; aqui, um visitante sem conta.
             viewer = new_page(browser, contexts, errors, "público", f"{BASE}/?publicTournament={tournament_id}")

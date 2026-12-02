@@ -6619,11 +6619,18 @@ function ensureSocket() {
 
   // Um aviso do campeonato pode chegar duas vezes: da instância que sorteou e do repasse
   // entre instâncias (server/tournamentRelay.ts). O segundo não repete toque nem download.
-  const tournamentNoticeSeen = window._tournamentNoticeSeen = window._tournamentNoticeSeen || new Set();
+  // Cada conexão nova recebe de novo o estado do campeonato (P2-17-15); o que esta aba já
+  // mostrou fica guardado nela (sessionStorage), para a recarga não repetir o aviso. Outro
+  // aparelho ou outra aba recebe normalmente.
+  const TOURNAMENT_NOTICE_KEY = 'tt_tournament_notices';
+  const tournamentNoticeSeen = window._tournamentNoticeSeen = window._tournamentNoticeSeen || (() => {
+    try { return new Set(JSON.parse(sessionStorage.getItem(TOURNAMENT_NOTICE_KEY) || '[]')); } catch { return new Set(); }
+  })();
   const firstTournamentNotice = (kind, id) => {
     const key = `${kind}:${id}`;
     if (tournamentNoticeSeen.has(key)) return false;
     tournamentNoticeSeen.add(key);
+    try { sessionStorage.setItem(TOURNAMENT_NOTICE_KEY, JSON.stringify([...tournamentNoticeSeen].slice(-50))); } catch { /* sem armazenamento: só nesta página */ }
     return true;
   };
 
