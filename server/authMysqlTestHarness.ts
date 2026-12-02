@@ -4,13 +4,14 @@
  *
  * Tudo o que a suíte cria é anotado e apagado no fim: jogadores (e as linhas ligadas
  * a eles), os pedidos de nova senha que ela mesma criou (pelo id exato, anotado na
- * criação) e TODOS os contadores de limite que os pedidos tocaram, inclusive os que o
+ * criação), os nonces de uso único do login externo e TODOS os contadores de limite que os pedidos tocaram, inclusive os que o
  * router grava com o SHA-256 do IP, do e-mail ou do id. Nada de outra suíte ou de um
  * servidor local no mesmo banco é apagado. Nunca use o banco de produção.
  *
  * As suítes de MySQL dividem a fila de nova senha (o processador pega qualquer pedido
  * pronto): rode-as com --no-file-parallelism.
  */
+import { createHash } from "node:crypto";
 import { vi } from "vitest";
 import mysql from "mysql2/promise";
 import type { TrpcContext } from "./_core/context";
@@ -42,13 +43,21 @@ export function createAuthMysqlHarness(tag: string) {
     jobIds: new Set<number>(),
   };
   const enqueueOriginal = db.enqueuePasswordResetJob;
+  const consumeOriginal = db.consumeOneTimeKey;
 
-  /** Anota o id de cada pedido de nova senha criado (pelo router ou direto no teste). */
+  /**
+   * Anota o id de cada pedido de nova senha criado (pelo router ou direto no teste) e a
+   * chave de cada nonce de uso único gravado (a volta do login externo grava uma).
+   */
   function trackJobs() {
     vi.spyOn(db, "enqueuePasswordResetJob").mockImplementation(async (email: string) => {
       const id = await enqueueOriginal(email);
       state.jobIds.add(id);
       return id;
+    });
+    vi.spyOn(db, "consumeOneTimeKey").mockImplementation(async (key: string, ttlMs: number) => {
+      state.rawKeys.add(`once:${createHash("sha256").update(key).digest("hex")}`);
+      return consumeOriginal(key, ttlMs);
     });
   }
 

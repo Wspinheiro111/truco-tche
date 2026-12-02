@@ -54,6 +54,9 @@ def card_of(page, name):
     return page.locator("#ot-tournaments-list > div", has_text=name)
 
 
+# Defeitos conhecidos do campeonato que o teste encontrou e contornou (STRICT=1 falha).
+DEFECTS = []
+
 RESULT_HOOK = """() => {
     if (!window.sio || window.__resultHook === window.sio) return;
     window.__resultHook = window.sio;

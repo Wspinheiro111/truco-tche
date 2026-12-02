@@ -97,6 +97,7 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     }
     userIds.forEach(id => limitIds.add(String(id)));
     const keys = Array.from(limitIds).flatMap(id => Object.keys(AUTH_RATE_LIMITS).map(bucket => rateLimitStoreKey(bucket, id)));
+    keys.push(...Array.from(jobs.state.rawKeys)); // nonces de uso único da volta do Google
     if (keys.length) await conn.query(`DELETE FROM authRateLimits WHERE bucketKey IN (${keys.map(() => "?").join(",")})`, keys);
     const jobIds = Array.from(jobs.state.jobIds);
     if (jobIds.length) await conn.query(`DELETE FROM passwordResetJobs WHERE id IN (${jobIds.map(() => "?").join(",")})`, jobIds);
