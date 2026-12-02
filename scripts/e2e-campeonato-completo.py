@@ -7,8 +7,10 @@ da chave mostra o campeão. Com SECOND_URL, os jogadores 3 e 4 usam a segunda in
 
 Com RECONEXAO=1 (P2-17-15), o teste também troca as conexões no caminho: os dois
 finalistas recarregam a página entre a semifinal e a final; um eliminado entra num
-segundo aparelho; e, perto do fim da final, os sockets dos eliminados caem e voltam
-sozinhos. Todos ainda precisam entrar na final e receber o campeão certo.
+segundo aparelho; cada uma dessas conexões ainda troca de socket e precisa receber de novo
+o início do campeonato; perto do fim da final, o socket de um eliminado cai e volta sozinho
+antes do campeão, e o do outro só volta depois do anúncio. Todos ainda precisam entrar na
+final e receber o campeão certo.
 
 Use uma aplicação local e um banco descartável. Execute com
 'BASE_URL=http://localhost:3001 SECOND_URL=http://localhost:3002 python scripts/e2e-campeonato-completo.py'.
@@ -34,6 +36,20 @@ TIMEOUT = 15_000
 RUN = uuid.uuid4().hex[:6]
 RECONNECT = os.environ.get("RECONEXAO") == "1"
 DONE_HOOK = "window.sio.on('tournament_completed', d => { window.__campDone = d; })"
+SWAP_HOOK = """() => {
+  window.__campStart = null; window.__oldSocketId = window.sio.id;
+  window.sio.on('tournament_started', d => { window.__campStart = d; });
+  window.sio.disconnect(); window.sio.connect();
+}"""
+
+
+def swap_socket_expect_state(page, label, tournament_id):
+    """Troca o socket desta página e exige que a conexão nova receba o início do campeonato."""
+    page.evaluate(SWAP_HOOK)
+    page.wait_for_function("() => window.sio.connected && window.sio.id !== window.__oldSocketId && window.sioAuthenticated",
+                           timeout=TIMEOUT * 2)
+    page.wait_for_function("id => window.__campStart?.tournamentId === id", arg=tournament_id, timeout=TIMEOUT)
+    print(f"reconexão — {label}: socket trocado, a conexão nova recebeu o início do campeonato", flush=True)
 
 
 def new_page(browser, contexts, errors, label, base):
@@ -244,6 +260,9 @@ def main():
                 second.evaluate(DONE_HOOK)
                 watchers.append((second, f"{elim_name} (2º aparelho)"))
                 print(f"reconexão — {elim_name} entrou num segundo aparelho", flush=True)
+                for page, name, _ in winners:
+                    swap_socket_expect_state(page, name, tournament_id)
+                swap_socket_expect_state(second, f"{elim_name} (2º aparelho)", tournament_id)
 
             final_views = [enter_final(page, name, room) for page, name, room in winners]
             assert final_views[0]["room"] == final_views[1]["room"], f"os finalistas deviam estar na mesma mesa: {final_views}"
@@ -253,26 +272,34 @@ def main():
             dropped = []
 
             def drop_before_champion(states):
-                # Perto do fim da final, os sockets dos eliminados caem e voltam sozinhos
-                # (conexões novas): o aviso do campeão ainda precisa chegar a eles.
+                # Perto do fim da final: o socket do primeiro eliminado cai e volta sozinho antes
+                # do campeão; o do segundo (que tem outro aparelho ligado) fica fora até o anúncio.
                 if not RECONNECT or dropped:
                     return
                 if max((max(st["score"].values()) for st in states if st and st.get("score")), default=0) >= 9:
-                    for page, name in eliminated:
-                        page.evaluate("() => { window.__oldSocketId = window.sio.id; window.sio.io.engine.close(); }")
-                        dropped.append(name)
-                    print(f"reconexão — perto do fim da final, os sockets de {dropped} caíram", flush=True)
+                    (first, first_name), (last_page, last_name) = eliminated[0], eliminated[-1]
+                    first.evaluate("() => { window.__oldSocketId = window.sio.id; window.sio.io.engine.close(); }")
+                    last_page.evaluate("() => { window.__oldSocketId = window.sio.id; window.__campDone = null; window.sio.disconnect(); }")
+                    dropped.extend([first_name, last_name])
+                    print(f"reconexão — perto do fim da final, os sockets de {dropped} caíram ({last_name} só volta depois do campeão)", flush=True)
 
             last, moves = play_until_over(final_pages, [view["room"] for view in final_views], "final", on_states=drop_before_champion)
             champion = next(name for (page, name, _), ended in zip(winners, last) if result_of(name, ended))
             print(f"final — {moves} cartas jogadas; campeão: {champion}", flush=True)
+            if RECONNECT:
+                assert dropped, "a final acabou antes de derrubar os sockets dos eliminados"
+                # O campeão já foi anunciado aos outros; agora o socket que ficou fora volta.
+                for page, _ in watchers:
+                    if page is not eliminated[-1][0]:
+                        page.wait_for_function("id => window.__campDone?.tournamentId === id", arg=tournament_id, timeout=TIMEOUT)
+                eliminated[-1][0].evaluate("() => window.sio.connect()")
+                print(f"reconexão — {eliminated[-1][1]} voltou depois do anúncio do campeão", flush=True)
 
             for page, name in watchers:
                 done = page.wait_for_function("id => window.__campDone?.tournamentId === id && window.__campDone", arg=tournament_id,
                                               timeout=TIMEOUT).json_value()
                 assert done["championName"] == champion, f"{name}: aviso de campeão errado: {done}"
             if RECONNECT:
-                assert dropped, "a final acabou antes de derrubar os sockets dos eliminados"
                 for page, name in eliminated:
                     assert page.evaluate("window.sio.id !== window.__oldSocketId && window.sio.connected"), f"{name}: o socket não foi trocado"
                 print(f"aviso — os quatro inscritos e o segundo aparelho receberam o campeão certo ({len(watchers)} conexões)", flush=True)
