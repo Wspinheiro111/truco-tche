@@ -933,6 +933,217 @@ try {
         }
       });
     }
+
+    // ── 4f. Falha só na leitura da conferência antes do anúncio (confirmStart) ──
+    // O prazo foi fechado e gravado; a leitura de confirmStart falha (a barreira lança no
+    // lugar da resposta, só nessa leitura). A nova tentativa tem de anunciar uma vez só,
+    // com a mesma partida gravada; falha permanente tem de terminar com aviso explícito.
+    const releaseFailure = {
+      async arm() {
+        await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+        await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL) ENGINE=Aria");
+        await db.query("INSERT INTO `tt_e2e_falhas` VALUES (1)");
+        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+      },
+      async drop() {
+        await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+        await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+      },
+    };
+    function armReadFault(code, times, mode) {
+      fs.mkdirSync(barrierDir, { recursive: true });
+      fs.rmSync(barrierFile("falhas"), { force: true });
+      fs.writeFileSync(barrierFile("falhar"), ["confirmStart", code, times, mode].filter(Boolean).join(":"));
+    }
+    const disarmReadFault = () => fs.rmSync(barrierFile("falhar"), { force: true });
+    function readFaults(code) {
+      try {
+        return fs.readFileSync(barrierFile("falhas"), "utf8").trim().split("\n").filter(Boolean).map(l => JSON.parse(l)).filter(f => f.valor === code);
+      } catch { return []; }
+    }
+    async function waitReadFaults(code, n, timeoutMs = WAIT_MS) {
+      const until = Date.now() + timeoutMs;
+      while (readFaults(code).length < n) {
+        if (Date.now() > until) throw new Error(`a leitura de confirmStart falhou ${readFaults(code).length} de ${n} vez(es)`);
+        await sleep(20);
+      }
+    }
+    async function playersFor(prefix, count) {
+      const players = [];
+      for (let i = 1; i <= count; i++) {
+        const u = await newUser(`${prefix} ${i}`);
+        players.push({ ...u, socket: await connect(u.user, u.cookie) });
+      }
+      return players;
+    }
+    /** Cria a sala/mesa em A e arma a falha da leitura com o código antes da última entrada. */
+    async function startWithReadFault(mode, players, times, faultMode) {
+      if (mode === "1v1") {
+        const room = await emit(players[0].socket, "create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+        created.rooms.add(room.code);
+        armReadFault(room.code, times, faultMode);
+        return { code: room.code, lastJoin: quiet([emit(players[1].socket, "join_room", { code: room.code })])[0] };
+      }
+      const t = await emit(players[0].socket, "create_in_person_table", { mode });
+      assert.equal(t?.success, true, `mesa: ${t?.error}`);
+      created.rooms.add(t.code);
+      for (const p of players.slice(1, -1)) {
+        const r = await emit(p.socket, "join_room", { code: t.code, inPersonToken: t.inviteToken });
+        assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
+      }
+      armReadFault(t.code, times, faultMode);
+      return { code: t.code, lastJoin: quiet([emit(players.at(-1).socket, "join_room", { code: t.code, inPersonToken: t.inviteToken })])[0] };
+    }
+    const tags = players => players.map((p, i) => [`A${i + 1}`, p.socket]);
+    const perPlayer = (log, count) => Array.from({ length: count }, (_, i) => log.filter(([who]) => who === `A${i + 1}`).length);
+
+    for (const adoption of [false, true]) {
+      for (const [mode, count] of [["1v1", 2], ["2v2", 4], ["3v3", 6]]) {
+        const path = adoption ? "adoção" : "criação";
+        await step(`conferência falha uma vez (${path} ${mode}): a nova tentativa anuncia uma vez, com a mesma partida`, async () => {
+          const observer = await newUser(`Conferencia ${mode} Contador`);
+          const players = await playersFor(`Conferencia ${adoption ? "Adocao" : "Criacao"} ${mode}`, count);
+          if (adoption) await releaseFailure.arm();
+          const inGameBefore = await inGameOn(observer, baseUrl);
+          const startLog = collect(tags(players), "game_started");
+          const errors = collect(tags(players), "game_error");
+          try {
+            const { code, lastJoin } = await startWithReadFault(mode, players, 1);
+            await waitReadFaults(code, 1, 15_000);
+            const atFailure = await snapshotOf(code);
+            const startsAtFailure = startLog.length;
+            const until = Date.now() + 15_000;
+            while (new Set(startLog.map(([who]) => who)).size < count && Date.now() < until) await sleep(50);
+            await sleep(2500); // um anúncio a mais apareceria aqui
+            await lastJoin.catch(() => null);
+            const after = await snapshotOf(code);
+            const inGameAfter = await inGameOn(observer, baseUrl);
+            const first = startLog[0]?.[1];
+            report[`conferencia${adoption ? "Adocao" : "Criacao"}${mode}`] = {
+              sala: code,
+              falhasNaLeitura: readFaults(code).length,
+              gravadoNaFalha: { status: atFailure.status, evento: atFailure.lastEventId, versao: atFailure.version },
+              gravadoDepois: { status: after.status, evento: after.lastEventId, versao: after.version },
+              gameStartedPorJogador: perPlayer(startLog, count),
+              anunciadoAntesDaNovaTentativa: startsAtFailure,
+              patrocinador: first?.sponsor?.name ?? null,
+              faltavamNoAnuncio: first ? first.sponsorReleaseAt - startLog[0][2] : null,
+              avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
+              jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+            };
+            assert.equal(readFaults(code).length, 1, "a leitura de confirmStart falhou uma vez");
+            assert.equal(atFailure.status, "active", "partida gravada e ativa na falha");
+            assert.equal(atFailure.lastEventId, "sponsor_release", "prazo fechado antes da leitura que falhou");
+            assert.equal(startsAtFailure, 0, "nada anunciado antes da nova tentativa");
+            assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
+            assert.equal(after.version, atFailure.version, "nada gravado na snapshot pela nova tentativa");
+            assert.equal(JSON.stringify(after.state), JSON.stringify(atFailure.state), "mesmas cartas, mesmo patrocinador, mesmo prazo");
+            for (const [who, d] of startLog) {
+              assert.equal(d.sponsorReleaseAt, atFailure.state.sponsorReleaseAt, `${who}: prazo anunciado = gravado`);
+              assert.equal(d.sponsor?.name, first.sponsor?.name, `${who}: mesmo patrocinador`);
+            }
+            assert.ok(inGameAfter - inGameBefore <= count, `contador somou mais de uma vez: ${inGameBefore} → ${inGameAfter}`);
+            log(`conferência falhou (${path} ${mode}): nova tentativa anunciou uma vez, mesma partida gravada`);
+          } finally {
+            disarmReadFault();
+            if (adoption) await releaseFailure.drop();
+            players.forEach(p => p.socket.disconnect());
+          }
+        });
+      }
+    }
+
+    for (const [mode, count] of [["1v1", 2], ["2v2", 4]]) {
+      await step(`conferência falha sempre (${mode}): termina com aviso, sem anúncio`, async () => {
+        const observer = await newUser(`Permanente ${mode} Contador`);
+        const players = await playersFor(`Permanente ${mode}`, count);
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(tags(players), "game_started");
+        const errors = collect(tags(players), "game_error");
+        try {
+          const { code, lastJoin } = await startWithReadFault(mode, players, "sempre");
+          await waitReadFaults(code, 1, 15_000);
+          const atFailure = await snapshotOf(code);
+          const until = Date.now() + 15_000;
+          while (new Set(errors.map(([who]) => who)).size < count && Date.now() < until) await sleep(50);
+          await sleep(4000); // uma tentativa a mais (3s) apareceria aqui
+          await lastJoin.catch(() => null);
+          const after = await snapshotOf(code);
+          const inGameAfter = await inGameOn(observer, baseUrl);
+          report[`conferenciaPermanente${mode}`] = {
+            sala: code,
+            falhasNaLeitura: readFaults(code).length,
+            gameStarted: startLog.length,
+            avisos: errors.map(([who, d]) => [who, d?.message]),
+            gravado: { status: after.status, evento: after.lastEventId, versao: after.version },
+            jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+          };
+          assert.equal(startLog.length, 0, "nada anunciado");
+          assert.equal(readFaults(code).length, 3, `três tentativas (orçamento da sala): ${readFaults(code).length}`);
+          assert.deepEqual(perPlayer(errors, count), Array(count).fill(1), `um aviso por jogador: ${JSON.stringify(perPlayer(errors, count))}`);
+          assert.ok(errors.every(([, d]) => /Não foi possível preparar a partida/.test(d?.message ?? "")), "aviso de que a partida não começou");
+          assert.equal(after.version, atFailure.version, "nenhuma outra partida distribuída");
+          assert.equal(JSON.stringify(after.state), JSON.stringify(atFailure.state), "snapshot igual ao gravado");
+          assert.ok(inGameAfter <= inGameBefore, `contador subiu sem anúncio: ${inGameBefore} → ${inGameAfter}`);
+          log(`conferência falha sempre (${mode}): três tentativas e aviso explícito, sem anúncio`);
+        } finally {
+          disarmReadFault();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
+
+    await step("conferência sem snapshot no banco (1v1): aviso na hora, sem nova tentativa", async () => {
+      const players = await playersFor("Sem Snapshot", 2);
+      const startLog = collect(tags(players), "game_started");
+      const errors = collect(tags(players), "game_error");
+      try {
+        const { code, lastJoin } = await startWithReadFault("1v1", players, "sempre", "vazio");
+        await waitReadFaults(code, 1, 15_000);
+        await sleep(4500);
+        await lastJoin.catch(() => null);
+        report.conferenciaSemSnapshot = { sala: code, leiturasVazias: readFaults(code).length, gameStarted: startLog.length, avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]) };
+        assert.equal(startLog.length, 0, "nada anunciado");
+        assert.equal(readFaults(code).length, 1, `sem nova tentativa: ${readFaults(code).length} leituras`);
+        assert.deepEqual(perPlayer(errors, 2), [1, 1], `um aviso por jogador: ${JSON.stringify(perPlayer(errors, 2))}`);
+        assert.ok(errors.every(([, d]) => d?.code === "start_failed"), "aviso start_failed");
+        log("conferência sem snapshot: aviso na hora, sem nova tentativa e sem anúncio");
+      } finally {
+        disarmReadFault();
+        players.forEach(p => p.socket.disconnect());
+      }
+    });
+
+    for (const [mode, count] of [["1v1", 2], ["2v2", 4]]) {
+      await step(`conferência falha e a partida é encerrada antes da nova tentativa (${mode}): não reabre`, async () => {
+        const observer = await newUser(`Encerrada Retry ${mode} Contador`);
+        const players = await playersFor(`Encerrada Retry ${mode}`, count);
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(tags(players), "game_started");
+        const errors = collect(tags(players), "game_error");
+        try {
+          const { code, lastJoin } = await startWithReadFault(mode, players, 1);
+          await waitReadFaults(code, 1, 15_000);
+          const who = players[1];
+          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          const rec = await emit(who.socket, "reconnect_game", {});
+          assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+          await st.catch(() => null);
+          const left = await emit(who.socket, "leave_match", {});
+          assert.equal(left?.ok, true, `saída em A: ${JSON.stringify(left)}`);
+          const ended = await snapshotOf(code);
+          assert.equal(ended.status, "finished", "fim gravado antes da nova tentativa");
+          const inGameBeforeRetry = await inGameOn(observer, baseUrl);
+          await lastJoin.catch(() => null);
+          await checkNoStart({ label: `conferenciaEncerrada${mode}`, code, mode, startLog, errors, ended, inGameBefore, inGameBeforeRelease: inGameBeforeRetry, observer, extra: { falhasNaLeitura: readFaults(code).length } });
+          log(`conferência falhou e a partida acabou antes da nova tentativa (${mode}): não reabriu nem anunciou`);
+        } finally {
+          disarmReadFault();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
   }
 
   // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────

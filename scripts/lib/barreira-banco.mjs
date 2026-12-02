@@ -13,6 +13,13 @@
 // Assim o teste age (outra instância, reconexão, saída) exatamente entre uma gravação
 // e o que o servidor faz depois dela. Cada barreira vale uma vez: ao liberar, os três
 // arquivos são apagados.
+//
+// Falha simulada numa leitura: <dir>/falhar com
+//   <função>:<valor>:<vezes>[:vazio]     (vezes: número ou "sempre")
+// Um SELECT com <valor> entre os parâmetros, feito de dentro de <função> (conferido
+// pela pilha assíncrona depois da resposta do banco), lança erro no lugar da resposta
+// (ou devolve nenhuma linha, com "vazio"). Só essa leitura: as outras da mesma sala
+// seguem normais. Cada falha é anotada em <dir>/falhas (uma linha JSON por falha).
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
@@ -37,6 +44,24 @@ if (dir) {
     return false;
   }
 
+  function fault(sql, params) {
+    let spec;
+    try { spec = fs.readFileSync(file("falhar"), "utf8").trim(); } catch { return null; }
+    const [fn, value, times, mode] = spec.split(":");
+    if (!fn || !value || !sql.toLowerCase().startsWith("select")) return null;
+    if (!JSON.stringify(params ?? []).includes(value)) return null;
+    const stack = new Error().stack ?? "";
+    if (!stack.includes(`async ${fn} `)) return null;
+    if (times !== "sempre") {
+      const left = Number(times) - 1;
+      if (left > 0) fs.writeFileSync(file("falhar"), [fn, value, left, mode].filter(Boolean).join(":"));
+      else remove("falhar");
+    }
+    fs.appendFileSync(file("falhas"), JSON.stringify({ em: Date.now(), funcao: fn, valor: value, modo: mode ?? "erro" }) + "\n");
+    console.log(`[barreira de teste] falha simulada na leitura de ${fn} (${value}, ${mode ?? "erro"})`);
+    return mode ?? "erro";
+  }
+
   async function hold(sql, params) {
     let spec;
     try { spec = fs.readFileSync(file("ativa"), "utf8").trim(); } catch { return; }
@@ -58,12 +83,18 @@ if (dir) {
       const original = pool[method].bind(pool);
       pool[method] = async (...args) => {
         const result = await original(...args);
-        await hold(sqlOf(args[0]), args[1] ?? args[0]?.values);
+        const params = args[1] ?? args[0]?.values;
+        const failed = fault(sqlOf(args[0]), params);
+        if (failed === "vazio") return [[], result[1]];
+        if (failed) throw new Error("[barreira de teste] falha simulada na leitura");
+        await hold(sqlOf(args[0]), params);
         return result;
       };
     }
     return pool;
   };
+  // A falha simulada confere a função na pilha assíncrona.
+  Error.stackTraceLimit = 50;
   const createPool = mysql.createPool;
   mysql.createPool = (...args) => wrap(createPool(...args));
   console.log(`[barreira de teste] ativa em ${dir}`);
