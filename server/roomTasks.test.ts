@@ -506,3 +506,69 @@ describe("controlador: dono único da tarefa com falha (rodada 5)", () => {
     expect(runs).toBe(2);
   });
 });
+
+describe("controlador: tarefa de início com as opções de startGameTask (rodada 8)", () => {
+  /** As opções que startGameTask/startTeamGameTask passam ao controlador. */
+  const startOptions = (onExhausted: () => void) => ({ recover: async () => {}, onExhausted, durable: true as const });
+
+  it("a versão muda na espera da nova tentativa (reconexão gravada): a tarefa não é descartada", async () => {
+    let version: number | null = 2;
+    const h = hooks({ version: () => version });
+    const room = new RoomTaskController("sala T", h);
+    const onExhausted = vi.fn();
+    let calls = 0;
+    const start = vi.fn(async () => { if (++calls === 1) throw new Error("leitura da conferência falhou"); });
+    room.run("start_game", start, startOptions(onExhausted));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(h.recover).not.toHaveBeenCalled(); // a recuperação da sala não roda para o início
+    version = 3; // reconnect_game gravou a marca de retorno
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(start).toHaveBeenCalledTimes(2);
+    expect(room.failures).toBe(0);
+    expect(room.pending()).toMatchObject({ busy: [], failing: [], retries: [] });
+    expect(onExhausted).not.toHaveBeenCalled();
+    expect(vi.mocked(console.log).mock.calls.some(args => String(args[0]).includes("descartada"))).toBe(false);
+  });
+
+  it("sem a marca durável (como no afe6bfb), a mesma mudança de versão descarta o início", async () => {
+    let version: number | null = 2;
+    const h = hooks({ version: () => version });
+    const room = new RoomTaskController("sala T", h);
+    let calls = 0;
+    const start = vi.fn(async () => { if (++calls === 1) throw new Error("leitura da conferência falhou"); });
+    room.run("start_game", start, { recover: async () => {}, onExhausted: vi.fn() });
+    await vi.advanceTimersByTimeAsync(0);
+    version = 3;
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(console.log).mock.calls.some(args => String(args[0]).includes("start_game descartada"))).toBe(true);
+  });
+
+  it("falha permanente: o orçamento continua valendo, avisa uma vez e para (mesmo com a versão mudando)", async () => {
+    let version = 2;
+    const h = hooks({ version: () => version });
+    const room = new RoomTaskController("sala T", h);
+    const onExhausted = vi.fn();
+    const start = vi.fn(async () => { version += 1; throw new Error("leitura da conferência falhou"); });
+    room.run("start_game", start, startOptions(onExhausted));
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS * (ROOM_TASK_MAX_FAILURES + 2));
+    expect(start).toHaveBeenCalledTimes(ROOM_TASK_MAX_FAILURES);
+    expect(onExhausted).toHaveBeenCalledTimes(1);
+    expect(room.unavailable).toBe(false);
+    expect(room.pending()).toMatchObject({ busy: [], failing: [], retries: [] });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("pedido repetido de início durante a espera não roda outra vez em paralelo", async () => {
+    const h = hooks({ version: () => 2 });
+    const room = new RoomTaskController("sala T", h);
+    let calls = 0;
+    const start = vi.fn(async () => { if (++calls === 1) throw new Error("leitura da conferência falhou"); });
+    room.run("start_game", start, startOptions(vi.fn()));
+    await vi.advanceTimersByTimeAsync(0);
+    room.run("start_game", start, startOptions(vi.fn())); // outro join_room no meio
+    await vi.advanceTimersByTimeAsync(ROOM_TASK_RETRY_MS);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
+});

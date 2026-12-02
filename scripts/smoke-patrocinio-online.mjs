@@ -1154,6 +1154,146 @@ try {
         }
       });
     }
+
+    // ── 4g. A versão da sala muda na espera da nova tentativa (rodada 8) ──
+    // A leitura de confirmStart falha; antes da nova tentativa, uma atualização legítima
+    // muda a versão da sala nesta instância e a partida continua ativa. A nova tentativa
+    // não pode ser descartada: cada jogador recebe um game_started, com a partida gravada.
+    /** Prazo, patrocinador e cartas de um snapshot (o que o anúncio não pode mudar). */
+    const dealt = snap => JSON.stringify({ release: snap.state.sponsorReleaseAt, sponsor: snap.state.sponsorAd ?? null, hands: snap.state.hands });
+    async function waitAllStarted(startLog, count, timeoutMs = 15_000) {
+      const until = Date.now() + timeoutMs;
+      while (new Set(startLog.map(([who]) => who)).size < count && Date.now() < until) await sleep(50);
+      await sleep(2500); // um anúncio a mais apareceria aqui
+    }
+
+    for (const [mode, count] of [["1v1", 2], ["2v2", 4], ["3v3", 6]]) {
+      await step(`conferência falha e um jogador reconecta sem sair (${mode}): a nova tentativa anuncia`, async () => {
+        const observer = await newUser(`Reconecta ${mode} Contador`);
+        const players = await playersFor(`Reconecta ${mode}`, count);
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(tags(players), "game_started");
+        const errors = collect(tags(players), "game_error");
+        try {
+          const { code, lastJoin } = await startWithReadFault(mode, players, 1);
+          await waitReadFaults(code, 1, 15_000);
+          const atFailure = await snapshotOf(code);
+          const who = players[1];
+          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          const rec = await emit(who.socket, "reconnect_game", {});
+          assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+          await st.catch(() => null);
+          const afterReconnect = await snapshotOf(code);
+          const startsBeforeRetry = startLog.length;
+          await waitAllStarted(startLog, count);
+          await lastJoin.catch(() => null);
+          const final = await snapshotOf(code);
+          const inGameAfter = await inGameOn(observer, baseUrl);
+          report[`reconexaoNaEspera${mode}`] = {
+            sala: code,
+            falhasNaLeitura: readFaults(code).length,
+            versaoNaFalha: atFailure.version,
+            depoisDaReconexao: { versao: afterReconnect.version, evento: afterReconnect.lastEventId, status: afterReconnect.status },
+            gravadoNoFim: { versao: final.version, evento: final.lastEventId, status: final.status },
+            anunciadoAntesDaNovaTentativa: startsBeforeRetry,
+            gameStartedPorJogador: perPlayer(startLog, count),
+            contagemNoAnuncio: startLog[0] ? startLog[0][1].sponsorReleaseAt !== undefined : null,
+            avisos: errors.map(([w, d]) => [w, d?.code ?? d?.message]),
+            jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+          };
+          assert.equal(readFaults(code).length, 1, "a leitura de confirmStart falhou uma vez");
+          if (mode === "1v1") {
+            // 1x1: a reconexão grava a marca de retorno e a versão sobe.
+            assert.equal(afterReconnect.version, atFailure.version + 1, `reconexão gravou: versão ${atFailure.version} → ${afterReconnect.version}`);
+            assert.equal(afterReconnect.lastEventId, "reconnect:p2", "evento da reconexão");
+          } else {
+            // Equipes: a reconexão na mesma instância não grava (restoreTeamSeat só lê); a
+            // mudança de versão nas equipes é coberta pela etapa da jogada, abaixo.
+            assert.equal(afterReconnect.version, atFailure.version, `reconexão de equipe não grava: ${atFailure.version} → ${afterReconnect.version}`);
+          }
+          assert.equal(afterReconnect.status, "active", "partida continua ativa");
+          assert.equal(startsBeforeRetry, 0, "nada anunciado antes da nova tentativa");
+          assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
+          assert.equal(final.status, "active", "partida ativa depois do anúncio");
+          assert.equal(final.version, afterReconnect.version, "o anúncio não grava nada");
+          assert.equal(dealt(final), dealt(atFailure), "mesmas cartas, mesmo patrocinador, mesmo prazo");
+          assert.equal(errors.length, 0, `sem aviso de erro: ${JSON.stringify(errors.map(([w, d]) => [w, d?.code ?? d?.message]))}`);
+          assert.ok(inGameAfter - inGameBefore <= count, `contador somou mais de uma vez: ${inGameBefore} → ${inGameAfter}`);
+          log(`conferência falhou e ${mode === "1v1" ? "a reconexão subiu a versão" : "houve reconexão"} na espera (${mode}): um anúncio por jogador`);
+        } finally {
+          disarmReadFault();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
+
+    for (const [mode, count] of [["2v2", 4], ["3v3", 6]]) {
+      await step(`conferência falha e a mesa grava uma jogada na espera (${mode}): a nova tentativa anuncia`, async () => {
+        const observer = await newUser(`Jogada Espera ${mode} Contador`);
+        const players = await playersFor(`Jogada Espera ${mode}`, count);
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(tags(players), "game_started");
+        const errors = collect(tags(players), "game_error");
+        try {
+          // Duas falhas: a jogada só vale depois do prazo (~5s), e a 2ª tentativa sai ~3s depois
+          // da 1ª falha. A jogada entra entre a 2ª falha e a 3ª tentativa.
+          const { code, lastJoin } = await startWithReadFault(mode, players, 2);
+          await waitReadFaults(code, 1, 15_000);
+          const atFailure = await snapshotOf(code);
+          // Todos reconectam em A (a mesa reenvia o estado com a mão de cada um).
+          const states = [];
+          for (const p of players) {
+            const [st] = quiet([waitFor(p.socket, "game_state", 5000, s => s?.reconnected === true)]);
+            const rec = await emit(p.socket, "reconnect_game", {});
+            assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+            states.push(await st);
+          }
+          const turnIdx = states.findIndex(s => s.turn === s.myRole);
+          assert.ok(turnIdx >= 0, "alguém tem a vez");
+          await waitReadFaults(code, 2, 15_000);
+          const startsBeforeRetry = startLog.length;
+          const wait = atFailure.state.sponsorReleaseAt - Date.now() + 200;
+          if (wait > 0) await sleep(wait);
+          const card = states[turnIdx].myHand[0].id;
+          const played = await emit(players[turnIdx].socket, "team_play_card", { cardId: card });
+          assert.equal(played?.ok, true, `jogada depois do prazo: ${JSON.stringify(played)}`);
+          const afterPlay = await snapshotOf(code);
+          const startsAtPlay = startLog.length;
+          await waitAllStarted(startLog, count);
+          await lastJoin.catch(() => null);
+          const final = await snapshotOf(code);
+          const inGameAfter = await inGameOn(observer, baseUrl);
+          report[`jogadaNaEspera${mode}`] = {
+            sala: code,
+            falhasNaLeitura: readFaults(code).length,
+            versaoNaFalha: atFailure.version,
+            depoisDaJogada: { versao: afterPlay.version, evento: afterPlay.lastEventId, status: afterPlay.status },
+            gravadoNoFim: { versao: final.version, evento: final.lastEventId, status: final.status },
+            anunciadoAntesDaJogada: startsAtPlay,
+            gameStartedPorJogador: perPlayer(startLog, count),
+            avisos: errors.map(([w, d]) => [w, d?.code ?? d?.message]),
+            jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+          };
+          assert.equal(startsBeforeRetry, 0, "nada anunciado depois da 2ª falha");
+          assert.equal(startsAtPlay, 0, "nada anunciado antes da jogada (a 3ª tentativa vem depois)");
+          assert.equal(readFaults(code).length, 2, "a leitura de confirmStart falhou duas vezes");
+          assert.equal(afterPlay.version, atFailure.version + 1, `jogada gravada: versão ${atFailure.version} → ${afterPlay.version}`);
+          assert.equal(afterPlay.lastEventId, `team_play_card:${card}`, "evento da jogada");
+          assert.equal(afterPlay.status, "active", "partida continua ativa");
+          assert.deepEqual(perPlayer(startLog, count), Array(count).fill(1), `um game_started por jogador: ${JSON.stringify(perPlayer(startLog, count))}`);
+          assert.equal(final.version, afterPlay.version, "o anúncio não grava nada (nem volta a jogada)");
+          assert.equal(JSON.stringify(final.state), JSON.stringify(afterPlay.state), "anunciada a partida com a jogada gravada");
+          assert.equal(final.state.sponsorReleaseAt, atFailure.state.sponsorReleaseAt, "mesmo prazo");
+          assert.equal(JSON.stringify(final.state.sponsorAd ?? null), JSON.stringify(atFailure.state.sponsorAd ?? null), "mesmo patrocinador");
+          assert.equal(errors.length, 0, `sem aviso de erro: ${JSON.stringify(errors.map(([w, d]) => [w, d?.code ?? d?.message]))}`);
+          assert.ok(inGameAfter - inGameBefore <= count, `contador somou mais de uma vez: ${inGameBefore} → ${inGameAfter}`);
+          log(`conferência falhou e a jogada subiu a versão na espera (${mode}): um anúncio por jogador`);
+        } finally {
+          disarmReadFault();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
   }
 
   // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────

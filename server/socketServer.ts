@@ -2786,6 +2786,14 @@ function startGameTask(io: Server, code: string) {
   oneVsOneTasks(io, room).run("start_game", () => startGame(io, code), {
     // A nova tentativa é que adota um snapshot já gravado; a sala não é restaurada antes.
     recover: async () => {},
+    // A versão da sala pode mudar na espera da nova tentativa por motivo legítimo (a
+    // reconexão grava a marca de retorno, uma jogada depois do prazo grava a jogada):
+    // isso não torna o anúncio desnecessário. Repetir startGame é seguro: sai se a
+    // partida já foi anunciada, adota o snapshot gravado (versão mais nova) sem gravar
+    // outro, não reabre partida encerrada e confere a sala antes de anunciar. Por isso
+    // a tarefa não é descartada por mudança de versão; o orçamento de falhas e o aviso
+    // ao esgotar continuam valendo.
+    durable: true,
     onExhausted: () => io.to(code).emit("game_error", { message: "Não foi possível preparar a partida on-line. Tente novamente." }),
   });
 }
@@ -2796,6 +2804,8 @@ function startTeamGameTask(io: Server, code: string) {
   teamRoomTasks(io, room).run("start_game", () => startTeamGame(io, code), {
     // A nova tentativa é que adota um snapshot já gravado; a sala não é restaurada antes.
     recover: async () => {},
+    // Não descartada por mudança de versão (ver startGameTask).
+    durable: true,
     onExhausted: () => io.to(code).emit("game_error", { message: "Não foi possível preparar a partida por equipes." }),
   });
 }
