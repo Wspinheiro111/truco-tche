@@ -15,6 +15,26 @@ import {
 import { storagePut } from "./storage";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
+import { brToday, isValidCpfCnpj, normalizeDocument, publicSponsor, sponsorsRunningOn } from "./sponsorRules";
+
+// Dados internos do patrocínio: só o painel vê, nunca vão para o jogo.
+const privateFields = {
+  sponsorshipValueCents: z.number().int().min(0).max(1_000_000_000).nullable().optional(),
+  contactName: z.string().trim().max(200).nullable().optional(),
+  contactPhone: z.string().trim().max(40).nullable().optional(),
+  contactEmail: z.union([z.string().trim().email().max(200), z.literal("")]).nullable().optional()
+    .transform(v => (v === "" ? null : v)),
+  paymentStatus: z.enum(["pendente", "pago"]).optional(),
+  notes: z.string().max(2000).nullable().optional(),
+  document: z.union([z.string().refine(isValidCpfCnpj, "CNPJ ou CPF inválido"), z.literal("")])
+    .nullable().optional()
+    .transform(v => (v ? normalizeDocument(v) : v === "" ? null : v)),
+  plan: z.enum(["ouro", "prata", "bronze"]).optional(),
+};
+
+// O formulário do painel (runtime legado) manda "Ativo" como 1/0; a coluna é booleana.
+// Sem aceitar 1/0, salvar pelo painel falhava com "expected boolean".
+const activeFlag = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform(v => v === true || v === 1);
 
 const sponsorUrl = z.string().url().refine(value => new URL(value).protocol === "https:", "URL de patrocinador deve usar HTTPS");
 
@@ -23,13 +43,9 @@ export const sponsorRouter = router({
    * Public: list active sponsors for game banners.
    */
   listActive: publicProcedure.query(async () => {
-    const all = await listActiveSponsors();
-    const today = new Date().toISOString().slice(0, 10);
-    return all.filter(s => {
-      if (s.startDate && s.startDate > today) return false;
-      if (s.endDate && s.endDate < today) return false;
-      return true;
-    });
+    // Mesmo critério do início da partida online: datas no horário de Brasília
+    // e só os campos que o jogo precisa.
+    return sponsorsRunningOn(await listActiveSponsors(), brToday()).map(publicSponsor);
   }),
 
   /**
@@ -79,10 +95,11 @@ export const sponsorRouter = router({
         mediaType: z.enum(["image", "video"]).default("image"),
         linkUrl: sponsorUrl.nullable().optional(),
         position: z.enum(["top", "bottom"]).default("bottom"),
-        active: z.boolean().default(true),
+        active: activeFlag.default(true),
         displayOrder: z.number().min(0).default(0),
         slideDuration: z.number().min(3).max(60).default(8),
         dailyImpressionGoal: z.number().min(0).default(0),
+        ...privateFields,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })
@@ -104,10 +121,11 @@ export const sponsorRouter = router({
         mediaType: z.enum(["image", "video"]).optional(),
         linkUrl: sponsorUrl.nullable().optional(),
         position: z.enum(["top", "bottom"]).optional(),
-        active: z.boolean().optional(),
+        active: activeFlag.optional(),
         displayOrder: z.number().min(0).optional(),
         slideDuration: z.number().min(3).max(60).optional(),
         dailyImpressionGoal: z.number().min(0).optional(),
+        ...privateFields,
         startDate: z.string().nullable().optional(),
         endDate: z.string().nullable().optional(),
       })

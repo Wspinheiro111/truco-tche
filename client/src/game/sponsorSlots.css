@@ -1,0 +1,61 @@
+/* Espaços de patrocinador (sponsorSlots.ts) — tudo com prefixo tt-sp- */
+
+/* 1. Carrossel lateral — só no computador, à direita da mesa */
+.tt-sp-side{
+  display:none;position:fixed;right:16px;top:50%;transform:translateY(-50%);z-index:40;
+  width:clamp(170px,14vw,230px);padding:.7rem .7rem .55rem;border-radius:14px;
+  background:rgba(30,18,10,.92);border:2px solid #7b4c2c;box-shadow:0 10px 24px rgba(0,0,0,.45);
+  font-family:system-ui,sans-serif;
+}
+.tt-sp-side.on{display:block}
+.tt-sp-side.blocked{visibility:hidden;pointer-events:none}
+@media (max-width:1199px){.tt-sp-side{display:none!important}}
+.tt-sp-side-ttl{
+  font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1rem;color:#f0b93a;margin-bottom:.5rem;letter-spacing:.02em;
+}
+.tt-sp-side-slot{aspect-ratio:1/1;border-radius:10px;overflow:hidden;background:#140c06}
+.tt-sp-side-card{display:flex;width:100%;height:100%;align-items:center;justify-content:center;animation:ttSpFade .6s ease}
+a.tt-sp-side-card{cursor:pointer}
+.tt-sp-side-card img,.tt-sp-side-card video{width:100%;height:100%;object-fit:contain}
+.tt-sp-dots{display:flex;justify-content:center;gap:5px;margin-top:.5rem;min-height:6px}
+.tt-sp-dots span{width:6px;height:6px;border-radius:50%;background:rgba(240,185,58,.3)}
+.tt-sp-dots span.on{background:#f0b93a}
+
+/* 2. Contagem no início da partida */
+.tt-sp-count{
+  position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 50% 40%,#1f5a3a 0%,#0f2f1f 60%,#08170f 100%);
+  font-family:system-ui,sans-serif;padding:1rem;
+}
+.tt-sp-count-box{
+  width:min(420px,100%);text-align:center;padding:1.3rem 1.2rem 1.1rem;border-radius:22px;
+  background:rgba(30,18,10,.94);border:3px solid #7b4c2c;box-shadow:0 18px 40px rgba(0,0,0,.55);
+}
+.tt-sp-count-ttl{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:clamp(1.15rem,5vw,1.5rem);color:#f0b93a;margin-bottom:.9rem}
+.tt-sp-count-card{display:flex;align-items:center;justify-content:center;aspect-ratio:16/10;border-radius:14px;overflow:hidden;background:#140c06}
+.tt-sp-count-card img,.tt-sp-count-card video{width:100%;height:100%;object-fit:contain}
+.tt-sp-count-num{
+  margin:1rem auto .3rem;width:74px;height:74px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:2.6rem;color:#2a1a10;background:#f0b93a;
+  box-shadow:0 5px 0 rgba(0,0,0,.35);
+}
+.tt-sp-count-num.pop{animation:ttSpPop .35s ease}
+.tt-sp-count-sub{color:#e8dcc4;font-size:.85rem;opacity:.85}
+
+/* Painel: aviso no formulário */
+.tt-sp-form-hint{margin:-.2rem 0 .7rem;font-size:.75rem;line-height:1.4;color:#5c4a38;text-align:left}
+
+@keyframes ttSpFade{from{opacity:0}to{opacity:1}}
+@keyframes ttSpPop{0%{transform:scale(.6)}70%{transform:scale(1.12)}100%{transform:scale(1)}}
+@media (prefers-reduced-motion:reduce){.tt-sp-side-card,.tt-sp-count-num.pop{animation:none}}
+
+/* Painel: dados do patrocinador */
+.tt-sp-extra{display:flex;flex-direction:column;gap:.55rem}
+.tt-sp-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+.tt-sp-extra textarea{resize:vertical;font-family:inherit}
+.tt-sp-row-extra{color:#c9b98f;font-size:.7rem;margin-top:.15rem}
+.tt-sp-row-extra.pendente{color:#f0b93a}
+.tt-sp-expiring{
+  margin:0 0 .7rem;padding:.6rem .8rem;border-radius:10px;font-size:.8rem;line-height:1.35;
+  background:rgba(240,185,58,.12);border:1px solid #f0b93a;color:#f7e7c4;
+}
