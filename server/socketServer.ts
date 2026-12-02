@@ -14,13 +14,14 @@ import {
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
-import { eq, and, or, desc, gte, sql } from "drizzle-orm";
+import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
 import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
+import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
@@ -540,6 +541,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
   // Execute apenas na inicialização: Cloud Run pode suspender instâncias e
   // timers recorrentes não são fonte de verdade para limpeza ou recuperação.
   void cleanupStaleRooms();
+
+  // Avisos do campeonato para os jogadores ligados a esta instância (P2-17-15): o
+  // sorteio, a chave, o confronto pronto e o campeão podem ter saído de outra instância.
+  const relayTimer = setInterval(() => {
+    void relayTournamentNotices(io).catch(error => console.error('[Tournament] Repasse de avisos falhou:', error));
+  }, TOURNAMENT_RELAY_INTERVAL_MS);
+  relayTimer.unref?.();
+  httpServer.once("close", () => clearInterval(relayTimer));
 
   // Sockets parados também saem quando a sessão é encerrada em outra instância.
   const sessionSweep = setInterval(() => {
@@ -1979,8 +1988,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
           .orderBy(desc(onlineRooms.createdAt))
           .limit(1);
         if (!matchRoom) return cb?.({ found: false });
+        // Mesa já em jogo, mas a partida pode ter começado noutra instância e ainda não
+        // ter o estado gravado: só dá para entrar (reconnect_game) quando ele existe.
+        const snapshot = matchRoom.status === "playing" ? await getActiveOnlineGameByRoom(matchRoom.code) : null;
         cb?.({
           found: true,
+          ready: matchRoom.status !== "playing" || snapshot?.status === "active",
           tournamentId: matchRoom.tournamentId,
           roomCode: matchRoom.code,
           status: matchRoom.status,
@@ -2983,6 +2996,59 @@ async function prepareTournamentRound(
       tournamentId,
     });
     match.roomCode = roomCode;
+  }
+}
+
+/** O que esta instância já repassou, por campeonato e jogador (`${tournamentId}:${userId}`). */
+const tournamentRelaySeen = new Map<string, RelaySeen>();
+let tournamentRelayRunning = false;
+
+/**
+ * Repasse dos avisos do campeonato entre instâncias (ver tournamentRelay.ts): para cada
+ * jogador ligado a esta instância e inscrito num campeonato em andamento (ou que acabou
+ * há pouco), manda o que ele ainda não recebeu daqui, lido do banco.
+ */
+async function relayTournamentNotices(io: Server) {
+  if (tournamentRelayRunning) return;
+  tournamentRelayRunning = true;
+  try {
+    const socketsByUser = new Map<number, string[]>();
+    socketToUser.forEach((user, socketId) => {
+      const list = socketsByUser.get(user.userId) ?? [];
+      list.push(socketId);
+      socketsByUser.set(user.userId, list);
+    });
+    if (socketsByUser.size === 0) return;
+    const database = await getDb();
+    if (!database) return;
+    const rows = await database.select({
+      id: onlineTournaments.id,
+      status: onlineTournaments.status,
+      bracketData: onlineTournaments.bracketData,
+      completedAt: onlineTournaments.completedAt,
+      championCertificateUrl: onlineTournaments.championCertificateUrl,
+      userId: onlineTournamentPlayers.userId,
+    }).from(onlineTournamentPlayers)
+      .innerJoin(onlineTournaments, eq(onlineTournaments.id, onlineTournamentPlayers.tournamentId))
+      .where(and(
+        inArray(onlineTournamentPlayers.userId, Array.from(socketsByUser.keys())),
+        or(
+          eq(onlineTournaments.status, "active"),
+          and(eq(onlineTournaments.status, "completed"), gte(onlineTournaments.completedAt, new Date(Date.now() - TOURNAMENT_RELAY_COMPLETED_WINDOW_MS))),
+        ),
+      ));
+    const now = Date.now();
+    for (const row of rows) {
+      const key = `${row.id}:${row.userId}`;
+      const { events, seen } = planTournamentRelay(row, row.userId, tournamentRelaySeen.get(key) ?? emptyRelaySeen(), now);
+      tournamentRelaySeen.set(key, seen);
+      for (const socketId of socketsByUser.get(row.userId) ?? []) {
+        for (const { event, payload } of events) io.to(socketId).emit(event, payload);
+      }
+    }
+    if (tournamentRelaySeen.size > 5000) tournamentRelaySeen.clear();
+  } finally {
+    tournamentRelayRunning = false;
   }
 }
 

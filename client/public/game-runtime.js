@@ -6609,7 +6609,18 @@ function ensureSocket() {
     loadOnlineTournaments();
   });
 
+  // Um aviso do campeonato pode chegar duas vezes: da instância que sorteou e do repasse
+  // entre instâncias (server/tournamentRelay.ts). O segundo não repete toque nem download.
+  const tournamentNoticeSeen = window._tournamentNoticeSeen = window._tournamentNoticeSeen || new Set();
+  const firstTournamentNotice = (kind, id) => {
+    const key = `${kind}:${id}`;
+    if (tournamentNoticeSeen.has(key)) return false;
+    tournamentNoticeSeen.add(key);
+    return true;
+  };
+
   sio.on('tournament_started', (data) => {
+    if (!firstTournamentNotice('started', data?.tournamentId)) { startTournamentMatchMonitor(); return; }
     toast('🏆 Campeonato iniciado! Prepare-se para sua partida, tchê!', 'win');
     SFX.win && SFX.win();
     loadOnlineTournaments();
@@ -6621,8 +6632,20 @@ function ensureSocket() {
   });
 
   let tournamentMatchMonitor = null;
+  // Entrada no confronto, igual em qualquer instância: o aviso (ou a consulta periódica)
+  // diz a mesa; o anfitrião recupera a sala e o convidado ocupa a vaga uma vez; quando a
+  // mesa já está em jogo, a entrada é pelo estado gravado (reconnect_game), que pode
+  // demorar um pouco se a partida começou noutra instância. A consulta periódica segue
+  // até o jogador estar sentado nesta mesa; não para no primeiro aviso.
+  const tournamentEntry = { room: null, step: null, busy: false, warned: false };
+  const seatedInTournamentRoom = (roomCode) => Boolean(roomCode)
+    && sioGameState && sioGameState.roomCode === roomCode && sioGameState.phase !== 'game_over';
   function enterTournamentMatch(data) {
     if (!data?.roomCode) return;
+    startTournamentMatchMonitor();
+    if (seatedInTournamentRoom(data.roomCode)) { stopTournamentMatchMonitor(); return; }
+    if (tournamentEntry.room !== data.roomCode) Object.assign(tournamentEntry, { room: data.roomCode, step: null, busy: false, warned: false });
+    if (tournamentEntry.busy) return;
     // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
     const takeSeat = () => {
       // O resultado da rodada anterior não pode ficar por cima da mesa nova.
@@ -6634,22 +6657,38 @@ function ensureSocket() {
       sioOpponentName = data.opponentName || sioOpponentName;
     };
     if (data.status === 'playing') {
+      // A partida começou noutra instância e o estado ainda não foi gravado: espera a
+      // próxima consulta, sem aviso de erro.
+      if (data.ready === false) return;
       show('online-game');
+      tournamentEntry.busy = true;
       sio.emit('reconnect_game', {}, (result) => {
-        if (!result?.success) { toast(result?.error || 'Confronto iniciado; sincronizando a mesa...', 'info'); return; }
+        tournamentEntry.busy = false;
+        if (!result?.success) {
+          if (!tournamentEntry.warned) toast('Confronto iniciado; sincronizando a mesa...', 'info');
+          tournamentEntry.warned = true;
+          return;
+        }
         takeSeat();
         if (result.role) sioRole = result.role;
       });
       return;
     }
+    // Sala ainda esperando: cada lado faz a sua parte uma vez por mesa.
+    const step = data.role === 'host' ? 'recover' : 'join';
+    if (tournamentEntry.step === step) return;
     const enterMatch = data.role === 'host'
       ? (done) => sio.emit('recover_waiting_room', { code: data.roomCode }, done)
       : (done) => sio.emit('join_room', { code: data.roomCode }, done);
+    tournamentEntry.busy = true;
     enterMatch((result) => {
+      tournamentEntry.busy = false;
       if (result?.error || result?.found === false) {
-        toast(result?.error || 'Não foi possível preparar teu confronto do torneio.', 'warn');
+        if (!tournamentEntry.warned) toast(result?.error || 'Não foi possível preparar teu confronto do torneio.', 'warn');
+        tournamentEntry.warned = true;
         return;
       }
+      tournamentEntry.step = step;
       takeSeat();
       toast(`🏆 Confronto pronto contra ${data.opponentName || 'adversário'}!`, 'win');
       show('online-game');
@@ -6659,14 +6698,18 @@ function ensureSocket() {
     });
   }
 
+  function stopTournamentMatchMonitor() {
+    if (tournamentMatchMonitor) {
+      clearInterval(tournamentMatchMonitor);
+      tournamentMatchMonitor = null;
+    }
+  }
+
   function monitorTournamentMatch() {
     if (!sio || !sioConnected || !sioAuthenticated) return;
+    if (seatedInTournamentRoom(tournamentEntry.room)) { stopTournamentMatchMonitor(); return; }
     sio.emit('get_tournament_match', {}, (result) => {
       if (!result?.found || !result.roomCode) return;
-      if (tournamentMatchMonitor) {
-        clearInterval(tournamentMatchMonitor);
-        tournamentMatchMonitor = null;
-      }
       enterTournamentMatch(result);
     });
   }
@@ -6681,10 +6724,6 @@ function ensureSocket() {
   // Cada confronto da chave possui uma mesa privada persistida. O anfitrião
   // recupera a sala e o adversário ocupa a vaga convidada automaticamente.
   sio.on('tournament_match_ready', (data) => {
-    if (tournamentMatchMonitor) {
-      clearInterval(tournamentMatchMonitor);
-      tournamentMatchMonitor = null;
-    }
     enterTournamentMatch(data);
   });
 
@@ -6710,6 +6749,7 @@ function ensureSocket() {
   });
 
   sio.on('tournament_completed', (data) => {
+    if (!firstTournamentNotice('completed', data?.tournamentId)) return;
     toast('🏆 Torneio encerrado! Campeão: ' + (data.championName || 'Desconhecido'), 'win');
     SFX.win && SFX.win();
     loadOnlineTournaments();
