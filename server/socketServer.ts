@@ -24,7 +24,7 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseSnapshot, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
+import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -65,6 +65,12 @@ interface RoomData {
   turnTimerPlayer: Player | null;
   /** Versão do snapshot no banco para controlar concorrência entre instâncias. */
   snapshotVersion: number | null;
+  /**
+   * false enquanto o início desta sala (com prazo a fechar ou adotado do banco) ainda
+   * não foi anunciado aqui: o contador de jogadores em jogo só sobe no anúncio, então
+   * um fim antes dele não desconta. undefined: como sempre foi (desconta no fim).
+   */
+  countedInGame?: boolean;
   /** Marca que o encerramento já foi anunciado e gravado nesta instância. */
   gameEnded?: boolean;
   /** O fim é por W.O. (tolerância de reconexão esgotada). Vai para a obrigação do resultado. */
@@ -88,6 +94,12 @@ interface TeamRoomData {
   turnTimer: ReturnType<typeof setTimeout> | null;
   startTime: number;
   snapshotVersion: number | null;
+  /**
+   * false enquanto o início desta sala (com prazo a fechar ou adotado do banco) ainda
+   * não foi anunciado aqui: o contador de jogadores em jogo só sobe no anúncio, então
+   * um fim antes dele não desconta. undefined: como sempre foi (desconta no fim).
+   */
+  countedInGame?: boolean;
   endAnnounced?: boolean;
   resultObligation?: OnlineResultObligation | null;
 }
@@ -1095,7 +1107,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!room.state) return;
       if (!room.endAnnounced) {
         room.endAnnounced = true;
-        playersInGame = Math.max(0, playersInGame - room.maxPlayers);
+        if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - room.maxPlayers);
         io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
         room.participants.forEach(participant => userToRoom.delete(participant.userId));
         broadcastOnlineStats();
@@ -2212,15 +2224,16 @@ async function startGame(io: Server, code: string) {
   }
   // Já começou (nesta tentativa ou numa anterior que terminou).
   if (room.state && room.snapshotVersion !== null) return;
+  // Até o anúncio, esta sala não conta jogadores em jogo (ver countedInGame).
+  room.countedInGame = false;
 
   // Uma tentativa anterior pode ter gravado o snapshot e falhado depois: a partida
   // gravada é adotada, sem distribuir outras cartas nem criar outro registro.
   const existing = await snapshotByRoom(room.code);
   if (existing?.status === "active" && existing.player1Id === room.userMap.p1 && existing.player2Id === room.userMap.p2) {
-    room.state = JSON.parse(existing.stateJson) as GameState;
-    room.snapshotVersion = existing.version;
+    adoptSnapshot(room, { state: JSON.parse(existing.stateJson) as GameState, version: existing.version });
     room.startTime = existing.createdAt ? new Date(existing.createdAt).getTime() : Date.now();
-    announceGameStarted(io, room);
+    if (await confirmStart(io, room, rooms)) announceGameStarted(io, room);
     return;
   }
   // O código da sala é único e o snapshot nunca é apagado: um snapshot encerrado desta
@@ -2240,6 +2253,8 @@ async function startGame(io: Server, code: string) {
   // prazo ser fechado no banco (settleRelease), então nada provisório é publicado.
   const provisional = isReleasePending(state);
   room.state = provisional ? null : state;
+  // Sem patrocinador, o início segue como sempre foi (sem conferência antes do anúncio).
+  if (!provisional) room.countedInGame = undefined;
   room.startTime = Date.now();
 
   try {
@@ -2259,7 +2274,7 @@ async function startGame(io: Server, code: string) {
     else {
       const settled = await settleRelease(room.code, { state, version: 1, status: "active" }, releaseStore<GameState>());
       if (settled.status !== "active") return endedBeforeStart(io, room);
-      adoptSettled(room, settled);
+      adoptSnapshot(room, settled);
     }
   } catch (error) {
     // O controlador da sala registra, tenta de novo e avisa os jogadores se desistir.
@@ -2267,27 +2282,57 @@ async function startGame(io: Server, code: string) {
     room.snapshotVersion = null;
     throw error;
   }
+  if (provisional && !await confirmStart(io, room, rooms)) return;
   announceGameStarted(io, room);
 }
 
 /**
- * Prazo fechado: a sala fica com ele. Se uma reconexão nesta instância já hidratou a
- * sala com uma versão mais nova (ela também passa pelo fechamento), fica a mais nova.
+ * Estado lido do banco para o início (prazo fechado ou snapshot adotado): a sala fica
+ * com ele, a não ser que uma reconexão nesta instância já tenha posto na sala uma
+ * versão igual ou mais nova (ela também vem do banco, já fechada): essa fica.
  */
-function adoptSettled<S extends GameState | TeamGameState>(room: { state: S | null; snapshotVersion: number | null }, settled: ReleaseSnapshot<S>) {
-  if (room.snapshotVersion !== null && room.state && room.snapshotVersion > settled.version) return;
-  room.state = settled.state;
-  room.snapshotVersion = settled.version;
+function adoptSnapshot<S extends GameState | TeamGameState>(room: { state: S | null; snapshotVersion: number | null }, read: { state: S; version: number }) {
+  if (room.snapshotVersion !== null && room.state && room.snapshotVersion >= read.version) return;
+  room.state = read.state;
+  room.snapshotVersion = read.version;
 }
 
 /**
  * A partida terminou (alguém saiu por outra instância) antes de o início fechar: não
  * é anunciada nem conta jogadores; quem ainda está nesta instância recebe o aviso.
+ * Se o fim aconteceu nesta instância (a sala já tem o estado encerrado), ela mesma já
+ * avisou os jogadores e cuida do resultado: nada a fazer aqui.
  */
-function endedBeforeStart(io: Server, room: { code: string; state: unknown; snapshotVersion: number | null }) {
+function endedBeforeStart(io: Server, room: { code: string; state: GameState | TeamGameState | null; snapshotVersion: number | null }) {
+  if (room.state?.phase === "game_over") return;
   room.state = null;
   room.snapshotVersion = null;
   io.to(room.code).emit("game_error", { code: "match_ended", message: "A partida foi encerrada antes de começar." });
+}
+
+/**
+ * Conferência logo antes de anunciar o início (fechamento do prazo ou adoção do
+ * snapshot), porque cada espera no banco abre uma janela para reconexão e saída:
+ * - a sala tem de ser ainda a registrada (não removida nem trocada);
+ * - o snapshot no banco tem de estar ativo; encerrado, não anuncia nem reabre;
+ * - fica a versão mais nova (a da sala, se uma reconexão já a trouxe, ou a do banco);
+ * - o estado efetivo não pode estar encerrado.
+ * Nada é gravado aqui. Depois da última espera, o anúncio é síncrono.
+ */
+async function confirmStart<R extends RoomData | TeamRoomData>(io: Server, room: R, registry: Map<string, R>): Promise<boolean> {
+  if (registry.get(room.code) !== room) return false;
+  const latest = await getActiveOnlineGameByRoom(room.code);
+  if (registry.get(room.code) !== room) return false;
+  if (!latest) {
+    console.error(`[startGame] snapshot da sala ${room.code} sumiu antes do anúncio`);
+    return false;
+  }
+  if (latest.status !== "active") {
+    endedBeforeStart(io, room);
+    return false;
+  }
+  adoptSnapshot(room as { state: GameState | TeamGameState | null; snapshotVersion: number | null }, { state: JSON.parse(latest.stateJson) as GameState | TeamGameState, version: latest.version });
+  return !!room.state && room.state.phase !== "game_over";
 }
 
 /** Snapshot do banco com o prazo da liberação já fechado (nunca o provisório). */
@@ -2332,6 +2377,7 @@ function openingPayload(state: GameState | TeamGameState | null) {
 function announceGameStarted(io: Server, room: RoomData) {
   const code = room.code;
   playersInGame += 2; // Atomic counter: 2 players entered an active game
+  room.countedInGame = true;
 
   console.log(`[startGame] Starting game in room ${code}`);
   // IMPORTANTE: emitir game_started PRIMEIRO para o cliente mostrar a tela
@@ -2460,13 +2506,14 @@ async function startTeamGame(io: Server, code: string) {
   const players = Array.from(room.participants.values()).map(participant => ({ userId: participant.userId, userName: participant.userName, seat: participant.seat, team: participant.team }));
   // Snapshot gravado por uma tentativa anterior: adota a partida e grava os assentos
   // de novo (a gravação dos assentos substitui a anterior, então repetir não duplica).
+  // Até o anúncio, esta mesa não conta jogadores em jogo (ver countedInGame).
+  room.countedInGame = false;
   const existing = await snapshotByRoom(room.code);
   if (existing?.status === "active" && existing.player1Id === first.userId && existing.player2Id === second.userId) {
     await saveActiveOnlineGamePlayers(room.code, players);
-    room.state = JSON.parse(existing.stateJson) as TeamGameState;
-    room.snapshotVersion = existing.version;
+    adoptSnapshot(room, { state: JSON.parse(existing.stateJson) as TeamGameState, version: existing.version });
     room.startTime = existing.createdAt ? new Date(existing.createdAt).getTime() : Date.now();
-    announceTeamGameStarted(io, room);
+    if (await confirmStart(io, room, teamRooms)) announceTeamGameStarted(io, room);
     return;
   }
   // Snapshot encerrado desta mesa: a partida terminou antes de o início fechar (ver startGame).
@@ -2479,6 +2526,7 @@ async function startTeamGame(io: Server, code: string) {
   // Prazo provisório: a mesa só recebe o estado depois de fechado (ver startGame).
   const provisional = isReleasePending(state);
   room.state = provisional ? null : state;
+  if (!provisional) room.countedInGame = undefined;
   room.startTime = Date.now();
   try {
     const snapshot = await createActiveOnlineGame({
@@ -2498,19 +2546,21 @@ async function startTeamGame(io: Server, code: string) {
     else {
       const settled = await settleRelease(room.code, { state, version: 1, status: "active" }, releaseStore<TeamGameState>());
       if (settled.status !== "active") return endedBeforeStart(io, room);
-      adoptSettled(room, settled);
+      adoptSnapshot(room, settled);
     }
   } catch (error) {
     room.state = null;
     room.snapshotVersion = null;
     throw error;
   }
+  if (provisional && !await confirmStart(io, room, teamRooms)) return;
   announceTeamGameStarted(io, room);
 }
 
 function announceTeamGameStarted(io: Server, room: TeamRoomData) {
   const code = room.code;
   playersInGame += room.maxPlayers;
+  room.countedInGame = true;
   io.to(code).emit("game_started", { names: teamNames(room), mode: room.mode, teamGame: true, participants: Array.from(room.participants.values()), ...openingPayload(room.state) });
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
@@ -2810,7 +2860,7 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
     room.gameEnded = false;
     return false;
   }
-  playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
+  if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
 
   io.to(room.code).emit("game_over", {
     winner,

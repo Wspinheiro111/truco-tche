@@ -367,8 +367,9 @@ try {
     for (const s of [m.hStart, m.gStart]) {
       assert.deepEqual(Object.keys(s.sponsor).sort(), PUBLIC_KEYS, "game_started leva só os dados públicos");
       // Gravação lenta não come a contagem: a liberação é empurrada e gravada antes do
-      // anúncio. Só o tempo dessa única regravação sai dos 5s (banco rápido: ~0).
-      assert.ok(s.sponsorReleaseAt - s.serverNow >= (slowDb ? 4000 : 4850) && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
+      // anúncio. Saem dos 5s só duas idas e voltas ao banco: a gravação do prazo e a
+      // conferência da sala antes do anúncio (banco rápido: ~0; banco a +250ms: ~1s).
+      assert.ok(s.sponsorReleaseAt - s.serverNow >= (slowDb ? 3900 : 4850) && s.sponsorReleaseAt - s.serverNow <= 5000, `faltam ~5s: ${s.sponsorReleaseAt - s.serverNow}`);
     }
     assert.equal(m.hStart.sponsorReleaseAt, m.gStart.sponsorReleaseAt, "os dois recebem a mesma hora");
     const releaseAt = m.hStart.sponsorReleaseAt;
@@ -745,6 +746,192 @@ try {
         hs.disconnect(); gs.disconnect();
       }
     });
+  }
+
+  // ── 4e. Barreira na resposta do fechamento do prazo (e na adoção dos assentos) ──
+  // O UPDATE que fecha o prazo (lastEventId sponsor_release) termina no banco, mas a
+  // resposta só volta ao servidor A quando o teste libera. Nesse intervalo a partida é
+  // recuperada e encerrada; ao liberar, A não pode anunciar, reabrir nem contar jogadores.
+  if (barrierDir && secondUrl) {
+    /** Resultado gravado: linhas em onlineMatches (1x1) e a obrigação do resultado no snapshot. */
+    async function resultOf(code) {
+      const [[{ n }]] = await db.query("SELECT COUNT(*) AS n FROM `onlineMatches` WHERE `roomCode` = ?", [code]);
+      const snap = await snapshotOf(code);
+      const ob = snap?.state?.onlineResult?.obligation ?? snap?.state?.onlineResult ?? null;
+      return { partidas: Number(n), pendente: ob ? ob.pending ?? null : null, salaEncerrada: ob ? ob.roomFinished ?? null : null };
+    }
+    /** Cria a mesa/sala em A com a barreira armada; devolve o código e a última entrada (não esperada). */
+    async function startOnA(mode, players) {
+      if (mode === "1v1") {
+        const room = await emit(players[0].socket, "create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+        created.rooms.add(room.code);
+        return { code: room.code, lastJoin: quiet([emit(players[1].socket, "join_room", { code: room.code })])[0] };
+      }
+      const t = await emit(players[0].socket, "create_in_person_table", { mode });
+      assert.equal(t?.success, true, `mesa: ${t?.error}`);
+      created.rooms.add(t.code);
+      for (const p of players.slice(1, -1)) {
+        const r = await emit(p.socket, "join_room", { code: t.code, inPersonToken: t.inviteToken });
+        assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
+      }
+      return { code: t.code, lastJoin: quiet([emit(players.at(-1).socket, "join_room", { code: t.code, inPersonToken: t.inviteToken })])[0] };
+    }
+    /** Depois de liberar: nada anunciado, nada reaberto, contador igual, resultado único. */
+    // O contador de A é da instância inteira: partidas de etapas anteriores que acabam por
+    // W.O. podem descontar no meio. Por isso a conferência é que a liberação não somou
+    // nada (antes de liberar x depois) e que, no total da etapa, o contador não subiu.
+    async function checkNoStart({ label, code, mode, startLog, errors, ended, inGameBefore, inGameBeforeRelease, observer, extra = {} }) {
+      await sleep(3500);
+      const final = await snapshotOf(code);
+      const inGameAfter = await inGameOn(observer, baseUrl);
+      const result = await resultOf(code);
+      report[label] = {
+        sala: code,
+        encerradoNaBarreira: { status: ended.status, evento: ended.lastEventId, versao: ended.version },
+        gravadoNoFim: { status: final.status, evento: final.lastEventId, versao: final.version },
+        gameStartedEmA: startLog.map(([who]) => who),
+        avisosEmA: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
+        jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, antesDeLiberar: inGameBeforeRelease, depois: inGameAfter },
+        resultado: result,
+        ...extra,
+      };
+      assert.deepEqual(startLog.map(([who]) => who), [], `partida encerrada não é anunciada: ${startLog.length} game_started`);
+      assert.equal(final.status, "finished", "partida continua encerrada (não reaberta)");
+      // Depois do fim só o registro do resultado mexe no snapshot (mesmo evento).
+      assert.equal(final.lastEventId, ended.lastEventId, `nada gravado por cima do fim: ${ended.lastEventId} → ${final.lastEventId}`);
+      assert.ok(inGameAfter <= inGameBeforeRelease, `a liberação somou jogadores em jogo em A: ${inGameBeforeRelease} → ${inGameAfter}`);
+      assert.ok(inGameAfter <= inGameBefore, `contador de jogadores em jogo de A subiu na etapa: ${inGameBefore} → ${inGameAfter}`);
+      if (mode === "1v1") assert.equal(result.partidas, 1, `um resultado só: ${result.partidas}`);
+      else assert.equal(result.partidas, 0, `equipes não gravam em onlineMatches: ${result.partidas}`);
+      assert.equal(result.pendente, false, "obrigação do resultado cumprida");
+      assert.equal(result.salaEncerrada, true, "sala marcada como encerrada");
+    }
+
+    for (const [mode, count] of [["1v1", 2], ["2v2", 4], ["3v3", 6]]) {
+      await step(`fechamento parado ${mode}: reconexão e saída na mesma instância não são anunciadas`, async () => {
+        const observer = await newUser(`Fechamento ${mode} Contador`);
+        const players = [];
+        for (let i = 1; i <= count; i++) {
+          const u = await newUser(`Fechamento ${mode} ${i}`);
+          players.push({ ...u, socket: await connect(u.user, u.cookie) });
+        }
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_started");
+        const errors = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_error");
+        armBarrier("update:activeOnlineGames:sponsor_release");
+        try {
+          const { code, lastJoin } = await startOnA(mode, players);
+          const parkedAt = await waitParked();
+          const closed = await snapshotOf(code);
+          assert.equal(closed.lastEventId, "sponsor_release", "prazo fechado no banco (a resposta é que ficou parada)");
+          // Um jogador recupera a partida NESTA instância e sai.
+          const who = players[1];
+          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          const rec = await emit(who.socket, "reconnect_game", {});
+          assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+          await st.catch(() => null);
+          const left = await emit(who.socket, "leave_match", {});
+          assert.equal(left?.ok, true, `saída em A: ${JSON.stringify(left)}`);
+          const ended = await snapshotOf(code);
+          assert.equal(ended.status, "finished", "fim gravado");
+          const startsBeforeRelease = startLog.length;
+          const inGameBeforeRelease = await inGameOn(observer, baseUrl);
+          await releaseBarrier(parkedAt);
+          await lastJoin;
+          await checkNoStart({ label: `fechamentoParado${mode}`, code, mode, startLog, errors, ended, inGameBefore, inGameBeforeRelease, observer, extra: { versaoFechada: closed.version, gameStartedAntesDeLiberar: startsBeforeRelease } });
+          log(`fechamento parado ${mode}: recuperada e encerrada em A; ao liberar, nada anunciado`);
+        } finally {
+          disarmBarrier();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
+
+    await step("fechamento parado 1v1: saída pela outra instância não é anunciada", async () => {
+      const observer = await newUser("Fechamento B Contador");
+      const host = await newUser("Fechamento B Host");
+      const guest = await newUser("Fechamento B Guest");
+      const players = [{ ...host, socket: await connect(host.user, host.cookie) }, { ...guest, socket: await connect(guest.user, guest.cookie) }];
+      const inGameBefore = await inGameOn(observer, baseUrl);
+      const startLog = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_started");
+      const errors = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_error");
+      armBarrier("update:activeOnlineGames:sponsor_release");
+      try {
+        const { code, lastJoin } = await startOnA("1v1", players);
+        const parkedAt = await waitParked();
+        const hb = await connect(host.user, host.cookie, secondUrl);
+        const rec = await emit(hb, "reconnect_game", {});
+        assert.equal(rec?.success, true, `reconexão na outra instância: ${rec?.error}`);
+        const left = await emit(hb, "leave_match", {});
+        assert.equal(left?.ok, true, `saída na outra instância: ${JSON.stringify(left)}`);
+        const ended = await snapshotOf(code);
+        assert.equal(ended.status, "finished", "fim gravado pela outra instância");
+        const inGameBeforeRelease = await inGameOn(observer, baseUrl);
+        await releaseBarrier(parkedAt);
+        await lastJoin;
+        await checkNoStart({ label: "fechamentoParadoOutraInstancia", code, mode: "1v1", startLog, errors, ended, inGameBefore, inGameBeforeRelease, observer });
+        assert.ok(errors.length >= 1, "quem está em A é avisado");
+        log("fechamento parado: saída pela outra instância; A não anunciou");
+        hb.disconnect();
+      } finally {
+        disarmBarrier();
+        players.forEach(p => p.socket.disconnect());
+      }
+    });
+
+    for (const [mode, count] of [["2v2", 4], ["3v3", 6]]) {
+      await step(`adoção dos assentos ${mode}: recuperada e encerrada enquanto os assentos são gravados`, async () => {
+        // 1ª tentativa: o banco recusa o fechamento (uma vez só). A nova tentativa entra no
+        // caminho de adoção e regrava os assentos; a barreira segura a resposta disso.
+        await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+        await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL) ENGINE=Aria");
+        await db.query("INSERT INTO `tt_e2e_falhas` VALUES (1)");
+        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+        const observer = await newUser(`Adocao ${mode} Contador`);
+        const players = [];
+        for (let i = 1; i <= count; i++) {
+          const u = await newUser(`Adocao ${mode} ${i}`);
+          players.push({ ...u, socket: await connect(u.user, u.cookie) });
+        }
+        const inGameBefore = await inGameOn(observer, baseUrl);
+        const startLog = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_started");
+        const errors = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_error");
+        try {
+          const { code, lastJoin } = await startOnA(mode, players);
+          // Espera a 1ª tentativa falhar no fechamento; só então arma a barreira nos assentos.
+          const until = Date.now() + WAIT_MS;
+          for (;;) {
+            const [[{ n }]] = await db.query("SELECT `n` FROM `tt_e2e_falhas`");
+            if (n === 0) break;
+            if (Date.now() > until) throw new Error("a 1ª tentativa não chegou ao fechamento");
+            await sleep(20);
+          }
+          armBarrier("insert:activeOnlineGamePlayers");
+          const parkedAt = await waitParked();
+          const adopted = await snapshotOf(code);
+          const who = players[1];
+          const [st] = quiet([waitFor(who.socket, "game_state", 3000)]);
+          const rec = await emit(who.socket, "reconnect_game", {});
+          assert.equal(rec?.success, true, `reconexão em A: ${rec?.error}`);
+          await st.catch(() => null);
+          const left = await emit(who.socket, "leave_match", {});
+          assert.equal(left?.ok, true, `saída em A: ${JSON.stringify(left)}`);
+          const ended = await snapshotOf(code);
+          assert.equal(ended.status, "finished", "fim gravado");
+          const inGameBeforeRelease = await inGameOn(observer, baseUrl);
+          await releaseBarrier(parkedAt);
+          await lastJoin;
+          await checkNoStart({ label: `adocaoAssentos${mode}`, code, mode, startLog, errors, ended, inGameBefore, inGameBeforeRelease, observer, extra: { snapshotNaAdocao: { evento: adopted.lastEventId, versao: adopted.version } } });
+          log(`adoção dos assentos ${mode}: encerrada durante a gravação dos assentos; A não anunciou nem reabriu`);
+        } finally {
+          disarmBarrier();
+          await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+          await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
   }
 
   // ── 5. Painel muda a campanha: o jogo segue em até 30s ─────────────────
