@@ -6031,7 +6031,18 @@ const ONLINE_STATE_SYNC_PLAYING_MS = 1200;
 
 function syncOnlineStateNow() {
   if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
-  sio.emit('sync_game_state', {}, () => {});
+  // A mesa que este cliente ocupa: se ela acabou noutra instância, o fim gravado chega por aqui.
+  sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => {});
+}
+
+// O papel do jogador em cada mesa 1×1 em que sentou (o servidor informa no estado). O
+// resultado de uma mesa é lido com o papel dela, mesmo que o jogador já esteja noutra.
+const onlineTableRoles = new Map();
+function rememberOnlineTableRole(state) {
+  if (!state || state.isTeamGame || !state.roomCode || (state.myRole !== 'p1' && state.myRole !== 'p2')) return;
+  onlineTableRoles.delete(state.roomCode);
+  onlineTableRoles.set(state.roomCode, state.myRole);
+  while (onlineTableRoles.size > 20) onlineTableRoles.delete(onlineTableRoles.keys().next().value);
 }
 
 function scheduleOnlineStateSync() {
@@ -6252,6 +6263,7 @@ function ensureSocket() {
       restorePendingOnlineNegotiation(data);
     }
     window._ogOpponentPresence = 'online';
+    rememberOnlineTableRole(data);
     syncOnlineTrickHistory(data);
     sioGameState = data;
     if (data && Array.isArray(data.roundWins) && data.roundWins.length === 0 && window._ogResolvedTrick) {
@@ -6302,7 +6314,9 @@ function ensureSocket() {
     if (eventRoom && sioRoom && eventRoom !== sioRoom) return;
     if (!sioGameActive && !leavingOnlineMatch) return;
     releaseOnlineTable();
-    const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
+    // O papel nesta mesa (o servidor informa a sala no fim do 1×1); sem ela, o da mesa atual.
+    const tableRole = (eventRoom && onlineTableRoles.get(eventRoom)) || sioRole;
+    const isMe = data.winner === (data.teamGame ? sioGameState?.team : tableRole);
     // Quem saiu recebe o resultado depois da confirmação da saída (leaveOnlineMatch).
     if (leavingOnlineMatch) { leftOnlineResult = { isMe, data }; return; }
     closeOnlineModal('m-leave-online');
@@ -6661,6 +6675,25 @@ function ensureSocket() {
     if (seatedInTournamentRoom(data.roomCode)) { stopTournamentMatchMonitor(); return; }
     if (tournamentEntry.room !== data.roomCode) Object.assign(tournamentEntry, { room: data.roomCode, step: null, busy: false, warned: false });
     if (tournamentEntry.busy) return;
+    // Ainda sentado na mesa anterior (ela pode ter acabado noutra instância, e o fim ainda
+    // não chegou): primeiro pede o estado gravado dela, que entrega o resultado com o papel
+    // daquela mesa; só depois senta na mesa nova. Uma vez por mesa anterior.
+    if (sioGameActive && sioRoom && sioRoom !== data.roomCode && tournamentEntry.closedRoom !== sioRoom && sio) {
+      tournamentEntry.closedRoom = sioRoom;
+      tournamentEntry.busy = true;
+      // Sem resposta (a conexão caiu no meio), a entrada segue em 4 s: a espera nunca prende o confronto.
+      let proceeded = false;
+      const proceed = () => {
+        if (proceeded) return;
+        proceeded = true;
+        tournamentEntry.busy = false;
+        // Depois do que o fim da mesa anterior agendou (o registro do resultado na tela).
+        setTimeout(() => enterTournamentMatch(data), 0);
+      };
+      const fallback = setTimeout(proceed, 4000);
+      sio.emit('sync_game_state', { roomCode: sioRoom }, () => { clearTimeout(fallback); proceed(); });
+      return;
+    }
     // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
     const takeSeat = () => {
       // O resultado da rodada anterior não pode ficar por cima da mesa nova.

@@ -81,6 +81,12 @@ interface RoomData {
    * primeira gravação com a partida encerrada e repetida, igual, nas seguintes.
    */
   resultObligation?: OnlineResultObligation | null;
+  /** A próxima mão marcada nesta instância (no máximo uma por sala). */
+  nextHandTimer?: ReturnType<typeof setTimeout> | null;
+  /** O fim gravado já foi entregue aos jogadores desta instância. */
+  finishDelivered?: boolean;
+  /** O que a última gravação perdida para outra instância deixou na sala: versão e evento. */
+  adopted?: { version: number; eventId: string | null } | null;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -471,9 +477,28 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   if (latest?.status === "active") {
     room.state = JSON.parse(latest.stateJson) as GameState;
     room.snapshotVersion = latest.version;
+    room.adopted = { version: latest.version, eventId: latest.lastEventId };
     return false;
   }
-  return adoptPersistedFinish(room, latest);
+  if (adoptPersistedFinish(room, latest)) return true;
+  // A partida já terminou com outro resultado (gravado por outra instância): a memória
+  // fica com o fim gravado, nunca com a mudança que não foi gravada (P2-17-18).
+  if (latest?.status === "finished") adoptFinishedState(room, latest);
+  return false;
+}
+
+/** A versão e o evento que a última gravação perdida deixou na sala (ver persistRoomState). */
+function adoptedByLostWrite(room: RoomData) {
+  return room.adopted ?? null;
+}
+
+/** A sala passa a ter o estado final gravado, sem a obrigação do resultado. */
+function adoptFinishedState(room: RoomData, latest: { stateJson: string; version: number }) {
+  const recorded = readOnlineResult(latest.stateJson);
+  const persisted = (recorded?.state ?? JSON.parse(latest.stateJson)) as Record<string, unknown>;
+  const { [ONLINE_RESULT_KEY]: _obligation, ...state } = persisted;
+  room.state = state as unknown as GameState;
+  room.snapshotVersion = latest.version;
 }
 
 export { guardSocketHandlers };
@@ -868,19 +893,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       userToRoom.set(user.userId, code);
       socket.join(code);
 
-      // Start waiting timeout — close room if no guest joins in 5 minutes
-      room.waitingTimer = setTimeout(() => {
-        const r = rooms.get(code);
-        if (r && !r.guestSocket) {
-          io.to(r.hostSocket).emit("room_timeout", { code });
-          rooms.delete(code);
-          socketToRoom.delete(r.hostSocket);
-          userToRoom.delete(r.hostUserId);
-          void db().then(d => d.update(onlineRooms).set({ status: "abandoned" }).where(eq(onlineRooms.code, code))).catch(() => {});
-          broadcastWaitingRooms();
-          console.log(`[Socket] Room ${code} timed out (no opponent joined)`);
-        }
-      }, ROOM_WAIT_TIMEOUT_MS);
+      // Start waiting timeout — close room if no guest joins in 15 minutes
+      room.waitingTimer = setTimeout(() => void expireWaitingRoom(io, code, broadcastWaitingRooms), ROOM_WAIT_TIMEOUT_MS);
 
       // Persistir antes de anunciar a sala. O banco é a fonte compartilhada entre
       // instâncias Autoscale; uma sala que não foi salva não pode ser descoberta.
@@ -982,16 +996,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       userToRoom.set(user.userId, room.code);
       socket.join(room.code);
       if (isWaiting) {
-        room.waitingTimer = setTimeout(() => {
-          const active = rooms.get(room!.code);
-          if (!active || active.guestSocket) return;
-          io.to(active.hostSocket).emit("room_timeout", { code: active.code });
-          rooms.delete(active.code);
-          socketToRoom.delete(active.hostSocket);
-          userToRoom.delete(active.hostUserId);
-          void db().then(d => d.update(onlineRooms).set({ status: "abandoned" }).where(eq(onlineRooms.code, active.code))).catch(() => {});
-          broadcastWaitingRooms();
-        }, remainingMs);
+        const code = room.code;
+        room.waitingTimer = setTimeout(() => void expireWaitingRoom(io, code, broadcastWaitingRooms), remainingMs);
       }
       cb?.({ found: true, started: !isWaiting, code: room.code, mode: room.mode, stakeTier: room.stakeTier, region: room.region });
     });
@@ -2198,6 +2204,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!await persistRoomState(room, `reconnect:${role}`)) {
         console.warn(`[Socket] Could not persist reconnection marker for ${resolvedRoomCode}`);
       }
+      // A marca perdeu a versão para o fim gravado por outra instância: entrega o fim.
+      if ((room.state?.phase as string | undefined) === "game_over") {
+        await deliverPersistedFinish(io, room);
+        return cb?.({ error: "Game no longer active" });
+      }
+      adoptStartedCopy(io, room);
 
       // Notify opponent
       const opponentRole: Player = role === "p1" ? "p2" : "p1";
@@ -2232,7 +2244,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Authoritative sync: refresh state from the persistent snapshot ──
-    socket.on("sync_game_state", async (_data, cb) => {
+    socket.on("sync_game_state", async (data: { roomCode?: string } | undefined, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Authentication required" });
 
@@ -2240,6 +2252,28 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!snapshot || snapshot.status !== "active") {
         const code = socketToRoom.get(socket.id);
         const finished = code && await getActiveOnlineGameByRoom(code);
+        // A mesa 1×1 que o cliente diz ocupar acabou, possivelmente noutra instância: o fim
+        // gravado chega por aqui (P2-17-18). Só para quem jogou essa partida.
+        const asked = typeof data?.roomCode === "string" ? data.roomCode.toUpperCase().slice(0, 12) : null;
+        const tableCode = asked ?? code;
+        const table = tableCode ? (finished && finished.roomCode === tableCode ? finished : await getActiveOnlineGameByRoom(tableCode)) : null;
+        const tableFinish = table && table.status === "finished" && (table.player1Id === user.userId || table.player2Id === user.userId)
+          ? persistedFinishEvent(table) : null;
+        if (table && tableFinish) {
+          const local = rooms.get(table.roomCode);
+          if (local) {
+            adoptFinishedState(local, table);
+            clearTurnTimer(local);
+            cancelNextHand(local);
+            local.gameEnded = true;
+            local.finishDelivered = true;
+          }
+          if (socketToRoom.get(socket.id) === table.roomCode) socketToRoom.delete(socket.id);
+          if (userToRoom.get(user.userId) === table.roomCode) userToRoom.delete(user.userId);
+          await socket.leave(table.roomCode);
+          socket.emit("game_over", tableFinish);
+          return cb?.({ finished: true });
+        }
         if (finished && finished.status === "finished" && finished.lastEventId === "leave_match") {
           const state = JSON.parse(finished.stateJson) as GameState | TeamGameState;
           socketToRoom.delete(socket.id);
@@ -2268,6 +2302,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         room.state = JSON.parse(snapshot.stateJson) as GameState;
         room.snapshotVersion = snapshot.version;
       }
+      adoptStartedCopy(io, room);
 
       const role: Player | null = room.userMap.p1 === user.userId ? "p1" : room.userMap.p2 === user.userId ? "p2" : null;
       if (!role || !room.state) return cb?.({ error: "Not a player in this game" });
@@ -2383,6 +2418,43 @@ export function initSocketServer(httpServer: HttpServer): Server {
 }
 
 // ── Helper: start game in room ──
+/**
+ * Fim da espera de uma sala sem convidado. O convidado pode ter entrado por outra
+ * instância (a partida começou lá e esta só tem a cópia do anfitrião): quem decide é o
+ * banco. A sala só fecha se ainda estiver esperando; uma sala em jogo segue (P2-17-18).
+ */
+async function expireWaitingRoom(io: Server, code: string, onClosed: () => void) {
+  const room = rooms.get(code);
+  if (!room) return;
+  room.waitingTimer = null;
+  if (room.guestSocket || room.state) return;
+  try {
+    const closed = await (await db()).update(onlineRooms).set({ status: "abandoned" })
+      .where(and(eq(onlineRooms.code, code), eq(onlineRooms.status, "waiting")));
+    if (closed[0].affectedRows !== 1) return;
+  } catch (error) {
+    console.error(`[Socket] Room ${code}: não foi possível fechar a sala sem convidado:`, error);
+    return;
+  }
+  if (rooms.get(code) !== room) return;
+  io.to(room.hostSocket).emit("room_timeout", { code });
+  rooms.delete(code);
+  socketToRoom.delete(room.hostSocket);
+  if (userToRoom.get(room.hostUserId) === code) userToRoom.delete(room.hostUserId);
+  onClosed();
+  console.log(`[Socket] Room ${code} timed out (no opponent joined)`);
+}
+
+/**
+ * A cópia desta instância recebeu a partida gravada (o jogo pode ter começado noutra
+ * instância): a espera da sala acabou, e uma mão encerrada no banco tem a próxima mão
+ * marcada também aqui; a versão do snapshot deixa só uma instância distribuir (P2-17-18).
+ */
+function adoptStartedCopy(io: Server, room: RoomData) {
+  if (room.waitingTimer) { clearTimeout(room.waitingTimer); room.waitingTimer = null; }
+  if (room.state?.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+}
+
 async function startGame(io: Server, code: string) {
   const room = rooms.get(code);
   console.log(`[startGame] code=${code}, room exists=${!!room}, guestSocket=${room?.guestSocket}`);
@@ -2801,23 +2873,41 @@ function startTurnTimer(io: Server, room: RoomData) {
     // jogador: só encerra se o prazo dessa vez também venceu.
     if (Date.now() < room.state.turnStartedAt + TURN_TIMEOUT_MS - 250) return;
 
-    console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
-
-    // Notify both players about the timeout
-    io.to(room.code).emit("turn_timeout", {
-      player: currentPlayer,
-      playerName: room.nameMap[currentPlayer],
-    });
-
-    // Auto-fold the timed-out player
+    // Auto-fold the timed-out player. Esta cópia da sala pode estar atrasada em relação ao
+    // banco (a jogada pode ter chegado por outra instância): o tempo esgotado só vale, e só
+    // é avisado, depois de gravado sobre a versão que esta cópia leu (P2-17-18).
     const result = fold(room.state!, currentPlayer);
+    const versionRead = room.snapshotVersion;
+    room.adopted = null;
     room.state = handEndedByFold(result);
-    if (!await persistAndEmitGameState(io, room, "turn_timeout")) return;
-    io.to(room.code).emit("player_folded", {
-      folderName: room.nameMap[currentPlayer],
-      winnerName: room.nameMap[result.handWinner],
-      reason: "timeout",
-    });
+    const announceTimeout = () => {
+      // Notify both players about the timeout
+      io.to(room.code).emit("turn_timeout", {
+        player: currentPlayer,
+        playerName: room.nameMap[currentPlayer],
+      });
+      io.to(room.code).emit("player_folded", {
+        folderName: room.nameMap[currentPlayer],
+        winnerName: room.nameMap[result.handWinner],
+        reason: "timeout",
+      });
+    };
+    if (!await persistAndEmitGameState(io, room, "turn_timeout")) {
+      // A gravação perdeu a versão e a sala ficou com o que está gravado. Se o gravado é o
+      // mesmo tempo esgotado deste jogador, na versão seguinte à que esta cópia leu (as duas
+      // instâncias venceram o prazo juntas e a outra gravou primeiro), os jogadores daqui
+      // recebem só o aviso: o estado já foi enviado. Qualquer outra versão descarta o tempo.
+      const adopted = adoptedByLostWrite(room);
+      if (adopted?.eventId === "turn_timeout" && versionRead !== null && adopted.version === versionRead + 1) {
+        console.log(`[TurnTimeout] Room ${room.code}: o tempo de ${currentPlayer} já foi gravado por outra instância; só o aviso.`);
+        announceTimeout();
+      } else {
+        console.log(`[TurnTimeout] Room ${room.code}: tempo de ${currentPlayer} descartado; o banco já tinha outra versão.`);
+      }
+      return;
+    }
+    console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
+    announceTimeout();
     if (result.gameWinner) {
       finishOnlineGame(io, room, result.gameWinner);
     } else {
@@ -2829,7 +2919,12 @@ function startTurnTimer(io: Server, room: RoomData) {
 async function persistAndEmitGameState(io: Server, room: RoomData, eventId: string): Promise<boolean> {
   const saved = await persistRoomState(room, eventId);
   if (!saved) {
-    emitGameState(io, room);
+    // A sala ficou com o que está gravado: a partida em andamento ou o fim gravado.
+    if (room.state?.phase === "game_over") await deliverPersistedFinish(io, room);
+    else {
+      emitGameState(io, room);
+      if (room.state?.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+    }
     return false;
   }
   emitGameState(io, room);
@@ -2850,10 +2945,72 @@ function handEndedByFold(result: { state: GameState; gameWinner?: Player }): Gam
 
 async function dealNextHand(io: Server, room: RoomData, eventId: string) {
   // Só distribui depois de uma mão encerrada. Uma nova tentativa, depois de outra
-  // instância já ter distribuído, não troca as cartas de ninguém.
-  if (!room.state || room.state.phase !== "between_hands") return;
-  room.state = dealHand(room.state);
-  await persistAndEmitGameState(io, room, eventId);
+  // instância já ter distribuído, não troca as cartas de ninguém. Se a gravação perdeu a
+  // versão para outra gravação que manteve a mão encerrada (por exemplo, a marca de retorno
+  // de um jogador gravada por outra instância), a sala adotou essa versão e distribui de
+  // novo sobre ela; sem isso a partida ficava parada entre as mãos (P2-17-18).
+  for (let attempt = 0; attempt < NEXT_HAND_ATTEMPTS; attempt++) {
+    if (!room.state || room.state.phase !== "between_hands" || room.gameEnded) return;
+    room.state = dealHand(room.state);
+    const saved = await persistRoomState(room, eventId);
+    if (room.state?.phase === "game_over") return deliverPersistedFinish(io, room);
+    emitGameState(io, room);
+    if (saved) {
+      const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state?.trucoLevel ?? 1);
+      if (cue) io.to(room.code).emit("negotiation_voice", cue);
+      return;
+    }
+  }
+  // Versões perdidas seguidas: o controlador da sala volta ao estado gravado e retoma.
+  throw new Error(`sala ${room.code}: a próxima mão perdeu a versão ${NEXT_HAND_ATTEMPTS} vezes seguidas`);
+}
+
+const NEXT_HAND_ATTEMPTS = 3;
+
+/** Cancela a próxima mão marcada nesta instância. */
+function cancelNextHand(room: RoomData) {
+  if (room.nextHandTimer) clearTimeout(room.nextHandTimer);
+  room.nextHandTimer = null;
+}
+
+/**
+ * O fim gravado chega aos jogadores desta instância, uma vez (P2-17-18). Sem adaptador
+ * entre instâncias, o game_over de quem encerrou a partida só alcança os sockets de lá;
+ * a cópia desta instância adota o fim gravado, para os cronômetros e entrega o mesmo
+ * resultado. O registro do resultado fica com a obrigação gravada no snapshot final (a
+ * instância que encerrou ou a varredura), então nada é gravado aqui.
+ */
+async function deliverPersistedFinish(io: Server, room: RoomData) {
+  clearTurnTimer(room);
+  cancelNextHand(room);
+  if (room.finishDelivered) return;
+  const row = await getActiveOnlineGameByRoom(room.code);
+  if (!row || row.status !== "finished") return;
+  const finish = persistedFinishEvent(row);
+  if (!finish) return;
+  adoptFinishedState(room, row);
+  room.finishDelivered = true;
+  room.gameEnded = true;
+  io.to(room.code).emit("game_over", finish);
+  for (const id of [room.userMap.p1, room.userMap.p2]) {
+    if (userToRoom.get(id) === room.code) userToRoom.delete(id);
+  }
+  setTimeout(() => { if (rooms.get(room.code) === room) rooms.delete(room.code); }, 30000);
+}
+
+/** O game_over de uma partida 1×1 encerrada, lido do snapshot final gravado. */
+function persistedFinishEvent(row: { roomCode: string; stateJson: string; lastEventId: string | null; player1Name: string; player2Name: string }) {
+  const recorded = readOnlineResult(row.stateJson);
+  const state = (recorded?.state ?? JSON.parse(row.stateJson)) as Partial<GameState> & { kind?: string };
+  if (state.kind === "team" || state.phase !== "game_over" || (state.winner !== "p1" && state.winner !== "p2")) return null;
+  return {
+    roomCode: row.roomCode,
+    winner: state.winner,
+    winnerName: state.winner === "p1" ? row.player1Name : row.player2Name,
+    score: state.score,
+    isWalkover: recorded?.obligation.isWalkover === true,
+    left: row.lastEventId === "leave_match",
+  };
 }
 
 const ROOM_UNAVAILABLE = "A partida está pausada por instabilidade no servidor. Vamos retomar sozinhos assim que possível.";
@@ -2938,7 +3095,13 @@ function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string
 }
 
 function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
-  setTimeout(() => oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId)), 1500);
+  // Uma próxima mão marcada por sala nesta instância. Outra instância pode marcar a dela
+  // (as duas cópias veem a mão encerrada): a versão do snapshot deixa só uma distribuir.
+  if (room.nextHandTimer || room.gameEnded) return;
+  room.nextHandTimer = setTimeout(() => {
+    room.nextHandTimer = null;
+    oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId));
+  }, 1500);
 }
 
 /** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */
@@ -3063,11 +3226,16 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   }
   if (!persisted) {
     room.gameEnded = false;
+    // Outra instância gravou outro fim: os jogadores daqui recebem o fim gravado.
+    if (room.state?.phase === "game_over") await deliverPersistedFinish(io, room);
     return false;
   }
   if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
+  cancelNextHand(room);
+  room.finishDelivered = true;
 
   io.to(room.code).emit("game_over", {
+    roomCode: room.code,
     winner,
     winnerName: room.nameMap[winner],
     score: room.state.score,
