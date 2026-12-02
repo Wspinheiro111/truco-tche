@@ -26,7 +26,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import mysql from "mysql2/promise";
-import { checkMarker } from "./lib/banco-descartavel.mjs";
+import { checkMarker, MARKER_TABLE, MARKER_TEXT } from "./lib/banco-descartavel.mjs";
 import { createActiveOnlineGame, saveActiveOnlineGamePlayers } from "../server/db";
 
 const dbUrl = process.env.DATABASE_URL ?? "";
@@ -42,9 +42,45 @@ type Seat = { userId: number; userName: string; seat: number; team: "A" | "B" };
 const self = fileURLToPath(import.meta.url);
 const barrierLib = path.join(path.dirname(self), "lib", "barreira-banco.mjs");
 
-// Processo filho: grava os assentos de uma sala e responde numa linha RESULT.
+// A marca do banco descartável é conferida antes de qualquer gravação, também no processo
+// filho (que roda este mesmo arquivo): sem ela, nada é gravado e o processo sai com 2.
+{
+  const guard = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+  let marker: string[];
+  try { marker = await checkMarker(guard); } finally { await guard.end(); }
+  if (marker.length) { console.error("Recusado:", marker); process.exit(2); }
+}
+
+// Modos de teste do próprio controle dos processos filhos (não gravam nada no banco).
+if (process.argv[2] === "dormir") { await new Promise(r => setTimeout(r, 120_000)); process.exit(0); }
+if (process.argv[2] === "sair-sem-resultado") { console.log("INICIO " + Date.now()); process.exit(3); }
+if (process.argv[2] === "dormir-depois-de-comecar") { console.log("INICIO " + Date.now()); await new Promise(r => setTimeout(r, 120_000)); process.exit(0); }
+
+// Processo filho: grava os assentos de uma sala e responde numa linha RESULT. Diz numa linha
+// CONEXAO o id (no banco) da conexão que abre a transação (a que manda o BEGIN; o pool também
+// entrega uma conexão ao teste de saúde, que não conta): o pai usa isso para achar ESTA
+// transação em information_schema.INNODB_TRX.
 if (process.argv[2] === "gravar") {
   const [, , , room, json] = process.argv;
+  const m = mysql as any;
+  const createPool = m.createPool.bind(m);
+  m.createPool = (...args: any[]) => {
+    const pool = createPool(...args);
+    const getConnection = pool.getConnection.bind(pool);
+    pool.getConnection = async (...a: any[]) => {
+      const c = await getConnection(...a);
+      for (const method of ["query", "execute"]) {
+        const original = c[method].bind(c);
+        c[method] = (...q: any[]) => {
+          const text = String(typeof q[0] === "string" ? q[0] : q[0]?.sql ?? "").trim().toLowerCase();
+          if (text.startsWith("begin") || text.startsWith("start transaction")) console.log("CONEXAO " + (c.threadId ?? c.connection?.threadId));
+          return original(...q);
+        };
+      }
+      return c;
+    };
+    return pool;
+  };
   console.log("INICIO " + Date.now());
   let out: { ok: boolean; erro?: string; fim: number };
   try {
@@ -57,47 +93,99 @@ if (process.argv[2] === "gravar") {
   process.exit(0);
 }
 
-const children: Array<{ done: Promise<unknown>; kill: () => void; readonly exited: boolean }> = [];
-/** Abre um processo separado (pool próprio) que grava `seats` em `room`. */
-function writer(room: string, seats: Seat[], barrierDir?: string) {
-  const execArgv = barrierDir ? [...process.execArgv, "--import", barrierLib] : process.execArgv;
-  const env = barrierDir ? { ...process.env, E2E_BARREIRA_DIR: barrierDir } : { ...process.env, E2E_BARREIRA_DIR: "" };
-  const child: ChildProcess = spawn(process.execPath, [...execArgv, self, "gravar", room, JSON.stringify(seats)], { env, stdio: ["ignore", "pipe", "inherit"] });
-  let buf = "";
+type Result = { ok: boolean; erro?: string; fim: number };
+type Child = {
+  started: Promise<number>;
+  done: Promise<Result>;
+  closed: Promise<{ code: number | null; signal: string | null; out: string }>;
+  threads: () => number[];
+  readonly exited: boolean;
+  stop: () => Promise<void>;
+};
+const children: Child[] = [];
+const START_MS = 20_000;
+const DONE_MS = 60_000;
+/**
+ * Abre um processo separado (pool próprio). `started` resolve na linha INICIO (prazo de 20s),
+ * `done` na linha RESULT, lida depois de o processo fechar a saída (prazo de 60s); erro ao
+ * abrir, prazo vencido ou saída sem RESULT rejeitam. No prazo vencido o processo é morto.
+ * As duas promessas já nascem com um catch vazio: uma rejeição que ninguém esperou não
+ * derruba o teste; quem espera recebe o erro normalmente.
+ */
+function spawnChild(args: string[], opts: { barrierDir?: string; env?: NodeJS.ProcessEnv; execPath?: string; startMs?: number; doneMs?: number } = {}): Child {
+  const execArgv = opts.barrierDir ? [...process.execArgv, "--import", barrierLib] : process.execArgv;
+  const env = opts.env ?? { ...process.env, E2E_BARREIRA_DIR: opts.barrierDir ?? "" };
+  let out = "";
   let exited = false;
   let startResolve!: (at: number) => void;
-  const started = new Promise<number>(resolve => { startResolve = resolve; });
-  child.stdout!.on("data", chunk => {
-    buf += chunk;
-    const m = buf.match(/^INICIO (\d+)$/m);
-    if (m) startResolve(Number(m[1]));
+  let startReject!: (e: Error) => void;
+  const started = new Promise<number>((resolve, reject) => { startResolve = resolve; startReject = reject; });
+  let closeResolve!: (v: { code: number | null; signal: string | null; out: string }) => void;
+  const closed = new Promise<{ code: number | null; signal: string | null; out: string }>(resolve => { closeResolve = resolve; });
+  let doneResolve!: (r: Result) => void;
+  let doneReject!: (e: Error) => void;
+  const done = new Promise<Result>((resolve, reject) => { doneResolve = resolve; doneReject = reject; });
+  started.catch(() => {});
+  done.catch(() => {});
+  const child: ChildProcess = spawn(opts.execPath ?? process.execPath, [...execArgv, self, ...args], { env, stdio: ["ignore", "pipe", "pipe"] });
+  const fail = (e: Error) => { startReject(e); doneReject(e); };
+  const startTimer = setTimeout(() => { fail(new Error(`processo não começou em ${opts.startMs ?? START_MS}ms`)); child.kill("SIGKILL"); }, opts.startMs ?? START_MS);
+  const doneTimer = setTimeout(() => { fail(new Error(`processo não terminou em ${opts.doneMs ?? DONE_MS}ms`)); child.kill("SIGKILL"); }, opts.doneMs ?? DONE_MS);
+  child.stdout?.on("data", chunk => {
+    out += chunk;
+    const m = out.match(/^INICIO (\d+)$/m);
+    if (m) { clearTimeout(startTimer); startResolve(Number(m[1])); }
   });
-  const done = new Promise<{ ok: boolean; erro?: string; fim: number }>((resolve, reject) => {
-    child.on("exit", code => {
-      exited = true;
-      const line = buf.split("\n").find(l => l.startsWith("RESULT "));
-      if (line) resolve(JSON.parse(line.slice(7)));
-      else reject(new Error(`processo saiu com ${code} sem resultado`));
-    });
+  child.stderr?.on("data", chunk => { out += chunk; });
+  child.on("error", error => {
+    clearTimeout(startTimer);
+    clearTimeout(doneTimer);
+    exited = true;
+    fail(new Error(`erro ao abrir o processo: ${error.message}`));
+    closeResolve({ code: null, signal: null, out });
   });
-  const handle = { started, done, get exited() { return exited; }, kill: () => child.kill() };
+  child.on("close", (code, signal) => {
+    clearTimeout(startTimer);
+    clearTimeout(doneTimer);
+    exited = true;
+    const line = out.split("\n").find(l => l.startsWith("RESULT "));
+    startReject(new Error(`processo saiu (${code ?? signal}) sem começar`));
+    if (line) doneResolve(JSON.parse(line.slice(7)));
+    else doneReject(new Error(`processo saiu com ${code ?? signal} sem resultado`));
+    closeResolve({ code, signal, out });
+  });
+  const handle: Child = {
+    started,
+    done,
+    closed,
+    threads: () => [...out.matchAll(/^CONEXAO (\d+)$/gm)].map(m => Number(m[1])),
+    get exited() { return exited; },
+    // Mata e espera o processo fechar de verdade (SIGKILL se o SIGTERM não bastar em 5s).
+    stop: async () => {
+      if (exited) return;
+      child.kill();
+      const t = setTimeout(() => child.kill("SIGKILL"), 5_000);
+      await closed;
+      clearTimeout(t);
+    },
+  };
   children.push(handle);
   return handle;
 }
-/** Depois de uma etapa (mesmo com falha): solta a barreira e espera os processos saírem. */
+/** Processo separado que grava `seats` em `room`. */
+const writer = (room: string, seats: Seat[], barrierDir?: string) => spawnChild(["gravar", room, JSON.stringify(seats)], { barrierDir });
+/** Depois de uma etapa (mesmo com falha): solta a barreira e espera os processos fecharem. */
 async function settleChildren(dir: string) {
   fs.rmSync(path.join(dir, "ativa"), { force: true });
   if (fs.existsSync(path.join(dir, "parado"))) fs.writeFileSync(path.join(dir, "liberar"), "1");
   for (const c of children.splice(0)) {
-    if (!c.exited) await Promise.race([c.done.catch(() => null), new Promise(r => setTimeout(r, 15_000))]);
-    if (!c.exited) c.kill();
+    if (!c.exited) await Promise.race([c.closed, new Promise(r => setTimeout(r, 15_000))]);
+    await c.stop();
   }
   fs.rmSync(path.join(dir, "liberar"), { force: true });
 }
 
 const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
-const marker = await checkMarker(conn);
-if (marker.length) { console.error("Recusado:", marker); await conn.end(); process.exit(2); }
 
 const run = Date.now().toString(36);
 const code = `S${run.slice(-5).toUpperCase()}`;
@@ -110,11 +198,19 @@ const plain = (rows: Array<{ userId: number; seat: number; team: string }>) => r
 const plainSeats = (seats: Seat[]) => seats.map(s => [s.userId, s.seat, s.team]);
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 const barrierDir = fs.mkdtempSync(path.join(os.tmpdir(), "tt-assentos-"));
-/** Transações em espera de trava no banco agora. */
+/**
+ * A transação aberta na conexão `thread` (id da conexão no banco), em INNODB_TRX, e a conexão
+ * da transação que a trava (INNODB_LOCK_WAITS). Só olha essa conexão: espera de trava de
+ * outra conexão qualquer não conta.
+ */
 // Precisa do privilégio PROCESS no usuário do banco de teste (sem ele a etapa falha e diz isso).
-const lockWaits = async () => {
+const trxOf = async (thread: number) => {
   try {
-    return Number(((await conn.query("SELECT COUNT(*) AS n FROM information_schema.INNODB_TRX WHERE trx_state = 'LOCK WAIT'"))[0] as any)[0].n);
+    const [rows] = await conn.query(
+      "SELECT t.`trx_state` AS estado, b.`trx_mysql_thread_id` AS travadaPor FROM information_schema.INNODB_TRX t " +
+      "LEFT JOIN information_schema.INNODB_LOCK_WAITS w ON w.`requesting_trx_id` = t.`trx_id` " +
+      "LEFT JOIN information_schema.INNODB_TRX b ON b.`trx_id` = w.`blocking_trx_id` WHERE t.`trx_mysql_thread_id` = ?", [thread]);
+    return (rows as any[]).map(r => ({ estado: String(r.estado), travadaPor: r.travadaPor === null ? null : Number(r.travadaPor) }));
   } catch (error) {
     throw new Error(`não deu para ler information_schema.INNODB_TRX (o usuário do banco de teste precisa de PROCESS): ${(error as Error)?.message}`);
   }
@@ -140,6 +236,101 @@ try {
   await saveActiveOnlineGamePlayers(code2, second);
   await saveActiveOnlineGamePlayers(code, first);
   const original = await seatsOf();
+  const check = async (etapa: string, fn: () => Promise<void>) => {
+    try {
+      await fn();
+      results.push({ etapa, ok: true });
+    } catch (e) {
+      results.push({ etapa, ok: false, erro: String((e as Error)?.message ?? e).split("\n")[0] });
+    } finally {
+      await settleChildren(barrierDir);
+    }
+  };
+
+  // O processo filho tem de recusar ANTES de gravar qualquer coisa: sai com 2, não chega a
+  // começar a gravação (sem linha INICIO) e a sala fica com os assentos de antes.
+  const otherSeats: Seat[] = first.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
+  const refuses = async (label: string, env: NodeJS.ProcessEnv) => {
+    const child = spawnChild(["gravar", code, JSON.stringify(otherSeats)], { env });
+    const c = await child.closed;
+    const after = await seatsOf();
+    console.log(JSON.stringify({ filhoRecusa: { caso: label, saida: c.code, recusou: /Recusado/.test(c.out), comecou: /^INICIO /m.test(c.out), assentosIguais: JSON.stringify(after) === JSON.stringify(original) } }));
+    assert.equal(c.code, 2, `${label}: o filho saiu com ${c.code}`);
+    assert.match(c.out, /Recusado/, `${label}: o filho disse que recusou`);
+    assert.doesNotMatch(c.out, /^INICIO /m, `${label}: o filho não começou a gravar`);
+    assert.deepEqual(after, original, `${label}: a sala ficou com os assentos de antes`);
+  };
+  const childEnv = { ...process.env, E2E_BARREIRA_DIR: "" };
+  await check("filho sem TT_E2E_AUTORIZO: recusa e não grava", () => refuses("sem autorização", { ...childEnv, TT_E2E_AUTORIZO: "" }));
+  await check("filho com banco fora desta máquina: recusa e não grava", async () => {
+    const remote = new URL(dbUrl);
+    remote.hostname = "10.255.255.1";
+    await refuses("banco fora da máquina", { ...childEnv, DATABASE_URL: remote.toString() });
+  });
+  await check("filho sem a tabela-marca: recusa e não grava", async () => {
+    const aside = `${MARKER_TABLE}_e2e_${run}`;
+    await conn.query(`RENAME TABLE \`${MARKER_TABLE}\` TO \`${aside}\``);
+    try {
+      await refuses("sem a tabela-marca", childEnv);
+    } finally {
+      await conn.query(`RENAME TABLE \`${aside}\` TO \`${MARKER_TABLE}\``);
+    }
+    assert.deepEqual(await checkMarker(conn), [], "tabela-marca de volta");
+  });
+  await check("filho com o texto da marca errado: recusa e não grava", async () => {
+    await conn.query(`UPDATE \`${MARKER_TABLE}\` SET \`texto\` = CONCAT(\`texto\`, ' (alterado pelo teste)')`);
+    try {
+      await refuses("texto da marca errado", childEnv);
+    } finally {
+      await conn.query(`UPDATE \`${MARKER_TABLE}\` SET \`texto\` = ?`, [MARKER_TEXT]);
+    }
+    assert.deepEqual(await checkMarker(conn), [], "texto da marca de volta");
+  });
+
+  // O controle dos processos filhos relata erro e prazo vencido, mata e espera o fechamento.
+  await check("controle dos filhos: erro ao abrir o processo é relatado", async () => {
+    const t0 = Date.now();
+    const child = spawnChild(["dormir"], { execPath: "/caminho/que/nao/existe/node" });
+    await assert.rejects(child.done, /erro ao abrir o processo/);
+    await assert.rejects(child.started, /erro ao abrir o processo/);
+    await child.closed;
+    assert.ok(child.exited && Date.now() - t0 < 5_000, "relatado logo");
+  });
+  await check("controle dos filhos: prazo de início vence, o processo é morto e fecha", async () => {
+    const t0 = Date.now();
+    const child = spawnChild(["dormir"], { startMs: 1_500, doneMs: 30_000 });
+    await assert.rejects(child.started, /não começou em 1500ms/);
+    await assert.rejects(child.done, /não começou em 1500ms/);
+    const c = await child.closed;
+    const ms = Date.now() - t0;
+    console.log(JSON.stringify({ prazoDeInicio: { sinal: c.signal, fechouEmMs: ms } }));
+    assert.equal(c.signal, "SIGKILL", "processo morto");
+    assert.ok(ms < 5_000, `fechou em ${ms}ms`);
+  });
+  await check("controle dos filhos: prazo de término vence, o processo é morto e fecha", async () => {
+    const t0 = Date.now();
+    const child = spawnChild(["dormir-depois-de-comecar"], { doneMs: 4_000 });
+    await child.started;
+    await assert.rejects(child.done, /não terminou em 4000ms/);
+    const c = await child.closed;
+    const ms = Date.now() - t0;
+    console.log(JSON.stringify({ prazoDeTermino: { sinal: c.signal, fechouEmMs: ms } }));
+    assert.equal(c.signal, "SIGKILL", "processo morto");
+    assert.ok(ms < 8_000, `fechou em ${ms}ms`);
+  });
+  await check("controle dos filhos: saída sem resultado é relatada", async () => {
+    const child = spawnChild(["sair-sem-resultado"]);
+    await child.started;
+    await assert.rejects(child.done, /saiu com 3 sem resultado/);
+    assert.equal((await child.closed).code, 3);
+  });
+  await check("controle dos filhos: parar espera o processo fechar", async () => {
+    const child = spawnChild(["dormir-depois-de-comecar"]);
+    await child.started;
+    await child.stop();
+    assert.equal(child.exited, true, "fechado quando parar() termina");
+    await assert.rejects(child.done, /sem resultado/);
+  });
 
   try {
     // O INSERT dos assentos novos falha (gatilho só nesta sala).
@@ -184,17 +375,28 @@ try {
       await sleep(20);
     }
     const duringOne = plain(await seatsOf());
+    const [threadOne] = one.threads();
+    assert.ok(threadOne, "o processo 1 disse a conexão da sua transação");
     const two = writer(code, Y);
     await two.started;
-    // Espera o processo 2 entrar em espera de trava (ou terminar, que seria a falha).
-    let waits = 0;
+    // Conexão da transação do processo 2 (a linha CONEXAO sai no BEGIN).
+    const threadUntil = Date.now() + 10_000;
+    while (!two.threads().length && !two.exited && Date.now() < threadUntil) await sleep(20);
+    const [threadTwo] = two.threads();
+    assert.ok(threadTwo, "o processo 2 disse a conexão da sua transação");
+    assert.notEqual(threadTwo, threadOne, "processos com conexões diferentes");
+    // Espera a transação DESSA conexão entrar em espera de trava (ou o processo 2 terminar,
+    // que seria a falha). INNODB_TRX é um cache que o servidor só refaz se ninguém o leu nos
+    // últimos 100ms, por isso a leitura a cada 250ms.
+    let twoTrx: Array<{ estado: string; travadaPor: number | null }> = [];
     const waitUntil = Date.now() + 10_000;
     while (!two.exited && Date.now() < waitUntil) {
-      waits = await lockWaits();
-      if (waits > 0) break;
-      // INNODB_TRX é um cache que o servidor só refaz se ninguém o leu nos últimos 100ms.
+      twoTrx = await trxOf(threadTwo);
+      if (twoTrx.some(t => t.estado === "LOCK WAIT")) break;
       await sleep(250);
     }
+    const waits = twoTrx.filter(t => t.estado === "LOCK WAIT").length;
+    const blockedBy = [...new Set(twoTrx.map(t => t.travadaPor).filter(v => v !== null))];
     await sleep(1000);
     const busy = ((await conn.query("SELECT `STATE` AS estado, LEFT(`INFO`, 90) AS consulta FROM information_schema.PROCESSLIST WHERE `COMMAND` <> 'Sleep' AND `ID` <> CONNECTION_ID()"))[0] as any[]);
     const twoDoneBeforeRelease = two.exited;
@@ -203,9 +405,10 @@ try {
     fs.writeFileSync(path.join(barrierDir, "liberar"), "1");
     const [r1, r2] = await Promise.all([one.done, two.done]);
     const final = plain(await seatsOf());
-    console.log(JSON.stringify({ deterministica: { assentosComProcesso1Parado: duringOne.length, processo2EmEsperaDeTrava: waits, conexoesOcupadas: busy, processo2TerminouAntesDeLiberar: twoDoneBeforeRelease, processo1: r1, processo2: { ...r2, depoisDeLiberarMs: r2.fim - releasedAt }, final } }));
+    console.log(JSON.stringify({ deterministica: { assentosComProcesso1Parado: duringOne.length, conexaoProcesso1: threadOne, conexaoProcesso2: threadTwo, transacaoDoProcesso2: twoTrx, conexoesOcupadas: busy, processo2TerminouAntesDeLiberar: twoDoneBeforeRelease, processo1: r1, processo2: { ...r2, depoisDeLiberarMs: r2.fim - releasedAt }, final } }));
     assert.deepEqual(duringOne, plainSeats(first), "com o processo 1 parado depois do DELETE, de fora ainda se veem os assentos antigos");
-    assert.ok(waits >= 1, "o processo 2 entrou em espera de trava");
+    assert.equal(waits, 1, "a transação da conexão do processo 2 entrou em espera de trava");
+    assert.deepEqual(blockedBy, [threadOne], `quem trava o processo 2 é a transação do processo 1 (conexão ${threadOne}): ${JSON.stringify(blockedBy)}`);
     assert.equal(twoDoneBeforeRelease, false, "o processo 2 não terminou antes de o processo 1 liberar");
     assert.deepEqual(duringTwo, plainSeats(first), "enquanto os dois esperam, de fora ainda se veem os assentos antigos");
     assert.equal(r1.ok, true, `processo 1: ${r1.erro}`);
@@ -237,7 +440,7 @@ try {
     const stillParked = fs.existsSync(path.join(barrierDir, "parado"));
     fs.writeFileSync(path.join(barrierDir, "liberar"), "1");
     const r1 = await one.done;
-    if (!r2) two.kill();
+    if (!r2) await two.stop();
     console.log(JSON.stringify({ salasDiferentes: { processo2: r2 && { ...r2, duracaoMs: r2.fim - startedAt }, processo1AindaParado: stillParked, processo1: r1 } }));
     assert.ok(r2, "o processo 2 (outra sala) não terminou em 10s");
     assert.equal(r2.ok, true, `processo 2: ${r2.erro}`);
