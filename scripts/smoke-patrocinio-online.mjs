@@ -957,22 +957,74 @@ try {
     };
 
     // Consulta do teste com prazo rigoroso (só no caminho de adoção). Usa uma conexão só
-    // dela e só o tempo que falta até o prazo. Se o prazo acabar antes da resposta, derruba
-    // essa conexão no banco (KILL) e espera a consulta terminar, para não deixar promessa
-    // pendente; uma resposta que chega depois do prazo é recusada.
+    // dela, aberta dentro do prazo, e só o tempo que falta até o prazo; uma resposta que chega
+    // depois do prazo é recusada. Se o prazo acabar antes da resposta, cancela em três passos,
+    // cada um com espera limitada, sem usar a conexão principal (que a limpeza usa):
+    //   1. KILL da conexão dedicada no banco, por uma conexão curta e separada; se o KILL
+    //      falhar ou não responder, segue assim mesmo;
+    //   2. fecha o socket da conexão dedicada, o que faz o mysql2 rejeitar a consulta pendente;
+    //   3. espera a consulta assentar.
+    // Toda promessa envolvida já tem tratamento de rejeição; nenhuma espera é sem limite.
+    const CANCEL_WAIT_MS = 1_000;
     const EXPIRED = Symbol("prazo");
-    async function queryBefore(conn, sql, deadline, now = Date.now) {
+    /** true se `promise` assentou (cumprida ou rejeitada) em até `ms`; false se não. */
+    function settlesWithin(promise, ms) {
+      let timer;
+      return Promise.race([
+        promise.then(() => true, () => true),
+        new Promise(resolve => { timer = setTimeout(resolve, ms, false); }),
+      ]).finally(() => clearTimeout(timer));
+    }
+    // Fecha só o socket: o mysql2 então rejeita os comandos pendentes (PROTOCOL_CONNECTION_LOST).
+    // conn.destroy() não serve aqui: marca a conexão como "fechando" e a consulta pendente
+    // fica sem resposta para sempre.
+    function destroyConnection(conn) {
+      const stream = conn?.connection?.stream;
+      try {
+        if (stream) stream.destroy();
+        else conn?.destroy?.();
+      } catch { /* já fechada */ }
+    }
+    async function killOnServer(threadId) {
+      const killer = await mysql.createConnection({ uri: dbUrl, ssl: {}, connectTimeout: CANCEL_WAIT_MS });
+      const kill = killer.query(`KILL CONNECTION ${Number(threadId)}`);
+      try {
+        if (!(await settlesWithin(kill, CANCEL_WAIT_MS))) throw new Error("KILL não respondeu");
+        await kill;
+      } finally {
+        destroyConnection(killer);
+      }
+    }
+    async function cancelQuery(conn, pending, kill) {
+      const killing = Promise.resolve().then(() => kill(conn.threadId));
+      const killResult = killing.then(() => "ok", e => `falhou: ${e?.message ?? e}`);
+      const killSettled = await settlesWithin(killing, CANCEL_WAIT_MS);
+      destroyConnection(conn);
+      const settled = await settlesWithin(pending, CANCEL_WAIT_MS);
+      return { kill: killSettled ? await killResult : "sem resposta", consultaAssentou: settled };
+    }
+    async function openBefore(deadline) {
+      const left = deadline - Date.now();
+      if (left <= 0) throw new Error("prazo esgotado antes de abrir a conexão");
+      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {}, connectTimeout: left });
+      if (Date.now() > deadline) {
+        destroyConnection(conn);
+        throw new Error("conexão aberta depois do prazo");
+      }
+      return conn;
+    }
+    async function queryBefore(conn, sql, deadline, { now = Date.now, kill = killOnServer } = {}) {
       const left = deadline - now();
       if (left <= 0) throw new Error("prazo esgotado antes da consulta");
-      const pending = conn.query(sql);
+      const pending = Promise.resolve().then(() => conn.query(sql));
+      pending.catch(() => {});
       let timer;
       const expired = new Promise(resolve => { timer = setTimeout(resolve, left, EXPIRED); });
       try {
         const result = await Promise.race([pending, expired]);
         if (result === EXPIRED) {
-          await db.query(`KILL CONNECTION ${conn.threadId}`).catch(() => {});
-          await pending.catch(() => {});
-          throw new Error("consulta passou do prazo");
+          const cancel = await cancelQuery(conn, pending, kill);
+          throw Object.assign(new Error("consulta passou do prazo"), { cancel });
         }
         if (now() > deadline) throw new Error("resposta chegou depois do prazo");
         return result;
@@ -981,43 +1033,77 @@ try {
       }
     }
     // Espera o gatilho fazer o fechamento falhar (contador zerado), dentro do prazo.
-    // Devolve o instante real da falha (relógio do banco) e quando o teste a viu.
+    // Devolve o instante real da falha (gravado pelo gatilho, relógio do banco), o instante em
+    // que o teste a viu (relógio do teste; os dois na mesma máquina) e o instante, no banco,
+    // da consulta que a viu.
     async function waitCloseFailure(deadline) {
-      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+      const conn = await openBefore(deadline);
       try {
         for (;;) {
           const [[row]] = await queryBefore(conn, "SELECT `n`, `em`, ROUND(UNIX_TIMESTAMP(NOW(3)) * 1000) AS `agora` FROM `tt_e2e_falhas`", deadline);
-          if (row.n === 0) return { failedAtDb: Number(row.em), seenAtDb: Number(row.agora), seenAt: Date.now() };
+          if (row.n === 0) return { failedAtDb: Number(row.em), queryAtDb: Number(row.agora), seenAt: Date.now() };
           if (deadline - Date.now() <= 20) throw new Error("a 1ª tentativa não chegou ao fechamento");
           await sleep(20);
         }
       } finally {
-        conn.destroy();
+        destroyConnection(conn);
       }
     }
 
     await step("espera do teste na adoção: recusa consulta travada e resposta depois do prazo", async () => {
-      // Consulta travada: o prazo acaba antes, a consulta é derrubada e termina.
-      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+      const mainStillWorks = async label => {
+        const [[{ ok }]] = await db.query("SELECT 1 AS ok");
+        assert.equal(Number(ok), 1, `conexão principal intacta (${label})`);
+      };
+      // Consulta travada no banco (SELECT SLEEP(10), prazo 300ms), com três tipos de KILL.
+      const hung = async (label, kill) => {
+        const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+        const t0 = Date.now();
+        let error = null;
+        try {
+          await queryBefore(conn, "SELECT SLEEP(10)", Date.now() + 300, kill ? { kill } : {});
+        } catch (e) {
+          error = e;
+        } finally {
+          destroyConnection(conn);
+        }
+        const ms = Date.now() - t0;
+        assert.match(String(error?.message), /passou do prazo/, `${label}: recusada por prazo`);
+        assert.equal(error.cancel.consultaAssentou, true, `${label}: a consulta pendente terminou`);
+        assert.equal(conn.connection.stream.destroyed, true, `${label}: conexão dedicada fechada`);
+        assert.ok(ms < 300 + 2 * CANCEL_WAIT_MS + 500, `${label}: liberada em ${ms}ms`);
+        await mainStillWorks(label);
+        return { ms, kill: error.cancel.kill };
+      };
+      const real = await hung("KILL de verdade");
+      assert.equal(real.kill, "ok", "KILL de verdade respondeu");
+      const rejected = await hung("KILL recusado", () => Promise.reject(new Error("KILL recusado")));
+      assert.match(rejected.kill, /falhou: KILL recusado/);
+      const blocked = await hung("KILL sem resposta", () => new Promise(() => {}));
+      assert.equal(blocked.kill, "sem resposta");
+      // Consulta que nunca termina, nem com o socket fechado: a espera acaba no limite.
+      const never = { threadId: 0, query: () => new Promise(() => {}), destroy() {} };
       const t0 = Date.now();
-      try {
-        await assert.rejects(queryBefore(conn, "SELECT SLEEP(10)", Date.now() + 300), /passou do prazo/);
-      } finally {
-        conn.destroy();
-      }
-      const hungMs = Date.now() - t0;
-      assert.ok(hungMs < 2000, `consulta travada liberada em ${hungMs}ms`);
+      const neverError = await queryBefore(never, "x", Date.now() + 300, { kill: () => new Promise(() => {}) }).catch(e => e);
+      const neverMs = Date.now() - t0;
+      assert.match(String(neverError?.message), /passou do prazo/);
+      assert.deepEqual(neverError.cancel, { kill: "sem resposta", consultaAssentou: false });
+      assert.ok(neverMs < 300 + 2 * CANCEL_WAIT_MS + 500, `consulta que nunca termina liberada em ${neverMs}ms`);
       // Resposta que chega depois do prazo (relógio adiantado logo após a resposta): recusada.
       let late = false;
       const fake = { query: () => new Promise(r => setTimeout(() => { late = true; r([[{ n: 0 }]]); }, 50)) };
       const deadline = Date.now() + 1000;
-      await assert.rejects(queryBefore(fake, "x", deadline, () => (late ? deadline + 1 : Date.now())), /depois do prazo/);
-      // Prazo já vencido: nem consulta.
+      await assert.rejects(queryBefore(fake, "x", deadline, { now: () => (late ? deadline + 1 : Date.now()) }), /depois do prazo/);
+      // Prazo já vencido: nem consulta, nem abre conexão.
       let asked = false;
       await assert.rejects(queryBefore({ query: () => { asked = true; } }, "x", Date.now() - 1), /esgotado/);
       assert.equal(asked, false, "não consultou com o prazo vencido");
-      report.esperaDoTesteNaAdocao = { consultaTravadaLiberadaEmMs: hungMs };
-      log(`espera do teste: consulta travada derrubada em ${hungMs}ms; resposta atrasada recusada`);
+      await assert.rejects(openBefore(Date.now() - 1), /esgotado antes de abrir/);
+      await mainStillWorks("fim");
+      report.esperaDoTesteNaAdocao = {
+        consultaTravadaLiberadaEmMs: { killDeVerdade: real.ms, killRecusado: rejected.ms, killSemResposta: blocked.ms, consultaQueNuncaTermina: neverMs },
+      };
+      log(`espera do teste: consulta travada liberada (KILL ok ${real.ms}ms, KILL recusado ${rejected.ms}ms, KILL sem resposta ${blocked.ms}ms, nunca termina ${neverMs}ms); resposta atrasada recusada`);
     });
     function armReadFault(code, times, mode) {
       fs.mkdirSync(barrierDir, { recursive: true });
@@ -1084,10 +1170,11 @@ try {
             const { code, lastJoin } = await startWithReadFault(mode, players, 1);
             const lastJoinSentAt = Date.now();
             // Adoção: a leitura que falha só vem na nova tentativa, depois de a 1ª falhar no
-            // fechamento e de 3s de espera. A janela de 15s para a leitura conta a partir da
-            // falha do fechamento (como na adoção dos assentos, 4e), não da entrada do último
-            // jogador: com o banco lento, entrar na mesa e a 1ª tentativa já levam vários
-            // segundos, e a janela contada da entrada podia acabar antes da nova tentativa.
+            // fechamento e de 3s de espera. A janela de 15s para a leitura começa quando o
+            // teste observa a falha do fechamento (contador zerado; ver falhaRealAteTesteVerMs),
+            // não na entrada do último jogador: com o banco lento, entrar na mesa e a 1ª
+            // tentativa já levam vários segundos, e a janela contada da entrada podia acabar
+            // antes da nova tentativa.
             let closeFailure = null;
             if (adoption) closeFailure = await waitCloseFailure(Date.now() + 30_000);
             await waitReadFaults(code, 1, 15_000);
@@ -1115,11 +1202,13 @@ try {
               avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
               jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
               // Contados do envio da entrada do último jogador (onde a janela começava antes).
-              // A falha real do fechamento vem do gatilho (relógio do banco); "ver" é quando a
-              // consulta do teste achou o contador zerado (banco e teste na mesma máquina).
+              // A falha real do fechamento vem do gatilho (relógio do banco); "ver" é quando o
+              // teste recebeu a resposta com o contador zerado (relógio do teste; banco e teste
+              // na mesma máquina, mesmo relógio). A janela de 15s começa nesse "ver".
               tempos: {
                 ultimaEntradaAteFalhaRealDoFechamentoMs: closeFailure === null ? null : closeFailure.failedAtDb - lastJoinSentAt,
-                falhaRealAteTesteVerMs: closeFailure === null ? null : closeFailure.seenAtDb - closeFailure.failedAtDb,
+                falhaRealAteTesteVerMs: closeFailure === null ? null : closeFailure.seenAt - closeFailure.failedAtDb,
+                falhaRealAteConsultaQueViuNoBancoMs: closeFailure === null ? null : closeFailure.queryAtDb - closeFailure.failedAtDb,
                 ultimaEntradaAteTesteVerAFalhaMs: closeFailure === null ? null : closeFailure.seenAt - lastJoinSentAt,
                 ultimaEntradaAteLeituraQueFalhouMs: readFailedAt === null ? null : readFailedAt - lastJoinSentAt,
               },
