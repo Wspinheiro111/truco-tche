@@ -7,19 +7,21 @@
  *   MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco pnpm vitest run server/authRodada3.comportamento.mysql.test.ts
  */
 import { readFileSync } from "node:fs";
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import type { Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import express from "express";
 import bcrypt from "bcryptjs";
 import mysql from "mysql2/promise";
+import { SignJWT } from "jose";
 import type { TrpcContext } from "./_core/context";
 import { ENV } from "./_core/env";
 import { registerOAuthRoutes } from "./_core/oauth";
 import { sdk } from "./_core/sdk";
 import { AUTH_RATE_LIMITS, rateLimitStoreKey } from "./authRateLimit";
 import * as db from "./db";
+import { createAuthMysqlHarness } from "./authMysqlTestHarness";
 import { localAuthRouter } from "./localAuth";
 import { isSocketSessionCurrent } from "./socketServer";
 
@@ -32,7 +34,8 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
   let conn: mysql.Connection;
   let server: Server;
   let base = "";
-  let firstJobId = 0;
+  // Só para anotar os ids dos pedidos de nova senha criados aqui (limpeza exata).
+  const jobs = createAuthMysqlHarness(TAG);
   const userIds: number[] = [];
   const limitIds = new Set<string>();
   const savedEnv = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
@@ -74,8 +77,8 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     process.env.DATABASE_URL = url!;
     ENV.cookieSecret = "segredo-de-teste-com-tamanho-suficiente";
     conn = await mysql.createConnection(url!);
-    const [jobs] = await conn.query("SELECT COALESCE(MAX(id), 0) AS id FROM passwordResetJobs");
-    firstJobId = Number((jobs as { id: number }[])[0].id);
+    jobs.state.conn = conn;
+    jobs.restoreMocks();
     const app = express();
     registerOAuthRoutes(app);
     server = app.listen(0);
@@ -95,7 +98,8 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     userIds.forEach(id => limitIds.add(String(id)));
     const keys = Array.from(limitIds).flatMap(id => Object.keys(AUTH_RATE_LIMITS).map(bucket => rateLimitStoreKey(bucket, id)));
     if (keys.length) await conn.query(`DELETE FROM authRateLimits WHERE bucketKey IN (${keys.map(() => "?").join(",")})`, keys);
-    await conn.execute("DELETE FROM passwordResetJobs WHERE id > ?", [firstJobId]);
+    const jobIds = Array.from(jobs.state.jobIds);
+    if (jobIds.length) await conn.query(`DELETE FROM passwordResetJobs WHERE id IN (${jobIds.map(() => "?").join(",")})`, jobIds);
     await conn.end();
     ENV.cookieSecret = savedSecret;
     for (const [k, v] of Object.entries(savedEnv)) {
@@ -108,8 +112,16 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     const { id, email } = await addUser("google-sem-pedido", { passwordHash: await bcrypt.hash("senha-do-dono-1", 4), emailVerifiedAt: new Date() });
     vi.spyOn(sdk, "exchangeCodeForToken").mockResolvedValue({ accessToken: "t" } as never);
     vi.spyOn(sdk, "getUserInfo").mockResolvedValue({ openId: `g-${TAG}`, email, name: "Google", loginMethod: "REGISTERED_PLATFORM_GOOGLE", platform: "google" } as never);
-    const response = await fetch(`${base}/api/oauth/callback?code=c&state=s`, { redirect: "manual" });
-    vi.restoreAllMocks();
+    // Ida feita neste navegador: state com o endereço de retorno e o nonce, mais o cookie do nonce.
+    const nonce = randomBytes(24).toString("base64url");
+    const state = Buffer.from(`http://localhost:3000/api/oauth/callback#tt=${nonce}`).toString("base64");
+    const stateCookie = await new SignJWT({ purpose: "oauth-state", n: nonce }).setProtectedHeader({ alg: "HS256" })
+      .setExpirationTime("10m").sign(new TextEncoder().encode(`oauth-state:${ENV.cookieSecret}`));
+    const response = await fetch(`${base}/api/oauth/callback?code=c&state=${encodeURIComponent(state)}`, {
+      redirect: "manual",
+      headers: { cookie: `tt_oauth_state=${stateCookie}` },
+    });
+    jobs.restoreMocks();
     expect(response.headers.get("location")).toBe("/?conta=entre-com-senha");
     const user = await row<{ openId: string; googleLinked: number }>("SELECT openId, googleLinked FROM users WHERE id = ?", [id]);
     expect(user).toEqual({ openId: `local:${email}`, googleLinked: 0 });
@@ -123,7 +135,7 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     const second = await isSocketSessionCurrent({ userId: 9_001, sessionVersion: 1 });
     versions.mockResolvedValueOnce(null);
     const unknown = await isSocketSessionCurrent({ userId: 9_002, sessionVersion: 1 });
-    vi.restoreAllMocks();
+    jobs.restoreMocks();
     expect([true, "current"]).toContain(first);
     expect([false, "revoked"]).toContain(second);
     expect(unknown === true || unknown === "current").toBe(false);
@@ -181,7 +193,7 @@ describe.skipIf(!url)("Rodada 3: comportamento por caminhos públicos (MySQL rea
     vi.spyOn(console, "log").mockImplementation(() => undefined);
     await caller("203.0.113.190").router.requestPasswordReset({ email: nobody });
     const created = await row<{ total: number }>("SELECT COUNT(*) AS total FROM passwordResetJobs WHERE id > ?", [before.id]);
-    vi.restoreAllMocks();
+    jobs.restoreMocks();
     expect(Number(created.total)).toBe(1);
   });
 

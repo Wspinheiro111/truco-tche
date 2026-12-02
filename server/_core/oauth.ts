@@ -4,6 +4,7 @@ import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { getSessionCookieOptions } from "./cookies";
 import { GOOGLE_LINK_COOKIE, readCookie, verifyGoogleLinkIntent, type GoogleLinkIntent } from "./googleLink";
+import { decodeOAuthState, isGoogleProvider, isTrustedRedirectUri, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_MS, verifyOAuthStateCookie } from "./oauthState";
 import { sdk } from "./sdk";
 
 function getQueryParam(req: Request, key: string): string | undefined {
@@ -53,6 +54,9 @@ async function currentSessionUser(req: Request): Promise<User | null> {
   }
 }
 
+/** Para onde vai quem volta sem um `state` válido para este navegador (ida vencida, de outro navegador ou repetida). */
+export const OAUTH_EXPIRED_REDIRECT = "/?conta=login-expirado";
+
 export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/callback", async (req: Request, res: Response) => {
     const code = getQueryParam(req, "code");
@@ -63,11 +67,38 @@ export function registerOAuthRoutes(app: Express) {
       return;
     }
 
-    // O pedido de vínculo vale para uma volta só.
+    // O estado da ida e o pedido de vínculo valem para uma volta só.
+    const cookieOptions = getSessionCookieOptions(req);
+    const stateNonce = await verifyOAuthStateCookie(readCookie(req.headers.cookie, OAUTH_STATE_COOKIE));
     const intent = await verifyGoogleLinkIntent(readCookie(req.headers.cookie, GOOGLE_LINK_COOKIE));
-    res.clearCookie(GOOGLE_LINK_COOKIE, { ...getSessionCookieOptions(req), maxAge: -1 });
+    res.clearCookie(OAUTH_STATE_COOKIE, { ...cookieOptions, maxAge: -1 });
+    res.clearCookie(GOOGLE_LINK_COOKIE, { ...cookieOptions, maxAge: -1 });
+
+    // O endereço de retorno precisa ser o callback deste app numa origem configurada.
+    const parsed = decodeOAuthState(state);
+    if (!isTrustedRedirectUri(parsed.redirectUri)) {
+      res.status(400).json({ error: "invalid state" });
+      return;
+    }
+    // Login CSRF: a volta precisa ser da ida que começou neste navegador.
+    if (!parsed.nonce || !stateNonce || parsed.nonce !== stateNonce) {
+      res.redirect(302, intent ? "/?conta=vinculo-recusado" : OAUTH_EXPIRED_REDIRECT);
+      return;
+    }
 
     try {
+      // Repetição: cada ida vale uma vez só, em qualquer instância.
+      if (!await db.consumeOneTimeKey(`oauth-state:${stateNonce}`, OAUTH_STATE_TTL_MS)) {
+        res.redirect(302, intent ? "/?conta=vinculo-recusado" : OAUTH_EXPIRED_REDIRECT);
+        return;
+      }
+      // Um pedido de vínculo só vale para a ida que ele mesmo abriu.
+      const linkIntent = intent && intent.nonce === stateNonce ? intent : null;
+      if (intent && !linkIntent) {
+        res.redirect(302, "/?conta=vinculo-recusado");
+        return;
+      }
+
       const tokenResponse = await sdk.exchangeCodeForToken(code, state);
       const userInfo = await sdk.getUserInfo(tokenResponse.accessToken);
 
@@ -78,12 +109,15 @@ export function registerOAuthRoutes(app: Express) {
 
       const email = userInfo.email ? userInfo.email.toLowerCase() : null;
       const existingLocalUser = email ? await db.getUserByEmail(email) : undefined;
-      const sessionUser = intent ? await currentSessionUser(req) : null;
-      const decision = decideAccountLink(existingLocalUser, userInfo, intent, sessionUser);
+      const sessionUser = linkIntent ? await currentSessionUser(req) : null;
+      // O vínculo é com o Google: outro provedor da Manus nunca liga contas.
+      const decision = linkIntent && !isGoogleProvider(userInfo)
+        ? "refuse"
+        : decideAccountLink(existingLocalUser, userInfo, linkIntent, sessionUser);
 
       // Quem pediu o vínculo volta sempre para a própria conta: se não deu para ligar
-      // (outro e-mail no Google, sessão trocada, conta mudou no meio), não abre outra sessão.
-      if (intent && decision !== "link") {
+      // (outro e-mail ou outro provedor, sessão trocada, conta mudou no meio), não abre outra sessão.
+      if (linkIntent && decision !== "link") {
         res.redirect(302, "/?conta=vinculo-recusado");
         return;
       }
@@ -93,11 +127,11 @@ export function registerOAuthRoutes(app: Express) {
       }
 
       let accountLinked = false;
-      if (decision === "link" && existingLocalUser && intent) {
+      if (decision === "link" && existingLocalUser && linkIntent) {
         const result = await db.linkGoogleAccount(existingLocalUser.id, userInfo.openId, {
-          openId: intent.openId,
-          email: intent.email,
-          sessionVersion: intent.sessionVersion,
+          openId: linkIntent.openId,
+          email: linkIntent.email,
+          sessionVersion: linkIntent.sessionVersion,
         });
         if (result !== "linked") {
           console.warn(`[OAuth] Vínculo recusado para a conta id=${existingLocalUser.id} (${result})`);
@@ -105,25 +139,30 @@ export function registerOAuthRoutes(app: Express) {
           return;
         }
         accountLinked = true;
+        // As sessões e os sockets antigos desta conta caem (a versão subiu no vínculo).
+        const { disconnectUserSockets } = await import("../socketServer");
+        disconnectUserSockets(existingLocalUser.id);
         console.log(`[OAuth] Conta Google ligada à conta local id=${existingLocalUser.id}`);
       }
 
-      await db.upsertUser({
+      // Grava o jogador do login externo. Se o e-mail informado mudou, a confirmação
+      // anterior, os links pendentes e as sessões antigas deixam de valer.
+      const signedUser = await db.syncOAuthUser({
         openId: userInfo.openId,
         name: userInfo.name || null,
-        email: userInfo.email ?? null,
+        email,
         loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
-        lastSignedIn: new Date(),
       });
-
-      const signedUser = await db.getUserByOpenId(userInfo.openId);
+      if (signedUser.emailChanged) {
+        const { disconnectUserSockets } = await import("../socketServer");
+        disconnectUserSockets(signedUser.id);
+      }
       const sessionToken = await sdk.createSessionToken(userInfo.openId, {
         name: userInfo.name || "",
         expiresInMs: ONE_YEAR_MS,
-        sessionVersion: signedUser?.sessionVersion ?? 0,
+        sessionVersion: signedUser.sessionVersion,
       });
 
-      const cookieOptions = getSessionCookieOptions(req);
       res.cookie(COOKIE_NAME, sessionToken, { ...cookieOptions, maxAge: ONE_YEAR_MS });
 
       // Redirect with a flag so the frontend can show a "conta vinculada" toast

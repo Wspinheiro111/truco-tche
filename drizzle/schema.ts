@@ -82,9 +82,17 @@ export const passwordResetTokens = mysqlTable("pinResetTokens", {
    */
   email: varchar("email", { length: 320 }),
   openId: varchar("openId", { length: 64 }),
+  /**
+   * Quando o link foi usado para gravar a senha. `used` sem `consumedAt` quer dizer que
+   * o link foi substituído por outro ou invalidado por uma mudança da conta.
+   */
+  consumedAt: timestamp("consumedAt"),
+  /** Pedido da fila (passwordResetJobs) que emitiu o link; null para a troca do PIN. */
+  jobId: int("jobId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
   tokenIdx: index("token_idx").on(table.tokenHash),
+  jobIdx: index("pin_reset_tokens_job_idx").on(table.jobId),
   userIdIdx: index("userId_idx").on(table.userId),
 }));
 

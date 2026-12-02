@@ -1,8 +1,11 @@
-import { COOKIE_NAME } from "@shared/const";
+import { COOKIE_NAME, ONE_YEAR_MS } from "@shared/const";
 import { TRPCError } from "@trpc/server";
 import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
+import type { TrpcContext } from "./_core/context";
+import { sdk } from "./_core/sdk";
 import { GOOGLE_LINK_COOKIE, GOOGLE_LINK_TTL_MS, signGoogleLinkIntent } from "./_core/googleLink";
+import { encodeOAuthState, isTrustedOAuthOrigin, newOAuthNonce, OAUTH_CALLBACK_PATH, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_MS, signOAuthStateCookie } from "./_core/oauthState";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { legalRouter } from "./legal";
@@ -18,21 +21,28 @@ import { notificationsRouter } from "./notificationsRouter";
 import { getOnlineMatchHistory, getTournamentBracket, unlinkGoogleAccount } from "./db";
 
 /**
- * Build the Manus OAuth login URL from server-side env vars.
- * The frontend (index.html) cannot access import.meta.env directly,
- * so we expose this via a tRPC public procedure.
+ * Endereço do login externo (OAuth da Manus), montado com as variáveis do servidor.
+ * O index.html não lê import.meta.env, então pede este endereço por tRPC.
+ *
+ * Cada ida ganha um nonce de uso único: vai no `state` e fica num cookie httpOnly
+ * deste navegador (veja oauthState.ts). A origem de retorno precisa ser uma das
+ * configuradas no servidor; a que o navegador informa só é usada se estiver na lista.
  */
-function buildManusLoginUrl(origin: string): string {
+async function startOAuthLogin(ctx: TrpcContext, origin: string): Promise<{ url: string; nonce: string }> {
+  if (!isTrustedOAuthOrigin(origin)) {
+    throw new TRPCError({ code: 'BAD_REQUEST', message: 'Endereço de retorno não permitido para o login.' });
+  }
+  const nonce = newOAuthNonce();
+  ctx.res.cookie(OAUTH_STATE_COOKIE, await signOAuthStateCookie(nonce), { ...getSessionCookieOptions(ctx.req), maxAge: OAUTH_STATE_TTL_MS });
   const oauthPortalUrl = process.env.VITE_OAUTH_PORTAL_URL ?? 'https://manus.im';
   const appId = process.env.VITE_APP_ID ?? '';
-  const redirectUri = `${origin}/api/oauth/callback`;
-  const state = Buffer.from(redirectUri).toString('base64');
+  const redirectUri = `${new URL(origin).origin}${OAUTH_CALLBACK_PATH}`;
   const url = new URL(`${oauthPortalUrl}/app-auth`);
   url.searchParams.set('appId', appId);
   url.searchParams.set('redirectUri', redirectUri);
-  url.searchParams.set('state', state);
+  url.searchParams.set('state', encodeOAuthState(redirectUri, nonce));
   url.searchParams.set('type', 'signIn');
-  return url.toString();
+  return { url: url.toString(), nonce };
 }
 
 export const appRouter = router({
@@ -52,8 +62,8 @@ export const appRouter = router({
      */
     loginUrl: publicProcedure
       .input(z.object({ origin: z.string().url() }))
-      .query(({ input }) => ({
-        url: buildManusLoginUrl(input.origin),
+      .query(async ({ ctx, input }) => ({
+        url: (await startOAuthLogin(ctx, input.origin)).url,
       })),
 
     /**
@@ -70,9 +80,10 @@ export const appRouter = router({
         if (!ctx.user.email || !ctx.user.emailVerifiedAt) {
           throw new TRPCError({ code: 'BAD_REQUEST', message: 'Confirme seu e-mail pelo link que enviamos antes de vincular o Google.' });
         }
-        const intent = await signGoogleLinkIntent(ctx.user);
+        const { url, nonce } = await startOAuthLogin(ctx, input.origin);
+        const intent = await signGoogleLinkIntent(ctx.user, nonce);
         ctx.res.cookie(GOOGLE_LINK_COOKIE, intent, { ...getSessionCookieOptions(ctx.req), maxAge: GOOGLE_LINK_TTL_MS });
-        return { url: buildManusLoginUrl(input.origin) };
+        return { url };
       }),
 
     /**
@@ -94,9 +105,21 @@ export const appRouter = router({
       if (!ctx.user.passwordHash) {
         throw new Error('Não é possível desvincular: sua conta não tem senha. Crie uma senha em "Esqueci minha senha" antes de desvincular o Google.');
       }
-      if (!await unlinkGoogleAccount(ctx.user.id)) {
+      const unlinked = await unlinkGoogleAccount(ctx.user.id);
+      if (!unlinked) {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Não foi possível desvincular agora. Crie uma senha em "Esqueci minha senha" e tente de novo.' });
       }
+      // A identidade mudou e a versão das sessões subiu: as sessões e os sockets antigos
+      // (inclusive de outros aparelhos) caem. Este aparelho continua logado com uma
+      // sessão nova, já na conta local.
+      const { disconnectUserSockets } = await import('./socketServer');
+      disconnectUserSockets(ctx.user.id);
+      const sessionToken = await sdk.createSessionToken(unlinked.openId, {
+        name: ctx.user.name || '',
+        expiresInMs: ONE_YEAR_MS,
+        sessionVersion: unlinked.sessionVersion,
+      });
+      ctx.res.cookie(COOKIE_NAME, sessionToken, { ...getSessionCookieOptions(ctx.req), maxAge: ONE_YEAR_MS });
       return { success: true };
     }),
   }),

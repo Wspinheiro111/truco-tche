@@ -287,17 +287,20 @@ describe('Cadastro, login e e-mails da conta', () => {
     const deps = {
       claim: vi.fn(), retry: vi.fn(),
       finish: vi.fn().mockResolvedValue(true),
-      getUserByEmail: vi.fn().mockResolvedValue(googleOnly),
-      createToken: vi.fn().mockResolvedValue(true),
+      issue: vi.fn(async (_job: unknown, hashFor: (generation: number) => string) => {
+        issuedHash = hashFor(0);
+        return { outcome: 'send' as const, userId: googleOnly.id, to: email, name: 'Peão', firstPassword: true, generation: 0 };
+      }),
       send: vi.fn(async (_to: string, _name: string, token: string, firstPassword: boolean, key: string) => {
         sent.push({ token, firstPassword, key });
         return { ok: true as const, id: 'email-2' };
       }),
     };
+    let issuedHash = '';
     await expect(handlePasswordResetJob(job, deps)).resolves.toBe('sent');
     expect(sent[0].firstPassword).toBe(true);
-    expect(deps.createToken).toHaveBeenCalledWith(googleOnly.id, crypto.createHash('sha256').update(sent[0].token).digest('hex'));
-    expect(deps.createToken.mock.calls[0][1]).not.toBe(sent[0].token);
+    expect(issuedHash).toBe(crypto.createHash('sha256').update(sent[0].token).digest('hex'));
+    expect(issuedHash).not.toBe(sent[0].token);
     expect(deps.finish).toHaveBeenCalledWith(41, 1, 'sent');
   });
 

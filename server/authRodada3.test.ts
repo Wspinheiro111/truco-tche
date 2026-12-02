@@ -125,8 +125,7 @@ describe('P2-17-11: fila de nova senha', () => {
       claim: vi.fn(),
       finish: vi.fn().mockResolvedValue(true),
       retry: vi.fn().mockResolvedValue(true),
-      getUserByEmail: vi.fn().mockResolvedValue(user),
-      createToken: vi.fn().mockResolvedValue(true),
+      issue: vi.fn().mockResolvedValue({ outcome: 'send', userId: user.id, to: user.email, name: user.name, firstPassword: false, generation: 0 }),
       send: vi.fn(send),
     } satisfies PasswordResetJobDeps;
   }
@@ -138,10 +137,13 @@ describe('P2-17-11: fila de nova senha', () => {
     await handlePasswordResetJob({ ...job, attempts: 2 }, fake);
     const [first, second] = fake.send.mock.calls;
     expect(first[2]).toBe(second[2]);
-    expect(first[4]).toBe(passwordResetJobIdempotencyKey(77));
+    expect(first[4]).toBe(passwordResetJobIdempotencyKey(77, 0));
     expect(second[4]).toBe(first[4]);
-    expect(first[2]).toBe(passwordResetJobToken(job));
-    expect(passwordResetJobToken({ ...job, id: 78 })).not.toBe(first[2]);
+    expect(first[2]).toBe(passwordResetJobToken(job, 0));
+    expect(passwordResetJobToken({ ...job, id: 78 }, 0)).not.toBe(first[2]);
+    // Geração nova (link anterior venceu sem uso): link e chave novos.
+    expect(passwordResetJobToken(job, 1)).not.toBe(first[2]);
+    expect(passwordResetJobIdempotencyKey(77, 1)).not.toBe(first[4]);
   });
 
   it('Resend fora: devolve à fila com espera crescente e desiste na 5ª tentativa, apagando o e-mail', async () => {
@@ -158,10 +160,10 @@ describe('P2-17-11: fila de nova senha', () => {
   it('erro no meio (banco) também volta para a fila; e-mail sem conta termina sem enviar', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const broken = deps(async () => ({ ok: true, id: 'x' }));
-    broken.getUserByEmail.mockRejectedValueOnce(new Error('ECONNRESET'));
+    broken.issue.mockRejectedValueOnce(new Error('ECONNRESET'));
     await expect(handlePasswordResetJob(job, broken)).resolves.toBe('retry');
     const nobody = deps(async () => ({ ok: true, id: 'x' }));
-    nobody.getUserByEmail.mockResolvedValue(undefined);
+    nobody.issue.mockResolvedValue({ outcome: 'skip', reason: 'no_account' });
     await expect(handlePasswordResetJob(job, nobody)).resolves.toBe('skipped');
     expect(nobody.send).not.toHaveBeenCalled();
     expect(nobody.finish).toHaveBeenCalledWith(77, 1, 'skipped');
@@ -209,15 +211,18 @@ describe('P2-17-08: PIN antigo no login', () => {
   });
 
   it('PIN certo não abre sessão: devolve um link de troca de uso único, sem depender de e-mail', async () => {
-    vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('123456', 4) });
-    const issue = vi.spyOn(db, 'createPasswordResetToken').mockResolvedValue(true);
+    const stored = await bcrypt.hash('123456', 4);
+    vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: stored });
+    const issue = vi.spyOn(db, 'createPinUpgradeToken').mockResolvedValue(true);
     const session = vi.spyOn(sdk, 'createSessionToken');
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     const { router, cookie } = caller();
     const result = await router.login({ email, password: '123456' });
     expect(result).toMatchObject({ success: false, requiresPasswordUpgrade: true, upgradeToken: expect.stringMatching(/^[a-f0-9]{64}$/) });
-    expect(issue).toHaveBeenCalledWith(account.id, expect.not.stringMatching((result as { upgradeToken: string }).upgradeToken), db.PIN_UPGRADE_TTL_MS);
+    // O link só sai preso ao hash e à versão de sessão que o login conferiu.
+    expect(issue).toHaveBeenCalledWith(account.id, expect.not.stringMatching((result as { upgradeToken: string }).upgradeToken),
+      { passwordHash: stored, sessionVersion: 0 });
     expect(session).not.toHaveBeenCalled();
     expect(cookie).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
@@ -226,7 +231,7 @@ describe('P2-17-08: PIN antigo no login', () => {
 
   it('PIN errado continua com a mesma resposta de senha errada', async () => {
     vi.spyOn(db, 'getUserByEmail').mockResolvedValue({ ...account, passwordHash: await bcrypt.hash('123456', 4) });
-    const issue = vi.spyOn(db, 'createPasswordResetToken');
+    const issue = vi.spyOn(db, 'createPinUpgradeToken');
     await expect(caller().router.login({ email, password: '654321' })).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
     expect(issue).not.toHaveBeenCalled();
   });

@@ -3,15 +3,20 @@
  * (MYSQL_IT_DATABASE_URL em 127.0.0.1 ou localhost, já migrado até a 0027).
  *
  * Tudo o que a suíte cria é anotado e apagado no fim: jogadores (e as linhas ligadas
- * a eles), pedidos de nova senha e TODOS os contadores de limite que os pedidos
- * tocaram, inclusive os que o router grava com o SHA-256 do IP, do e-mail ou do id.
- * Nunca use o banco de produção.
+ * a eles), os pedidos de nova senha que ela mesma criou (pelo id exato, anotado na
+ * criação) e TODOS os contadores de limite que os pedidos tocaram, inclusive os que o
+ * router grava com o SHA-256 do IP, do e-mail ou do id. Nada de outra suíte ou de um
+ * servidor local no mesmo banco é apagado. Nunca use o banco de produção.
+ *
+ * As suítes de MySQL dividem a fila de nova senha (o processador pega qualquer pedido
+ * pronto): rode-as com --no-file-parallelism.
  */
 import { vi } from "vitest";
 import mysql from "mysql2/promise";
 import type { TrpcContext } from "./_core/context";
 import { ENV } from "./_core/env";
 import { AUTH_RATE_LIMITS, rateLimitStoreKey } from "./authRateLimit";
+import * as db from "./db";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 export const mysqlTestUrl = rawUrl && ["127.0.0.1", "localhost"].includes(new URL(rawUrl).hostname) ? rawUrl : undefined;
@@ -33,8 +38,25 @@ export function createAuthMysqlHarness(tag: string) {
     rateLimitIds: new Set<string>(),
     /** Chaves gravadas direto (sem o hash do router). */
     rawKeys: new Set<string>(),
-    firstJobId: 0,
+    /** Ids exatos dos pedidos de nova senha criados durante a suíte. */
+    jobIds: new Set<number>(),
   };
+  const enqueueOriginal = db.enqueuePasswordResetJob;
+
+  /** Anota o id de cada pedido de nova senha criado (pelo router ou direto no teste). */
+  function trackJobs() {
+    vi.spyOn(db, "enqueuePasswordResetJob").mockImplementation(async (email: string) => {
+      const id = await enqueueOriginal(email);
+      state.jobIds.add(id);
+      return id;
+    });
+  }
+
+  /** vi.restoreAllMocks() sem perder a anotação dos pedidos. */
+  function restoreMocks() {
+    vi.restoreAllMocks();
+    trackJobs();
+  }
   const savedEnv = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
   const savedSecret = ENV.cookieSecret;
 
@@ -46,8 +68,7 @@ export function createAuthMysqlHarness(tag: string) {
     process.env.DATABASE_URL = mysqlTestUrl!;
     ENV.cookieSecret = "segredo-de-teste-com-tamanho-suficiente";
     state.conn = await mysql.createConnection(mysqlTestUrl!);
-    const [rows] = await state.conn.query("SELECT COALESCE(MAX(id), 0) AS id FROM passwordResetJobs");
-    state.firstJobId = Number((rows as { id: number }[])[0].id);
+    trackJobs();
   }
 
   async function teardown() {
@@ -68,7 +89,9 @@ export function createAuthMysqlHarness(tag: string) {
       const chunk = keys.slice(i, i + 200);
       await conn.query(`DELETE FROM authRateLimits WHERE bucketKey IN (${chunk.map(() => "?").join(",")})`, chunk);
     }
-    await conn.execute("DELETE FROM passwordResetJobs WHERE id > ?", [state.firstJobId]);
+    const jobIds = Array.from(state.jobIds);
+    if (jobIds.length) await conn.query(`DELETE FROM passwordResetJobs WHERE id IN (${jobIds.map(() => "?").join(",")})`, jobIds);
+    vi.restoreAllMocks();
     await conn.end();
     ENV.cookieSecret = savedSecret;
     for (const [k, v] of Object.entries(savedEnv)) {
@@ -119,5 +142,5 @@ export function createAuthMysqlHarness(tag: string) {
     state.rawKeys.add(key);
   }
 
-  return { state, setup, teardown, addUser, row, context, trackEmail, trackRawKey };
+  return { state, setup, teardown, addUser, row, context, trackEmail, trackRawKey, restoreMocks };
 }

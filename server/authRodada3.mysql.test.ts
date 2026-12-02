@@ -21,6 +21,7 @@ import { COOKIE_NAME } from "@shared/const";
 import { ENV } from "./_core/env";
 import { GOOGLE_LINK_COOKIE, signGoogleLinkIntent } from "./_core/googleLink";
 import { registerOAuthRoutes } from "./_core/oauth";
+import { encodeOAuthState, newOAuthNonce, OAUTH_STATE_COOKIE, signOAuthStateCookie } from "./_core/oauthState";
 import { sdk } from "./_core/sdk";
 import { AUTH_RATE_LIMITS } from "./authRateLimit";
 import * as db from "./db";
@@ -67,13 +68,26 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
     return `${COOKIE_NAME}=${await sdk.createSessionToken(found.openId, { name: found.name ?? "", sessionVersion: found.sessionVersion })}`;
   }
 
-  /** Volta do Google com `googleOpenId` e `email`, levando os cookies informados. */
-  async function oauthCallback(googleOpenId: string, email: string, cookies: string[]) {
+  /** Nonce da próxima ida ao Google (o pedido de vínculo e a volta usam o mesmo). */
+  let pendingNonce: string | null = null;
+  function nextNonce() {
+    pendingNonce = newOAuthNonce();
+    return pendingNonce;
+  }
+
+  /**
+   * Volta do Google com `googleOpenId` e `email`, levando os cookies informados, o
+   * `state` com o nonce da ida e o cookie desse nonce (como faz o navegador de verdade).
+   */
+  async function oauthCallback(googleOpenId: string, email: string, cookies: string[], nonce = pendingNonce ?? newOAuthNonce()) {
+    pendingNonce = null;
+    const state = encodeOAuthState("http://localhost:3000/api/oauth/callback", nonce);
+    cookies = [...cookies, `${OAUTH_STATE_COOKIE}=${await signOAuthStateCookie(nonce)}`];
     vi.spyOn(sdk, "exchangeCodeForToken").mockResolvedValue({ accessToken: `token-${googleOpenId}` } as never);
     vi.spyOn(sdk, "getUserInfo").mockResolvedValue({
       openId: googleOpenId, email, name: "Nome no Google", loginMethod: "REGISTERED_PLATFORM_GOOGLE", platform: "google",
     } as never);
-    const response = await fetch(`${base}/api/oauth/callback?code=c&state=s`, {
+    const response = await fetch(`${base}/api/oauth/callback?code=c&state=${encodeURIComponent(state)}`, {
       redirect: "manual",
       headers: cookies.length ? { cookie: cookies.join("; ") } : {},
     });
@@ -108,12 +122,12 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       await conn().execute("INSERT INTO matches (userId, result, score) VALUES (?, 'win', '12x3')", [id]);
       await db.creditPilas(id, 40, "teste rodada 3");
       const before = await user(id);
-      const intent = await signGoogleLinkIntent(before);
+      const intent = await signGoogleLinkIntent(before, nextNonce());
       const result = await oauthCallback(`g-${TAG}-2`, email, [await sessionCookie(id), `${GOOGLE_LINK_COOKIE}=${intent}`]);
       expect(result).toMatchObject({ status: 302, location: "/?linked=google", clearedIntent: true });
       expect(result.session).toBeDefined();
       const after = await user(id);
-      expect(after).toMatchObject({ id, openId: `g-${TAG}-2`, googleLinked: true, passwordHash: before.passwordHash, sessionVersion: before.sessionVersion });
+      expect(after).toMatchObject({ id, openId: `g-${TAG}-2`, googleLinked: true, passwordHash: before.passwordHash, sessionVersion: before.sessionVersion + 1 });
       await expect(db.getPilasBalance(id)).resolves.toBe(40);
       expect(Number((await row<{ total: number }>("SELECT COUNT(*) AS total FROM matches WHERE userId = ?", [id])).total)).toBe(1);
       await expect(localAuthRouter.createCaller(h.context("203.0.113.30").ctx).login({ email, password: "senha-do-dono-1" }))
@@ -122,7 +136,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
 
     it("pedido válido, mas conta local sem e-mail confirmado: recusa e volta para a conta", async () => {
       const { id, email } = await addUser("nao-confirmada", { passwordHash: await bcrypt.hash("senha-do-dono-1", 4) });
-      const intent = await signGoogleLinkIntent(await user(id));
+      const intent = await signGoogleLinkIntent(await user(id), nextNonce());
       const result = await oauthCallback(`g-${TAG}-3`, email, [await sessionCookie(id), `${GOOGLE_LINK_COOKIE}=${intent}`]);
       expect(result).toMatchObject({ status: 302, location: "/?conta=vinculo-recusado" });
       expect(result.session).toBeUndefined();
@@ -132,7 +146,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
     it("pedido de uma conta com a sessão de outra conta no navegador: recusa", async () => {
       const victim = await verifiedLocal("vitima");
       const attacker = await verifiedLocal("outra");
-      const intent = await signGoogleLinkIntent(await user(victim.id));
+      const intent = await signGoogleLinkIntent(await user(victim.id), nextNonce());
       const result = await oauthCallback(`g-${TAG}-4`, victim.email, [await sessionCookie(attacker.id), `${GOOGLE_LINK_COOKIE}=${intent}`]);
       expect(result.location).toBe("/?conta=vinculo-recusado");
       expect(await user(victim.id)).toMatchObject({ googleLinked: false });
@@ -140,7 +154,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
 
     it("pedido feito antes de 'sair de todos os aparelhos': a versão mudou e o vínculo é recusado", async () => {
       const { id, email } = await verifiedLocal("versao");
-      const intent = await signGoogleLinkIntent(await user(id));
+      const intent = await signGoogleLinkIntent(await user(id), nextNonce());
       const oldSession = await sessionCookie(id);
       await db.bumpSessionVersion(id);
       const result = await oauthCallback(`g-${TAG}-5`, email, [oldSession, `${GOOGLE_LINK_COOKIE}=${intent}`]);
@@ -150,7 +164,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
 
     it("Google com outro e-mail depois do pedido: recusa e não abre sessão numa conta nova", async () => {
       const { id } = await verifiedLocal("outro-email");
-      const intent = await signGoogleLinkIntent(await user(id));
+      const intent = await signGoogleLinkIntent(await user(id), nextNonce());
       const result = await oauthCallback(`g-${TAG}-6`, `diferente-${TAG}@example.test`, [await sessionCookie(id), `${GOOGLE_LINK_COOKIE}=${intent}`]);
       expect(result).toMatchObject({ location: "/?conta=vinculo-recusado" });
       expect(result.session).toBeUndefined();
@@ -159,10 +173,11 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
 
     it("duas voltas simultâneas com o mesmo pedido: só uma liga, sem erro 500", async () => {
       const { id, email } = await verifiedLocal("simultaneo");
-      const cookies = [await sessionCookie(id), `${GOOGLE_LINK_COOKIE}=${await signGoogleLinkIntent(await user(id))}`];
+      const nonce = newOAuthNonce();
+      const cookies = [await sessionCookie(id), `${GOOGLE_LINK_COOKIE}=${await signGoogleLinkIntent(await user(id), nonce)}`];
       const results = await Promise.all([
-        oauthCallback(`g-${TAG}-7`, email, cookies),
-        oauthCallback(`g-${TAG}-7`, email, cookies),
+        oauthCallback(`g-${TAG}-7`, email, cookies, nonce),
+        oauthCallback(`g-${TAG}-7`, email, cookies, nonce),
       ]);
       expect(results.every(result => result.status === 302)).toBe(true);
       expect(results.filter(result => result.location === "/?linked=google")).toHaveLength(1);
@@ -372,7 +387,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
         const [done] = await conn().query("SELECT status, email FROM passwordResetJobs WHERE id > ? ORDER BY id", [before.id]);
         expect(done).toEqual([{ status: "sent", email: null }, { status: "skipped", email: null }]);
       }, { timeout: 10_000 });
-      vi.restoreAllMocks();
+      h.restoreMocks();
     }, 15_000);
 
     it("pedido largado no meio (servidor caiu): volta quando o prazo acaba e sai uma vez, com o mesmo link", async () => {
@@ -388,18 +403,18 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       const sent: { token: string; key: string }[] = [];
       const deps = {
         claim: db.claimPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
-        getUserByEmail: db.getUserByEmail, createToken: db.createPasswordResetToken,
+        issue: db.issuePasswordResetForJob,
         send: async (_to: string, _name: string, token: string, _first: boolean, key: string) => {
           sent.push({ token, key });
           return { ok: true as const, id: "r" };
         },
       };
       // A tentativa que caiu já tinha gravado o link; a retomada reaproveita o mesmo.
-      await db.createPasswordResetToken(id, sha256(passwordResetJobToken(crashed!)));
+      await db.issuePasswordResetForJob(crashed!, generation => sha256(passwordResetJobToken(crashed!, generation)));
       await expect(processPasswordResetJobs(deps)).resolves.toBe(1);
       expect(sent).toHaveLength(1);
-      expect(sent[0].token).toBe(passwordResetJobToken(crashed!));
-      expect(sent[0].key).toBe(`password-reset-job-${jobId}`);
+      expect(sent[0].token).toBe(passwordResetJobToken(crashed!, 0));
+      expect(sent[0].key).toBe(`password-reset-job-${jobId}-0`);
       const job = await row<{ status: string; email: string | null; attempts: number }>("SELECT status, email, attempts FROM passwordResetJobs WHERE id = ?", [jobId]);
       expect(job).toEqual({ status: "sent", email: null, attempts: 2 });
       const tokens = await row<{ total: number; open: number }>(
@@ -418,7 +433,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       expect(job?.id).toBe(jobId);
       const outcome = await handlePasswordResetJob(job!, {
         claim: db.claimPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
-        getUserByEmail: db.getUserByEmail, createToken: db.createPasswordResetToken,
+        issue: db.issuePasswordResetForJob,
         send: async () => ({ ok: false, reason: "send_failed" }),
       });
       expect(outcome).toBe("retry");
@@ -430,7 +445,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       // Quem perdeu o pedido não consegue fechá-lo como enviado depois.
       await expect(db.finishPasswordResetJob(jobId, job!.attempts, "sent")).resolves.toBe(false);
       await conn().execute("UPDATE passwordResetJobs SET status = 'failed', email = NULL WHERE id = ?", [jobId]);
-      vi.restoreAllMocks();
+      h.restoreMocks();
     });
 
     it("várias instâncias pegando ao mesmo tempo: cada pedido sai para uma só", async () => {

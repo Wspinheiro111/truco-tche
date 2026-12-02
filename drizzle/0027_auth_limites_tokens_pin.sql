@@ -19,8 +19,11 @@ CREATE TABLE `passwordResetJobs` (
 --> statement-breakpoint
 ALTER TABLE `pinResetTokens` ADD `email` varchar(320);--> statement-breakpoint
 ALTER TABLE `pinResetTokens` ADD `openId` varchar(64);--> statement-breakpoint
+ALTER TABLE `pinResetTokens` ADD `consumedAt` timestamp;--> statement-breakpoint
+ALTER TABLE `pinResetTokens` ADD `jobId` int;--> statement-breakpoint
 CREATE INDEX `auth_rate_limits_reset_idx` ON `authRateLimits` (`resetAt`);--> statement-breakpoint
 CREATE INDEX `password_reset_jobs_due_idx` ON `passwordResetJobs` (`status`,`nextAttemptAt`);--> statement-breakpoint
+CREATE INDEX `pin_reset_tokens_job_idx` ON `pinResetTokens` (`jobId`);--> statement-breakpoint
 -- Links de nova senha antigos ficavam em texto puro e sem identidade: deixam de valer
 -- (o código novo só procura pelo SHA-256 e confere o e-mail e o openId da conta).
 -- As senhas e os PINs existentes NÃO são apagados: o PIN antigo continua entrando uma

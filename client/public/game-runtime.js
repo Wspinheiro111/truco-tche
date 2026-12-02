@@ -1241,7 +1241,12 @@ async function confirmUnlinkGoogle() {
   const btn = document.querySelector('#google-link-actions button');
   if (btn) { btn.disabled = true; btn.textContent = 'Desvinculando...'; }
   try {
+    // Desvincular troca a identidade: o servidor derruba as sessões antigas (inclusive o
+    // socket deste aparelho) e devolve um cookie novo. O aviso de sessão encerrada que
+    // chega no meio disso é esperado: aqui o socket só reconecta com o cookie novo.
+    window.__sessionRotationUntil = Date.now() + 10000;
     await trpcMutation('auth.unlinkGoogle', {});
+    if (typeof resetSocketSession === 'function') resetSocketSession();
     toast('Google desvinculado com sucesso!', 'success');
     loadGoogleLinkStatus();
   } catch (e) {
@@ -5469,6 +5474,7 @@ async function renderOnlineHistory() {
         document.getElementById('li-password').value = '';
         resetToken = data.upgradeToken;
         laShowScreen('la-forgot');
+        setForgotSubtitle('Crie agora a senha nova da sua conta, sem precisar de e-mail');
         document.getElementById('la-forgot-step1').style.display = 'none';
         document.getElementById('la-forgot-step2').style.display = '';
         document.getElementById('fp-instructions').textContent = data.message;
@@ -5510,8 +5516,16 @@ async function renderOnlineHistory() {
     }
   };
 
+  // Subtítulo da tela "Nova senha": o padrão fala do link por e-mail; a troca do PIN antigo não usa e-mail.
+  const FORGOT_SUBTITLE = 'Receba um link no e-mail para criar uma nova senha';
+  function setForgotSubtitle(text) {
+    const sub = document.querySelector('#la-forgot .la-sub');
+    if (sub) sub.textContent = text || FORGOT_SUBTITLE;
+  }
+
   window.localShowRecoveryRequest = function() {
     resetToken = null;
+    setForgotSubtitle();
     document.getElementById('la-forgot-step1').style.display = '';
     document.getElementById('la-forgot-step2').style.display = 'none';
     const notice = document.getElementById('fp-notice');
@@ -5561,6 +5575,7 @@ async function renderOnlineHistory() {
       toast('Senha nova salva. Os outros aparelhos precisarão entrar de novo.', 'win');
       document.getElementById('fp-password').value = '';
       document.getElementById('fp-password-confirm').value = '';
+      setForgotSubtitle();
       document.getElementById('la-forgot-step1').style.display = '';
       document.getElementById('la-forgot-step2').style.display = 'none';
     } catch (e) {
@@ -5878,6 +5893,12 @@ async function renderOnlineHistory() {
       url.searchParams.delete('conta');
       history.replaceState({}, '', url);
       setTimeout(() => toast('Não foi possível vincular o Google. Use uma conta Google com o mesmo e-mail e tente de novo pela tela Conta.', 'error', 7000), 300);
+    }
+    // Volta do login externo sem a ida feita neste navegador (vencida, repetida ou de outro aparelho).
+    if (url.searchParams.get('conta') === 'login-expirado') {
+      url.searchParams.delete('conta');
+      history.replaceState({}, '', url);
+      setTimeout(() => toast('O login pelo Google expirou ou já foi usado. Tente entrar de novo.', 'error', 7000), 300);
     }
     checkSession().finally(() => {
       if (verifyToken) verifyEmailFromLink(verifyToken);
@@ -6328,6 +6349,7 @@ function ensureSocket() {
   // A sessão foi encerrada em outro aparelho ("sair de todos" ou senha nova): a conexão
   // cai e a conta sai deste navegador.
   sio.on('session_revoked', (data) => {
+    if (window.__sessionRotationUntil && Date.now() < window.__sessionRotationUntil) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Sua sessão foi encerrada. Entre de novo para continuar.';
     toast(message, 'warn', 6000);
     if (typeof window.saveLocalUser === 'function') window.saveLocalUser(null);

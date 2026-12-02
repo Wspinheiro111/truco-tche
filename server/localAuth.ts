@@ -309,8 +309,14 @@ export const localAuthRouter = router({
       // depende de e-mail, então funciona também com o Resend fora do ar.
       if (!meetsPasswordPolicy(input.password)) {
         const upgradeToken = generateToken();
-        if (!await db.createPasswordResetToken(user.id, hashToken(upgradeToken), db.PIN_UPGRADE_TTL_MS)) {
-          throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Não foi possível continuar agora. Tente de novo em instantes.' });
+        // O link só sai se a credencial conferida acima ainda for a da conta (e a versão
+        // das sessões a mesma): uma senha trocada no meio do caminho vence o PIN.
+        const issued = await db.createPinUpgradeToken(user.id, hashToken(upgradeToken), {
+          passwordHash: user.passwordHash!,
+          sessionVersion: user.sessionVersion ?? 0,
+        });
+        if (!issued) {
+          throw new TRPCError({ code: 'UNAUTHORIZED', message: INVALID_CREDENTIALS });
         }
         return {
           success: false as const,

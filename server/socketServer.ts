@@ -22,7 +22,7 @@ import { getSessionCookieFromHeader } from "./_core/cookies";
 import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
-import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SocketRequestError } from "./socketGuard";
+import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
@@ -153,28 +153,59 @@ export async function isSocketSessionCurrent(
 }
 
 /**
- * Tira o socket de todas as salas na hora (nenhuma transmissão chega mais a ele), avisa
- * o jogador e fecha a conexão logo depois.
+ * Tira o socket de todas as salas na hora, inclusive da sala do próprio id (por onde
+ * passam as mensagens privadas, como a mão de cartas): nenhuma transmissão, pública ou
+ * privada, chega mais a ele. Depois avisa o jogador e fecha a conexão.
  */
-function dropRevokedSocket(socket: Socket) {
+function cutOffSocket(socket: Socket, event: "session_revoked" | "session_unverifiable", message: string) {
   if ((socket.data as { revoked?: boolean }).revoked) return;
   (socket.data as { revoked?: boolean }).revoked = true;
-  for (const room of Array.from(socket.rooms)) {
-    if (room !== socket.id) void socket.leave(room);
-  }
-  socket.emit("session_revoked", { message: SESSION_REVOKED_MESSAGE });
+  for (const room of Array.from(socket.rooms)) void socket.leave(room);
+  socket.emit(event, { message });
   // Um instante para o aviso chegar ao jogador antes de fechar a conexão.
   setTimeout(() => socket.disconnect(true), 50);
 }
 
+function dropRevokedSocket(socket: Socket) {
+  cutOffSocket(socket, "session_revoked", SESSION_REVOKED_MESSAGE);
+}
+
+/**
+ * Por quanto tempo seguido a varredura aceita não conseguir conferir as sessões no banco
+ * antes de cortar os sockets desta instância. Sem banco, nenhum evento passa (é recusado
+ * como "unverifiable"), mas as transmissões seguiriam chegando: depois deste prazo, os
+ * sockets autenticados saem das salas e caem, e só voltam com o banco de pé.
+ */
+export const SESSION_UNVERIFIABLE_GRACE_MS = 3 * SESSION_SWEEP_INTERVAL_MS;
+let unverifiableSince: number | null = null;
+
 /** Confere de uma vez os sockets desta instância e derruba os de sessão encerrada. */
-export async function sweepRevokedSockets(): Promise<number> {
+export async function sweepRevokedSockets(
+  readVersions: typeof getSessionVersions = getSessionVersions,
+  now: number = Date.now(),
+): Promise<number> {
   if (!socketIo) return 0;
   const sockets = Array.from(socketIo.sockets.sockets.values())
     .filter(socket => (socket.data as { session?: SocketSession; revoked?: boolean }).session && !socket.data.revoked);
-  if (sockets.length === 0) return 0;
-  const versions = await getSessionVersions(sockets.map(socket => (socket.data.session as SocketSession).userId));
-  if (!versions) return 0;
+  if (sockets.length === 0) {
+    unverifiableSince = null;
+    return 0;
+  }
+  let versions: Map<number, number> | null;
+  try {
+    versions = await readVersions(sockets.map(socket => (socket.data.session as SocketSession).userId));
+  } catch (error) {
+    console.error("[Socket] Varredura de sessões sem banco:", error instanceof Error ? error.message : error);
+    versions = null;
+  }
+  if (!versions) {
+    unverifiableSince ??= now;
+    if (now - unverifiableSince < SESSION_UNVERIFIABLE_GRACE_MS) return 0;
+    for (const socket of sockets) cutOffSocket(socket, "session_unverifiable", SESSION_UNVERIFIABLE_MESSAGE);
+    unverifiableSince = null;
+    return sockets.length;
+  }
+  unverifiableSince = null;
   let dropped = 0;
   for (const socket of sockets) {
     const session = socket.data.session as SocketSession;

@@ -12,10 +12,17 @@ import { getPublicAppUrl, sendPasswordResetEmail, type EmailResult } from './ema
  *
  * - Se o servidor cai no meio, o pedido volta para a fila quando o prazo de quem o
  *   pegou acaba, e outra instância (ou esta, ao subir) termina o trabalho.
- * - O link de um pedido é sempre o mesmo em todas as tentativas (derivado do id do
- *   pedido com o segredo do servidor), e o envio leva a chave de idempotência do
- *   pedido: uma tentativa repetida depois de um envio que deu certo mas não respondeu
- *   não manda um segundo e-mail nem invalida o link já enviado.
+ * - O link de um pedido é derivado do id do pedido, com o segredo do servidor, e de uma
+ *   "geração". Enquanto o link da geração atual estiver ativo, toda nova tentativa manda
+ *   o mesmo link com a mesma chave de idempotência: um envio que deu certo mas não
+ *   respondeu não vira um segundo e-mail nem invalida o link já enviado. Se o link
+ *   venceu sem uso (o Resend ficou fora por mais de 15 minutos), a tentativa seguinte
+ *   gera a geração seguinte, com link e chave novos.
+ * - Link usado, substituído por um pedido mais novo ou invalidado por uma mudança da
+ *   conta: o pedido termina como 'skipped', sem envio. Um pedido antigo retomado nunca
+ *   mexe no link de um pedido mais recente.
+ * - O destinatário é o e-mail da conta conferido com a linha travada, o mesmo gravado no
+ *   link; se o e-mail da conta mudou depois do pedido, nada é enviado.
  * - Falha do Resend: até 5 tentativas, com espera crescente; depois o pedido fica como
  *   'failed'. Em todo fim, o e-mail é apagado da linha.
  */
@@ -26,15 +33,15 @@ export const PASSWORD_RESET_JOB_MAX_ATTEMPTS = 5;
 export const PASSWORD_RESET_JOB_BACKOFF_MS = [30_000, 2 * 60_000, 10 * 60_000, 30 * 60_000];
 export const PASSWORD_RESET_JOB_INTERVAL_MS = 30_000;
 
-/** Link do pedido: o mesmo em todas as tentativas, imprevisível sem o segredo do servidor. */
-export function passwordResetJobToken(job: Pick<db.PasswordResetJob, 'id' | 'createdAt'>, secret = ENV.cookieSecret): string {
+/** Link do pedido numa geração: o mesmo em todas as tentativas da geração, imprevisível sem o segredo do servidor. */
+export function passwordResetJobToken(job: Pick<db.PasswordResetJob, 'id' | 'createdAt'>, generation = 0, secret = ENV.cookieSecret): string {
   return crypto.createHmac('sha256', `password-reset-job:${secret}`)
-    .update(`${job.id}:${job.createdAt.getTime()}`)
+    .update(`${job.id}:${job.createdAt.getTime()}:${generation}`)
     .digest('hex');
 }
 
-export function passwordResetJobIdempotencyKey(jobId: number): string {
-  return `password-reset-job-${jobId}`;
+export function passwordResetJobIdempotencyKey(jobId: number, generation = 0): string {
+  return `password-reset-job-${jobId}-${generation}`;
 }
 
 function hashToken(token: string): string {
@@ -45,8 +52,7 @@ export type PasswordResetJobDeps = {
   claim: typeof db.claimPasswordResetJob;
   finish: typeof db.finishPasswordResetJob;
   retry: typeof db.retryPasswordResetJob;
-  getUserByEmail: typeof db.getUserByEmail;
-  createToken: typeof db.createPasswordResetToken;
+  issue: typeof db.issuePasswordResetForJob;
   send: (to: string, name: string, token: string, firstPassword: boolean, idempotencyKey: string) => Promise<EmailResult>;
 };
 
@@ -54,8 +60,7 @@ const defaultDeps: PasswordResetJobDeps = {
   claim: leaseMs => db.claimPasswordResetJob(leaseMs),
   finish: (id, attempts, status) => db.finishPasswordResetJob(id, attempts, status),
   retry: (id, attempts, delayMs) => db.retryPasswordResetJob(id, attempts, delayMs),
-  getUserByEmail: email => db.getUserByEmail(email),
-  createToken: (userId, tokenHash, ttlMs) => db.createPasswordResetToken(userId, tokenHash, ttlMs),
+  issue: (job, hashForGeneration) => db.issuePasswordResetForJob(job, hashForGeneration),
   send: (to, name, token, firstPassword, idempotencyKey) =>
     sendPasswordResetEmail(to, name, token, getPublicAppUrl(), firstPassword, idempotencyKey),
 };
@@ -76,17 +81,14 @@ export async function handlePasswordResetJob(job: db.PasswordResetJob, deps: Pas
   };
 
   try {
-    const user = await deps.getUserByEmail(job.email);
-    if (!user?.email) {
+    const issue = await deps.issue(job, generation => hashToken(passwordResetJobToken(job, generation)));
+    if (issue.outcome === 'skip') {
       await deps.finish(job.id, job.attempts, 'skipped');
+      if (issue.reason !== 'no_account') console.log(`[Auth] Pedido de nova senha #${job.id} terminado sem envio (${issue.reason}).`);
       return 'skipped';
     }
-    const token = passwordResetJobToken(job);
-    if (!await deps.createToken(user.id, hashToken(token))) {
-      await deps.finish(job.id, job.attempts, 'skipped');
-      return 'skipped';
-    }
-    const result = await deps.send(user.email, user.name ?? 'Jogador', token, !user.passwordHash, passwordResetJobIdempotencyKey(job.id));
+    const token = passwordResetJobToken(job, issue.generation);
+    const result = await deps.send(issue.to, issue.name, token, issue.firstPassword, passwordResetJobIdempotencyKey(job.id, issue.generation));
     if (result.ok) {
       await deps.finish(job.id, job.attempts, 'sent');
       return 'sent';

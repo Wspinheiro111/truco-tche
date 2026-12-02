@@ -1,7 +1,7 @@
 {
   "version": "5",
   "dialect": "mysql",
-  "id": "837b78de-5c87-4bf1-aba8-3a859d7e99d4",
+  "id": "5cc2cd30-e837-4ff5-b30f-941e98f41d9c",
   "prevId": "d19344c8-a5c1-4230-ab8a-6a5fe9c10a10",
   "tables": {
     "activeOnlineGamePlayers": {
@@ -1933,6 +1933,20 @@
           "notNull": false,
           "autoincrement": false
         },
+        "consumedAt": {
+          "name": "consumedAt",
+          "type": "timestamp",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "jobId": {
+          "name": "jobId",
+          "type": "int",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "createdAt": {
           "name": "createdAt",
           "type": "timestamp",
@@ -1947,6 +1961,13 @@
           "name": "token_idx",
           "columns": [
             "token"
+          ],
+          "isUnique": false
+        },
+        "pin_reset_tokens_job_idx": {
+          "name": "pin_reset_tokens_job_idx",
+          "columns": [
+            "jobId"
           ],
           "isUnique": false
         },
