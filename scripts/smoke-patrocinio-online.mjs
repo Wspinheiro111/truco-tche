@@ -945,15 +945,80 @@ try {
       async arm() {
         await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
         await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
-        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL) ENGINE=Aria");
-        await db.query("INSERT INTO `tt_e2e_falhas` VALUES (1)");
-        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+        // `em`: instante (relógio do banco, em ms) em que o gatilho fez o fechamento falhar.
+        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL, `em` BIGINT NULL) ENGINE=Aria");
+        await db.query("INSERT INTO `tt_e2e_falhas` (`n`) VALUES (1)");
+        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1, `em` = ROUND(UNIX_TIMESTAMP(SYSDATE(3)) * 1000); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
       },
       async drop() {
         await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
         await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
       },
     };
+
+    // Consulta do teste com prazo rigoroso (só no caminho de adoção). Usa uma conexão só
+    // dela e só o tempo que falta até o prazo. Se o prazo acabar antes da resposta, derruba
+    // essa conexão no banco (KILL) e espera a consulta terminar, para não deixar promessa
+    // pendente; uma resposta que chega depois do prazo é recusada.
+    const EXPIRED = Symbol("prazo");
+    async function queryBefore(conn, sql, deadline, now = Date.now) {
+      const left = deadline - now();
+      if (left <= 0) throw new Error("prazo esgotado antes da consulta");
+      const pending = conn.query(sql);
+      let timer;
+      const expired = new Promise(resolve => { timer = setTimeout(resolve, left, EXPIRED); });
+      try {
+        const result = await Promise.race([pending, expired]);
+        if (result === EXPIRED) {
+          await db.query(`KILL CONNECTION ${conn.threadId}`).catch(() => {});
+          await pending.catch(() => {});
+          throw new Error("consulta passou do prazo");
+        }
+        if (now() > deadline) throw new Error("resposta chegou depois do prazo");
+        return result;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    // Espera o gatilho fazer o fechamento falhar (contador zerado), dentro do prazo.
+    // Devolve o instante real da falha (relógio do banco) e quando o teste a viu.
+    async function waitCloseFailure(deadline) {
+      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+      try {
+        for (;;) {
+          const [[row]] = await queryBefore(conn, "SELECT `n`, `em`, ROUND(UNIX_TIMESTAMP(NOW(3)) * 1000) AS `agora` FROM `tt_e2e_falhas`", deadline);
+          if (row.n === 0) return { failedAtDb: Number(row.em), seenAtDb: Number(row.agora), seenAt: Date.now() };
+          if (deadline - Date.now() <= 20) throw new Error("a 1ª tentativa não chegou ao fechamento");
+          await sleep(20);
+        }
+      } finally {
+        conn.destroy();
+      }
+    }
+
+    await step("espera do teste na adoção: recusa consulta travada e resposta depois do prazo", async () => {
+      // Consulta travada: o prazo acaba antes, a consulta é derrubada e termina.
+      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+      const t0 = Date.now();
+      try {
+        await assert.rejects(queryBefore(conn, "SELECT SLEEP(10)", Date.now() + 300), /passou do prazo/);
+      } finally {
+        conn.destroy();
+      }
+      const hungMs = Date.now() - t0;
+      assert.ok(hungMs < 2000, `consulta travada liberada em ${hungMs}ms`);
+      // Resposta que chega depois do prazo (relógio adiantado logo após a resposta): recusada.
+      let late = false;
+      const fake = { query: () => new Promise(r => setTimeout(() => { late = true; r([[{ n: 0 }]]); }, 50)) };
+      const deadline = Date.now() + 1000;
+      await assert.rejects(queryBefore(fake, "x", deadline, () => (late ? deadline + 1 : Date.now())), /depois do prazo/);
+      // Prazo já vencido: nem consulta.
+      let asked = false;
+      await assert.rejects(queryBefore({ query: () => { asked = true; } }, "x", Date.now() - 1), /esgotado/);
+      assert.equal(asked, false, "não consultou com o prazo vencido");
+      report.esperaDoTesteNaAdocao = { consultaTravadaLiberadaEmMs: hungMs };
+      log(`espera do teste: consulta travada derrubada em ${hungMs}ms; resposta atrasada recusada`);
+    });
     function armReadFault(code, times, mode) {
       fs.mkdirSync(barrierDir, { recursive: true });
       fs.rmSync(barrierFile("falhas"), { force: true });
@@ -1023,17 +1088,8 @@ try {
             // falha do fechamento (como na adoção dos assentos, 4e), não da entrada do último
             // jogador: com o banco lento, entrar na mesa e a 1ª tentativa já levam vários
             // segundos, e a janela contada da entrada podia acabar antes da nova tentativa.
-            let closeFailedAt = null;
-            if (adoption) {
-              const closeUntil = Date.now() + 30_000;
-              for (;;) {
-                const [[{ n }]] = await db.query("SELECT `n` FROM `tt_e2e_falhas`");
-                if (n === 0) break;
-                if (Date.now() > closeUntil) throw new Error("a 1ª tentativa não chegou ao fechamento");
-                await sleep(20);
-              }
-              closeFailedAt = Date.now();
-            }
+            let closeFailure = null;
+            if (adoption) closeFailure = await waitCloseFailure(Date.now() + 30_000);
             await waitReadFaults(code, 1, 15_000);
             const readFailedAt = readFaults(code)[0]?.em ?? null;
             const atFailure = await snapshotOf(code);
@@ -1059,8 +1115,12 @@ try {
               avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
               jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
               // Contados do envio da entrada do último jogador (onde a janela começava antes).
+              // A falha real do fechamento vem do gatilho (relógio do banco); "ver" é quando a
+              // consulta do teste achou o contador zerado (banco e teste na mesma máquina).
               tempos: {
-                ultimaEntradaAteFalhaDoFechamentoMs: closeFailedAt === null ? null : closeFailedAt - lastJoinSentAt,
+                ultimaEntradaAteFalhaRealDoFechamentoMs: closeFailure === null ? null : closeFailure.failedAtDb - lastJoinSentAt,
+                falhaRealAteTesteVerMs: closeFailure === null ? null : closeFailure.seenAtDb - closeFailure.failedAtDb,
+                ultimaEntradaAteTesteVerAFalhaMs: closeFailure === null ? null : closeFailure.seenAt - lastJoinSentAt,
                 ultimaEntradaAteLeituraQueFalhouMs: readFailedAt === null ? null : readFailedAt - lastJoinSentAt,
               },
             };
