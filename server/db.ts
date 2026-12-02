@@ -957,11 +957,21 @@ export const PIN_UPGRADE_TTL_MS = 10 * 60 * 1000;
 
 type TokenTx = AuthTx;
 
-/** Grava um link novo para a conta travada; os links ainda ativos dela deixam de valer. */
-async function insertResetToken(tx: TokenTx, user: LockedUser, tokenHash: string, ttlMs: number, jobId: number | null) {
+/**
+ * Grava um link novo para a conta travada. Os links ainda ativos dela deixam de valer,
+ * com uma exceção (P3-17-19, decisão do Will): o link da troca do PIN antigo não derruba o
+ * link de nova senha enviado por e-mail (`keepEmailLinks`). O link do e-mail tem
+ * prioridade; os dois podem ficar ativos ao mesmo tempo, e usar qualquer um derruba o
+ * outro (`resetLocalCredential`).
+ */
+async function insertResetToken(tx: TokenTx, user: LockedUser, tokenHash: string, ttlMs: number, jobId: number | null, keepEmailLinks = false) {
   await tx.update(passwordResetTokens)
     .set({ used: true })
-    .where(and(eq(passwordResetTokens.userId, user.id), eq(passwordResetTokens.used, false)));
+    .where(and(
+      eq(passwordResetTokens.userId, user.id),
+      eq(passwordResetTokens.used, false),
+      keepEmailLinks ? isNull(passwordResetTokens.jobId) : undefined,
+    ));
   await tx.insert(passwordResetTokens).values({
     tokenHash,
     userId: user.id,
@@ -1034,7 +1044,8 @@ export async function createPinUpgradeToken(
       || (user.sessionVersion ?? 0) !== expected.sessionVersion) {
       return false;
     }
-    await insertResetToken(tx, user, tokenHash, PIN_UPGRADE_TTL_MS, null);
+    // O link do e-mail, se houver, continua valendo (tem prioridade sobre este).
+    await insertResetToken(tx, user, tokenHash, PIN_UPGRADE_TTL_MS, null, true);
     return true;
     // READ COMMITTED: ver createPasswordResetToken (14 impasses em 30 no teste da rodada 6).
   }, LINK_ISSUE_TX);
@@ -1083,8 +1094,9 @@ export async function holdsPasswordResetJob(jobId: number, attempts: number): Pr
  *   com folga de prazo, é reaproveitado (a mesma chave de idempotência evita e-mail
  *   duplicado); se venceu sem uso, sai uma geração nova; se foi usado ('consumed') ou
  *   substituído/invalidado ('superseded'), o pedido termina sem envio;
- * - se a conta já tem um link mais novo (de um pedido mais recente ou da troca do PIN),
- *   a retomada deste pedido antigo não mexe nele ('newer_request');
+ * - se a conta já tem um link de um pedido mais recente, a retomada deste pedido antigo
+ *   não mexe nele ('newer_request'); o link da troca do PIN não conta, porque o link do
+ *   e-mail tem prioridade sobre ele (P3-17-19);
  * - e-mail em mais de uma conta (duplicidade antiga): nada sai ('ambiguous_email');
  * - antes de tudo, a posse do pedido (holdJobLease): um worker atrasado, cujo prazo
  *   venceu ou cujo pedido outra instância retomou, recebe 'lost' e não grava nada.
@@ -1115,8 +1127,9 @@ export async function issuePasswordResetForJob(
       .for('update');
     const own = tokens.filter(token => token.jobId === job.id);
     const latest = own[0];
-    const newer = tokens.some(token => token.id > (latest?.id ?? 0) && token.jobId !== job.id
-      && ((token.jobId !== null && token.jobId > job.id) || (token.jobId === null && token.createdAt >= job.createdAt)));
+    // Só um pedido de e-mail mais novo vence este. O link da troca do PIN não conta: o
+    // link do e-mail tem prioridade sobre ele (P3-17-19).
+    const newer = tokens.some(token => token.id > (latest?.id ?? 0) && token.jobId !== null && token.jobId > job.id);
     if (newer) return { outcome: 'skip', reason: 'newer_request' } as const;
 
     const send = (generation: number) => ({
@@ -1200,6 +1213,10 @@ export async function resetLocalCredential(tokenHash: string, passwordHash: stri
       return null;
     }
     await tx.update(passwordResetTokens).set({ used: true, consumedAt: now }).where(eq(passwordResetTokens.id, entry.id));
+    // A credencial muda: nenhum outro link da conta (do e-mail ou da troca do PIN) volta a
+    // valer depois desta troca (P3-17-19).
+    await tx.update(passwordResetTokens).set({ used: true })
+      .where(and(eq(passwordResetTokens.userId, user.id), eq(passwordResetTokens.used, false)));
 
     // A versão nova é calculada com a linha travada: é exatamente a que esta troca
     // grava, nunca uma lida depois (que pode já ser de outra operação).

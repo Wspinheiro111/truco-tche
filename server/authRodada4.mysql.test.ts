@@ -190,8 +190,14 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: segurança da conta (MySQL real)", () 
       for (let round = 0; round < 8; round++) {
         const { id, email } = await addUser(`pin-corrida-${round}`, { passwordHash: await bcrypt.hash("123456", 4), role: round % 2 ? "admin" : "user" });
         await db.creditPilas(id, 10, "teste PIN");
-        const resetToken = `${"d".repeat(56)}${String(round).padStart(8, "0")}`;
-        await db.createPasswordResetToken(id, sha256(resetToken));
+        // O link do e-mail como em produção: emitido pela fila (P3-17-19: ele tem
+        // prioridade sobre o link da troca do PIN, então a nova senha sempre vale).
+        const jobId = await db.enqueuePasswordResetJob(email);
+        await conn().execute("UPDATE passwordResetJobs SET status = 'processing', attempts = 1, lockedUntil = NOW(3) + INTERVAL 1 MINUTE WHERE id = ?", [jobId]);
+        const [jobRows] = await conn().query("SELECT createdAt FROM passwordResetJobs WHERE id = ?", [jobId]);
+        const job = { id: jobId, email, createdAt: new Date((jobRows as { createdAt: Date }[])[0].createdAt), attempts: 1 };
+        const resetToken = passwordResetJobToken(job, 0);
+        await expect(db.issuePasswordResetForJob(job, generation => sha256(passwordResetJobToken(job, generation)), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 0 });
         const [login, reset] = await Promise.allSettled([
           localAuthRouter.createCaller(h.context(`203.0.113.${80 + round}`).ctx).login({ email, password: "123456" }),
           localAuthRouter.createCaller(h.context(`203.0.113.${100 + round}`).ctx).resetPassword({ resetToken, newPassword: "senha-nova-1234" }),
