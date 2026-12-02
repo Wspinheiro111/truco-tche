@@ -25,6 +25,12 @@ import { getPublicAppUrl, sendPasswordResetEmail, type EmailResult } from './ema
  *   link; se o e-mail da conta mudou depois do pedido, nada é enviado.
  * - Falha do Resend: até 5 tentativas, com espera crescente; depois o pedido fica como
  *   'failed'. Em todo fim, o e-mail é apagado da linha.
+ * - Posse: o número da tentativa identifica quem tem o pedido (quem o retoma soma um).
+ *   O link só é gerado ou reaproveitado com a posse conferida e o prazo renovado na
+ *   mesma transação; a posse é conferida de novo logo antes do envio; o fim e a nova
+ *   tentativa só valem para quem ainda tem a posse. Um worker atrasado ('lost') para
+ *   sem enviar e sem mexer no pedido nem nos links: quem retomou termina o trabalho, e a
+ *   chave de idempotência da geração evita um segundo e-mail.
  */
 
 export const PASSWORD_RESET_JOB_LEASE_MS = 2 * 60 * 1000;
@@ -50,6 +56,7 @@ function hashToken(token: string): string {
 
 export type PasswordResetJobDeps = {
   claim: typeof db.claimPasswordResetJob;
+  holds: typeof db.holdsPasswordResetJob;
   finish: typeof db.finishPasswordResetJob;
   retry: typeof db.retryPasswordResetJob;
   issue: typeof db.issuePasswordResetForJob;
@@ -58,39 +65,48 @@ export type PasswordResetJobDeps = {
 
 const defaultDeps: PasswordResetJobDeps = {
   claim: leaseMs => db.claimPasswordResetJob(leaseMs),
+  holds: (id, attempts) => db.holdsPasswordResetJob(id, attempts),
   finish: (id, attempts, status) => db.finishPasswordResetJob(id, attempts, status),
   retry: (id, attempts, delayMs) => db.retryPasswordResetJob(id, attempts, delayMs),
-  issue: (job, hashForGeneration) => db.issuePasswordResetForJob(job, hashForGeneration),
+  issue: (job, hashForGeneration, leaseMs) => db.issuePasswordResetForJob(job, hashForGeneration, leaseMs),
   send: (to, name, token, firstPassword, idempotencyKey) =>
     sendPasswordResetEmail(to, name, token, getPublicAppUrl(), firstPassword, idempotencyKey),
 };
 
-export type JobOutcome = 'sent' | 'skipped' | 'retry' | 'failed';
+export type JobOutcome = 'sent' | 'skipped' | 'retry' | 'failed' | 'lost';
 
 /** Trata um pedido já pego. Não lança: qualquer erro vira nova tentativa ou falha final. */
 export async function handlePasswordResetJob(job: db.PasswordResetJob, deps: PasswordResetJobDeps = defaultDeps): Promise<JobOutcome> {
+  const lost = (stage: string): JobOutcome => {
+    console.warn(`[Auth] Pedido de nova senha #${job.id}: a tentativa ${job.attempts} perdeu a posse ${stage}; quem retomou termina.`);
+    return 'lost';
+  };
   const giveUpOrRetry = async (): Promise<JobOutcome> => {
     if (job.attempts >= PASSWORD_RESET_JOB_MAX_ATTEMPTS) {
-      await deps.finish(job.id, job.attempts, 'failed');
+      if (!await deps.finish(job.id, job.attempts, 'failed')) return lost('antes de desistir');
       console.error(`[Auth] Pedido de nova senha #${job.id} desistido depois de ${job.attempts} tentativas.`);
       return 'failed';
     }
     const delay = PASSWORD_RESET_JOB_BACKOFF_MS[Math.min(job.attempts - 1, PASSWORD_RESET_JOB_BACKOFF_MS.length - 1)];
-    await deps.retry(job.id, job.attempts, delay);
+    if (!await deps.retry(job.id, job.attempts, delay)) return lost('antes de remarcar');
     return 'retry';
   };
 
   try {
-    const issue = await deps.issue(job, generation => hashToken(passwordResetJobToken(job, generation)));
+    const issue = await deps.issue(job, generation => hashToken(passwordResetJobToken(job, generation)), PASSWORD_RESET_JOB_LEASE_MS);
+    if (issue.outcome === 'lost') return lost('antes de gerar o link');
     if (issue.outcome === 'skip') {
-      await deps.finish(job.id, job.attempts, 'skipped');
+      if (!await deps.finish(job.id, job.attempts, 'skipped')) return lost('antes de terminar');
       if (issue.reason !== 'no_account') console.log(`[Auth] Pedido de nova senha #${job.id} terminado sem envio (${issue.reason}).`);
       return 'skipped';
     }
+    // O prazo acabou de ser renovado, mas a posse é conferida de novo antes de falar com
+    // o Resend: um worker que ficou parado entre a geração do link e o envio não envia.
+    if (!await deps.holds(job.id, job.attempts)) return lost('antes do envio');
     const token = passwordResetJobToken(job, issue.generation);
     const result = await deps.send(issue.to, issue.name, token, issue.firstPassword, passwordResetJobIdempotencyKey(job.id, issue.generation));
     if (result.ok) {
-      await deps.finish(job.id, job.attempts, 'sent');
+      if (!await deps.finish(job.id, job.attempts, 'sent')) return lost('depois do envio');
       return 'sent';
     }
     console.error(`[Auth] E-mail de nova senha do pedido #${job.id} não saiu (tentativa ${job.attempts}).`);

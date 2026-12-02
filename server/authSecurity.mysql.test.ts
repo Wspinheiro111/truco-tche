@@ -94,7 +94,7 @@ describe.skipIf(!mysqlTestUrl)("Segurança da conta (MySQL real)", () => {
       db.resetLocalCredential(tokenHash, await bcrypt.hash("senha-nova-um", 4)),
       db.resetLocalCredential(tokenHash, await bcrypt.hash("senha-nova-dois", 4)),
     ]);
-    expect(results.filter(result => result === id)).toHaveLength(1);
+    expect(results.filter(result => result?.userId === id)).toHaveLength(1);
     const user = await row<{ sessionVersion: number }>("SELECT sessionVersion FROM users WHERE id = ?", [id]);
     expect(user.sessionVersion).toBe(1);
   });

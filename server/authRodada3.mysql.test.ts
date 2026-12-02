@@ -228,7 +228,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
         ]);
         expect(reset.status).toBe("fulfilled");
         expect(link.status).toBe("fulfilled");
-        const resetDone = (reset as PromiseFulfilledResult<number | null>).value === id;
+        const resetDone = (reset as PromiseFulfilledResult<{ userId: number } | null>).value?.userId === id;
         const linked = (link as PromiseFulfilledResult<string>).value === "linked";
         expect(Number(resetDone) + Number(linked)).toBe(1);
       }
@@ -398,19 +398,20 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       expect(crashed?.id).toBe(jobId);
       // A instância que pegou o pedido morreu: ninguém mais pega enquanto o prazo vale.
       await expect(db.claimPasswordResetJob(60_000)).resolves.toBeNull();
+      // A tentativa que caiu já tinha gravado o link (com a posse em dia) antes de cair.
+      await db.issuePasswordResetForJob(crashed!, generation => sha256(passwordResetJobToken(crashed!, generation)), 60_000);
       await conn().execute("UPDATE passwordResetJobs SET lockedUntil = NOW(3) - INTERVAL 1 SECOND WHERE id = ?", [jobId]);
 
       const sent: { token: string; key: string }[] = [];
       const deps = {
-        claim: db.claimPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
+        claim: db.claimPasswordResetJob, holds: db.holdsPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
         issue: db.issuePasswordResetForJob,
         send: async (_to: string, _name: string, token: string, _first: boolean, key: string) => {
           sent.push({ token, key });
           return { ok: true as const, id: "r" };
         },
       };
-      // A tentativa que caiu já tinha gravado o link; a retomada reaproveita o mesmo.
-      await db.issuePasswordResetForJob(crashed!, generation => sha256(passwordResetJobToken(crashed!, generation)));
+      // A retomada reaproveita o link que a tentativa caída gravou.
       await expect(processPasswordResetJobs(deps)).resolves.toBe(1);
       expect(sent).toHaveLength(1);
       expect(sent[0].token).toBe(passwordResetJobToken(crashed!, 0));
@@ -421,7 +422,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
         "SELECT COUNT(*) AS total, SUM(used = 0) AS open FROM pinResetTokens WHERE userId = ?", [id]);
       expect([Number(tokens.total), Number(tokens.open)]).toEqual([1, 1]);
       // O link enviado funciona.
-      await expect(db.resetLocalCredential(sha256(sent[0].token), await bcrypt.hash("senha-nova-1234", 4))).resolves.toBe(id);
+      await expect(db.resetLocalCredential(sha256(sent[0].token), await bcrypt.hash("senha-nova-1234", 4))).resolves.toMatchObject({ userId: id });
     });
 
     it("Resend fora: o pedido volta para a fila com nova tentativa marcada, e o prazo antigo do dono não vale mais", async () => {
@@ -432,7 +433,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 3: segurança da conta (MySQL real)", () 
       const job = await db.claimPasswordResetJob(60_000);
       expect(job?.id).toBe(jobId);
       const outcome = await handlePasswordResetJob(job!, {
-        claim: db.claimPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
+        claim: db.claimPasswordResetJob, holds: db.holdsPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
         issue: db.issuePasswordResetForJob,
         send: async () => ({ ok: false, reason: "send_failed" }),
       });

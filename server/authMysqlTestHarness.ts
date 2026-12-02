@@ -4,7 +4,7 @@
  *
  * Tudo o que a suíte cria é anotado e apagado no fim: jogadores (e as linhas ligadas
  * a eles), os pedidos de nova senha que ela mesma criou (pelo id exato, anotado na
- * criação), os nonces de uso único do login externo e TODOS os contadores de limite que os pedidos tocaram, inclusive os que o
+ * criação), os nonces de uso único do login externo, as travas por e-mail e TODOS os contadores de limite que os pedidos tocaram, inclusive os que o
  * router grava com o SHA-256 do IP, do e-mail ou do id. Nada de outra suíte ou de um
  * servidor local no mesmo banco é apagado. Nunca use o banco de produção.
  *
@@ -93,6 +93,8 @@ export function createAuthMysqlHarness(tag: string) {
     const keys = Array.from(state.rawKeys);
     for (const id of Array.from(state.rateLimitIds)) {
       for (const bucket of Object.keys(AUTH_RATE_LIMITS)) keys.push(rateLimitStoreKey(bucket, id));
+      // A trava de "um e-mail, uma conta" grava uma linha por e-mail tocado.
+      if (id.includes("@")) keys.push(db.emailLockKey(id));
     }
     for (let i = 0; i < keys.length; i += 200) {
       const chunk = keys.slice(i, i + 200);

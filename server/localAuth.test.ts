@@ -286,6 +286,7 @@ describe('Cadastro, login e e-mails da conta', () => {
     const sent: { token: string; firstPassword: boolean; key: string }[] = [];
     const deps = {
       claim: vi.fn(), retry: vi.fn(),
+      holds: vi.fn().mockResolvedValue(true),
       finish: vi.fn().mockResolvedValue(true),
       issue: vi.fn(async (_job: unknown, hashFor: (generation: number) => string) => {
         issuedHash = hashFor(0);
@@ -311,7 +312,7 @@ describe('Cadastro, login e e-mails da conta', () => {
       id: 1, tokenHash, userId: account.id, expiresAt: new Date(Date.now() + 60_000), used: false,
       email, openId: account.openId, createdAt: new Date(),
     });
-    const reset = vi.spyOn(db, 'resetLocalCredential').mockResolvedValue(account.id);
+    const reset = vi.spyOn(db, 'resetLocalCredential').mockResolvedValue({ userId: account.id, openId: account.openId, name: account.name, sessionVersion: 2 });
     vi.spyOn(db, 'getUserById').mockResolvedValue({ ...account, sessionVersion: 2 });
     await expect(createCaller().caller.resetPassword({ resetToken: token, newPassword: 'senha-nova-123' }))
       .resolves.toMatchObject({ success: true });

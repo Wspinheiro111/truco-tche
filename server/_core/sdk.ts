@@ -321,12 +321,13 @@ class SDKServer {
     if (!user && !sessionUserId.startsWith('local:')) {
       try {
         const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-        await db.upsertUser({
+        // Mesma regra da volta do login externo: um e-mail que já é de outra conta não
+        // vai para esta (EmailInUseError, e a sessão não vale).
+        await db.syncOAuthUser({
           openId: userInfo.openId,
           name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
+          email: userInfo.email ? userInfo.email.toLowerCase() : null,
+          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
         });
         user = await db.getUserByOpenId(userInfo.openId);
       } catch (error) {

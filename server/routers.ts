@@ -105,8 +105,17 @@ export const appRouter = router({
       if (!ctx.user.passwordHash) {
         throw new Error('Não é possível desvincular: sua conta não tem senha. Crie uma senha em "Esqueci minha senha" antes de desvincular o Google.');
       }
-      const unlinked = await unlinkGoogleAccount(ctx.user.id);
-      if (!unlinked) {
+      // A sessão que pede é conferida de novo dentro da transação: openId e versão do
+      // cookie (ctx.user acabou de ser conferido contra ele). Se ela foi revogada antes
+      // da trava, nada muda e nenhuma sessão nova sai.
+      const unlinked = await unlinkGoogleAccount(ctx.user.id, {
+        openId: ctx.user.openId,
+        sessionVersion: ctx.user.sessionVersion ?? 0,
+      });
+      if (unlinked.outcome === 'stale') {
+        throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Sua sessão mudou enquanto o pedido era feito. Entre de novo e tente outra vez.' });
+      }
+      if (unlinked.outcome !== 'unlinked') {
         throw new TRPCError({ code: 'BAD_REQUEST', message: 'Não foi possível desvincular agora. Crie uma senha em "Esqueci minha senha" e tente de novo.' });
       }
       // A identidade mudou e a versão das sessões subiu: as sessões e os sockets antigos

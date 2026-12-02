@@ -123,6 +123,7 @@ describe('P2-17-11: fila de nova senha', () => {
   function deps(send: PasswordResetJobDeps['send']) {
     return {
       claim: vi.fn(),
+      holds: vi.fn().mockResolvedValue(true),
       finish: vi.fn().mockResolvedValue(true),
       retry: vi.fn().mockResolvedValue(true),
       issue: vi.fn().mockResolvedValue({ outcome: 'send', userId: user.id, to: user.email, name: user.name, firstPassword: false, generation: 0 }),

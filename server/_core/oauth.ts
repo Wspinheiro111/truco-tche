@@ -57,6 +57,9 @@ async function currentSessionUser(req: Request): Promise<User | null> {
 /** Para onde vai quem volta sem um `state` válido para este navegador (ida vencida, de outro navegador ou repetida). */
 export const OAUTH_EXPIRED_REDIRECT = "/?conta=login-expirado";
 
+/** Para onde vai quem volta do login externo com um e-mail que já é de outra conta do Truco Tchê. */
+export const EMAIL_IN_USE_REDIRECT = "/?conta=email-em-uso";
+
 export function registerOAuthRoutes(app: Express) {
   app.get("/api/oauth/callback", async (req: Request, res: Response) => {
     const code = getQueryParam(req, "code");
@@ -147,12 +150,30 @@ export function registerOAuthRoutes(app: Express) {
 
       // Grava o jogador do login externo. Se o e-mail informado mudou, a confirmação
       // anterior, os links pendentes e as sessões antigas deixam de valer.
-      const signedUser = await db.syncOAuthUser({
-        openId: userInfo.openId,
-        name: userInfo.name || null,
-        email,
-        loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
-      });
+      // Depois de um vínculo, a conta precisa estar exatamente na versão que ele gravou
+      // (a do pedido + 1): se outra operação mexeu nela no meio, nenhuma sessão sai.
+      // Um e-mail que já é de outra conta não vai para esta (nem abre sessão).
+      let signedUser: Awaited<ReturnType<typeof db.syncOAuthUser>>;
+      try {
+        signedUser = await db.syncOAuthUser({
+          openId: userInfo.openId,
+          name: userInfo.name || null,
+          email,
+          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? 'google',
+          ...(accountLinked && linkIntent ? { expectedSessionVersion: linkIntent.sessionVersion + 1 } : {}),
+        });
+      } catch (error) {
+        if (error instanceof db.EmailInUseError) {
+          console.warn("[OAuth] Login externo recusado: o e-mail informado já é de outra conta.");
+          res.redirect(302, EMAIL_IN_USE_REDIRECT);
+          return;
+        }
+        if (error instanceof db.StaleSessionError) {
+          res.redirect(302, OAUTH_EXPIRED_REDIRECT);
+          return;
+        }
+        throw error;
+      }
       if (signedUser.emailChanged) {
         const { disconnectUserSockets } = await import("../socketServer");
         disconnectUserSockets(signedUser.id);

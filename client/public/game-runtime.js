@@ -5900,6 +5900,13 @@ async function renderOnlineHistory() {
       history.replaceState({}, '', url);
       setTimeout(() => toast('O login pelo Google expirou ou já foi usado. Tente entrar de novo.', 'error', 7000), 300);
     }
+    // Volta do login externo com um e-mail que já é de outra conta do Truco Tchê: nada
+    // foi criado nem alterado.
+    if (url.searchParams.get('conta') === 'email-em-uso') {
+      url.searchParams.delete('conta');
+      history.replaceState({}, '', url);
+      setTimeout(() => toast('Este e-mail já é de outra conta do Truco Tchê. Entre com ela ou fale com o suporte.', 'error', 8000), 300);
+    }
     checkSession().finally(() => {
       if (verifyToken) verifyEmailFromLink(verifyToken);
     });

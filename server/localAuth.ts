@@ -195,7 +195,12 @@ async function dropRealtimeSessions(userId: number) {
   disconnectUserSockets(userId);
 }
 
-async function startSession(ctx: { req: Request; res: Response }, user: User) {
+/**
+ * Abre a sessão deste aparelho. `user` precisa trazer o openId e a versão das sessões
+ * que a própria operação viu ou gravou (nunca uma leitura feita depois, que pode já ser
+ * de outra operação): se a conta mudou no meio, o cookie nasce vencido, nunca o contrário.
+ */
+async function startSession(ctx: { req: Request; res: Response }, user: Pick<User, 'openId' | 'name' | 'sessionVersion'>) {
   const token = await sdk.createSessionToken(user.openId, {
     name: user.name || '',
     sessionVersion: user.sessionVersion ?? 0,
@@ -240,7 +245,7 @@ export const localAuthRouter = router({
         city: input.city,
         passwordHash,
       }).catch(error => {
-        if ((error.cause ?? error).code === 'ER_DUP_ENTRY') throw duplicate();
+        if (error instanceof db.EmailInUseError || (error.cause ?? error).code === 'ER_DUP_ENTRY') throw duplicate();
         throw error;
       });
 
@@ -376,17 +381,18 @@ export const localAuthRouter = router({
       if (!await db.getPasswordResetToken(tokenHash)) throw invalidToken();
 
       const passwordHash = await bcrypt.hash(input.newPassword, 10);
-      const userId = await db.resetLocalCredential(tokenHash, passwordHash);
-      if (userId === null) throw invalidToken();
-
-      const user = await db.getUserById(userId);
-      if (!user) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Conta não encontrada.' });
+      const reset = await db.resetLocalCredential(tokenHash, passwordHash);
+      if (reset === null) throw invalidToken();
 
       // A troca de senha subiu a versão das sessões: os outros aparelhos saem (HTTP e tempo
-      // real) e este aparelho entra de novo. O contador de senhas erradas segue a própria
-      // janela: zerá-lo apagaria também tentativas de outros pedidos em andamento.
-      await dropRealtimeSessions(user.id);
-      await startSession(ctx, user);
+      // real) e este aparelho entra de novo, com o openId e a versão que a própria troca
+      // gravou. Se outra operação mexeu na conta depois, este cookie já nasce vencido.
+      // O contador de senhas erradas segue a própria janela: zerá-lo apagaria também
+      // tentativas de outros pedidos em andamento.
+      await dropRealtimeSessions(reset.userId);
+      await startSession(ctx, reset);
+      const user = await db.getUserById(reset.userId);
+      if (!user) throw new TRPCError({ code: 'INTERNAL_SERVER_ERROR', message: 'Conta não encontrada.' });
       return { success: true, user: publicUser(user) };
     }),
 

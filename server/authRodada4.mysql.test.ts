@@ -217,6 +217,8 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: segurança da conta (MySQL real)", () 
 
     async function newJob(email: string) {
       const id = await db.enqueuePasswordResetJob(email);
+      // Pego por este worker (tentativa 1), como o claim faria.
+      await conn().execute("UPDATE passwordResetJobs SET status = 'processing', attempts = 1, lockedUntil = NOW(3) + INTERVAL 1 MINUTE WHERE id = ?", [id]);
       const [rows] = await conn().query("SELECT createdAt FROM passwordResetJobs WHERE id = ?", [id]);
       return { id, email, createdAt: new Date((rows as { createdAt: Date }[])[0].createdAt), attempts: 1 };
     }
@@ -224,48 +226,48 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: segurança da conta (MySQL real)", () 
     it("ativo: reaproveita a mesma geração; vencido sem uso: geração nova; e o link antigo não vale", async () => {
       const { id, email } = await addUser("fila-geracao", { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
       const job = await newJob(email);
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toMatchObject({ outcome: "send", generation: 0, to: email });
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toMatchObject({ outcome: "send", generation: 0 });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 0, to: email });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 0 });
       await conn().execute("UPDATE pinResetTokens SET expiresAt = NOW() - INTERVAL 1 MINUTE WHERE userId = ?", [id]);
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toMatchObject({ outcome: "send", generation: 1 });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 1 });
       await expect(db.resetLocalCredential(hashFor(job)(0), "x")).resolves.toBeNull();
-      await expect(db.resetLocalCredential(hashFor(job)(1), await bcrypt.hash("senha-nova-1234", 4))).resolves.toBe(id);
+      await expect(db.resetLocalCredential(hashFor(job)(1), await bcrypt.hash("senha-nova-1234", 4))).resolves.toMatchObject({ userId: id });
       // Usado: a retomada termina sem envio.
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toEqual({ outcome: "skip", reason: "consumed" });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toEqual({ outcome: "skip", reason: "consumed" });
     });
 
     it("link a menos de 2 minutos de vencer: sai uma geração nova em vez de mandar um link quase vencido", async () => {
       const { id, email } = await addUser("fila-quase", { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
       const job = await newJob(email);
-      await db.issuePasswordResetForJob(job, hashFor(job));
+      await db.issuePasswordResetForJob(job, hashFor(job), 60_000);
       await conn().execute("UPDATE pinResetTokens SET expiresAt = NOW() + INTERVAL 30 SECOND WHERE userId = ?", [id]);
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toMatchObject({ outcome: "send", generation: 1 });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 1 });
     });
 
     it("substituído por um pedido mais novo, ou pela troca do PIN: a retomada não mexe no link mais novo", async () => {
       const { id, email } = await addUser("fila-nova", { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
       const older = await newJob(email);
-      await db.issuePasswordResetForJob(older, hashFor(older));
+      await db.issuePasswordResetForJob(older, hashFor(older), 60_000);
       const newer = await newJob(email);
-      await expect(db.issuePasswordResetForJob(newer, hashFor(newer))).resolves.toMatchObject({ outcome: "send", generation: 0 });
-      await expect(db.issuePasswordResetForJob(older, hashFor(older))).resolves.toEqual({ outcome: "skip", reason: "newer_request" });
+      await expect(db.issuePasswordResetForJob(newer, hashFor(newer), 60_000)).resolves.toMatchObject({ outcome: "send", generation: 0 });
+      await expect(db.issuePasswordResetForJob(older, hashFor(older), 60_000)).resolves.toEqual({ outcome: "skip", reason: "newer_request" });
       // Pedido antigo que ainda nem tinha link, retomado depois do novo: também não mexe.
       const { email: email2 } = await addUser("fila-nova-2", { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
       const first = await newJob(email2);
       const second = await newJob(email2);
-      await db.issuePasswordResetForJob(second, hashFor(second));
-      await expect(db.issuePasswordResetForJob(first, hashFor(first))).resolves.toEqual({ outcome: "skip", reason: "newer_request" });
+      await db.issuePasswordResetForJob(second, hashFor(second), 60_000);
+      await expect(db.issuePasswordResetForJob(first, hashFor(first), 60_000)).resolves.toEqual({ outcome: "skip", reason: "newer_request" });
       // O link do pedido novo continua valendo.
-      await expect(db.resetLocalCredential(hashFor(newer)(0), await bcrypt.hash("senha-nova-1234", 4))).resolves.toBe(id);
+      await expect(db.resetLocalCredential(hashFor(newer)(0), await bcrypt.hash("senha-nova-1234", 4))).resolves.toMatchObject({ userId: id });
     });
 
     it("invalidado por mudança da conta (vínculo Google): termina sem envio", async () => {
       const { id, email } = await verifiedLocal("fila-vinculo");
       const job = await newJob(email);
-      await db.issuePasswordResetForJob(job, hashFor(job));
+      await db.issuePasswordResetForJob(job, hashFor(job), 60_000);
       const u = await user(id);
       await db.linkGoogleAccount(id, `g-${TAG}-fv`, { openId: u.openId, email, sessionVersion: u.sessionVersion });
-      await expect(db.issuePasswordResetForJob(job, hashFor(job))).resolves.toEqual({ outcome: "skip", reason: "superseded" });
+      await expect(db.issuePasswordResetForJob(job, hashFor(job), 60_000)).resolves.toEqual({ outcome: "skip", reason: "superseded" });
     });
 
     it("Resend fora até a última tentativa (depois de 15 minutos): sai um link válido em cada geração e, no fim, 'failed' sem e-mail na linha", async () => {
@@ -274,7 +276,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: segurança da conta (MySQL real)", () 
       const job = await newJob(email);
       const sent: { token: string; key: string }[] = [];
       const deps: PasswordResetJobDeps = {
-        claim: db.claimPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
+        claim: db.claimPasswordResetJob, holds: db.holdsPasswordResetJob, finish: db.finishPasswordResetJob, retry: db.retryPasswordResetJob,
         issue: db.issuePasswordResetForJob,
         send: async (_to, _name, token, _first, key) => {
           sent.push({ token, key });
@@ -320,8 +322,9 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: segurança da conta (MySQL real)", () 
 
     it("o destinatário é o e-mail conferido com a conta travada, o mesmo gravado no link", async () => {
       const { email } = await addUser("destinatario", { passwordHash: await bcrypt.hash("senha-antiga-1", 4) });
-      const job = { id: await db.enqueuePasswordResetJob(email.toUpperCase()), email: email.toUpperCase(), createdAt: new Date() };
-      const issue = await db.issuePasswordResetForJob(job, generation => sha256(passwordResetJobToken(job, generation)));
+      const job = { id: await db.enqueuePasswordResetJob(email.toUpperCase()), email: email.toUpperCase(), createdAt: new Date(), attempts: 1 };
+      await conn().execute("UPDATE passwordResetJobs SET status = 'processing', attempts = 1, lockedUntil = NOW(3) + INTERVAL 1 MINUTE WHERE id = ?", [job.id]);
+      const issue = await db.issuePasswordResetForJob(job, generation => sha256(passwordResetJobToken(job, generation)), 60_000);
       expect(issue).toMatchObject({ outcome: "send", to: email });
       const stored = await row<{ email: string }>("SELECT email FROM pinResetTokens WHERE jobId = ?", [job.id]);
       expect(stored.email).toBe(email);

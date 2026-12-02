@@ -189,11 +189,20 @@ export function normalizeCityName(city: string): string {
     .replace(/(?:^|\s)\S/g, (c) => c.toLocaleUpperCase('pt-BR'));
 }
 
+/**
+ * A conta dona do e-mail. Um e-mail identifica no máximo uma conta: sem conta, ou com
+ * mais de uma (duplicidade antiga, de antes da trava por e-mail), devolve undefined.
+ * Assim login, recuperação de senha e vínculo nunca escolhem uma das contas ao acaso.
+ */
 export async function getUserByEmail(email: string) {
   const db = await getDb();
   if (!db) return undefined;
-  const result = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  return result.length > 0 ? result[0] : undefined;
+  const result = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(2);
+  if (result.length > 1) {
+    console.warn(`[Auth] E-mail em mais de uma conta (ids ${result.map(row => row.id).join(', ')}): nada é feito por e-mail até o suporte resolver.`);
+    return undefined;
+  }
+  return result[0];
 }
 
 export async function getUserById(id: number) {
@@ -541,6 +550,20 @@ function localOpenIdForEmail(email: string) {
   return openId.length <= 64 ? openId : `local:sha256:${createHash("sha256").update(normalizedEmail).digest("base64url")}`;
 }
 
+/** O e-mail já é de outra conta: nada foi criado nem alterado. */
+export class EmailInUseError extends Error {
+  constructor() {
+    super('E-mail já usado por outra conta');
+    this.name = 'EmailInUseError';
+  }
+}
+
+/**
+ * Cria a conta local numa transação com a trava do e-mail: um cadastro e um login
+ * externo simultâneos com o mesmo endereço entram um de cada vez, e o segundo recebe
+ * EmailInUseError. Devolve a linha criada, lida na mesma transação (a versão das
+ * sessões é a da criação, não uma lida depois).
+ */
 export async function createLocalUser(data: {
   name: string;
   email: string;
@@ -551,20 +574,26 @@ export async function createLocalUser(data: {
 }) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  const openId = localOpenIdForEmail(data.email);
+  const email = data.email.toLowerCase();
+  const openId = localOpenIdForEmail(email);
   const normalizedCity = data.city ? normalizeCityName(data.city) : null;
-  await db.insert(users).values({
-    openId,
-    name: data.name,
-    email: data.email.toLowerCase(),
-    phone: data.phone ?? null,
-    state: data.state ?? null,
-    city: normalizedCity,
-    passwordHash: data.passwordHash,
-    loginMethod: 'local',
-    // lastSignedIn left null — will be set on first real login
+  return db.transaction(async tx => {
+    await lockEmail(tx, email);
+    if (await emailOwnerIds(tx, email)) throw new EmailInUseError();
+    const [inserted] = await tx.insert(users).values({
+      openId,
+      name: data.name,
+      email,
+      phone: data.phone ?? null,
+      state: data.state ?? null,
+      city: normalizedCity,
+      passwordHash: data.passwordHash,
+      loginMethod: 'local',
+      // lastSignedIn left null — will be set on first real login
+    });
+    const [user] = await tx.select().from(users).where(eq(users.id, (inserted as unknown as { insertId: number }).insertId)).limit(1);
+    return user;
   });
-  return getUserByEmail(data.email.toLowerCase());
 }
 
 export async function updateUserLastSignedIn(userId: number) {
@@ -602,6 +631,33 @@ async function lockUserRow(tx: AuthTx, userId: number): Promise<LockedUser | nul
   return row ?? null;
 }
 
+// ─── Um e-mail, uma conta ───────────────────────────────────────────────────
+//
+// users.email tem só um índice comum (pode haver duplicidade antiga; ver
+// scripts/diagnostico-emails-duplicados.sql antes de pensar num índice único). Para não
+// criar novas, toda gravação que dá um e-mail a uma conta (cadastro local, conta nova do
+// login externo, troca de e-mail informada pelo provedor) trava antes a linha
+// `email-lock:<sha256>` da tabela authRateLimits, cuja chave é primária: funciona igual
+// no MySQL e no TiDB, entre instâncias, sem migração. Ordem das travas: e-mail, depois
+// a linha do jogador.
+
+export function emailLockKey(email: string): string {
+  return `email-lock:${createHash('sha256').update(email.toLowerCase()).digest('hex')}`;
+}
+
+async function lockEmail(tx: AuthTx, email: string) {
+  await tx.execute(sql`INSERT INTO authRateLimits (bucketKey, hits, resetAt)
+    VALUES (${emailLockKey(email)}, 0, NOW(3) + INTERVAL 1 DAY)
+    ON DUPLICATE KEY UPDATE resetAt = NOW(3) + INTERVAL 1 DAY`);
+}
+
+/** Ids das contas (até 2) com este e-mail, fora `exceptId`; null se não há nenhuma. */
+async function emailOwnerIds(tx: AuthTx, email: string, exceptId?: number): Promise<number[] | null> {
+  const rows = await tx.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).limit(3);
+  const ids = rows.map(row => row.id).filter(id => id !== exceptId).slice(0, 2);
+  return ids.length ? ids : null;
+}
+
 /** Depois de uma troca de identidade, os links pendentes da conta deixam de valer. */
 async function invalidatePendingAccountLinks(tx: AuthTx, userId: number, now: Date) {
   await tx.update(passwordResetTokens).set({ used: true })
@@ -629,7 +685,26 @@ export async function consumeOneTimeKey(key: string, ttlMs: number): Promise<boo
   return result.affectedRows === 1;
 }
 
-export type OAuthUserInput = { openId: string; name: string | null; email: string | null; loginMethod: string };
+export type OAuthUserInput = {
+  openId: string;
+  name: string | null;
+  email: string | null;
+  loginMethod: string;
+  /**
+   * Versão das sessões que esta volta do login deixou na conta (o vínculo que ela
+   * acabou de fazer). Se a conta estiver em outra versão, outra operação mexeu nela no
+   * meio: StaleSessionError, e nenhuma sessão é aberta.
+   */
+  expectedSessionVersion?: number;
+};
+
+/** A conta mudou (outra sessão saiu de todos, trocou a senha...) depois que esta operação começou. */
+export class StaleSessionError extends Error {
+  constructor() {
+    super('A conta mudou durante a operação');
+    this.name = 'StaleSessionError';
+  }
+}
 
 /**
  * Grava (ou cria) o jogador que voltou do login externo, numa transação com a linha
@@ -642,8 +717,12 @@ export async function syncOAuthUser(input: OAuthUserInput): Promise<{ id: number
   if (!db) throw new Error('Database not available');
   return db.transaction(async tx => {
     const now = new Date();
+    // O e-mail informado pelo provedor só vai para esta conta se nenhuma outra o usar.
+    if (input.email !== null) await lockEmail(tx, input.email);
     const [found] = await tx.select({ id: users.id }).from(users).where(eq(users.openId, input.openId)).limit(1).for('update');
     if (!found) {
+      if (input.expectedSessionVersion !== undefined) throw new StaleSessionError();
+      if (input.email !== null && await emailOwnerIds(tx, input.email)) throw new EmailInUseError();
       await tx.insert(users).values({
         openId: input.openId,
         name: input.name,
@@ -658,7 +737,13 @@ export async function syncOAuthUser(input: OAuthUserInput): Promise<{ id: number
     }
     const user = await lockUserRow(tx, found.id);
     if (!user) throw new Error('Conta sumiu durante o login');
+    if (input.expectedSessionVersion !== undefined && (user.sessionVersion ?? 0) !== input.expectedSessionVersion) {
+      throw new StaleSessionError();
+    }
     const emailChanged = input.email !== null && (user.email ?? '').toLowerCase() !== input.email;
+    // Outra conta já tem o endereço novo: a troca não acontece e não há login (nenhuma
+    // das duas contas é alterada; o suporte resolve).
+    if (emailChanged && await emailOwnerIds(tx, input.email!, user.id)) throw new EmailInUseError();
     const sessionVersion = (user.sessionVersion ?? 0) + (emailChanged ? 1 : 0);
     await tx.update(users).set({
       name: input.name,
@@ -729,21 +814,35 @@ export async function linkGoogleAccount(localUserId: number, googleOpenId: strin
   });
 }
 
+export type UnlinkResult =
+  | { outcome: 'unlinked'; openId: string; sessionVersion: number }
+  | { outcome: 'stale' }
+  | { outcome: 'no_password' };
+
 /**
  * Desliga o Google e volta ao openId local (local:e-mail). Só com senha local: sem ela o
- * jogador ficaria sem como entrar. Os links pendentes deixam de valer e a versão das
- * sessões sobe (a identidade mudou): nenhum cookie anterior, nem o local de antes do
- * vínculo, volta a valer. Devolve o openId local e a versão nova, para abrir a sessão
- * nova deste aparelho; null se não deu para desvincular.
+ * jogador ficaria sem como entrar.
+ *
+ * `authorizedBy` é a sessão que pediu (openId e versão do cookie conferido). Com a
+ * linha travada, a conta precisa estar ainda nesse openId e nessa versão: se outro
+ * aparelho saiu de todos, trocou a senha ou mexeu no vínculo antes da trava, a sessão
+ * que pediu já foi revogada e nada muda ('stale').
+ *
+ * Os links pendentes deixam de valer e a versão das sessões sobe exatamente um passo
+ * (a identidade mudou): nenhum cookie anterior volta a valer. Devolve o openId local e
+ * a versão gravada por esta transação, para a sessão nova deste aparelho.
  */
-export async function unlinkGoogleAccount(userId: number): Promise<{ openId: string; sessionVersion: number } | null> {
+export async function unlinkGoogleAccount(userId: number, authorizedBy: { openId: string; sessionVersion: number }): Promise<UnlinkResult> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   return db.transaction(async tx => {
     const now = new Date();
     const user = await lockUserRow(tx, userId);
-    if (!user?.email || !user.passwordHash) return null;
+    if (!user || user.openId !== authorizedBy.openId || (user.sessionVersion ?? 0) !== authorizedBy.sessionVersion) {
+      return { outcome: 'stale' } as const;
+    }
+    if (!user.email || !user.passwordHash) return { outcome: 'no_password' } as const;
     const openId = localOpenIdForEmail(user.email);
     const sessionVersion = (user.sessionVersion ?? 0) + 1;
     await tx.update(users).set({
@@ -754,7 +853,7 @@ export async function unlinkGoogleAccount(userId: number): Promise<{ openId: str
       sessionVersion,
     }).where(eq(users.id, userId));
     await invalidatePendingAccountLinks(tx, userId, now);
-    return { openId, sessionVersion };
+    return { outcome: 'unlinked', openId, sessionVersion } as const;
   });
 }
 
@@ -916,7 +1015,35 @@ export const PASSWORD_RESET_REUSE_MARGIN_MS = 2 * 60 * 1000;
 
 export type JobResetIssue =
   | { outcome: 'send'; userId: number; to: string; name: string; firstPassword: boolean; generation: number }
-  | { outcome: 'skip'; reason: 'no_account' | 'email_changed' | 'consumed' | 'superseded' | 'newer_request' };
+  | { outcome: 'skip'; reason: 'no_account' | 'ambiguous_email' | 'email_changed' | 'consumed' | 'superseded' | 'newer_request' }
+  /** Este worker não tem mais o pedido (prazo vencido ou retomado por outra instância): nada foi gravado. */
+  | { outcome: 'lost' };
+
+/**
+ * Confere, com a linha do pedido travada até o fim da transação, que este worker ainda
+ * tem o pedido: status 'processing', a mesma tentativa (o número da tentativa é o
+ * identificador da posse; quem retoma o pedido soma um) e o prazo ainda correndo. Se
+ * sim, renova o prazo por `leaseMs` e devolve true. Uma retomada por outra instância
+ * espera esta transação terminar.
+ */
+async function holdJobLease(tx: AuthTx, jobId: number, attempts: number, leaseMs: number): Promise<boolean> {
+  const [rows] = await tx.execute(sql`SELECT id FROM passwordResetJobs
+    WHERE id = ${jobId} AND status = 'processing' AND attempts = ${attempts} AND lockedUntil > NOW(3)
+    FOR UPDATE`) as unknown as [{ id: number }[]];
+  if (rows.length !== 1) return false;
+  await tx.execute(sql`UPDATE passwordResetJobs SET lockedUntil = NOW(3) + INTERVAL ${leaseMs * 1000} MICROSECOND WHERE id = ${jobId}`);
+  return true;
+}
+
+/** Este worker ainda tem o pedido (mesma tentativa, prazo correndo)? Consulta só, sem trava. */
+export async function holdsPasswordResetJob(jobId: number, attempts: number): Promise<boolean> {
+  const pool = await getRawPool();
+  const [rows] = await pool.query(
+    "SELECT id FROM passwordResetJobs WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)",
+    [jobId, attempts],
+  ) as unknown as [{ id: number }[]];
+  return rows.length === 1;
+}
 
 /**
  * Prepara o envio de um pedido da fila, numa transação só com a conta travada:
@@ -927,22 +1054,28 @@ export type JobResetIssue =
  *   duplicado); se venceu sem uso, sai uma geração nova; se foi usado ('consumed') ou
  *   substituído/invalidado ('superseded'), o pedido termina sem envio;
  * - se a conta já tem um link mais novo (de um pedido mais recente ou da troca do PIN),
- *   a retomada deste pedido antigo não mexe nele ('newer_request').
+ *   a retomada deste pedido antigo não mexe nele ('newer_request');
+ * - e-mail em mais de uma conta (duplicidade antiga): nada sai ('ambiguous_email');
+ * - antes de tudo, a posse do pedido (holdJobLease): um worker atrasado, cujo prazo
+ *   venceu ou cujo pedido outra instância retomou, recebe 'lost' e não grava nada.
  */
 export async function issuePasswordResetForJob(
-  job: Pick<PasswordResetJob, 'id' | 'email' | 'createdAt'>,
+  job: Pick<PasswordResetJob, 'id' | 'email' | 'createdAt' | 'attempts'>,
   hashForGeneration: (generation: number) => string,
+  leaseMs: number,
 ): Promise<JobResetIssue> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   const email = job.email.toLowerCase();
-  const [hint] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-  if (!hint) return { outcome: 'skip', reason: 'no_account' };
+  const hints = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(2);
 
   return db.transaction(async tx => {
     const now = new Date();
-    const user = await lockUserRow(tx, hint.id);
+    if (!await holdJobLease(tx, job.id, job.attempts, leaseMs)) return { outcome: 'lost' } as const;
+    if (hints.length === 0) return { outcome: 'skip', reason: 'no_account' } as const;
+    if (hints.length > 1) return { outcome: 'skip', reason: 'ambiguous_email' } as const;
+    const user = await lockUserRow(tx, hints[0].id);
     if (!user?.email) return { outcome: 'skip', reason: 'no_account' } as const;
     if (user.email.toLowerCase() !== email) return { outcome: 'skip', reason: 'email_changed' } as const;
 
@@ -1004,9 +1137,12 @@ export async function getPasswordResetToken(tokenHash: string) {
  * Consome o link e grava a senha nova numa transação (trava a conta, depois o link).
  * O link só vale se a conta ainda tiver o mesmo e-mail e o mesmo openId de quando ele
  * foi emitido. Serve também para a primeira senha de quem só entrava pelo Google e para
- * trocar o PIN antigo. As sessões dos outros aparelhos caem. Devolve o id do jogador.
+ * trocar o PIN antigo. As sessões dos outros aparelhos caem. Devolve o id, o openId e
+ * a versão das sessões gravados por esta transação.
  */
-export async function resetLocalCredential(tokenHash: string, passwordHash: string): Promise<number | null> {
+export type CredentialReset = { userId: number; openId: string; name: string | null; sessionVersion: number };
+
+export async function resetLocalCredential(tokenHash: string, passwordHash: string): Promise<CredentialReset | null> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
@@ -1029,14 +1165,17 @@ export async function resetLocalCredential(tokenHash: string, passwordHash: stri
     }
     await tx.update(passwordResetTokens).set({ used: true, consumedAt: now }).where(eq(passwordResetTokens.id, entry.id));
 
+    // A versão nova é calculada com a linha travada: é exatamente a que esta troca
+    // grava, nunca uma lida depois (que pode já ser de outra operação).
+    const sessionVersion = (user.sessionVersion ?? 0) + 1;
     await tx.update(users).set({
       passwordHash,
       updatedAt: now,
       failedLoginAttempts: 0,
       lockedUntil: null,
-      sessionVersion: sql`${users.sessionVersion} + 1`,
+      sessionVersion,
     }).where(eq(users.id, user.id));
-    return user.id;
+    return { userId: user.id, openId: user.openId, name: user.name, sessionVersion };
   });
 }
 
