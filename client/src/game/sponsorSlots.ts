@@ -175,14 +175,16 @@ function serverTime(now: number, offset: number | null, floor: number): number |
 /**
  * Quanto falta para a liberação. Com o relógio acertado (offset), conta a partir
  * de agora no servidor, então evento atrasado na rede mostra só o que sobra. Sem
- * medida ainda, usa a hora de envio do evento (o melhor que se sabe).
+ * medida, usa a hora de envio do evento mais o tempo que passou neste aparelho
+ * desde que ele chegou (`receivedAt`; sem ele, conta como recém-chegado). Assim o
+ * que falta sempre diminui com o tempo, com ou sem medida do relógio.
  */
-export function remainingUntilRelease(data: unknown, now: number, offset: number | null = null): number {
+export function remainingUntilRelease(data: unknown, now: number, offset: number | null = null, receivedAt: number = now): number {
   const d = data as { sponsorReleaseAt?: unknown; serverNow?: unknown } | null;
   const releaseAt = Number(d?.sponsorReleaseAt);
   const serverNow = Number(d?.serverNow);
   if (!Number.isFinite(releaseAt) || !Number.isFinite(serverNow)) return 0;
-  const at = serverTime(now, offset, serverNow) ?? serverNow;
+  const at = serverTime(now, offset, serverNow) ?? serverNow + Math.max(0, now - receivedAt);
   return Math.max(0, Math.min(COUNTDOWN_SECONDS * 1000, releaseAt - at));
 }
 
@@ -208,10 +210,19 @@ export function turnLeftAt(
 type AckSocket = { emit: (event: string, data: unknown, ack: (r: unknown) => void) => unknown; connected?: boolean };
 
 /**
+ * Prazo de cada tentativa: sem resposta até lá, a próxima tentativa sai mesmo assim
+ * (uma resposta perdida não trava a medição). A resposta que chegar depois ainda vale
+ * se for a de menor ida e volta: numa rede lenta, é a melhor medida que existe.
+ */
+export const CLOCK_SAMPLE_TIMEOUT_MS = 2000;
+
+/**
  * Mede o relógio na conexão `socket` (3 idas e voltas, fica a menor). Cada conexão
  * começa do zero: a diferença da conexão anterior deixa de valer e as respostas que
  * ainda chegarem dela (ou de uma rodada anterior desta) são descartadas. Cada medida
- * aceita chama onUpdate, que acerta a contagem que já estiver aberta.
+ * aceita chama onUpdate, que acerta a contagem que já estiver aberta. Cada tentativa
+ * espera no máximo CLOCK_SAMPLE_TIMEOUT_MS; são `samples` tentativas no total, com
+ * ou sem resposta, e nada fica esperando depois disso.
  */
 export function syncClock(socket: AckSocket, samples = 3, onUpdate: () => void = onClockUpdate, timers: Timers = realTimers) {
   const gen = ++clockGen;
@@ -222,9 +233,18 @@ export function syncClock(socket: AckSocket, samples = 3, onUpdate: () => void =
   const once = () => {
     if (gen !== clockGen) return;
     const t0 = timers.now();
+    let settled = false;
+    const next = () => {
+      if (settled) return;
+      settled = true;
+      timers.clearTimeout(timeout);
+      if (++n < samples && gen === clockGen) timers.setTimeout(once, 250);
+    };
+    const timeout = timers.setTimeout(next, CLOCK_SAMPLE_TIMEOUT_MS);
     socket.emit("time_sync", {}, (r: unknown) => {
       if (gen !== clockGen || clockSocket !== socket) return; // resposta velha
       const t1 = timers.now();
+      next(); // se a tentativa já venceu, a seguinte já saiu: não sai outra
       const sn = Number((r as { serverNow?: unknown } | null)?.serverNow);
       if (Number.isFinite(sn)) {
         const s = clockSample(t0, sn, t1);
@@ -235,7 +255,6 @@ export function syncClock(socket: AckSocket, samples = 3, onUpdate: () => void =
           onUpdate();
         }
       }
-      if (++n < samples) timers.setTimeout(once, 250);
     });
   };
   once();
@@ -253,7 +272,7 @@ export function currentClockOffset(): number | null {
 function onClockUpdate() {
   const o = opening;
   if (o && o.screen === "online-game" && o.release && o.retime) {
-    o.retime(remainingUntilRelease(o.release, Date.now(), clockOffset));
+    o.retime(remainingUntilRelease(o.release, Date.now(), clockOffset, o.releaseReceivedAt));
   }
   releaseRender?.reschedule();
 }
@@ -406,6 +425,8 @@ type Opening = {
   pending?: boolean;
   /** Contagem online: dados da liberação, para acertar quando o relógio for medido. */
   release?: unknown;
+  /** Quando o evento da liberação chegou a este aparelho. */
+  releaseReceivedAt?: number;
   retime?: (durationMs: number) => void;
 };
 let opening: Opening | null = null;
@@ -532,13 +553,17 @@ function dealWrapper(orig: AnyFn) {
 // a contagem mostra sempre o mesmo patrocinador, com ou sem lista no navegador.
 function onlineOpening(data: unknown, countImpression: boolean) {
   const d = data as { sponsor?: unknown; sponsorId?: unknown } | null;
-  const remaining = remainingUntilRelease(data, Date.now(), clockOffset);
+  const receivedAt = Date.now();
+  const remaining = remainingUntilRelease(data, receivedAt, clockOffset, receivedAt);
   if (remaining < 300) return;
   const sent = usableSponsors(d?.sponsor ? [d.sponsor] : [])[0];
   const id = Number(d?.sponsorId);
   const s = sent ?? sponsorCache?.list.find(x => x.id === id) ?? null;
   openCountdown(s, remaining, "online-game", () => {}, countImpression && !!sent);
-  if (opening) opening.release = data;
+  if (opening) {
+    opening.release = data;
+    opening.releaseReceivedAt = receivedAt;
+  }
 }
 
 function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) => unknown; emit?: unknown; connected?: boolean }) {
@@ -557,7 +582,36 @@ function hookSocket(socket: { on: (event: string, cb: (...args: any[]) => void) 
 }
 
 /** Redesenho da barra marcado para a liberação (um só; o estado novo substitui o velho). */
-let releaseRender: { timer: ReturnType<typeof setTimeout>; reschedule: () => void } | null = null;
+let releaseRender: ReleaseRedraw | null = null;
+
+export type ReleaseRedraw = { cancel: () => void; reschedule: () => void };
+
+/**
+ * Marca `onRelease` para quando `remaining()` chegar a ~0. Ao vencer o temporizador,
+ * confere de novo (o relógio pode ter sido medido nesse meio-tempo) e remarca só se
+ * ainda faltar algo; `reschedule` recalcula na hora (medida nova do relógio).
+ * `remaining` precisa diminuir com o tempo (ver remainingUntilRelease com receivedAt).
+ */
+export function scheduleReleaseRedraw(remaining: () => number, onRelease: () => void, timers: Timers = realTimers): ReleaseRedraw {
+  let timer: unknown = null;
+  let over = false;
+  const fire = () => {
+    if (over) return;
+    timers.clearTimeout(timer);
+    const left = remaining();
+    if (left > 20) {
+      timer = timers.setTimeout(fire, left);
+      return;
+    }
+    over = true;
+    onRelease();
+  };
+  timer = timers.setTimeout(fire, Math.max(0, remaining()));
+  return {
+    cancel: () => { over = true; timers.clearTimeout(timer); },
+    reschedule: fire,
+  };
+}
 
 /** Quando cada estado da contagem chegou (o runtime redesenha o mesmo estado depois). */
 const countdownStateReceivedAt = new WeakMap<object, number>();
@@ -572,7 +626,7 @@ function renderOnlineWrapper(orig: AnyFn) {
     if (!state || typeof state !== "object" || !state.sponsorReleaseAt) return orig.apply(this, args);
     if (!countdownStateReceivedAt.has(state)) countdownStateReceivedAt.set(state, Date.now());
     const receivedAt = countdownStateReceivedAt.get(state)!;
-    const remaining = remainingUntilRelease(state, Date.now(), clockOffset);
+    const remaining = remainingUntilRelease(state, Date.now(), clockOffset, receivedAt);
     if (remaining <= 0) {
       // Estado da contagem redesenhado depois da liberação: a barra segue o prazo do servidor.
       return orig.apply(this, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...args.slice(1)]);
@@ -582,24 +636,19 @@ function renderOnlineWrapper(orig: AnyFn) {
     const rest = args.slice(1);
     // Na liberação, a barra mostra o que resta de verdade do prazo do servidor. Se o
     // relógio for medido (ou remedido) antes disso, a hora do redesenho é recalculada.
-    if (releaseRender) clearTimeout(releaseRender.timer);
-    const fire = () => {
-      const left = remainingUntilRelease(state, Date.now(), clockOffset);
-      if (left > 20) return schedule(left);
-      releaseRender = null;
-      if (window.sioGameState === state) {
-        orig.apply(self, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...rest]);
-      }
-    };
-    const schedule = (ms: number) => {
-      const entry = { timer: setTimeout(fire, ms), reschedule: () => {} };
-      entry.reschedule = () => {
-        clearTimeout(entry.timer);
-        fire();
-      };
-      releaseRender = entry;
-    };
-    schedule(remaining);
+    // Sem medida do relógio, desconta o tempo desde a chegada: o que falta sempre
+    // diminui, então o redesenho acontece (não se remarca para sempre).
+    releaseRender?.cancel();
+    const entry = scheduleReleaseRedraw(
+      () => remainingUntilRelease(state, Date.now(), clockOffset, receivedAt),
+      () => {
+        if (releaseRender === entry) releaseRender = null;
+        if (window.sioGameState === state) {
+          orig.apply(self, [{ ...state, turnTimeLeftMs: turnLeftAt(state, Date.now(), clockOffset, receivedAt) }, ...rest]);
+        }
+      },
+    );
+    releaseRender = entry;
     return r;
   };
 }

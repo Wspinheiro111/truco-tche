@@ -645,6 +645,91 @@ def main():
                     f"barra ao fechar: {bars[0]['width']}% (esperado {bars[0]['esperado']}%) e {bars[1]['width']}% (esperado {bars[1]['esperado']}%); carta jogada")
         step("online: atraso de 1s, recarga com lista fria e painel mudando, relógio do servidor (P2-03, P2-14)", online)
 
+        def online_sem_relogio():
+            pages, ctxs = [], []
+            for seat in (1, 2):
+                c = new_context(browser, {"width": 1440, "height": 900})
+                if seat == 2:
+                    # Convidado com o relógio do aparelho 10 minutos adiantado.
+                    c.add_init_script("(() => { const n = Date.now.bind(Date); Date.now = () => n() + 600000; })()")
+                pg, _ = open_page(c, f"semrelogio-{seat}", errors)
+                register(pg, f"Sem Relogio {seat}")
+                pages.append(pg)
+                ctxs.append(c)
+            host, guest = pages
+            # O convidado nunca recebe resposta da medida do relógio (time_sync vai, a resposta some).
+            patched = guest.evaluate("""() => { const S = window.io && window.io.Socket; if (!S) return false;
+                const em = S.prototype.emit;
+                S.prototype.emit = function (...a) {
+                  if (a[0] === 'time_sync' && typeof a[a.length - 1] === 'function') {
+                    window.__syncSent = (window.__syncSent || 0) + 1;
+                    a[a.length - 1] = () => {};
+                  }
+                  return em.apply(this, a); };
+                return true; }""")
+            check(patched, "não deu para cortar a resposta do relógio no convidado")
+            # Redesenho que se remarca sem fim: sem medida do relógio, o "falta" de um estado
+            # da contagem ficava parado (sempre liberação − hora de envio daquele estado), e o
+            # redesenho se remarcava com esse mesmo tamanho para sempre. Guarda esses "faltas"
+            # e conta os temporizadores desse tamanho marcados depois da liberação.
+            guest.evaluate("""() => { const S = window.io.Socket, oe = S.prototype.onevent, st = window.setTimeout;
+                window.__lefts = []; window.__lateRearm = [];
+                S.prototype.onevent = function (p) {
+                  const d = p && p.data && p.data[1];
+                  if (d && d.sponsorReleaseAt && d.serverNow) { window.__rel = d.sponsorReleaseAt; window.__lefts.push(d.sponsorReleaseAt - d.serverNow); }
+                  return oe.call(this, p); };
+                window.setTimeout = function (fn, ms, ...rest) {
+                  const rel = window.__rel;
+                  if (rel && typeof ms === 'number' && ms > 20 && Date.now() - 600000 > rel + 500
+                      && window.__lefts.some(l => Math.abs(l - ms) <= 25)) window.__lateRearm.push(Math.round(ms));
+                  return st.call(this, fn, ms, ...rest); }; }""")
+            guest.evaluate("window.__syncSent = 0; sio.disconnect(); sio.connect()")
+            guest.wait_for_function("window.sio && window.sio.connected && window.sioAuthenticated", timeout=20_000)
+            guest.evaluate("""() => { window.__relBar = null; window.__overlayAt = 0; const iv = setInterval(() => {
+                if (!window.__overlayAt && document.getElementById('tt-sponsor-countdown')) window.__overlayAt = performance.now();
+                const t = document.getElementById('og-turn-timer'), b = document.getElementById('og-turn-timer-bar');
+                if (!window.__overlayAt || document.getElementById('tt-sponsor-countdown') || !t || !b || getComputedStyle(t).display !== 'block') return;
+                window.__relBar = {t: performance.timeOrigin + performance.now(), width: parseFloat(b.style.width)}; clearInterval(iv); }, 20); }""")
+            host.evaluate("openOnlineLobby()")
+            host.evaluate("socketCreateRoom()")
+            host.wait_for_function("/^[A-Z0-9]{4}$/.test(document.getElementById('sio-rcode').textContent.trim())")
+            room = host.locator("#sio-rcode").inner_text().strip()
+            created_rooms.add(room)
+            guest.evaluate("openOnlineLobby()")
+            guest.evaluate("code => { document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", room)
+            guest.wait_for_function("window.sioGameState?.myHand?.length === 3", timeout=20_000)
+            guest.wait_for_function("window.__overlayAt > 0", timeout=10_000)
+            release = guest.evaluate("window.sioGameState.sponsorReleaseAt")
+            check(release, "partida sem contagem")
+            now_ms = lambda: int(time.time() * 1000)  # noqa: E731
+            guest.wait_for_function("!document.getElementById('tt-sponsor-countdown')", timeout=9000, polling=50)
+            closed = now_ms() - release
+            # 12s depois da liberação, nenhum redesenho deve continuar se remarcando.
+            guest.wait_for_timeout(12_000)
+            rearm = guest.evaluate("window.__lateRearm")
+            lefts = guest.evaluate("window.__lefts")
+            check(lefts, "nenhum estado da contagem observado")
+            check(rearm == [], f"redesenho da barra continuou se remarcando depois da liberação: {len(rearm)} vezes em 12s, de {rearm[:3]} ms (faltas dos estados: {lefts})")
+            check(abs(closed) <= 400, f"sem medida do relógio a contagem fechou {closed}ms em relação ao servidor")
+            # A barra aparece na liberação, sem esperar outro estado do servidor.
+            try:
+                guest.wait_for_function("window.__relBar", timeout=3000)
+            except Exception:
+                raise AssertionError(f"a barra da vez não apareceu na liberação sem medida do relógio (contagem fechou {closed}ms após a liberação)")
+            rb = guest.evaluate("window.__relBar")
+            # O relógio do aparelho do convidado está 10 min adiantado; o horário da barra é do sistema.
+            bar_at = rb["t"]
+            expected = (release + 30_000 - bar_at) / 30_000 * 100
+            check(abs(rb["width"] - expected) <= 2, f"barra {rb['width']:.1f}% x esperado {expected:.1f}%")
+            check(bar_at - release <= 400, f"a barra apareceu {bar_at - release:.0f}ms depois da liberação")
+            sent = guest.evaluate("window.__syncSent")
+            check(sent == 3, f"tentativas de medir o relógio: {sent} (esperado 3, com prazo cada)")
+            for c in ctxs:
+                c.close()
+            return (f"sala {room}: nenhuma resposta do relógio (aparelho +10 min); contagem fechou {closed}ms após a liberação; "
+                    f"barra apareceu {bar_at - release:.0f}ms após a liberação com {rb['width']:.1f}% (esperado {expected:.1f}%); {sent} tentativas de medida; nenhuma remarcação nos 12s seguintes")
+        step("online: sem resposta nenhuma do relógio, a barra aparece na liberação (P2-03)", online_sem_relogio)
+
         def painel():
             gold = mine[N("Erva-Mate Pampa")]
             admin.evaluate("show('admin-scr'); switchAdminTab('sponsors'); loadAdminSponsors()")

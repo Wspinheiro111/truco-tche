@@ -5,6 +5,8 @@ import {
   clockSample,
   currentClockOffset,
   syncClock,
+  CLOCK_SAMPLE_TIMEOUT_MS,
+  scheduleReleaseRedraw,
   clicksFromMetrics,
   daysUntil,
   expiringSoon,
@@ -250,6 +252,99 @@ describe("espaços de patrocinador", () => {
       const offset = clockSample(deviceNow - 40, 1_000_000 + 1200, deviceNow + 40).offset;
       expect(remainingUntilRelease(release, deviceNow, offset)).toBe(3800);
     }
+  });
+
+  it("sem medida do relógio, o que falta diminui desde a chegada do evento", () => {
+    const release = { sponsorReleaseAt: 6000, serverNow: 1000 };
+    // Chegou às 50_000 no relógio do aparelho (qualquer relógio): conta o tempo daqui.
+    expect(remainingUntilRelease(release, 50_000, null, 50_000)).toBe(5000);
+    expect(remainingUntilRelease(release, 52_000, null, 50_000)).toBe(3000);
+    expect(remainingUntilRelease(release, 56_000, null, 50_000)).toBe(0);
+    // Relógio do aparelho voltando para trás não faz a conta subir.
+    expect(remainingUntilRelease(release, 49_000, null, 50_000)).toBe(5000);
+  });
+
+  it("relógio sem resposta nenhuma: 3 tentativas com prazo e nada fica esperando", () => {
+    const clock = fakeClock();
+    let updates = 0;
+    const sock = ackSocket();
+    syncClock(sock, 3, () => updates++, clock.timers);
+    clock.advance(60_000);
+    expect(sock.acks.length).toBe(3);
+    expect(clock.pendingCount()).toBe(0);
+    expect(currentClockOffset()).toBeNull();
+    expect(updates).toBe(0);
+  });
+
+  it("relógio: tentativa sem resposta no prazo não trava as outras; resposta atrasada ainda conta se for a melhor", () => {
+    const clock = fakeClock();
+    let updates = 0;
+    const sock = ackSocket();
+    syncClock(sock, 3, () => updates++, clock.timers);
+    clock.advance(CLOCK_SAMPLE_TIMEOUT_MS); // 1ª tentativa venceu: a 2ª sai 250ms depois
+    clock.advance(250);
+    expect(sock.acks.length).toBe(2);
+    // A resposta da 1ª chega agora (ida e volta 2250ms, servidor 1s à frente): é a única, vale.
+    sock.acks[0]({ serverNow: 2250 / 2 + 1000 });
+    expect(currentClockOffset()).toBe(1000);
+    expect(updates).toBe(1);
+    expect(sock.acks.length).toBe(2); // não saiu tentativa extra
+    // A 2ª responde em 100ms: medida melhor, passa a valer.
+    clock.advance(100);
+    sock.acks[1]({ serverNow: (2250 + 2350) / 2 + 1010 });
+    expect(currentClockOffset()).toBe(1010);
+    expect(updates).toBe(2);
+    clock.advance(60_000);
+    expect(sock.acks.length).toBe(3);
+    expect(clock.pendingCount()).toBe(0);
+  });
+
+  it("relógio: conexão nova no meio de uma tentativa pendente não deixa a antiga seguir", () => {
+    const clock = fakeClock();
+    const oldSock = ackSocket();
+    syncClock(oldSock, 3, () => {}, clock.timers);
+    const newSock = ackSocket();
+    clock.advance(500);
+    syncClock(newSock, 3, () => {}, clock.timers);
+    clock.advance(60_000);
+    expect(oldSock.acks.length).toBe(1);
+    expect(newSock.acks.length).toBe(3);
+    expect(clock.pendingCount()).toBe(0);
+  });
+
+  it("barra da liberação sem medida do relógio: redesenha uma vez, na hora, e não se remarca para sempre", () => {
+    const clock = fakeClock();
+    const release = { sponsorReleaseAt: 6000, serverNow: 1000 };
+    const receivedAt = clock.timers.now();
+    const fired: number[] = [];
+    scheduleReleaseRedraw(() => remainingUntilRelease(release, clock.timers.now(), null, receivedAt), () => fired.push(clock.timers.now()), clock.timers);
+    clock.advance(4990);
+    expect(fired).toEqual([]);
+    clock.advance(20);
+    expect(fired).toEqual([5000]);
+    clock.advance(60_000);
+    expect(fired.length).toBe(1);
+    expect(clock.pendingCount()).toBe(0);
+  });
+
+  it("barra da liberação: medida do relógio no meio acerta a hora; cancelada não redesenha", () => {
+    const clock = fakeClock();
+    let offset: number | null = null;
+    const release = { sponsorReleaseAt: 6000, serverNow: 1000 };
+    const fired: number[] = [];
+    const r = scheduleReleaseRedraw(() => remainingUntilRelease(release, clock.timers.now(), offset, 0), () => fired.push(clock.timers.now()), clock.timers);
+    clock.advance(1000);
+    offset = 2000; // medida: servidor 2s à frente do que o aparelho supôs
+    r.reschedule(); // servidor agora em 3000: libera às 4000 do aparelho (não 6000)
+    clock.advance(2990);
+    expect(fired).toEqual([]);
+    clock.advance(20);
+    expect(fired).toEqual([4000]);
+    const c = scheduleReleaseRedraw(() => 1000, () => fired.push(-1), clock.timers);
+    c.cancel();
+    clock.advance(5000);
+    expect(fired).toEqual([4000]);
+    expect(clock.pendingCount()).toBe(0);
   });
 
   /** Socket como o do socket.io: off() sem argumento apaga todos os ouvintes. */

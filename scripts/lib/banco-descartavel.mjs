@@ -54,8 +54,9 @@ export const NOT_SAME_DATABASE = "o servidor em BASE_URL não usa este banco (n�
  * login dele ao servidor. Num banco diferente o login não acha ninguém e nada é
  * gravado lá (login sem usuário só lê). Devolve o id da sonda para a limpeza final.
  */
-export async function probeSameDatabase(conn, { baseUrl, runId, runDomain, fetchImpl = fetch }) {
-  const email = `sonda-banco@${runDomain}`;
+export async function probeSameDatabase(conn, { baseUrl, runId, runDomain, label = "", fetchImpl = fetch }) {
+  // `label` separa as sondas quando há mais de um servidor (cada um tem a sua).
+  const email = `sonda-banco${label}@${runDomain}`;
   const pin = String(100000 + Math.floor(Math.random() * 900000));
   const pinHash = await bcrypt.hash(pin, 4);
   const [res] = await conn.query(

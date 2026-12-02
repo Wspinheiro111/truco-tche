@@ -49,3 +49,14 @@ test("sonda: grava só no banco conferido e o servidor só faz login (nenhuma gr
     assert.equal(calls[0].body.json.email, "sonda-banco@e2e-1.test");
   }
 });
+
+test("sonda da segunda instância: e-mail próprio e login só nela", async () => {
+  const inserts = [];
+  const conn = { query: async (sql, values) => { inserts.push({ sql, values }); return [{ insertId: 78 }]; } };
+  const calls = [];
+  const fetchImpl = async url => { calls.push(url); return { json: async () => ({ error: { json: { message: "E-mail, senha ou PIN incorretos." } } }) }; };
+  const r = await probeSameDatabase(conn, { baseUrl: "http://127.0.0.1:3131", runId: 1, runDomain: "e2e-1.test", label: "-2", fetchImpl });
+  assert.deepEqual(r.problems, [NOT_SAME_DATABASE], "servidor em outro banco: recusa");
+  assert.equal(inserts[0].values[2], "sonda-banco-2@e2e-1.test");
+  assert.deepEqual(calls, ["http://127.0.0.1:3131/api/trpc/localAuth.login"]);
+});

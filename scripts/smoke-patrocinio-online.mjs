@@ -18,6 +18,8 @@
 import { io } from "socket.io-client";
 import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
+import fs from "node:fs";
+import path from "node:path";
 import { checkMarker, checkTargets, probeSameDatabase, refuse } from "./lib/banco-descartavel.mjs";
 
 const baseUrl = process.env.BASE_URL || "";
@@ -28,8 +30,12 @@ const secondUrl = process.env.E2E_SECOND_URL || "";
 const faultRelease = process.env.E2E_FALHA_LIBERACAO === "1";
 // O servidor em BASE_URL usa banco lento (teste de atraso de gravação).
 const slowDb = process.env.E2E_BANCO_LENTO === "1";
+// Opcional: o servidor em BASE_URL foi iniciado com scripts/lib/barreira-banco.mjs
+// apontando para esta pasta (barreira entre a gravação inicial e o fechamento do prazo).
+const barrierDir = process.env.E2E_BARREIRA_DIR || "";
 const targetProblems = [
   ...checkTargets({ baseUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO }),
+  // A segunda instância passa pela mesma trava (servidor nesta máquina).
   ...(secondUrl ? checkTargets({ baseUrl: secondUrl, dbUrl, auth: process.env.TT_E2E_AUTORIZO }).map(p => `E2E_SECOND_URL: ${p}`) : []),
 ];
 if (targetProblems.length) refuse(targetProblems);
@@ -109,12 +115,15 @@ const db = await mysql.createConnection({ uri: dbUrl, ssl: {} });
   if (problems.length) { await db.end(); refuse(problems); }
   // O servidor usa este mesmo banco? A sonda é gravada AQUI e só lida pelo servidor
   // (login): num banco diferente nada é gravado lá.
-  const probe = await probeSameDatabase(db, { baseUrl, runId, runDomain: RUN_DOMAIN });
-  created.users.add(probe.userId);
-  if (probe.problems.length) {
-    await db.query("DELETE FROM `users` WHERE `id` = ? AND `email` LIKE ?", [probe.userId, `%@${RUN_DOMAIN}`]);
+  // A segunda instância também: antes de qualquer etapa que conecte jogadores.
+  const probes = [await probeSameDatabase(db, { baseUrl, runId, runDomain: RUN_DOMAIN })];
+  if (secondUrl) probes.push(await probeSameDatabase(db, { baseUrl: secondUrl, runId, runDomain: RUN_DOMAIN, label: "-2" }));
+  probes.forEach(p => created.users.add(p.userId));
+  const probeProblems = probes.flatMap((p, i) => p.problems.map(msg => (i ? `E2E_SECOND_URL: ${msg.replace("em BASE_URL", "em E2E_SECOND_URL")}` : msg)));
+  if (probeProblems.length) {
+    await db.query("DELETE FROM `users` WHERE `id` IN (?) AND `email` LIKE ?", [probes.map(p => p.userId), `%@${RUN_DOMAIN}`]);
     await db.end();
-    refuse(probe.problems);
+    refuse(probeProblems);
   }
   // Nada é apagado para "limpar o terreno": o banco precisa já estar sem patrocinador ativo.
   const pub = await query("sponsor.listActive");
@@ -152,9 +161,57 @@ async function cleanup() {
 
 /** Snapshot gravado da sala: a fonte de verdade de qualquer outra instância. */
 async function snapshotOf(code) {
-  const [[row]] = await db.execute("SELECT stateJson, turnDeadline, version, lastEventId FROM `activeOnlineGames` WHERE `roomCode` = ?", [code]);
+  const [[row]] = await db.execute("SELECT stateJson, turnDeadline, version, lastEventId, status FROM `activeOnlineGames` WHERE `roomCode` = ?", [code]);
   if (!row) return null;
-  return { state: JSON.parse(row.stateJson), turnDeadline: row.turnDeadline ? new Date(row.turnDeadline).getTime() : null, version: row.version, lastEventId: row.lastEventId };
+  return { state: JSON.parse(row.stateJson), turnDeadline: row.turnDeadline ? new Date(row.turnDeadline).getTime() : null, version: row.version, lastEventId: row.lastEventId, status: row.status };
+}
+
+// ── Barreira (scripts/lib/barreira-banco.mjs no servidor de BASE_URL) ──────────
+const barrierFile = name => path.join(barrierDir, name);
+/** Arma a barreira: a próxima gravação inicial em `table` fica parada até liberar. */
+function armBarrier(table) {
+  fs.mkdirSync(barrierDir, { recursive: true });
+  for (const f of ["ativa", "parado", "liberar"]) fs.rmSync(barrierFile(f), { force: true });
+  fs.writeFileSync(barrierFile("ativa"), table);
+}
+/** Espera a gravação inicial parar na barreira; devolve a hora em que parou. */
+async function waitParked(timeoutMs = WAIT_MS) {
+  const until = Date.now() + timeoutMs;
+  while (!fs.existsSync(barrierFile("parado"))) {
+    if (Date.now() > until) throw new Error("a gravação inicial não chegou à barreira");
+    await sleep(20);
+  }
+  return Date.now();
+}
+// A barreira segura pelo menos isto (gravação inicial lenta): mais que a tolerância de
+// 150ms do servidor, então quem fechar o prazo depois disso precisa empurrá-lo.
+const BARRIER_HOLD_MS = 1000;
+async function releaseBarrier(parkedAt = 0) {
+  const wait = parkedAt + BARRIER_HOLD_MS - Date.now();
+  if (wait > 0) await sleep(wait);
+  fs.writeFileSync(barrierFile("liberar"), "1");
+}
+function disarmBarrier() {
+  if (!barrierDir) return;
+  fs.rmSync(barrierFile("ativa"), { force: true });
+  if (fs.existsSync(barrierFile("parado"))) fs.writeFileSync(barrierFile("liberar"), "1");
+}
+/** Jogadores em jogo segundo o servidor (online_stats chega 0,5s depois de conectar). */
+async function inGameOn(user, url) {
+  const sock = io(url, { path: "/api/socketio", extraHeaders: { cookie: user.cookie }, transports: ["websocket"], reconnection: false });
+  try {
+    const stats = await waitFor(sock, "online_stats");
+    assert.equal(typeof stats?.inGame, "number", `contador de jogadores em jogo: ${JSON.stringify(stats)}`);
+    return stats.inGame;
+  } finally {
+    sock.disconnect();
+  }
+}
+/** Todos os eventos de um tipo que chegarem a estes sockets (com quem recebeu). */
+function collect(sockets, event) {
+  const got = [];
+  sockets.forEach(([who, sock]) => sock.on(event, d => got.push([who, d, Date.now()])));
+  return got;
 }
 
 /** O que está gravado é o que foi anunciado: liberação, começo da vez e prazo da vez. */
@@ -497,17 +554,22 @@ try {
     await step("falha ao gravar a liberação: nenhum anúncio diferente do banco", async () => {
       // Gatilho só neste banco descartável (marca conferida no início) e só para a
       // regravação da liberação; apagado no fim mesmo se a etapa falhar.
+      // Recusa só a PRIMEIRA gravação com o evento sponsor_release: o contador fica numa
+      // tabela Aria (fora da transação), então a recusa não desfaz a conta.
       await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
-      await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+      await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+      await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL) ENGINE=Aria");
+      await db.query("INSERT INTO `tt_e2e_falhas` VALUES (1)");
+      await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
       try {
         const m = await oneVsOne("Falha Liberacao");
-        await sleep(1500);
-        const snap = await snapshotOf(m.room.code);
-        assert.equal(snap.lastEventId, "game_started", "a regravação da liberação foi recusada pelo banco (gatilho)");
+        const [[{ n }]] = await db.query("SELECT `n` FROM `tt_e2e_falhas`");
+        assert.equal(n, 0, "a primeira gravação da liberação foi recusada pelo banco (gatilho)");
         // O anúncio só sai depois da nova tentativa, que adota o que está gravado.
         const delay = Math.min(...m.startLog.map(([, , at]) => at)) - m.joinedAt;
         assert.ok(delay >= 2500, `anúncio veio da nova tentativa (${delay}ms depois da entrada)`);
         assert.deepEqual(m.startLog.map(([who]) => who).sort(), ["guest", "host"], `um game_started por jogador: ${m.startLog.length}`);
+        const snap = await snapshotOf(m.room.code);
         for (const [, d] of m.startLog) {
           if (d.sponsorReleaseAt !== undefined) assert.equal(d.sponsorReleaseAt, snap.state.sponsorReleaseAt, "anunciado = gravado");
           else assert.ok(snap.state.sponsorReleaseAt <= Date.now(), "sem contagem anunciada: a liberação gravada já tinha passado");
@@ -515,11 +577,172 @@ try {
         const card = m.turn.state.myHand[0].id;
         const reply = await emit(m.turn.socket, "play_card", { cardId: card });
         if (Date.now() < snap.state.sponsorReleaseAt - 200) assertBlocked(reply, "jogada antes da liberação gravada");
-        report.falhaNaLiberacao = { sala: m.room.code, eventoGravado: snap.lastEventId, versao: snap.version, anuncioDepoisMs: delay, anuncios: m.startLog.length };
+        report.falhaNaLiberacao = { sala: m.room.code, eventoGravado: snap.lastEventId, versao: snap.version, provisorioNoBanco: snap.state.sponsorReleasePending === true, anuncioDepoisMs: delay, anuncios: m.startLog.length };
         log("falha ao gravar a liberação: nova tentativa anunciou só o que estava no banco");
         m.hs.disconnect(); m.gs.disconnect();
       } finally {
         await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
+        await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
+      }
+    });
+  }
+
+
+  // ── 4d. Barreira entre a gravação inicial e o fechamento do prazo ───────
+  // A gravação inicial termina no banco e o servidor A fica parado logo depois dela
+  // (antes de fechar o prazo). Nesse intervalo a OUTRA instância recebe os jogadores.
+  if (barrierDir && secondUrl) {
+    const mesas = [["1v1", 2, "activeOnlineGames"], ["2v2", 4, "activeOnlineGamePlayers"], ["3v3", 6, "activeOnlineGamePlayers"]];
+    for (const [mode, count, table] of mesas) {
+      await step(`barreira ${mode}: outra instância durante a gravação inicial não publica outro prazo`, async () => {
+        const players = [];
+        for (let i = 1; i <= count; i++) {
+          const u = await newUser(`Barreira ${mode} ${i}`);
+          players.push({ ...u, socket: await connect(u.user, u.cookie) });
+        }
+        const startLog = collect(players.map((p, i) => [`A${i + 1}`, p.socket]), "game_started");
+        armBarrier(table);
+        let code;
+        let lastJoin;
+        try {
+          if (mode === "1v1") {
+            const room = await emit(players[0].socket, "create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+            code = room.code;
+            created.rooms.add(code);
+            lastJoin = quiet([emit(players[1].socket, "join_room", { code })])[0];
+          } else {
+            const t = await emit(players[0].socket, "create_in_person_table", { mode });
+            assert.equal(t?.success, true, `mesa: ${t?.error}`);
+            code = t.code;
+            created.rooms.add(code);
+            for (const p of players.slice(1, -1)) {
+              const r = await emit(p.socket, "join_room", { code, inPersonToken: t.inviteToken });
+              assert.equal(r?.success, true, `entrada na mesa: ${r?.error}`);
+            }
+            lastJoin = quiet([emit(players.at(-1).socket, "join_room", { code, inPersonToken: t.inviteToken })])[0];
+          }
+          const parkedAt = await waitParked();
+          const parked = await snapshotOf(code);
+          assert.ok(parked && parked.status === "active", "gravação inicial feita");
+          // A outra instância, durante a barreira: reconnect_game de todos e sync_game_state.
+          const published = [];
+          const onB = [];
+          for (const [i, p] of players.entries()) {
+            const sock = await connect(p.user, p.cookie, secondUrl);
+            const [st] = quiet([waitFor(sock, "game_state", 3000)]);
+            const rec = await emit(sock, "reconnect_game", {});
+            const state = rec?.success ? await st.catch(() => null) : null;
+            if (state) published.push([`B${i + 1} reconnect_game`, state.sponsorReleaseAt]);
+            onB.push({ sock, state, rec });
+          }
+          {
+            const [st] = quiet([waitFor(onB[0].sock, "game_state", 3000)]);
+            const sync = await emit(onB[0].sock, "sync_game_state", {});
+            const state = !sync?.error ? await st.catch(() => null) : null;
+            if (state) published.push(["B1 sync_game_state", state.sponsorReleaseAt]);
+          }
+          // Jogada na outra instância durante a barreira: recusada.
+          const turnB = onB.find(b => b.state && b.state.turn === b.state.myRole);
+          let playDuring = "sem estado na outra instância";
+          if (turnB) {
+            const ev = mode === "1v1" ? "play_card" : "team_play_card";
+            const reply = await emit(turnB.sock, ev, { cardId: turnB.state.myHand[0].id });
+            assertBlocked(reply, `${ev} na outra instância durante a barreira`);
+            playDuring = "recusada";
+          }
+          const beforeRelease = await snapshotOf(code);
+          await releaseBarrier(parkedAt);
+          await lastJoin;
+          const until = Date.now() + WAIT_MS;
+          while (startLog.length < count && Date.now() < until) await sleep(50);
+          await sleep(300);
+          const final = await snapshotOf(code);
+          const announced = startLog.map(([who, d]) => [`${who} game_started`, d.sponsorReleaseAt]);
+          report[`barreira${mode}`] = {
+            sala: code,
+            provisorioNaBarreira: parked.state.sponsorReleasePending === true,
+            liberacaoNaBarreira: parked.state.sponsorReleaseAt,
+            publicadoPelaOutra: published,
+            anunciadoPorA: announced.length,
+            gravadoNoFim: { liberacao: final.state.sponsorReleaseAt, versao: final.version, evento: final.lastEventId, provisorio: final.state.sponsorReleasePending === true },
+            jogadaDuranteBarreira: playDuring,
+            eventoAntesDeLiberar: beforeRelease.lastEventId,
+          };
+          assert.equal(startLog.length, count, `um game_started por jogador em A: ${startLog.length}`);
+          assert.notEqual(final.state.sponsorReleasePending, true, "prazo fechado no banco");
+          const all = [...published, ...announced];
+          const differ = all.filter(([, r]) => r !== final.state.sponsorReleaseAt);
+          assert.deepEqual(differ, [], `todo prazo publicado = gravado (${final.state.sponsorReleaseAt}): ${JSON.stringify(all)}`);
+          assert.ok(!/^play|team_play/.test(String(final.lastEventId)), `nenhuma jogada gravada antes da liberação: ${final.lastEventId}`);
+          await assertSnapshotMatches(code, final.state.sponsorReleaseAt, `barreira ${mode}`, final);
+          // Depois da hora gravada, a jogada vale (na outra instância, que tem os jogadores).
+          if (turnB) {
+            const wait = final.state.sponsorReleaseAt - Date.now() + 150;
+            if (wait > 0) await sleep(wait);
+            const ev = mode === "1v1" ? "play_card" : "team_play_card";
+            const ok = await emit(turnB.sock, ev, { cardId: turnB.state.myHand[0].id });
+            assert.equal(ok?.error, undefined, `jogada depois da hora: ${JSON.stringify(ok)}`);
+            report[`barreira${mode}`].jogadaDepois = "aceita";
+          }
+          log(`barreira ${mode}: outra instância e A publicaram o mesmo prazo, igual ao gravado`);
+          onB.forEach(b => b.sock.disconnect());
+        } finally {
+          disarmBarrier();
+          players.forEach(p => p.socket.disconnect());
+        }
+      });
+    }
+
+    await step("barreira 1v1: jogador sai pela outra instância antes do início fechar", async () => {
+      const host = await newUser("Barreira Saida Host");
+      const guest = await newUser("Barreira Saida Guest");
+      const observer = await newUser("Barreira Saida Contador");
+      const inGameBefore = await inGameOn(observer, baseUrl);
+      const hs = await connect(host.user, host.cookie);
+      const gs = await connect(guest.user, guest.cookie);
+      const startLog = collect([["host", hs], ["guest", gs]], "game_started");
+      const errors = collect([["host", hs], ["guest", gs]], "game_error");
+      armBarrier("activeOnlineGames");
+      let code;
+      try {
+        const room = await emit(hs, "create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+        code = room.code;
+        created.rooms.add(code);
+        const [lastJoin] = quiet([emit(gs, "join_room", { code })]);
+        const parkedAt = await waitParked();
+        // O anfitrião volta pela outra instância e sai da partida.
+        const hb = await connect(host.user, host.cookie, secondUrl);
+        const rec = await emit(hb, "reconnect_game", {});
+        assert.equal(rec?.success, true, `reconexão na outra instância: ${rec?.error}`);
+        const left = await emit(hb, "leave_match", {});
+        assert.equal(left?.ok, true, `saída na outra instância: ${JSON.stringify(left)}`);
+        const ended = await snapshotOf(code);
+        assert.equal(ended.status, "finished", "fim gravado pela outra instância");
+        await releaseBarrier(parkedAt);
+        await lastJoin;
+        await sleep(3500);
+        const final = await snapshotOf(code);
+        const [[{ results }]] = await db.query("SELECT COUNT(*) AS results FROM `onlineMatches` WHERE `roomCode` = ?", [code]);
+        const inGameAfter = await inGameOn(observer, baseUrl);
+        report.barreiraSaida = {
+          sala: code,
+          gravadoNoFim: { status: final.status, evento: final.lastEventId, versao: final.version },
+          resultados: results,
+          gameStartedEmA: startLog.map(([who]) => who),
+          avisosEmA: errors.map(([who, d]) => [who, d?.message]),
+          jogadoresEmJogoA: [inGameBefore, inGameAfter],
+        };
+        assert.equal(final.status, "finished", "partida continua encerrada");
+        assert.equal(final.lastEventId, "leave_match", "nada gravado por cima do fim");
+        assert.equal(Number(results), 1, `um resultado só: ${results}`);
+        assert.deepEqual(startLog.map(([who]) => who), [], "partida encerrada não é anunciada");
+        assert.equal(inGameAfter, inGameBefore, `contador de jogadores em jogo de A: ${inGameBefore} → ${inGameAfter}`);
+        assert.ok(errors.some(([who]) => who === "guest"), "quem ficou em A é avisado");
+        log("barreira: saída pela outra instância encerrou a partida; A não anunciou nem reabriu");
+        hb.disconnect();
+      } finally {
+        disarmBarrier();
+        hs.disconnect(); gs.disconnect();
       }
     });
   }

@@ -24,7 +24,7 @@ import { createChampionCertificate } from "./tournamentCertificate";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { gateUntilRelease, holdUntil, persistReleaseRestamp, pickOpeningSponsor, registerTimeSync, releaseInfo, type ReleaseStore } from "./sponsorCountdown";
+import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseSnapshot, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -333,7 +333,7 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
     if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
-  const latest = await getActiveOnlineGameByRoom(room.code);
+  const latest = await snapshotByRoom(room.code);
   if (latest?.status === "active") {
     room.state = JSON.parse(latest.stateJson) as GameState;
     room.snapshotVersion = latest.version;
@@ -1947,7 +1947,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // Em Autoscale, a nova conexão pode chegar a outra instância. Nesse caso,
       // a fonte de verdade é o snapshot ativo persistido, não o Map local.
       if (!room || !room.state) {
-        const snapshot = await getActiveOnlineGameForUser(userId);
+        const snapshot = await snapshotForUser(userId);
         if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
         if (JSON.parse(snapshot.stateJson).kind === "team") {
           const role = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
@@ -2056,7 +2056,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Authentication required" });
 
-      const snapshot = await getActiveOnlineGameForUser(user.userId);
+      const snapshot = await snapshotForUser(user.userId);
       if (!snapshot || snapshot.status !== "active") {
         const code = socketToRoom.get(socket.id);
         const finished = code && await getActiveOnlineGameByRoom(code);
@@ -2215,13 +2215,18 @@ async function startGame(io: Server, code: string) {
 
   // Uma tentativa anterior pode ter gravado o snapshot e falhado depois: a partida
   // gravada é adotada, sem distribuir outras cartas nem criar outro registro.
-  const existing = await getActiveOnlineGameByRoom(room.code);
+  const existing = await snapshotByRoom(room.code);
   if (existing?.status === "active" && existing.player1Id === room.userMap.p1 && existing.player2Id === room.userMap.p2) {
     room.state = JSON.parse(existing.stateJson) as GameState;
     room.snapshotVersion = existing.version;
     room.startTime = existing.createdAt ? new Date(existing.createdAt).getTime() : Date.now();
     announceGameStarted(io, room);
     return;
+  }
+  // O código da sala é único e o snapshot nunca é apagado: um snapshot encerrado desta
+  // dupla é esta partida, terminada (alguém saiu) antes de o início fechar. Não reabre.
+  if (existing && existing.status !== "active" && existing.player1Id === room.userMap.p1 && existing.player2Id === room.userMap.p2) {
+    return endedBeforeStart(io, room);
   }
 
   // Use cryptographically random seed — avoids timestamp collisions when
@@ -2231,7 +2236,10 @@ async function startGame(io: Server, code: string) {
   // Com patrocinador valendo, a primeira vez só é liberada depois da contagem de 5s.
   const opening = await pickOpeningSponsor();
   state = holdUntil(dealHand(state), opening);
-  room.state = state;
+  // Com patrocinador o prazo nasce provisório: a sala só recebe o estado depois de o
+  // prazo ser fechado no banco (settleRelease), então nada provisório é publicado.
+  const provisional = isReleasePending(state);
+  room.state = provisional ? null : state;
   room.startTime = Date.now();
 
   try {
@@ -2247,19 +2255,54 @@ async function startGame(io: Server, code: string) {
       turnDeadline: getTurnDeadline(state),
       lastEventId: "game_started",
     });
-    room.snapshotVersion = snapshot?.version ?? 1;
+    if (!provisional) room.snapshotVersion = snapshot?.version ?? 1;
+    else {
+      const settled = await settleRelease(room.code, { state, version: 1, status: "active" }, releaseStore<GameState>());
+      if (settled.status !== "active") return endedBeforeStart(io, room);
+      adoptSettled(room, settled);
+    }
   } catch (error) {
     // O controlador da sala registra, tenta de novo e avisa os jogadores se desistir.
     room.state = null;
     room.snapshotVersion = null;
     throw error;
   }
-  // Gravação lenta não come a contagem: a liberação empurrada é gravada antes do anúncio.
-  await persistReleaseRestamp(room, releaseStore<GameState>());
   announceGameStarted(io, room);
 }
 
-/** Liga a regravação da liberação ao snapshot (mesma checagem de versão das jogadas). */
+/**
+ * Prazo fechado: a sala fica com ele. Se uma reconexão nesta instância já hidratou a
+ * sala com uma versão mais nova (ela também passa pelo fechamento), fica a mais nova.
+ */
+function adoptSettled<S extends GameState | TeamGameState>(room: { state: S | null; snapshotVersion: number | null }, settled: ReleaseSnapshot<S>) {
+  if (room.snapshotVersion !== null && room.state && room.snapshotVersion > settled.version) return;
+  room.state = settled.state;
+  room.snapshotVersion = settled.version;
+}
+
+/**
+ * A partida terminou (alguém saiu por outra instância) antes de o início fechar: não
+ * é anunciada nem conta jogadores; quem ainda está nesta instância recebe o aviso.
+ */
+function endedBeforeStart(io: Server, room: { code: string; state: unknown; snapshotVersion: number | null }) {
+  room.state = null;
+  room.snapshotVersion = null;
+  io.to(room.code).emit("game_error", { code: "match_ended", message: "A partida foi encerrada antes de começar." });
+}
+
+/** Snapshot do banco com o prazo da liberação já fechado (nunca o provisório). */
+async function settledSnapshot<T extends { roomCode: string; stateJson: string; version: number; status: string } | null | undefined>(row: T): Promise<T> {
+  if (!row || row.status !== "active" || !isReleasePending(JSON.parse(row.stateJson))) return row;
+  const state = JSON.parse(row.stateJson) as GameState | TeamGameState;
+  await settleRelease(row.roomCode, { state, version: row.version, status: "active" }, releaseStore<GameState | TeamGameState>());
+  return (await getActiveOnlineGameByRoom(row.roomCode)) as T;
+}
+
+/** Leituras do snapshot para publicar ou hidratar: sempre com o prazo fechado. */
+const snapshotByRoom = async (code: string) => settledSnapshot(await getActiveOnlineGameByRoom(code));
+const snapshotForUser = async (userId: number) => settledSnapshot(await getActiveOnlineGameForUser(userId));
+
+/** Liga o fechamento do prazo ao snapshot (mesma checagem de versão das jogadas). */
 function releaseStore<S extends GameState | TeamGameState>(): ReleaseStore<S> {
   return {
     update: (code, expectedVersion, state) => updateActiveOnlineGame(code, expectedVersion, {
@@ -2272,7 +2315,7 @@ function releaseStore<S extends GameState | TeamGameState>(): ReleaseStore<S> {
     }),
     latest: async code => {
       const row = await getActiveOnlineGameByRoom(code);
-      return row ? { state: JSON.parse(row.stateJson) as S, version: row.version } : null;
+      return row ? { state: JSON.parse(row.stateJson) as S, version: row.version, status: row.status as SnapshotStatus } : null;
     },
   };
 }
@@ -2340,7 +2383,7 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
     if (final.obligation) room.resultObligation = final.obligation;
     return true;
   }
-  const latest = await getActiveOnlineGameByRoom(room.code);
+  const latest = await snapshotByRoom(room.code);
   if (latest?.status === "active") {
     if (latest.version >= room.snapshotVersion) { room.state = JSON.parse(latest.stateJson) as TeamGameState; room.snapshotVersion = latest.version; }
     return false;
@@ -2417,7 +2460,7 @@ async function startTeamGame(io: Server, code: string) {
   const players = Array.from(room.participants.values()).map(participant => ({ userId: participant.userId, userName: participant.userName, seat: participant.seat, team: participant.team }));
   // Snapshot gravado por uma tentativa anterior: adota a partida e grava os assentos
   // de novo (a gravação dos assentos substitui a anterior, então repetir não duplica).
-  const existing = await getActiveOnlineGameByRoom(room.code);
+  const existing = await snapshotByRoom(room.code);
   if (existing?.status === "active" && existing.player1Id === first.userId && existing.player2Id === second.userId) {
     await saveActiveOnlineGamePlayers(room.code, players);
     room.state = JSON.parse(existing.stateJson) as TeamGameState;
@@ -2426,9 +2469,16 @@ async function startTeamGame(io: Server, code: string) {
     announceTeamGameStarted(io, room);
     return;
   }
+  // Snapshot encerrado desta mesa: a partida terminou antes de o início fechar (ver startGame).
+  if (existing && existing.status !== "active" && existing.player1Id === first.userId && existing.player2Id === second.userId) {
+    return endedBeforeStart(io, room);
+  }
   const seed = randomInt(2147483646) + 1;
   const opening = await pickOpeningSponsor();
-  room.state = holdUntil(dealTeamHand(createTeamGameState(room.mode, seed)), opening);
+  const state = holdUntil(dealTeamHand(createTeamGameState(room.mode, seed)), opening);
+  // Prazo provisório: a mesa só recebe o estado depois de fechado (ver startGame).
+  const provisional = isReleasePending(state);
+  room.state = provisional ? null : state;
   room.startTime = Date.now();
   try {
     const snapshot = await createActiveOnlineGame({
@@ -2437,20 +2487,24 @@ async function startTeamGame(io: Server, code: string) {
       player1Name: first.userName,
       player2Id: second.userId,
       player2Name: second.userName,
-      stateJson: JSON.stringify(room.state),
+      stateJson: JSON.stringify(state),
       version: 1,
       status: "active",
-      turnDeadline: getTurnDeadline(room.state),
+      turnDeadline: getTurnDeadline(state),
       lastEventId: "team_game_started",
     });
-    room.snapshotVersion = snapshot?.version ?? 1;
     await saveActiveOnlineGamePlayers(room.code, players);
+    if (!provisional) room.snapshotVersion = snapshot?.version ?? 1;
+    else {
+      const settled = await settleRelease(room.code, { state, version: 1, status: "active" }, releaseStore<TeamGameState>());
+      if (settled.status !== "active") return endedBeforeStart(io, room);
+      adoptSettled(room, settled);
+    }
   } catch (error) {
     room.state = null;
     room.snapshotVersion = null;
     throw error;
   }
-  await persistReleaseRestamp(room, releaseStore<TeamGameState>());
   announceTeamGameStarted(io, room);
 }
 
@@ -2605,7 +2659,7 @@ function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
  * depois que a sala se recupera.
  */
 async function recoverRoomFromSnapshot(io: Server, room: RoomData) {
-  const latest = await getActiveOnlineGameByRoom(room.code);
+  const latest = await snapshotByRoom(room.code);
   if (!latest || latest.status !== "active") return;
   // Leitura atrasada (de uma restauração que perdeu a vez): não volta a sala para trás.
   if (room.snapshotVersion !== null && latest.version < room.snapshotVersion) return;
@@ -2619,7 +2673,7 @@ async function recoverRoomFromSnapshot(io: Server, room: RoomData) {
 
 /** Volta a sala por equipes ao snapshot gravado e reenvia o estado aos jogadores. */
 async function recoverTeamRoomFromSnapshot(io: Server, room: TeamRoomData) {
-  const latest = await getActiveOnlineGameByRoom(room.code);
+  const latest = await snapshotByRoom(room.code);
   if (!latest || latest.status !== "active") return;
   if (room.snapshotVersion !== null && latest.version < room.snapshotVersion) return;
   room.state = JSON.parse(latest.stateJson) as TeamGameState;

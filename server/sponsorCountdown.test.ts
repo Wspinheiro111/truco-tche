@@ -11,7 +11,10 @@ import {
   gateUntilRelease,
   holdUntil,
   isBeforeRelease,
-  persistReleaseRestamp,
+  SETTLE_ATTEMPTS,
+  finalizeRelease,
+  isReleasePending,
+  settleRelease,
   pickOpeningSponsor,
   registerTimeSync,
   releaseInfo,
@@ -153,64 +156,90 @@ describe("liberação da partida patrocinada (servidor)", () => {
     expect(restampAfterPersist(plain, 9_000)).toBe(plain);
   });
 
-  describe("liberação empurrada é gravada antes do anúncio (memória = banco)", () => {
-    type St = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number };
+  describe("prazo provisório: só é publicado depois de fechado no banco", () => {
+    type St = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number; sponsorReleasePending?: true };
+    type Status = "active" | "finished" | "abandoned";
     const held = () => holdUntil({ turnStartedAt: 1_000 }, { releaseAt: 6_000, sponsor }) as St;
-    /** Banco de mentira com versão, como updateActiveOnlineGame. */
-    function fakeStore(initial: St, opts: { failUpdate?: boolean; failLatest?: boolean; bumpBefore?: St } = {}) {
-      const db = { state: JSON.parse(JSON.stringify(initial)) as St, version: 1, writes: 0 };
+    /** Banco de mentira com versão e status, como updateActiveOnlineGame (só grava partida ativa). */
+    function fakeStore(initial: St, opts: { failUpdate?: boolean; failLatest?: boolean; before?: Array<{ state: St; status?: Status }> } = {}) {
+      const db = { state: JSON.parse(JSON.stringify(initial)) as St, version: 1, status: "active" as Status, writes: 0 };
+      const before = [...(opts.before ?? [])];
       const store = {
         update: vi.fn(async (_code: string, expected: number, state: St) => {
           db.writes++;
           if (opts.failUpdate) throw new Error("banco caiu");
-          if (opts.bumpBefore) { db.state = opts.bumpBefore; db.version = 2; }
-          if (db.version !== expected) return false;
+          const other = before.shift();
+          if (other) { db.state = other.state; db.status = other.status ?? db.status; db.version++; }
+          if (db.version !== expected || db.status !== "active") return false;
           db.state = JSON.parse(JSON.stringify(state)); db.version++;
           return true;
         }),
         latest: vi.fn(async () => {
           if (opts.failLatest) throw new Error("leitura falhou");
-          return { state: db.state, version: db.version };
+          return { state: db.state, version: db.version, status: db.status };
         }),
       };
       return { db, store };
     }
+    const snap = (state: St) => ({ state, version: 1, status: "active" as const });
 
-    it("gravação rápida: não regrava nada", async () => {
-      const room = { code: "R1", state: held(), snapshotVersion: 1 };
-      const { db, store } = fakeStore(room.state);
-      expect(await persistReleaseRestamp(room, store, 1_050)).toBe("unchanged");
+    it("holdUntil marca o prazo como provisório; sem patrocinador não marca", () => {
+      expect(isReleasePending(held())).toBe(true);
+      expect(isReleasePending(holdUntil({ turnStartedAt: 1_000 }, null))).toBe(false);
+      expect(isReleasePending(null)).toBe(false);
+    });
+
+    it("finalizeRelease tira a marca e empurra a liberação só se a gravação demorou", () => {
+      const fast = finalizeRelease(held(), 1_050);
+      expect(fast).toMatchObject({ sponsorReleaseAt: 6_000, turnStartedAt: 6_000 });
+      expect("sponsorReleasePending" in fast).toBe(false);
+      expect(finalizeRelease(held(), 2_200)).toMatchObject({ sponsorReleaseAt: 7_200, turnStartedAt: 7_200 });
+    });
+
+    it("estado já fechado (ou sem patrocinador): não grava nada", async () => {
+      const closed = finalizeRelease(held(), 1_050);
+      const { db, store } = fakeStore(closed);
+      expect(await settleRelease("R1", snap(closed), store, () => 9_000)).toEqual(snap(closed));
       expect(db.writes).toBe(0);
-      expect(room.state).toEqual(db.state);
     });
 
-    it("gravação lenta: grava a liberação nova (uma vez só) e a memória fica igual ao banco", async () => {
-      const room = { code: "R1", state: held(), snapshotVersion: 1 };
-      const { db, store } = fakeStore(room.state);
-      expect(await persistReleaseRestamp(room, store, 2_200)).toBe("saved");
+    it("fecha com uma gravação; o devolvido é igual ao banco (versão + 1)", async () => {
+      const { db, store } = fakeStore(held());
+      const out = await settleRelease("R1", snap(held()), store, () => 2_200);
       expect(db.writes).toBe(1);
-      expect(db.state).toMatchObject({ sponsorReleaseAt: 7_200, turnStartedAt: 7_200 });
-      expect(room.state).toEqual(db.state);
-      expect(room.snapshotVersion).toBe(db.version);
+      expect(out).toEqual({ state: db.state, version: db.version, status: "active" });
+      expect(out.state).toMatchObject({ sponsorReleaseAt: 7_200 });
+      expect(isReleasePending(db.state)).toBe(false);
     });
 
-    it("outra gravação passou na frente: adota o banco, sem nova tentativa", async () => {
-      const other = { ...held(), sponsorReleaseAt: 6_000 };
-      const room = { code: "R1", state: held(), snapshotVersion: 1 };
-      const { db, store } = fakeStore(room.state, { bumpBefore: other });
-      expect(await persistReleaseRestamp(room, store, 2_200)).toBe("adopted");
+    it("outra instância fechou primeiro: adota o prazo dela, sem gravar por cima", async () => {
+      const theirs = finalizeRelease(held(), 2_000);
+      const { db, store } = fakeStore(held(), { before: [{ state: theirs }] });
+      const out = await settleRelease("R1", snap(held()), store, () => 2_500);
       expect(db.writes).toBe(1);
-      expect(room.state).toEqual(db.state);
-      expect(room.snapshotVersion).toBe(2);
+      expect(out).toEqual({ state: theirs, version: 2, status: "active" });
+      expect(db.state).toEqual(theirs);
     });
 
-    it("falha ao gravar ou ao reler: zera a sala e o erro sobe (nada é anunciado)", async () => {
-      for (const opts of [{ failUpdate: true }, { failLatest: true, bumpBefore: held() }]) {
-        const room = { code: "R1", state: held() as St | null, snapshotVersion: 1 as number | null };
-        const { store } = fakeStore(room.state!, opts);
-        await expect(persistReleaseRestamp(room as { code: string; state: St | null; snapshotVersion: number | null }, store, 2_200)).rejects.toThrow();
-        expect(room.state).toBeNull();
-        expect(room.snapshotVersion).toBeNull();
+    it("partida encerrada no meio (alguém saiu): devolve o status encerrado, não reabre", async () => {
+      const { db, store } = fakeStore(held(), { before: [{ state: held(), status: "finished" }] });
+      const out = await settleRelease("R1", snap(held()), store, () => 2_200);
+      expect(out.status).toBe("finished");
+      expect(db.status).toBe("finished");
+      expect(db.writes).toBe(1);
+    });
+
+    it("número de tentativas é limitado; se continuar provisório, lança", async () => {
+      // Cada tentativa perde para uma gravação que deixa o prazo ainda provisório.
+      const { db, store } = fakeStore(held(), { before: Array.from({ length: 10 }, () => ({ state: held() })) });
+      await expect(settleRelease("R1", snap(held()), store, () => 2_200)).rejects.toThrow(/provisória/);
+      expect(db.writes).toBe(SETTLE_ATTEMPTS);
+    });
+
+    it("falha ao gravar ou ao reler: o erro sobe", async () => {
+      for (const opts of [{ failUpdate: true }, { failLatest: true, before: [{ state: held() }] }]) {
+        const { store } = fakeStore(held(), opts);
+        await expect(settleRelease("R1", snap(held()), store, () => 2_200)).rejects.toThrow();
       }
     });
   });

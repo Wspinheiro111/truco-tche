@@ -20,7 +20,17 @@ export const SPONSOR_CACHE_MS = 30_000;
  * fica no estado para a reconexão mostrar o mesmo patrocinador, mesmo que o painel
  * mude ou o navegador não tenha a lista.
  */
-export type Releasable = { turnStartedAt: number; sponsorReleaseAt?: number; sponsorId?: number; sponsorAd?: PublicSponsor };
+export type Releasable = {
+  turnStartedAt: number;
+  sponsorReleaseAt?: number;
+  sponsorId?: number;
+  sponsorAd?: PublicSponsor;
+  /**
+   * Prazo ainda provisório: gravado na criação do snapshot e só fechado (e então
+   * imutável) por settleRelease. Ninguém publica um estado com esta marca.
+   */
+  sponsorReleasePending?: true;
+};
 
 /** Segura a primeira vez até `releaseAt`: o relógio da vez começa a partir dela. */
 export function holdUntil<T extends Releasable>(state: T, opening: { releaseAt: number; sponsor: PublicSponsor } | null): T {
@@ -31,7 +41,19 @@ export function holdUntil<T extends Releasable>(state: T, opening: { releaseAt: 
     sponsorId: opening.sponsor.id,
     sponsorAd: publicSponsor(opening.sponsor),
     turnStartedAt: Math.max(state.turnStartedAt, opening.releaseAt),
+    sponsorReleasePending: true,
   };
+}
+
+/** O prazo deste estado ainda é provisório (início não fechado)? */
+export function isReleasePending(state: Partial<Releasable> | null | undefined): boolean {
+  return !!state && state.sponsorReleasePending === true;
+}
+
+/** Fecha o prazo: empurra a liberação se a gravação demorou e tira a marca de provisório. */
+export function finalizeRelease<T extends Releasable>(state: T, now = Date.now()): T {
+  const { sponsorReleasePending: _pending, ...rest } = restampAfterPersist(state, now);
+  return rest as T;
 }
 
 /**
@@ -49,50 +71,49 @@ export function restampAfterPersist<T extends Releasable>(state: T, now = Date.n
 /** Diferença tolerada antes de empurrar a liberação (gravação rápida não mexe em nada). */
 export const RESTAMP_TOLERANCE_MS = 150;
 
-/** O que a partida precisa para gravar a liberação empurrada (o socketServer liga no banco). */
+export type SnapshotStatus = "active" | "finished" | "abandoned";
+export type ReleaseSnapshot<S> = { state: S; version: number; status: SnapshotStatus };
+
+/** O que o fechamento do prazo precisa do banco (o socketServer liga no snapshot). */
 export type ReleaseStore<S> = {
-  /** Grava o estado se a versão no banco ainda for `expectedVersion` (true = gravou). */
+  /** Grava o estado se a versão no banco ainda for `expectedVersion` e a partida estiver ativa. */
   update: (code: string, expectedVersion: number, state: S) => Promise<boolean>;
-  /** Snapshot que está no banco agora. */
-  latest: (code: string) => Promise<{ state: S; version: number } | null>;
+  /** Snapshot que está no banco agora, com o status. */
+  latest: (code: string) => Promise<ReleaseSnapshot<S> | null>;
 };
 
+/** Tentativas de fechar o prazo (a 2ª só depois de alguém ter mexido no snapshot). */
+export const SETTLE_ATTEMPTS = 2;
+
 /**
- * Depois de criar o snapshot: se a gravação demorou, a liberação empurrada é GRAVADA
- * antes de qualquer anúncio, com o controle de versão do snapshot. Uma regravação só
- * (a liberação nova já conta a partir de agora; não há laço). Ao terminar, a memória
- * é igual ao banco:
- * - gravou: estado empurrado, versão + 1;
- * - outra gravação passou na frente: fica o que está no banco;
- * - falhou (erro ou nada no banco): estado e versão zerados e o erro sobe, para a
- *   tentativa seguinte adotar o snapshot gravado. Nada é anunciado nesse caso.
+ * Fecha o prazo provisório de um snapshot antes de qualquer publicação. Quem lê um
+ * snapshot com a marca (a instância que criou a partida ou outra que a recupera)
+ * grava o prazo final com o controle de versão; quem perde a corrida relê o banco e
+ * fica com o prazo de quem ganhou. Depois de fechado, o prazo não muda mais.
+ * - Devolve o snapshot fechado (ativo) ou o que estiver no banco se a partida já
+ *   terminou ou foi abandonada (status preservado: o chamador não anuncia).
+ * - No máximo SETTLE_ATTEMPTS gravações; sem laço de regravação.
+ * - Erro ao gravar ou reler sobe: nada é publicado.
  */
-export async function persistReleaseRestamp<S extends Releasable>(
-  room: { code: string; state: S | null; snapshotVersion: number | null },
+export async function settleRelease<S extends Releasable>(
+  code: string,
+  snapshot: ReleaseSnapshot<S>,
   store: ReleaseStore<S>,
-  now = Date.now(),
-): Promise<"unchanged" | "saved" | "adopted"> {
-  const current = room.state;
-  const expected = room.snapshotVersion;
-  if (!current || expected === null) return "unchanged";
-  const restamped = restampAfterPersist(current, now);
-  if (restamped === current) return "unchanged";
-  try {
-    if (await store.update(room.code, expected, restamped)) {
-      room.state = restamped;
-      room.snapshotVersion = expected + 1;
-      return "saved";
-    }
-    const latest = await store.latest(room.code);
-    if (!latest) throw new Error(`snapshot da sala ${room.code} sumiu ao gravar a liberação`);
-    room.state = latest.state;
-    room.snapshotVersion = latest.version;
-    return "adopted";
-  } catch (error) {
-    room.state = null;
-    room.snapshotVersion = null;
-    throw error;
+  now: () => number = Date.now,
+): Promise<ReleaseSnapshot<S>> {
+  let current = snapshot;
+  for (let attempt = 0; attempt < SETTLE_ATTEMPTS; attempt++) {
+    if (current.status !== "active" || !isReleasePending(current.state)) return current;
+    const final = finalizeRelease(current.state, now());
+    if (await store.update(code, current.version, final)) return { state: final, version: current.version + 1, status: "active" };
+    const latest = await store.latest(code);
+    if (!latest) throw new Error(`snapshot da sala ${code} sumiu ao fechar a liberação`);
+    current = latest;
   }
+  if (current.status === "active" && isReleasePending(current.state)) {
+    throw new Error(`liberação da sala ${code} continua provisória depois de ${SETTLE_ATTEMPTS} tentativas`);
+  }
+  return current;
 }
 
 /** A partida ainda está na contagem do patrocinador? */
