@@ -99,7 +99,10 @@ const brToday = (offsetDays = 0) => new Intl.DateTimeFormat("en-CA", { timeZone:
 
 const results = [];
 /** Roda uma etapa; uma falha não esconde as outras (para comparar código antigo e novo). */
+// Só para investigar uma etapa: E2E_ETAPAS=<regex> roda só as etapas cujo nome casa.
+const onlySteps = process.env.E2E_ETAPAS ? new RegExp(process.env.E2E_ETAPAS) : null;
 async function step(name, fn) {
+  if (onlySteps && !onlySteps.test(name)) return;
   try {
     await fn();
     results.push({ etapa: name, ok: true });
@@ -965,7 +968,11 @@ try {
     async function waitReadFaults(code, n, timeoutMs = WAIT_MS) {
       const until = Date.now() + timeoutMs;
       while (readFaults(code).length < n) {
-        if (Date.now() > until) throw new Error(`a leitura de confirmStart falhou ${readFaults(code).length} de ${n} vez(es)`);
+        if (Date.now() > until) {
+          // Diagnóstico: o que as conexões do banco descartável estão fazendo agora.
+          const [busy] = await db.query("SELECT `ID`, `COMMAND`, `TIME`, `STATE`, LEFT(`INFO`, 120) AS `INFO` FROM information_schema.PROCESSLIST WHERE `COMMAND` <> 'Sleep' AND `ID` <> CONNECTION_ID()");
+          throw new Error(`a leitura de confirmStart falhou ${readFaults(code).length} de ${n} vez(es); conexões ocupadas: ${JSON.stringify(busy)}`);
+        }
         await sleep(20);
       }
     }
