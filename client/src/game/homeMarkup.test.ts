@@ -619,6 +619,18 @@ describe("estilo do Início", () => {
     expect(wide).toHaveLength(1);
     expect(wide[0]).toContain('grid-template-areas:"logo hello nav pills" "body body body body"');
     expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1600px");
+    // Três cartões de mesa lado a lado: o título só cabe quando a tela é larga em relação à LETRA. 92.5em = 1480px com a letra
+    // padrão; com a letra em 200% o corte vai para 2960px e os cartões ficam em fila (em px eles apertavam o título em 1480px).
+    const threeCards = bodiesIn("#home.hm .hm-mode-list", ["@media (min-width:92.5em)"]);
+    expect(threeCards).toHaveLength(1);
+    expect(threeCards[0]).toContain("grid-template-columns:repeat(3,minmax(0,1fr))");
+    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1480px");
+    // Nenhum corte de largura MÍNIMA em pixels entre o computador (1024px, amarrado ao JS do Tab) e a tela larga, a não ser as
+    // colunas do corpo (1200px), cuja largura de coluna também é em pixels.
+    const pxCuts = new Set(
+      inContext.flatMap(rule => rule.context.flatMap(entry => [...entry.matchAll(/min-width:\s*(\d+(?:\.\d+)?)px/g)].map(match => Number(match[1])))),
+    );
+    expect([...pxCuts].filter(width => width > 1024).sort((a, b) => a - b)).toEqual([1200]);
   });
 
   it("o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição", () => {
