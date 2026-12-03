@@ -2656,3 +2656,6 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   #m-auth .la-row{flex-direction:column;gap:.75rem}
   #m-auth .la-header{padding:.85rem 2.2rem .8rem}
 }
+
+/* Ícones gaúchos (SVG em /icones) no lugar dos emojis; o tamanho acompanha o font-size de quem os contém. */
+.tt-av-ico{width:1.15em;height:1.15em;display:inline-block;vertical-align:middle;object-fit:contain;flex:none;-webkit-user-drag:none;user-select:none}
