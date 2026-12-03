@@ -18,6 +18,8 @@
 import { io } from "socket.io-client";
 import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
+import mysqlCore from "mysql2";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { checkMarker, checkTargets, probeSameDatabase, refuse } from "./lib/banco-descartavel.mjs";
@@ -985,11 +987,18 @@ try {
         else conn?.destroy?.();
       } catch { /* já fechada */ }
     }
-    async function killOnServer(threadId) {
-      const killer = await mysql.createConnection({ uri: dbUrl, ssl: {}, connectTimeout: CANCEL_WAIT_MS });
+    // KILL por uma conexão curta e separada. Um prazo só (KILL_WAIT_MS) cobre abrir a
+    // conexão e o KILL; a conexão é fechada no fim em qualquer caso. KILL_WAIT_MS é menor que
+    // CANCEL_WAIT_MS para o KILL sempre assentar, com o resultado dele, antes de cancelQuery
+    // desistir de esperar.
+    const KILL_WAIT_MS = 800;
+    async function killOnServer(threadId, { uri = dbUrl } = {}) {
+      const deadline = Date.now() + KILL_WAIT_MS;
+      const killer = await openBefore(deadline, { uri });
       const kill = killer.query(`KILL CONNECTION ${Number(threadId)}`);
+      kill.catch(() => {});
       try {
-        if (!(await settlesWithin(kill, CANCEL_WAIT_MS))) throw new Error("KILL não respondeu");
+        if (!(await settlesWithin(kill, Math.max(0, deadline - Date.now())))) throw new Error("KILL não respondeu");
         await kill;
       } finally {
         destroyConnection(killer);
@@ -1003,10 +1012,48 @@ try {
       const settled = await settlesWithin(pending, CANCEL_WAIT_MS);
       return { kill: killSettled ? await killResult : "sem resposta", consultaAssentou: settled };
     }
-    async function openBefore(deadline) {
+    // Abre uma conexão com prazo absoluto para tudo: TCP, TLS, handshake e autenticação.
+    // O connectTimeout do mysql2 3.15.1 é cancelado no primeiro dado que chega pelo socket
+    // (lib/base/connection.js, evento 'data'), antes de a autenticação terminar; um banco que
+    // manda o começo do handshake e para deixaria a abertura esperando para sempre. Por isso o
+    // prazo aqui é um timer próprio: se vencer antes do 'connect', fecha o socket (o original e
+    // o TLS, se já trocou) e rejeita. Erros depois disso caem no listener e são ignorados.
+    function connectBefore(deadline, { uri = dbUrl } = {}) {
       const left = deadline - Date.now();
-      if (left <= 0) throw new Error("prazo esgotado antes de abrir a conexão");
-      const conn = await mysql.createConnection({ uri: dbUrl, ssl: {}, connectTimeout: left });
+      if (left <= 0) return Promise.reject(new Error("prazo esgotado antes de abrir a conexão"));
+      // Sem connectTimeout próprio do mysql2: o prazo é só o timer abaixo, sempre o mesmo erro.
+      const core = mysqlCore.createConnection({ uri, ssl: {} });
+      const rawStream = core.stream;
+      const closeSockets = () => {
+        for (const stream of new Set([core.stream, rawStream])) {
+          try { stream?.destroy(); } catch { /* já fechado */ }
+        }
+      };
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          closeSockets();
+          reject(new Error("prazo esgotado ao abrir a conexão"));
+        }, left);
+        core.on("error", error => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          closeSockets();
+          reject(error);
+        });
+        core.once("connect", () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(core.promise());
+        });
+      });
+    }
+    async function openBefore(deadline, { uri = dbUrl } = {}) {
+      const conn = await connectBefore(deadline, { uri });
       if (Date.now() > deadline) {
         destroyConnection(conn);
         throw new Error("conexão aberta depois do prazo");
@@ -1050,7 +1097,7 @@ try {
       }
     }
 
-    await step("espera do teste na adoção: recusa consulta travada e resposta depois do prazo", async () => {
+    await step("espera do teste na adoção: recusa consulta travada, handshake travado e resposta depois do prazo", async () => {
       const mainStillWorks = async label => {
         const [[{ ok }]] = await db.query("SELECT 1 AS ok");
         assert.equal(Number(ok), 1, `conexão principal intacta (${label})`);
@@ -1099,11 +1146,68 @@ try {
       await assert.rejects(queryBefore({ query: () => { asked = true; } }, "x", Date.now() - 1), /esgotado/);
       assert.equal(asked, false, "não consultou com o prazo vencido");
       await assert.rejects(openBefore(Date.now() - 1), /esgotado antes de abrir/);
+      // Banco que aceita o TCP e trava no handshake: sem mandar nada, ou mandando só o começo
+      // do pacote de handshake (cabeçalho de 100 bytes, só 12 chegam). No segundo caso o
+      // connectTimeout do mysql2 é cancelado no primeiro dado; o prazo próprio tem de valer.
+      const stalledServer = async mode => {
+        const sockets = new Set();
+        let closed = 0;
+        const server = net.createServer(socket => {
+          sockets.add(socket);
+          socket.on("error", () => {});
+          socket.on("close", () => { closed++; });
+          if (mode === "parcial") socket.write(Buffer.concat([Buffer.from([100, 0, 0, 0, 10]), Buffer.from("8.0.0-x\0")]));
+        });
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        return {
+          uri: `mysql://teste:teste@127.0.0.1:${server.address().port}/teste`,
+          accepted: () => sockets.size,
+          closed: () => closed,
+          stop: () => new Promise(resolve => { for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }),
+        };
+      };
+      const socketsClosedBy = async (server, ms) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until && server.closed() < server.accepted()) await sleep(10);
+        return server.accepted() > 0 && server.closed() === server.accepted();
+      };
+      const handshakeTimes = {};
+      for (const mode of ["sem-dados", "parcial"]) {
+        const server = await stalledServer(mode);
+        try {
+          let t0 = Date.now();
+          await assert.rejects(openBefore(Date.now() + 300, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, `${mode}: abertura recusada no prazo`);
+          const openMs = Date.now() - t0;
+          assert.ok(openMs < 300 + 500, `${mode}: abertura liberada em ${openMs}ms`);
+          assert.equal(await socketsClosedBy(server, 500), true, `${mode}: socket da abertura fechado`);
+          t0 = Date.now();
+          await assert.rejects(killOnServer(1, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, `${mode}: KILL recusado no prazo`);
+          const killMs = Date.now() - t0;
+          assert.ok(killMs < CANCEL_WAIT_MS + 500, `${mode}: KILL liberado em ${killMs}ms`);
+          assert.equal(server.accepted(), 2, `${mode}: duas conexões recebidas`);
+          assert.equal(await socketsClosedBy(server, 500), true, `${mode}: nenhuma conexão auxiliar abandonada`);
+          handshakeTimes[mode] = { aberturaMs: openMs, killMs };
+        } finally {
+          await server.stop();
+        }
+      }
+      // A consulta travada de verdade, com o KILL indo para um banco que trava no handshake:
+      // o cancelamento segue dentro do limite e a conexão do KILL não fica aberta.
+      const stalled = await stalledServer("parcial");
+      let stalledKill;
+      try {
+        stalledKill = await hung("KILL com handshake travado", threadId => killOnServer(threadId, { uri: stalled.uri }));
+        assert.match(stalledKill.kill, /falhou: prazo esgotado ao abrir a conexão/);
+        assert.equal(await socketsClosedBy(stalled, 500), true, "conexão do KILL fechada");
+      } finally {
+        await stalled.stop();
+      }
       await mainStillWorks("fim");
       report.esperaDoTesteNaAdocao = {
-        consultaTravadaLiberadaEmMs: { killDeVerdade: real.ms, killRecusado: rejected.ms, killSemResposta: blocked.ms, consultaQueNuncaTermina: neverMs },
+        consultaTravadaLiberadaEmMs: { killDeVerdade: real.ms, killRecusado: rejected.ms, killSemResposta: blocked.ms, consultaQueNuncaTermina: neverMs, killComHandshakeTravado: stalledKill.ms },
+        handshakeTravado: handshakeTimes,
       };
-      log(`espera do teste: consulta travada liberada (KILL ok ${real.ms}ms, KILL recusado ${rejected.ms}ms, KILL sem resposta ${blocked.ms}ms, nunca termina ${neverMs}ms); resposta atrasada recusada`);
+      log(`espera do teste: consulta travada liberada (KILL ok ${real.ms}ms, KILL recusado ${rejected.ms}ms, KILL sem resposta ${blocked.ms}ms, nunca termina ${neverMs}ms, KILL com handshake travado ${stalledKill.ms}ms); resposta atrasada recusada; handshake travado ${JSON.stringify(handshakeTimes)}`);
     });
     function armReadFault(code, times, mode) {
       fs.mkdirSync(barrierDir, { recursive: true });
