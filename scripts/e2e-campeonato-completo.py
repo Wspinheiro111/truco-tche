@@ -81,20 +81,35 @@ def card_of(page, name):
 # Defeitos conhecidos do campeonato que o teste encontrou e contornou (STRICT=1 falha).
 DEFECTS = []
 
-# Registra, no instante do evento e com os dados do próprio evento, cada fim de partida que
-# a página recebeu (sala, vencedor, placar, conexão, papel da mesa que acabou) e um diário
-# de transições (conexão, sincronização pedida, mesa em que o estado chegou). A tela de
-# resultado é lida depois, em separado (`text`/`settled`): nada do registro do evento
-# depende do estado global, que já pode estar na próxima mesa (a final) quando a leitura roda.
+# Registra, por página, o que o cliente recebeu e o que ele mostrou, sem ler estado global
+# depois de uma operação assíncrona:
+#  - o evento `game_over` (sala, vencedor, placar, conexão e papel da mesa que acabou), no
+#    instante em que chega; `pre` guarda a mesa em que a página estava ANTES de o cliente tratar
+#    o evento (o cliente ignora o fim de uma mesa que não é a atual);
+#  - a tela de resultado: `showOnlineGameOver` é embrulhada e o texto do modal é lido na hora em
+#    que ela é chamada, com o mesmo objeto de dados do evento. Um modal antigo, ou o de outra
+#    mesa, nunca é associado a um evento que o cliente não renderizou, mesmo que os placares
+#    coincidam. Cada registro fica `rendered` (a tela mostrou esse evento) ou não; `ignoredOtherRoom`
+#    diz que o cliente estava noutra mesa e o ignorou, como deve fazer;
+#  - um diário de transições (conexão com o socket anterior, desconexão, sincronização pedida,
+#    mesa em que o estado chegou, renderização), guardado em sessionStorage para sobreviver a
+#    recarregamentos da página.
 RESULT_HOOK = """() => {
     if (!window.sio || window.__resultHook === window.sio) return;
     window.__resultHook = window.sio;
-    window.__results = window.__results || [];
-    window.__log = window.__log || [];
+    const KEY = '__e2e_diag';
+    const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify({results: window.__results, log: window.__log.slice(-800)})); } catch (e) {} };
+    if (!window.__results) {
+        let saved = null;
+        try { saved = JSON.parse(sessionStorage.getItem(KEY) || 'null'); } catch (e) {}
+        window.__results = (saved && saved.results) || [];
+        window.__log = (saved && saved.log) || [];
+    }
     const where = () => ({curRoom: typeof sioRoom !== 'undefined' ? sioRoom : null, stateRoom: window.sioGameState?.roomCode ?? null});
-    const log = (type, extra) => window.__log.push({t: Date.now(), sid: window.sio.id, type, ...where(), ...extra});
-    window.sio.on('connect', () => log('connect'));
-    window.sio.on('disconnect', reason => log('disconnect', {reason}));
+    let lastSid = null;
+    const log = (type, extra) => { window.__log.push({t: Date.now(), sid: window.sio.id || null, type, ...where(), ...extra}); save(); };
+    window.sio.on('connect', () => { log('connect', {prevSid: lastSid}); lastSid = window.sio.id; });
+    window.sio.on('disconnect', reason => log('disconnect', {reason, prevSid: lastSid}));
     window.sio.on('tournament_started', d => log('tournament_started', {tournamentId: d && d.tournamentId}));
     window.sio.on('tournament_completed', d => log('tournament_completed', {tournamentId: d && d.tournamentId}));
     let lastRoom = null;
@@ -106,25 +121,54 @@ RESULT_HOOK = """() => {
         if (event === 'sync_game_state') log('sync', {asked: (args[0] && args[0].roomCode) || null});
         return emit.apply(this, [event, ...args]);
     };
+    const renders = new WeakMap(), records = new WeakMap();
+    const applyRender = (record, info) => { record.rendered = true; record.text = info.text; record.renderedAt = info.at; };
+    if (typeof window.showOnlineGameOver === 'function' && !window.__goWrapped) {
+        window.__goWrapped = true;
+        const original = window.showOnlineGameOver;
+        window.showOnlineGameOver = function (isWin, data, ...rest) {
+            const result = original.apply(this, [isWin, data, ...rest]);
+            const modal = document.getElementById('m-online-gameover');
+            const info = {text: modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null, at: Date.now()};
+            log('render', {room: (data && data.roomCode) || null});
+            if (data && typeof data === 'object') {
+                renders.set(data, info);
+                const record = records.get(data);
+                if (record) { applyRender(record, info); save(); }
+            }
+            return result;
+        };
+    }
+    let pre = null;
+    if (typeof window.sio.prependAny === 'function') {
+        window.sio.prependAny((event) => { if (event === 'game_over') pre = {...where(), active: typeof sioGameActive !== 'undefined' ? sioGameActive : null}; });
+    }
     window.sio.on('game_over', d => {
         const room = (d && d.roomCode) || null;
+        const before = pre || {...where(), active: null};
+        pre = null;
         const roles = typeof onlineTableRoles !== 'undefined' ? onlineTableRoles : null;
         const state = window.sioGameState;
-        const record = {room, winner: d.winner, score: d.score, sid: window.sio.id, at: Date.now(), ...where(),
+        const record = {room, winner: d.winner, score: d.score, sid: window.sio.id, at: Date.now(),
+            curRoom: before.curRoom, stateRoom: before.stateRoom, active: before.active,
+            ignoredOtherRoom: !!(room && before.curRoom && room !== before.curRoom),
             role: (roles && roles.get(room)) || (state && state.roomCode === room ? state.myRole : null),
-            text: null, settled: false};
+            rendered: false, text: null, settled: false};
         window.__results.push(record);
-        log('game_over', {room, winner: d.winner});
-        setTimeout(() => {
-            const modal = document.getElementById('m-online-gameover');
-            record.text = modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null;
-            record.settled = true;
-        }, 0);
+        records.set(d, record);
+        const info = renders.get(d);
+        if (info) applyRender(record, info);
+        log('game_over', {room, winner: d.winner, rendered: record.rendered, ignoredOtherRoom: record.ignoredOtherRoom});
+        setTimeout(() => { record.settled = true; save(); }, 0);
     });
 }"""
 
-# O registro de uma mesa, já com a leitura da tela feita.
-RESULT_LOOKUP = "room => (window.__results || []).find(r => r.room === room && r.settled) || null"
+# O registro de uma mesa. Um evento que o cliente deveria mostrar tem alguns segundos para a
+# tela aparecer (a saída da mesa mostra o resultado depois da confirmação); um que ele ignorou
+# por estar noutra mesa não espera.
+RESULT_LOOKUP = ("room => (window.__results || []).find(r => r.room === room && r.settled"
+                 " && (r.rendered || r.ignoredOtherRoom || Date.now() - r.at > 3000)) || null")
+
 
 # Todas as páginas abertas, para salvar o diagnóstico se o teste falhar.
 ALL_PAGES = []
@@ -188,10 +232,19 @@ def play_until_over(pages, rooms, label, deadline_s=900, on_states=None):
 def result_of(name, ended):
     """Quem ganhou, pelo placar final da partida (12 pontos), e o que a tela de resultado mostrou.
 
+    A tela só conta se o cliente a renderizou para este evento (`rendered`). Evento recebido sem
+    tela, ou ignorado por o cliente estar noutra mesa, é registrado como defeito: com STRICT=1 o
+    teste falha, em vez de ler um modal de outra partida.
+
     Defeito anterior a este PR, encontrado por este teste: na partida do campeonato o cliente
     não guardava o papel do jogador na mesa (sioRole), então a tela de resultado mostrava
     "Derrota" também para quem ganhou. O teste registra isso; com STRICT=1 ele falha."""
     won = ended["score"][ended["role"]] >= 12
+    if not ended.get("rendered"):
+        why = (f"ignorado: o cliente estava na mesa {ended.get('curRoom')}" if ended.get("ignoredOtherRoom")
+               else "recebido, mas a tela não foi mostrada")
+        DEFECTS.append(f"tela de resultado: {name} não mostrou o fim da mesa {ended['room']} ({why})")
+        return won
     text = ended["text"] or ""
     scores = sorted(int(n) for n in re.findall(r"\d+", text)[-2:])
     assert scores == sorted(ended["score"].values()), f"{name}: placar da tela {text!r} difere do final {ended['score']}"
