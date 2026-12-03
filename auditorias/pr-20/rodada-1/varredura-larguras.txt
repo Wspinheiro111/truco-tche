@@ -1,4 +1,4 @@
-Varredura de larguras da Home nova (script: 94 larguras de 320 a 2560px, viewport de 900px de altura)
+Varredura de larguras da Home nova, depois da segunda rodada de correções (94 larguras de 320 a 2560px, viewport de 900px de altura)
 Estados: visitante; visitante com perfil no aparelho; jogador com conta, perfil, última partida e duas salas abertas.
 Procura: palavra quebrada no meio, assento da mesa por cima do texto, linha de sala cortada, rótulo de filtro cortado, sobra lateral.
 Faixas: três dígitos por faixa de largura = mesas com o botão na linha de baixo / botão da última partida na linha de baixo / linhas de filtros.

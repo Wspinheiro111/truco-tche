@@ -1,0 +1,125 @@
+{
+ "singular": "1 | vitória | 100% | de vitórias | 1 | seguida |  | Contra os gaudérios, neste aparelho.",
+ "diaSeguinte": "Última contra os gaudérios · ontem",
+ "nav-16px-1024": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-16px-1100": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-16px-1152": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-16px-1280": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-20px-1024": {
+  "overH1": false,
+  "rows": 2,
+  "navBottom": 106,
+  "helloTop": 118,
+  "over": 0
+ },
+ "nav-20px-1060": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-20px-1100": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-20px-1152": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-20px-1280": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 64,
+  "helloTop": 76,
+  "over": 0
+ },
+ "nav-24px-1024": {
+  "overH1": false,
+  "rows": 2,
+  "navBottom": 114,
+  "helloTop": 126,
+  "over": 0
+ },
+ "nav-24px-1100": {
+  "overH1": false,
+  "rows": 2,
+  "navBottom": 114,
+  "helloTop": 126,
+  "over": 0
+ },
+ "nav-24px-1152": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 70,
+  "helloTop": 82,
+  "over": 0
+ },
+ "nav-24px-1199": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 70,
+  "helloTop": 82,
+  "over": 0
+ },
+ "nav-24px-1280": {
+  "overH1": false,
+  "rows": 1,
+  "navBottom": 70,
+  "helloTop": 82,
+  "over": 0
+ },
+ "celular-320-24px": {
+  "menorFolgaDock": 0,
+  "tituloSobBotao": false,
+  "botaoAbaixo": true
+ },
+ "celular-336-24px": {
+  "menorFolgaDock": 0,
+  "tituloSobBotao": false,
+  "botaoAbaixo": true
+ },
+ "celular-320-16px": {
+  "menorFolgaDock": 0,
+  "tituloSobBotao": false,
+  "botaoAbaixo": false
+ },
+ "celular-360-24px": {
+  "menorFolgaDock": 0,
+  "tituloSobBotao": false,
+  "botaoAbaixo": true
+ },
+ "tab-1280": "Online@660,20 > Salão@762,20 > Histórico@857,20 > Perfil@976,20 > Pilas:@1137,26 > Nível@51,135 > +@420,182 > +@420,272 > +@420,363",
+ "tab-1024": "Online@404,20 > Salão@506,20 > Histórico@601,20 > Perfil@720,20 > Pilas:@881,26 > Nível@51,135 > +@420,182 > +@420,272 > +@420,363",
+ "tab-390": "Pilas:@271,13 > Nível@29,132 > +@30,408 > +@30,498 > +@30,589 > Ver todas@270,715 > Todos modos@29,360 > Toda aposta@198,360 > Toda região@29,406"
+}

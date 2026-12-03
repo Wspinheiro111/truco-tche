@@ -53,7 +53,7 @@ export interface HomeInput {
 export interface HomeModel {
   helloName: string;
   xp: { pct: number; text: string } | null;
-  stats: { wins: string; rate: string; streak: string } | null;
+  stats: { wins: string; winsLabel: string; rate: string; streak: string; streakLabel: string } | null;
   last: { when: string; score: string; won: boolean; versus: string; avatar: string } | null;
   /** Resumo do aparelho para quem não entrou na conta; vazio quando não há o que contar. */
   guest: string;
@@ -203,8 +203,10 @@ export function homeModel(input: HomeInput): HomeModel {
   const rate = winRate(profile.wins, profile.games);
   model.stats = {
     wins: thousands(profile.wins),
+    winsLabel: profile.wins === 1 ? "vitória" : "vitórias",
     rate: rate === null ? "—" : `${rate}%`,
     streak: thousands(profile.streak),
+    streakLabel: profile.streak === 1 ? "seguida" : "seguidas",
   };
 
   const last = parseLastMatch(input.historyRaw);
@@ -236,8 +238,10 @@ export interface HomeNodes {
   xpText?: Paintable | null;
   statsBox?: Paintable | null;
   wins?: Paintable | null;
+  winsLabel?: Paintable | null;
   rate?: Paintable | null;
   streak?: Paintable | null;
+  streakLabel?: Paintable | null;
   lastBox?: Paintable | null;
   lastWhen?: Paintable | null;
   lastScore?: Paintable | null;
@@ -269,8 +273,10 @@ export function paint(model: HomeModel, nodes: HomeNodes): void {
 
   if (model.stats && nodes.wins && nodes.rate && nodes.streak) {
     setText(nodes.wins, model.stats.wins);
+    setText(nodes.winsLabel, model.stats.winsLabel);
     setText(nodes.rate, model.stats.rate);
     setText(nodes.streak, model.stats.streak);
+    setText(nodes.streakLabel, model.stats.streakLabel);
     setHidden(nodes.statsBox, false);
   } else {
     setHidden(nodes.statsBox, true);
@@ -328,8 +334,10 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
       xpText: find("hm-xp-txt"),
       statsBox: find("hm-stats"),
       wins: find("hm-wins"),
+      winsLabel: find("hm-wins-lb"),
       rate: find("hm-rate"),
       streak: find("hm-streak"),
+      streakLabel: find("hm-streak-lb"),
       lastBox: find("hm-last"),
       lastWhen: find("hm-last-when"),
       lastScore: find("hm-last-score"),
@@ -374,11 +382,19 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
     if (accountName) observer.observe(accountName, text);
     observer.observe(logged, style);
     if (guest) observer.observe(guest, style);
+    // O "hoje" e o "ontem" da última partida dependem da data: quando o app
+    // volta a aparecer (aba retomada no dia seguinte), a Home é redesenhada.
+    const doc = typeof document === "undefined" ? null : document;
+    const onVisible = (): void => {
+      if (doc?.visibilityState === "visible") schedule();
+    };
+    doc?.addEventListener("visibilitychange", onVisible);
     render();
 
     return () => {
       stopped = true;
       observer.disconnect();
+      doc?.removeEventListener("visibilitychange", onVisible);
       if (frame) window.cancelAnimationFrame(frame);
     };
   } catch (error) {

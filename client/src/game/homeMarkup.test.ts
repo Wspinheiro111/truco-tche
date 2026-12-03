@@ -46,8 +46,8 @@ const RUNTIME_IDS = [
 
 /** Ids novos, preenchidos pelo módulo homeLive ou usados para acessibilidade. */
 const NEW_IDS = [
-  "hm-hello-name", "hm-xp", "hm-xp-fill", "hm-xp-txt", "hm-stats", "hm-wins", "hm-rate", "hm-streak",
-  "hm-last", "hm-last-av", "hm-last-when", "hm-last-score", "hm-last-res", "hm-last-vs",
+  "hm-hello-name", "hm-xp", "hm-xp-fill", "hm-xp-txt", "hm-stats", "hm-wins", "hm-wins-lb", "hm-rate", "hm-streak",
+  "hm-streak-lb", "hm-last", "hm-last-av", "hm-last-when", "hm-last-score", "hm-last-res", "hm-last-vs",
   "hm-modes-t", "hm-more-t", "hm-guest-prof",
 ];
 
@@ -104,6 +104,17 @@ describe("marcação do Início", () => {
     for (const id of [...RUNTIME_IDS, ...NEW_IDS]) {
       expect(count(legacyMarkup, `id="${id}"`), id).toBe(1);
       expect(count(home, `id="${id}"`), id).toBe(1);
+    }
+  });
+
+  it("toda tag da Home é escrita do jeito que estes testes enxergam: nome minúsculo e valor entre aspas duplas", () => {
+    // Os testes abaixo procuram `id="..."`, `onclick="..."` etc. Uma tag escrita de outro jeito
+    // (aspas simples, maiúscula, sem aspas, atributo colado no anterior) funcionaria no navegador
+    // e passaria despercebida por eles.
+    const tags = [...home.matchAll(/<[a-zA-Z][^>]*>/g)].map(match => match[0]);
+    expect(tags.length).toBeGreaterThan(200);
+    for (const tag of tags) {
+      expect(tag, tag).toMatch(/^<[a-z0-9]+(?:\s(?:[a-z][a-z0-9-]*|viewBox)(?:="[^"]*")?)*\s?\/?>$/);
     }
   });
 

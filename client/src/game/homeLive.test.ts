@@ -46,8 +46,10 @@ function allNodes() {
     xpText: node(),
     statsBox: node(),
     wins: node("0"),
+    winsLabel: node("vitórias"),
     rate: node("—"),
     streak: node("0"),
+    streakLabel: node("seguidas"),
     lastBox: node(),
     lastWhen: node("Última contra os gaudérios"),
     lastScore: node(),
@@ -249,7 +251,7 @@ describe("o que a Home pode mostrar", () => {
     expect(homeModel(input())).toEqual({
       helloName: "Maria",
       xp: { pct: 50, text: "Faltam 450 pontos pro nível 3" },
-      stats: { wins: "7", rate: "70%", streak: "3" },
+      stats: { wins: "7", winsLabel: "vitórias", rate: "70%", streak: "3", streakLabel: "seguidas" },
       last: {
         when: "Última contra os gaudérios · hoje",
         score: "12 × 8",
@@ -264,7 +266,7 @@ describe("o que a Home pode mostrar", () => {
   it("conta nova mostra zeros, sem partida inventada", () => {
     const model = homeModel(input({ levelText: "1", winsText: "0v", profileRaw: null, historyRaw: null }));
     expect(model.xp).toEqual({ pct: 0, text: "Faltam 300 pontos pro nível 2" });
-    expect(model.stats).toEqual({ wins: "0", rate: "—", streak: "0" });
+    expect(model.stats).toEqual({ wins: "0", winsLabel: "vitórias", rate: "—", streak: "0", streakLabel: "seguidas" });
     expect(model.last).toBeNull();
   });
 
@@ -286,12 +288,40 @@ describe("o que a Home pode mostrar", () => {
         profileRaw: JSON.stringify({ xp: 2_000_000, wins: 12345, games: 20000, streak: 1000 }),
       }),
     );
-    expect(big.stats).toEqual({ wins: "12.345", rate: "62%", streak: "1.000" });
+    expect(big.stats).toEqual({ wins: "12.345", winsLabel: "vitórias", rate: "62%", streak: "1.000", streakLabel: "seguidas" });
     expect(big.xp?.text).toMatch(/^Faltam \d{1,3}(\.\d{3})* pontos pro nível \d+$/);
     const one = homeModel(
       input({ levelText: "2", winsText: "0v", profileRaw: JSON.stringify({ xp: 1199, wins: 0, games: 0, streak: 0 }) }),
     );
     expect(one.xp).toEqual({ pct: 100, text: "Falta 1 ponto pro nível 3" });
+  });
+
+  it("concorda no singular: 1 vitória e 1 seguida", () => {
+    const one = homeModel(
+      input({
+        levelText: "1",
+        winsText: "1v",
+        profileRaw: JSON.stringify({ xp: 120, wins: 1, games: 1, streak: 1 }),
+      }),
+    );
+    expect(one.stats).toEqual({ wins: "1", winsLabel: "vitória", rate: "100%", streak: "1", streakLabel: "seguida" });
+    const two = homeModel(
+      input({
+        levelText: "1",
+        winsText: "2v",
+        profileRaw: JSON.stringify({ xp: 240, wins: 2, games: 3, streak: 2 }),
+      }),
+    );
+    expect(two.stats?.winsLabel).toBe("vitórias");
+    expect(two.stats?.streakLabel).toBe("seguidas");
+    const none = homeModel(
+      input({
+        levelText: "1",
+        winsText: "1v",
+        profileRaw: JSON.stringify({ xp: 120, wins: 1, games: 2, streak: 0 }),
+      }),
+    );
+    expect(none.stats?.streakLabel).toBe("seguidas");
   });
 
   it("cumprimenta pelo primeiro nome e não quebra com nome estranho", () => {
@@ -342,8 +372,10 @@ describe("escrever na tela", () => {
     expect(nodes.xpText.textContent).toBe("Faltam 450 pontos pro nível 3");
     expect(nodes.statsBox.hidden).toBe(false);
     expect(nodes.wins.textContent).toBe("7");
+    expect(nodes.winsLabel.textContent).toBe("vitórias");
     expect(nodes.rate.textContent).toBe("70%");
     expect(nodes.streak.textContent).toBe("3");
+    expect(nodes.streakLabel.textContent).toBe("seguidas");
     expect(nodes.lastBox.hidden).toBe(false);
     expect(nodes.lastScore.textContent).toBe("12 × 8");
     expect(nodes.lastResult.textContent).toBe("Vitória");
@@ -409,8 +441,10 @@ describe("ligar na Home montada", () => {
       "hm-xp-txt": el(),
       "hm-stats": el(),
       "hm-wins": el("0"),
+      "hm-wins-lb": el("vitórias"),
       "hm-rate": el("—"),
       "hm-streak": el("0"),
+      "hm-streak-lb": el("seguidas"),
       "hm-last": el(),
       "hm-last-when": el("Última contra os gaudérios"),
       "hm-last-score": el(),
@@ -424,14 +458,15 @@ describe("ligar na Home montada", () => {
   }
 
   function fakeBrowser(storage: Record<string, string>) {
-    const observers: Array<{ fire: () => void; targets: unknown[]; disconnected: boolean }> = [];
+    const observers: Array<{ fire: () => void; targets: unknown[]; options: unknown[]; disconnected: boolean }> = [];
     class FakeObserver {
-      private record = { fire: () => this.callback(), targets: [] as unknown[], disconnected: false };
+      private record = { fire: () => this.callback(), targets: [] as unknown[], options: [] as unknown[], disconnected: false };
       constructor(private callback: () => void) {
         observers.push(this.record);
       }
-      observe(target: unknown) {
+      observe(target: unknown, options?: unknown) {
         this.record.targets.push(target);
+        this.record.options.push(options);
       }
       disconnect() {
         this.record.disconnected = true;
@@ -439,7 +474,17 @@ describe("ligar na Home montada", () => {
     }
     let frames: Array<() => void> = [];
     const cancelled: number[] = [];
+    const listeners: Array<{ type: string; fn: () => void }> = [];
+    const doc = {
+      visibilityState: "visible" as string,
+      addEventListener: (type: string, fn: () => void) => listeners.push({ type, fn }),
+      removeEventListener: (type: string, fn: () => void) => {
+        const at = listeners.findIndex(item => item.type === type && item.fn === fn);
+        if (at >= 0) listeners.splice(at, 1);
+      },
+    };
     vi.stubGlobal("MutationObserver", FakeObserver);
+    vi.stubGlobal("document", doc);
     vi.stubGlobal("window", {
       localStorage: { getItem: (key: string) => storage[key] ?? null },
       requestAnimationFrame: (fn: () => void) => frames.push(fn),
@@ -448,6 +493,8 @@ describe("ligar na Home montada", () => {
     return {
       observers,
       cancelled,
+      doc,
+      listeners,
       runFrames() {
         const due = frames;
         frames = [];
@@ -490,6 +537,10 @@ describe("ligar na Home montada", () => {
       els["home-auth-logged"],
       els["home-auth-cta"],
     ]);
+    // O que acorda o módulo: texto reescrito (nível, vitórias, nome) e troca de style (entrar e sair).
+    const text = { childList: true, characterData: true, subtree: true };
+    const style = { attributes: true, attributeFilter: ["style"] };
+    expect(browser.observers[0].options).toEqual([text, text, text, style, style]);
 
     // O jogo escreve várias coisas seguidas: vira um desenho só.
     els["pb-lv"].textContent = "2";
@@ -521,6 +572,36 @@ describe("ligar na Home montada", () => {
     expect(els["hm-guest-prof"].hidden).toBe(false);
     expect(els["hm-guest-prof"].textContent).toBe("Neste aparelho: nível 2 · 7 vitórias contra os gaudérios.");
     stop();
+  });
+
+  it("ao voltar a aparecer, redesenha para o dia da última partida não ficar velho", () => {
+    const browser = fakeBrowser({
+      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+      truco_hist: JSON.stringify([{ ts: Date.now(), charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+    });
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · hoje");
+    expect(browser.listeners.map(item => item.type)).toEqual(["visibilitychange"]);
+
+    // Escondida: nada. Voltou a aparecer: um desenho, com o dia de agora.
+    const dayAfter = Date.now() + 26 * 3600e3;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(dayAfter);
+    browser.doc.visibilityState = "hidden";
+    browser.listeners[0].fn();
+    expect(browser.pendingFrames()).toBe(0);
+    browser.doc.visibilityState = "visible";
+    browser.listeners[0].fn();
+    expect(browser.pendingFrames()).toBe(1);
+    browser.runFrames();
+    expect(els["hm-last-when"].textContent).not.toBe("Última contra os gaudérios · hoje");
+    clock.mockRestore();
+
+    stop();
+    expect(browser.listeners).toHaveLength(0);
   });
 
   it("depois de desligado não desenha mais nada", () => {
