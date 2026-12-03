@@ -46,7 +46,7 @@ function counter(socket, event, test = () => true) {
   return box;
 }
 async function player(label, index) {
-  const reg = await trpc("localAuth.register", { name: `Falha ${label} ${index} ${runId}`, email: `falha-${label}-${index}-${runId}@test.local`, pin: `33${String(index).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
+  const reg = await trpc("localAuth.register", { name: `Falha ${label} ${index} ${runId}`, email: `falha-${label}-${index}-${runId}@test.local`, password: `senha-33${String(index).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
   const socket = io(baseUrl, { path: "/api/socketio", extraHeaders: { cookie: reg.cookie }, transports: ["websocket"], reconnection: false });
   await waitFor(socket, "connect");
   const auth = await socket.timeout(6000).emitWithAck("auth", { userId: reg.data.user.id, userName: reg.data.user.name });

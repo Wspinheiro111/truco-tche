@@ -76,7 +76,7 @@ def q(value):
 def register(context, name):
     email = f"{uuid.uuid4().hex}@test.local"
     response = context.request.post(BASE + "/api/trpc/localAuth.register", data={
-        "json": {"name": name, "email": email, "pin": "123456", "city": "Pelotas", "state": "RS"}
+        "json": {"name": name, "email": email, "password": "senha-123456", "city": "Pelotas", "state": "RS"}
     })
     assert response.ok, f"Cadastro de {name}: HTTP {response.status}"
     return int(sql(f"SELECT id FROM users WHERE email = {q(email)}"))

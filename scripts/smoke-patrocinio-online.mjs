@@ -88,7 +88,7 @@ async function connect(user, cookie, url = baseUrl) {
 async function newUser(label) {
   const n = Math.floor(Math.random() * 900000 + 100000);
   const email = `${label.toLowerCase().replace(/\W/g, "")}-${created.users.size}@${RUN_DOMAIN}`;
-  const reg = await mutate("localAuth.register", { name: `${label} ${runId}`, email, pin: String(n), city: "Porto Alegre", state: "RS" });
+  const reg = await mutate("localAuth.register", { name: `${label} ${runId}`, email, password: `senha-forte-${runId}-${n}`, city: "Porto Alegre", state: "RS" });
   assert.ok(reg.data?.user?.id, `cadastro ${label}: ${JSON.stringify(reg.error)}`);
   created.users.add(reg.data.user.id);
   return { user: reg.data.user, cookie: reg.cookie, email };

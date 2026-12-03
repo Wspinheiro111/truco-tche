@@ -57,8 +57,11 @@ export const NOT_SAME_DATABASE = "o servidor em BASE_URL não usa este banco (n�
 export async function probeSameDatabase(conn, { baseUrl, runId, runDomain, label = "", fetchImpl = fetch }) {
   // `label` separa as sondas quando há mais de um servidor (cada um tem a sua).
   const email = `sonda-banco${label}@${runDomain}`;
-  const pin = String(100000 + Math.floor(Math.random() * 900000));
-  const pinHash = await bcrypt.hash(pin, 4);
+  // Senha de verdade (8 ou mais caracteres, com letras): um número de 6 dígitos seria tratado
+  // como o PIN antigo e o login pediria a troca em vez de abrir a conta (PR #17).
+  const password = `Sonda-${100000 + Math.floor(Math.random() * 900000)}-x`;
+  // A coluna segue com o nome antigo (pinHash), mas guarda o hash da senha.
+  const pinHash = await bcrypt.hash(password, 4);
   const [res] = await conn.query(
     "INSERT INTO `users` (`openId`, `name`, `email`, `pinHash`, `loginMethod`) VALUES (?, ?, ?, ?, 'local')",
     [`local:${email}`, `Sonda Banco ${runId}`, email, pinHash],
@@ -69,7 +72,7 @@ export async function probeSameDatabase(conn, { baseUrl, runId, runDomain, label
     const r = await fetchImpl(`${baseUrl}/api/trpc/localAuth.login`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ json: { email, pin } }),
+      body: JSON.stringify({ json: { email, password } }),
     });
     loggedId = (await r.json())?.result?.data?.json?.user?.id ?? null;
   } catch {

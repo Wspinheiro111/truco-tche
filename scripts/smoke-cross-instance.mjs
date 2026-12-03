@@ -19,8 +19,8 @@ async function connectAndAuth(url, user, cookie) {
   return socket;
 }
 
-const hostReg = await trpc("localAuth.register", { name: `Dual Host ${runId}`, email: `dual-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-const guestReg = await trpc("localAuth.register", { name: `Dual Guest ${runId}`, email: `dual-guest-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
+const hostReg = await trpc("localAuth.register", { name: `Dual Host ${runId}`, email: `dual-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+const guestReg = await trpc("localAuth.register", { name: `Dual Guest ${runId}`, email: `dual-guest-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
 const hostA = await connectAndAuth(primaryUrl, hostReg.data.user, hostReg.cookie);
 const guestA = await connectAndAuth(primaryUrl, guestReg.data.user, guestReg.cookie);
 let hostB;
