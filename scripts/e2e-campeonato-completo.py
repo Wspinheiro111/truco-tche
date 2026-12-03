@@ -106,7 +106,9 @@ RESULT_HOOK = """() => {
         window.__log = (saved && saved.log) || [];
     }
     const where = () => ({curRoom: typeof sioRoom !== 'undefined' ? sioRoom : null, stateRoom: window.sioGameState?.roomCode ?? null});
-    let lastSid = null;
+    // O primeiro `disconnect` pode vir sem nenhum `connect` visto por este registro (o registro é
+    // instalado com o socket já ligado): parte do id da conexão que já existe.
+    let lastSid = window.sio.id || null;
     const log = (type, extra) => { window.__log.push({t: Date.now(), sid: window.sio.id || null, type, ...where(), ...extra}); save(); };
     window.sio.on('connect', () => { log('connect', {prevSid: lastSid}); lastSid = window.sio.id; });
     window.sio.on('disconnect', reason => log('disconnect', {reason, prevSid: lastSid}));
@@ -121,8 +123,13 @@ RESULT_HOOK = """() => {
         if (event === 'sync_game_state') log('sync', {asked: (args[0] && args[0].roomCode) || null});
         return emit.apply(this, [event, ...args]);
     };
-    const renders = new WeakMap(), records = new WeakMap();
-    const applyRender = (record, info) => { record.rendered = true; record.text = info.text; record.renderedAt = info.at; };
+    // Os mapas são da página, não da instalação: o envoltório de `showOnlineGameOver` é instalado
+    // uma vez só, e os ouvintes de cada `window.sio` novo (socket trocado sem recarregar a página)
+    // precisam falar com os mesmos mapas dele.
+    const maps = window.__goMaps || (window.__goMaps = {renders: new WeakMap(), records: new WeakMap()});
+    const renders = maps.renders, records = maps.records;
+    const applyRender = maps.applyRender = (record, info) => { record.rendered = true; record.text = info.text; record.renderedAt = info.at; };
+    window.__goLog = log; window.__goSave = save;
     if (typeof window.showOnlineGameOver === 'function' && !window.__goWrapped) {
         window.__goWrapped = true;
         const original = window.showOnlineGameOver;
@@ -130,11 +137,11 @@ RESULT_HOOK = """() => {
             const result = original.apply(this, [isWin, data, ...rest]);
             const modal = document.getElementById('m-online-gameover');
             const info = {text: modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null, at: Date.now()};
-            log('render', {room: (data && data.roomCode) || null});
+            window.__goLog('render', {room: (data && data.roomCode) || null});
             if (data && typeof data === 'object') {
-                renders.set(data, info);
-                const record = records.get(data);
-                if (record) { applyRender(record, info); save(); }
+                maps.renders.set(data, info);
+                const record = maps.records.get(data);
+                if (record) { maps.applyRender(record, info); window.__goSave(); }
             }
             return result;
         };
@@ -251,6 +258,18 @@ def result_of(name, ended):
     if ("Vitória" in text) != won:
         DEFECTS.append(f"tela de resultado: {name} ({ended['role']}) {'ganhou' if won else 'perdeu'} e a tela mostrou {text!r}")
     return won
+
+
+def pick_champion(names, ended_list):
+    """Valida a tela de resultado dos DOIS finalistas e devolve o campeão.
+
+    Os dois são avaliados antes de decidir (nada de parar no primeiro vencedor, que deixaria a
+    tela do perdedor sem conferir) e a ordem dos finalistas não importa. Exige exatamente um
+    vencedor pelo placar final."""
+    results = [(name, result_of(name, ended)) for name, ended in zip(names, ended_list)]
+    champions = [name for name, won in results if won]
+    assert len(results) == 2 and len(champions) == 1, f"a final devia ter exatamente um vencedor: {results}"
+    return champions[0]
 
 
 def enter_final(page, name, semifinal_room):
@@ -390,7 +409,7 @@ def main():
                     print(f"reconexão — perto do fim da final, os sockets de {dropped} caíram ({last_name} só volta depois do campeão)", flush=True)
 
             last, moves = play_until_over(final_pages, [view["room"] for view in final_views], "final", on_states=drop_before_champion)
-            champion = next(name for (page, name, _), ended in zip(winners, last) if result_of(name, ended))
+            champion = pick_champion([name for _, name, _ in winners], last)
             print(f"final — {moves} cartas jogadas; campeão: {champion}", flush=True)
             if RECONNECT:
                 assert dropped, "a final acabou antes de derrubar os sockets dos eliminados"

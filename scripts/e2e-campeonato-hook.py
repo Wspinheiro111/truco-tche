@@ -22,6 +22,7 @@ import importlib.util
 import json
 import os
 import pathlib
+import subprocess
 import tempfile
 
 from playwright.sync_api import sync_playwright
@@ -96,6 +97,25 @@ STALE_MODAL = """() => {
 
 SEMI_EVENT = "() => window.sio.fire('game_over', {roomCode: 'SEMI1', winner: 'p2', score: {p1: 7, p2: 12}})"
 FINAL_EVENT = "() => window.sio.fire('game_over', {roomCode: 'FINAL', winner: 'p1', score: {p1: 12, p2: 9}})"
+
+
+# Troca o objeto `window.sio` inteiro (como uma reconexão que cria outro Socket.IO), sem recarregar.
+SWAP_SOCKET = """() => {
+    const handlers = {}, any = [];
+    const sock = {
+        id: 'sock-new',
+        on(event, fn) { (handlers[event] = handlers[event] || []).push(fn); },
+        prependAny(fn) { any.unshift(fn); },
+        emit() { return true; },
+        fire(event, data) { any.forEach(fn => fn(event, data)); (handlers[event] || []).forEach(fn => fn(data)); },
+    };
+    sock.on('game_over', d => {
+        if (d.roomCode && window.sioRoom && d.roomCode !== window.sioRoom) return;
+        const role = window.onlineTableRoles.get(d.roomCode) || 'p1';
+        window.showOnlineGameOver(d.winner === role, d);
+    });
+    window.sio = sock;
+}"""
 
 
 def fresh(page, hook=None):
@@ -190,6 +210,92 @@ def main():
             saved = json.loads(pathlib.Path(camp.dump_diagnostics("teste")).read_text())["pages"][0]
             check(saved["results"][0]["room"] == "FINAL" and any(e["type"] == "disconnect" for e in saved["log"]),
                   f"diagnóstico salvo incompleto: {saved}")
+
+        # 6. A primeira queda, sem nenhum `connect` visto pelo registro (instalado com o socket já ligado).
+        old_first = camp.RESULT_HOOK.replace("let lastSid = window.sio.id || null;", "let lastSid = null;")
+        for label, hook, want in (("antes (lastSid nulo)", old_first, None), ("depois", camp.RESULT_HOOK, "sock-1")):
+            fresh(page, hook)
+            page.evaluate("() => window.sio.dropConnection('transport close')")
+            first_drop = next(e for e in page.evaluate("window.__log") if e["type"] == "disconnect")
+            print(f"primeira queda, {label}: prevSid={first_drop['prevSid']!r}", flush=True)
+            if want is not None:
+                check(first_drop["prevSid"] == want, f"primeira queda sem o socket anterior: {first_drop}")
+            else:
+                check(first_drop["prevSid"] is None, "o registro antigo devia perder o socket anterior na primeira queda")
+
+        # 7. O objeto `window.sio` inteiro é trocado, sem recarregar a página: o envoltório de
+        # `showOnlineGameOver` (instalado uma vez) e os ouvintes do socket novo falam com os mesmos mapas.
+        def replace_socket(hook):
+            fresh(page, hook)
+            page.evaluate(SWAP_SOCKET)
+            page.evaluate(hook)
+            page.evaluate(FINAL_EVENT)
+            rec = [r for r in results(page) if r["room"] == "FINAL"]
+            return rec
+
+        rec = replace_socket(camp.RESULT_HOOK)
+        print(f"socket trocado, registro novo: {json.dumps(rec, ensure_ascii=False)}", flush=True)
+        check(len(rec) == 1 and rec[0]["rendered"] is True and rec[0]["text"] == "Vitória! 12 × 9" and rec[0]["sid"] == "sock-new",
+              f"socket trocado: evento e tela não se associaram: {rec}")
+        check(page.evaluate(camp.RESULT_LOOKUP, "FINAL") is not None, "socket trocado: a busca devia achar o evento renderizado")
+        page.evaluate(SEMI_EVENT)
+        other = [r for r in results(page) if r["room"] == "SEMI1"][0]
+        check(other["ignoredOtherRoom"] is True and other["rendered"] is False, f"socket trocado: evento de outra mesa mal classificado: {other}")
+        log7 = page.evaluate("window.__log")
+        check(any(e["type"] == "render" and e["sid"] == "sock-new" for e in log7), "socket trocado: o diário da renderização não usou o socket novo")
+        try:
+            r10 = subprocess.run(["git", "show", "ef3cb25:scripts/e2e-campeonato-completo.py"], capture_output=True, text=True, check=True,
+                                 cwd=pathlib.Path(__file__).parent).stdout
+            ns = {}
+            exec(compile(r10.split('RESULT_HOOK = """', 1)[1].split('"""', 1)[0].join(['RESULT_HOOK = """', '"""']), "r10", "exec"), ns)
+            before = replace_socket(ns["RESULT_HOOK"])
+            print(f"socket trocado, registro da rodada 10: {json.dumps(before, ensure_ascii=False)}", flush=True)
+            check(before and before[0]["rendered"] is False, "o registro da rodada 10 devia perder a associação com o socket trocado")
+        except Exception as exc:  # sem o histórico do git, só a demonstração do "antes" é pulada
+            print(f"(demonstração do antes pulada: {str(exc)[:120]})", flush=True)
+
+        # 8. Os dois finalistas são validados, em qualquer ordem, e só um pode ter ganho.
+        def ended(role, score, text, rendered=True):
+            return {"room": "FINAL", "role": role, "score": score, "rendered": rendered, "text": text, "ignoredOtherRoom": False}
+
+        win_ok = ended("p1", {"p1": 12, "p2": 9}, "Vitória! 12 × 9")
+        lose_ok = ended("p2", {"p1": 12, "p2": 9}, "Derrota 12 × 9")
+        lose_wrong = ended("p2", {"p1": 12, "p2": 9}, "Vitória! 12 × 9")  # o perdedor viu "Vitória"
+        lose_missing = ended("p2", {"p1": 12, "p2": 9}, None, rendered=False)  # o perdedor não viu tela nenhuma
+        for order in ((0, 1), (1, 0)):
+            def pair(loser):
+                items = [("Ana", win_ok), ("Beto", loser)]
+                return [items[i] for i in order]
+            names_ok, ends_ok = zip(*pair(lose_ok))
+            camp.DEFECTS.clear()
+            check(camp.pick_champion(list(names_ok), list(ends_ok)) == "Ana" and not camp.DEFECTS,
+                  f"ordem {order}: finalistas corretos deviam dar o campeão sem defeito: {camp.DEFECTS}")
+            for label, loser in (("tela errada", lose_wrong), ("sem tela", lose_missing)):
+                names_bad, ends_bad = zip(*pair(loser))
+                camp.DEFECTS.clear()
+                champion = camp.pick_champion(list(names_bad), list(ends_bad))
+                print(f"ordem {order}, perdedor com {label}: campeão {champion}, defeitos {camp.DEFECTS}", flush=True)
+                check(champion == "Ana" and len(camp.DEFECTS) == 1 and "Beto" in camp.DEFECTS[0],
+                      f"ordem {order}, {label}: a tela do perdedor devia gerar defeito (STRICT=1 falha): {camp.DEFECTS}")
+                # O que a linha antiga fazia: parar no primeiro vencedor deixava o perdedor sem conferir.
+                camp.DEFECTS.clear()
+                old_style = next(n for n, e in pair(loser) if camp.result_of(n, e))
+                if order == (0, 1):
+                    check(not camp.DEFECTS, f"o código antigo devia deixar o perdedor sem conferir (ordem {order}): {camp.DEFECTS}")
+        camp.DEFECTS.clear()
+        both = [ended("p1", {"p1": 12, "p2": 9}, "Vitória! 12 × 9"), ended("p1", {"p1": 12, "p2": 9}, "Vitória! 12 × 9")]
+        try:
+            camp.pick_champion(["Ana", "Beto"], both)
+            check(False, "dois vencedores deviam falhar")
+        except AssertionError:
+            pass
+        none_won = [ended("p2", {"p1": 12, "p2": 9}, "Derrota 12 × 9"), ended("p2", {"p1": 12, "p2": 9}, "Derrota 12 × 9")]
+        try:
+            camp.pick_champion(["Ana", "Beto"], none_won)
+            check(False, "nenhum vencedor devia falhar")
+        except AssertionError:
+            pass
+        camp.DEFECTS.clear()
         browser.close()
     if failures:
         for line in failures:
