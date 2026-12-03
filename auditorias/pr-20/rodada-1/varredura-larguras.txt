@@ -1,0 +1,45 @@
+Varredura de larguras da Home nova (script: 94 larguras de 320 a 2560px, viewport de 900px de altura)
+Estados: visitante; visitante com perfil no aparelho; jogador com conta, perfil, última partida e duas salas abertas.
+Procura: palavra quebrada no meio, assento da mesa por cima do texto, linha de sala cortada, rótulo de filtro cortado, sobra lateral.
+Faixas: três dígitos por faixa de largura = mesas com o botão na linha de baixo / botão da última partida na linha de baixo / linhas de filtros.
+
+== fonte do sistema de teste (Liberation Serif), letra normal
+  guest: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  guestComPerfil: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  logged: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-340:012 345-425:002 430-2560:001
+
+== métrica da Georgia (fonte pedida pelo CSS), letra normal
+  guest: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  guestComPerfil: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  logged: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-340:012 345-425:002 430-2560:001
+
+== fonte 8% mais larga (DejaVu Serif Bold), letra normal
+  guest: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  guestComPerfil: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-425:002 430-2560:001
+  logged: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-340:012 345-425:002 430-2560:001
+
+== métrica da Georgia, letra do aparelho em 125%
+  guest: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-345:303 350-350:203 355-355:003 360-360:303 365-385:302 390-390:202 395-395:002 400-415:302 420-420:202 425-460:002 520-1192:001 1204-1312:002 1324-2560:001
+  guestComPerfil: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-345:303 350-350:203 355-355:003 360-360:303 365-385:302 390-390:202 395-395:002 400-415:302 420-420:202 425-460:002 520-1192:001 1204-1312:002 1324-2560:001
+  logged: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-345:313 350-350:213 355-355:013 360-360:313 365-385:312 390-390:212 395-395:002 400-415:302 420-420:202 425-460:002 520-1192:001 1204-1288:012 1300-1312:002 1324-2560:001
+
+== fonte do sistema de teste, letra do aparelho em 150%
+  guest: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-420:303 425-440:302 460-460:202 520-1000:002 1024-1192:001 1204-1228:302 1240-1240:202 1252-1480:002 1492-2560:001
+  guestComPerfil: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-420:303 425-440:302 460-460:202 520-1000:002 1024-1192:001 1204-1228:302 1240-1240:202 1252-1480:002 1492-2560:001
+  logged: 94 larguras, 0 com problema, erros de página 0
+    faixas: 320-420:313 425-440:312 460-460:202 520-1000:002 1024-1192:001 1204-1228:312 1240-1240:212 1252-1396:012 1408-1480:002 1492-2560:001
+

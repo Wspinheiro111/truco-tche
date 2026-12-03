@@ -1,0 +1,126 @@
+<!-- ══ HOME ══ -->
+<div id="home" class="scr on hm">
+<div class="hm-app">
+  <span class="hm-flag" aria-hidden="true"><i></i><i></i><i></i></span>
+  <div class="hm-logo"><span class="hm-art hm-art-gauchao" aria-hidden="true"></span><h1>Truco Tchê</h1></div>
+  <div class="hm-pills">
+    <span class="hm-pill" title="Moedas"><span class="hm-sr">Moedas: </span><span id="pb-coins">🪙0</span></span>
+    <span class="hm-pill hm-pill-gold hm-pill-btn" role="button" tabindex="0" title="Pilas" onclick="show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"><span class="hm-ic hm-ic-pilas" aria-hidden="true"></span><span class="hm-sr">Pilas: </span><span class="pilas-balance-display" id="pb-pilas">0</span></span>
+  </div>
+  <p class="hm-hello"><b>Buenas, <span id="hm-hello-name">vivente</span>!</b> <span class="hm-hello-sub">O mate tá pronto e a roda te espera.</span></p>
+  <nav class="hm-nav" aria-label="Atalhos">
+    <span class="hm-nav-it hm-nav-here" aria-current="page"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 10l9-7 9 7v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M9 22V12h6v10"/></svg><span>Início</span></span>
+    <button type="button" class="hm-nav-it" onclick="openOnlineLobby()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Online</span></button>
+    <button type="button" class="hm-nav-it" onclick="show('tournament-scr');renderTournament()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg><span>Salão</span></button>
+    <button type="button" class="hm-nav-it" onclick="show('history-scr');renderHistory()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 3v5h5"/><path d="M3.05 13A9 9 0 1 0 6 5.3L3 8"/><path d="M12 7v5l4 2"/></svg><span>Histórico</span></button>
+    <button type="button" class="hm-nav-it" onclick="show('profile-scr')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 1 0-16 0"/></svg><span>Perfil</span></button>
+  </nav>
+  <div class="hm-body">
+    <div class="hm-col hm-col-a">
+      <!-- CTA de Cadastro/Login -->
+      <div id="home-auth-cta" style="display:none">
+        <div class="hm-panel hm-hero hm-guest">
+          <span class="hm-rays" aria-hidden="true"></span>
+          <span class="hm-art hm-art-gauchao hm-guest-av" aria-hidden="true"></span>
+          <h2>Cria tua conta pra entrar na roda</h2>
+          <p class="hm-muted">Com a conta tu joga contra os gaudérios e online.</p>
+          <div class="hm-row"><button type="button" class="hm-btn hm-btn-gold" onclick="openModal('m-auth');laShowScreen('la-register')">Criar conta</button><button type="button" class="hm-btn hm-btn-ghost" onclick="openModal('m-auth');laShowScreen('la-login')">Entrar</button></div>
+          <p class="hm-cap" id="hm-guest-prof" hidden></p>
+        </div>
+      </div>
+      <div id="home-auth-logged" style="display:none">
+        <div class="hm-panel hm-prof">
+          <button type="button" class="hm-prof-id" onclick="openModal('m-auth');laShowScreen('la-logged')">
+            <span class="hm-prof-av"><span class="hm-art hm-art-peao" aria-hidden="true"></span><strong class="hm-lv"><span class="hm-sr">Nível </span><span id="pb-lv">1</span></strong></span>
+            <span class="hm-prof-tx"><span class="hm-prof-name" id="hcl-name">—</span><span class="hm-prof-info" id="hcl-info">Clique para ver perfil</span></span>
+            <span class="hm-chev" aria-hidden="true">▸</span>
+          </button>
+          <div class="hm-xp" id="hm-xp" hidden><div class="hm-bar"><span id="hm-xp-fill"></span></div><p class="hm-muted" id="hm-xp-txt"></p></div>
+          <div id="hm-stats" hidden>
+            <div class="hm-stats"><div class="hm-stat"><b id="hm-wins">0</b><span>vitórias</span></div><div class="hm-stat"><b id="hm-rate">—</b><span>de vitórias</span></div><div class="hm-stat"><b><span class="hm-ic hm-ic-ferradura" aria-hidden="true"></span><span id="hm-streak">0</span></b><span>seguidas</span></div></div>
+            <p class="hm-cap">Contra os gaudérios, neste aparelho.</p>
+          </div>
+        </div>
+      </div>
+      <span hidden><span id="pb-name">Peão</span><span id="pb-wins">0v</span><span id="pb-xp"></span></span>
+    </div>
+    <div class="hm-col hm-col-b">
+      <section class="hm-panel hm-hero hm-modes" aria-labelledby="hm-modes-t">
+        <span class="hm-rays" aria-hidden="true"></span>
+        <div class="hm-sect-h"><h2 id="hm-modes-t">Escolhe tua mesa</h2><div id="header-online-count" class="hm-online" role="status" aria-live="polite"></div></div>
+        <div class="hm-mode-list">
+          <button type="button" class="hm-mode ai-entry" onclick="openAISelection()">
+            <span class="hm-mini" aria-hidden="true"><span class="hm-seat hm-seat-t hm-art hm-art-gauchao"></span><span class="hm-seat hm-seat-b hm-seat-free">+</span></span>
+            <span class="hm-mode-tx"><b>vs Personagens</b><span>8 gaudérios gaúchos</span></span>
+            <span class="hm-btn hm-btn-gold hm-mode-go" aria-hidden="true">Jogar</span>
+          </button>
+          <button type="button" class="hm-mode" onclick="openOnlineLobby()">
+            <span class="hm-mini" aria-hidden="true"><span class="hm-seat hm-seat-t hm-art hm-art-negra"></span><span class="hm-seat hm-seat-b hm-seat-free">+</span></span>
+            <span class="hm-mode-tx"><b>Jogar Online</b><span>1v1 · Desafio · Campeonatos</span><span id="online-badge" class="hm-live" style="display:none">0 online</span></span>
+            <span class="hm-btn hm-btn-gold hm-mode-go" aria-hidden="true">Jogar</span>
+          </button>
+          <button type="button" class="hm-mode" onclick="openInPersonTableScreen()" aria-label="Abrir Mesa Presencial">
+            <span class="hm-mini" aria-hidden="true"><span class="hm-seat hm-seat-t hm-art hm-art-oculos-h"></span><span class="hm-seat hm-seat-l hm-art hm-art-prenda"></span><span class="hm-seat hm-seat-r hm-art hm-art-negro"></span><span class="hm-seat hm-seat-b hm-seat-free">+</span></span>
+            <span class="hm-mode-tx"><b>Mesa Presencial</b><span>Mano a mano, duplas e trios · por QR Code</span></span>
+            <span class="hm-btn hm-btn-gold hm-mode-go" aria-hidden="true">Abrir</span>
+          </button>
+        </div>
+      </section>
+      <section id="home-active-rooms" class="hm-panel hm-rooms" aria-label="Salas abertas agora">
+        <div class="hm-rooms-h">
+          <div>
+            <h2>Salas abertas agora</h2>
+            <div id="home-active-rooms-count" class="hm-muted">Entre em um desafio disponível</div>
+          </div>
+          <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" onclick="openOnlineLobby()">Ver todas</button>
+        </div>
+        <div class="hm-filters">
+          <select data-room-filter="mode" onchange="setRoomFilter(this.dataset.roomFilter,this.value)" aria-label="Filtrar por modo"><option value="all">Todos modos</option><option value="1v1">1 contra 1</option><option value="desafio">Desafio</option><option value="torneio">Torneio</option></select>
+          <select data-room-filter="stakeTier" onchange="setRoomFilter(this.dataset.roomFilter,this.value)" aria-label="Filtrar por nível de aposta virtual"><option value="all">Toda aposta</option><option value="amistoso">Amistoso</option><option value="baixo">Baixa</option><option value="medio">Média</option><option value="alto">Alta</option></select>
+          <select data-room-filter="region" onchange="setRoomFilter(this.dataset.roomFilter,this.value)" aria-label="Filtrar por região"><option value="all">Toda região</option></select>
+        </div>
+        <div id="home-active-rooms-list"></div>
+      </section>
+    </div>
+    <div class="hm-col hm-col-c">
+      <button type="button" class="hm-panel hm-copa" onclick="startTournament()">
+        <span class="hm-ic hm-ic-trofeu" aria-hidden="true"></span>
+        <span class="hm-copa-tx"><span class="hm-eyebrow">Prêmio especial</span><b>Torneio dos Piquetes</b><span class="hm-muted">Enfrente todos os gaudérios</span></span>
+        <span class="hm-btn hm-btn-green hm-mode-go" aria-hidden="true">Disputar</span>
+      </button>
+      <section class="hm-panel hm-last" id="hm-last" aria-label="Última partida contra os gaudérios" hidden>
+        <span class="hm-eyebrow hm-last-when" id="hm-last-when">Última contra os gaudérios</span>
+        <span class="hm-last-av" id="hm-last-av" aria-hidden="true"></span>
+        <div class="hm-last-tx"><div class="hm-last-sc"><b id="hm-last-score"></b><span class="hm-tag" id="hm-last-res"></span></div><span class="hm-muted" id="hm-last-vs"></span></div>
+        <button type="button" class="hm-btn hm-btn-ghost hm-btn-sm" onclick="openAISelection()">Jogar de novo</button>
+      </section>
+      <section class="hm-panel hm-train" aria-label="Treino com o Gauchão">
+        <span class="hm-art hm-art-gauchao hm-train-av" aria-hidden="true"></span>
+        <div class="hm-train-tx"><b>Treino com o Gauchão</b><span>Aprende o Truco gaúcho passo a passo.</span><span class="hm-bub">Buenas, vivente! Senta que eu te ensino.</span></div>
+        <button type="button" class="hm-btn hm-btn-gold hm-btn-sm" onclick="show('tutorial-scr')">Treinar</button>
+      </section>
+    </div>
+    <div class="hm-col hm-col-d">
+      <nav class="hm-panel hm-more" aria-labelledby="hm-more-t">
+        <h2 id="hm-more-t">Mais do Pago</h2>
+        <div class="hm-tiles">
+          <button type="button" class="hm-tile" onclick="show('rules-scr')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></svg><span>Regras</span></button>
+          <button type="button" class="hm-tile" onclick="show('ranking-scr');renderRanking()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg><span>Ranking</span></button>
+          <button type="button" class="hm-tile" onclick="show('regional-scr');renderRegional()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="10" r="3"/><path d="M12 21.7C17.3 17 20 13 20 10a8 8 0 1 0-16 0c0 3 2.7 6.9 8 11.7z"/></svg><span>Regional</span></button>
+          <button type="button" class="hm-tile" onclick="toast('Conquistas em breve, tchê! 🏆','info')"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"/><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"/><path d="M4 22h16"/><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"/><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"/><path d="M18 2H6v7a6 6 0 0 0 12 0V2z"/></svg><span>Conquistas</span></button>
+          <button type="button" class="hm-tile" onclick="show('shop-scr');loadServerPurchases();renderShop()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="9" cy="21" r="1"/><circle cx="20" cy="21" r="1"/><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"/></svg><span>Loja</span></button>
+          <button type="button" class="hm-tile" onclick="openFriendsScreen()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg><span>Amigos</span></button>
+          <button type="button" class="hm-tile" onclick="openNotificationsCenter()" style="position:relative" aria-label="Abrir notificações"><span class="hm-tile-em" aria-hidden="true">🔔</span><span id="notification-unread-badge" style="display:none;position:absolute;right:-4px;top:-5px;min-width:16px;height:16px;padding:0 4px;border-radius:999px;background:#d83c4a;color:#fff;font-size:.55rem;line-height:16px;font-weight:900"></span><span>Avisos</span></button>
+          <button type="button" class="hm-tile" onclick="openModal('m-auth');renderAuthModal()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg><span>Conta</span></button>
+          <button type="button" class="hm-tile" onclick="openSettings()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M12 1v6m0 6v6M4.2 4.2l4.2 4.2m5.6 5.6l4.2 4.2M1 12h6m6 0h6M4.2 19.8l4.2-4.2m5.6-5.6l4.2-4.2"/></svg><span>Ajustes</span></button>
+          <button type="button" class="hm-tile" onclick="cycleLang()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg><span>Idioma</span></button>
+          <button type="button" class="hm-tile" onclick="toggleTheme()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg><span>Tema</span></button>
+          <button type="button" class="hm-tile hm-tile-admin" id="admin-btn" style="display:none" onclick="show('admin-scr');loadAdminSponsors()"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg><span>Admin</span></button>
+          <button type="button" class="hm-tile hm-tile-wide" onclick="openLegalScreen()"><span class="hm-tile-em" aria-hidden="true">📄</span><span>Termos e privacidade</span></button>
+        </div>
+      </nav>
+    </div>
+  </div>
+</div>
+</div>
+

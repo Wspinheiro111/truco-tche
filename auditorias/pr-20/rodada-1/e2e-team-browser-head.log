@@ -1,0 +1,21 @@
+2v2 — cadastrando 4 jogadores
+2v2 — todos entraram por convite e receberam três cartas
+2v2 — primeira carta recebida por p4, recarregando a página
+2v2 — assento p4 recuperou mão, turno, placar e carta na mesa
+2v2 — correu do Truco na vaza 2; destaque ficou em p4
+2v2 — recarregou um assento depois da 1ª vaza para conferir a numeração da 2ª
+2v2 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: empate"
+2v2 — a conexão de um assento caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: deles']
+2v2 — histórico das vazas certo logo após cada resultado nos 4 assentos
+2v2 — resultado confirmado pelos 4 jogadores: {'A': 23, 'B': 24}
+3v3 — cadastrando 6 jogadores
+3v3 — todos entraram por convite e receberam três cartas
+3v3 — primeira carta recebida por p6, recarregando a página
+3v3 — assento p6 recuperou mão, turno, placar e carta na mesa
+3v3 — correu do Truco na vaza 2; destaque ficou em p2
+3v3 — recarregou um assento depois da 1ª vaza para conferir a numeração da 2ª
+3v3 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: nossa"
+3v3 — a conexão de um assento caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: nossa']
+3v3 — histórico das vazas certo logo após cada resultado nos 6 assentos
+3v3 — resultado confirmado pelos 6 jogadores: {'A': 25, 'B': 12}
+exit=0
