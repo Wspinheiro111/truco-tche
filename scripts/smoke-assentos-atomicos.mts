@@ -92,6 +92,9 @@ if (process.argv[2] === "dormir-depois-de-comecar") { console.log("INICIO " + Da
 // transação em information_schema.INNODB_TRX.
 if (process.argv[2] === "gravar") {
   const [, , , room, json] = process.argv;
+  // E2E_FALHA_COMMIT=<errno>:<vezes>: os próximos <vezes> COMMITs falham com <errno>.
+  const [faultErrno, faultTimes] = (process.env.E2E_FALHA_COMMIT ?? "").split(":").map(Number);
+  const commitFaults = { errno: faultErrno || 0, times: faultErrno ? faultTimes || 0 : 0, fired: 0 };
   const m = mysql as any;
   const createPool = m.createPool.bind(m);
   m.createPool = (...args: any[]) => {
@@ -101,9 +104,18 @@ if (process.argv[2] === "gravar") {
       const c = await getConnection(...a);
       for (const method of ["query", "execute"]) {
         const original = c[method].bind(c);
-        c[method] = (...q: any[]) => {
+        c[method] = async (...q: any[]) => {
           const text = String(typeof q[0] === "string" ? q[0] : q[0]?.sql ?? "").trim().toLowerCase();
           if (text.startsWith("begin") || text.startsWith("start transaction")) console.log("CONEXAO " + (c.threadId ?? c.connection?.threadId));
+          // Só nos testes do refazer: o COMMIT falha como um conflito de escrita do TiDB (o
+          // banco desfaz a transação): manda ROLLBACK de verdade e devolve o erro com o errno.
+          if (text.startsWith("commit") && commitFaults.times > 0) {
+            commitFaults.times--;
+            commitFaults.fired++;
+            await original("ROLLBACK");
+            console.log("COMMIT_FALHOU " + commitFaults.errno);
+            throw Object.assign(new Error(`falha simulada no COMMIT (${commitFaults.errno}) disparo ${commitFaults.fired}`), { errno: commitFaults.errno, code: "E2E_COMMIT_FALHOU" });
+          }
           return original(...q);
         };
       }
@@ -112,18 +124,18 @@ if (process.argv[2] === "gravar") {
     return pool;
   };
   console.log("INICIO " + Date.now());
-  let out: { ok: boolean; erro?: string; fim: number };
+  let out: { ok: boolean; erro?: string; causa?: string; fim: number };
   try {
     await saveActiveOnlineGamePlayers(room, JSON.parse(json) as Seat[]);
     out = { ok: true, fim: Date.now() };
   } catch (error) {
-    out = { ok: false, erro: String((error as any)?.cause?.code ?? (error as any)?.code ?? (error as Error)?.message).slice(0, 120), fim: Date.now() };
+    out = { ok: false, erro: String((error as any)?.cause?.code ?? (error as any)?.code ?? (error as Error)?.message).slice(0, 120), causa: String((error as any)?.cause?.message ?? (error as Error)?.message ?? "").slice(0, 120), fim: Date.now() };
   }
   console.log("RESULT " + JSON.stringify(out));
   process.exit(0);
 }
 
-type Result = { ok: boolean; erro?: string; fim: number };
+type Result = { ok: boolean; erro?: string; causa?: string; fim: number };
 type Child = {
   started: Promise<number>;
   done: Promise<Result>;
@@ -186,7 +198,7 @@ function spawnChild(args: string[], opts: { barrierDir?: string; env?: NodeJS.Pr
         let result: unknown;
         try { result = JSON.parse(line.slice(7)); } catch { result = null; }
         const r = result as Partial<Result> | null;
-        const valid = !!r && typeof r === "object" && typeof r.ok === "boolean" && typeof r.fim === "number" && Number.isFinite(r.fim) && (r.erro === undefined || typeof r.erro === "string");
+        const valid = !!r && typeof r === "object" && typeof r.ok === "boolean" && typeof r.fim === "number" && Number.isFinite(r.fim) && (r.erro === undefined || typeof r.erro === "string") && (r.causa === undefined || typeof r.causa === "string");
         if (valid) doneResolve(r as Result);
         else doneReject(new Error(`resultado inválido do processo: ${line.slice(0, 80)}`));
       }
@@ -408,6 +420,119 @@ try {
     await assert.rejects(child.done, /sem resultado/);
   });
 
+  // Refazer a gravação (saveActiveOnlineGamePlayers), processo separado com pool próprio, como
+  // o servidor. Erros no INSERT vêm do banco de verdade: um gatilho da sala dá SIGNAL com o
+  // errno escolhido nas N primeiras vezes (contador numa tabela Aria, que não volta no
+  // rollback). Erro no COMMIT é simulado no filho (ROLLBACK de verdade + errno). Cada BEGIN do
+  // filho sai numa linha CONEXAO: o número de linhas é o número de transações.
+  const retryTrigger = `tt_e2e_refazer_${run}`;
+  const retryCounter = `tt_e2e_refazer_${run}`;
+  const retrySeats: Seat[] = first.map(p => ({ ...p, team: (p.team === "A" ? "B" : "A") as "A" | "B" }));
+  const armInsertFaults = async (errno: number, times: number) => {
+    // Assentos de partida gravados ANTES de armar o gatilho (senão o próprio teste dispara).
+    await saveActiveOnlineGamePlayers(code, first);
+    await conn.query(`DROP TRIGGER IF EXISTS \`${retryTrigger}\``);
+    await conn.query(`DROP TABLE IF EXISTS \`${retryCounter}\``);
+    await conn.query(`CREATE TABLE \`${retryCounter}\` (\`n\` INT NOT NULL, \`disparos\` INT NOT NULL DEFAULT 0) ENGINE=Aria`);
+    await conn.query(`INSERT INTO \`${retryCounter}\` (\`n\`) VALUES (?)`, [times]);
+    const signal = errno === 1644
+      ? "SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada nao elegivel'"
+      : `SIGNAL SQLSTATE '40001' SET MYSQL_ERRNO = ${Number(errno)}, MESSAGE_TEXT = @tt_e2e_msg`;
+    // A mensagem leva o número do disparo, para saber QUAL erro chegou a quem chamou.
+    await conn.query(`CREATE TRIGGER \`${retryTrigger}\` BEFORE INSERT ON \`activeOnlineGamePlayers\` FOR EACH ROW BEGIN IF NEW.roomCode = '${code}' AND (SELECT \`n\` FROM \`${retryCounter}\` LIMIT 1) > 0 THEN UPDATE \`${retryCounter}\` SET \`n\` = \`n\` - 1, \`disparos\` = \`disparos\` + 1; SET @tt_e2e_msg = CONCAT('falha simulada ${Number(errno)} disparo ', (SELECT \`disparos\` FROM \`${retryCounter}\` LIMIT 1)); ${signal}; END IF; END`);
+  };
+  const disarmFaults = async () => {
+    await conn.query(`DROP TRIGGER IF EXISTS \`${retryTrigger}\``);
+    await conn.query(`DROP TABLE IF EXISTS \`${retryCounter}\``);
+  };
+  const triggerFired = async () => Number(((await conn.query(`SELECT \`disparos\` FROM \`${retryCounter}\``))[0] as any)[0].disparos);
+  /** Grava retrySeats em `code` num processo separado; devolve resultado, transações e avisos. */
+  const saveInChild = async (env: NodeJS.ProcessEnv = {}) => {
+    const before = plain(await seatsOf());
+    const child = spawnChild(["gravar", code, JSON.stringify(retrySeats)], { env: { ...process.env, E2E_BARREIRA_DIR: "", ...env } });
+    const result = await child.done;
+    const closed = await child.closed;
+    const after = plain(await seatsOf());
+    return {
+      result,
+      before,
+      after,
+      transactions: (closed.out.match(/^CONEXAO \d+$/gm) ?? []).length,
+      commitFaults: (closed.out.match(/^COMMIT_FALHOU \d+$/gm) ?? []).length,
+      retries: closed.out.match(/transação desfeita pelo banco \(\d+\), tentativa \d+ de \d+/g) ?? [],
+    };
+  };
+  const retryLog = (label: string, r: Awaited<ReturnType<typeof saveInChild>>, extra: object = {}) =>
+    console.log(JSON.stringify({ refazer: { caso: label, resultado: r.result, transacoes: r.transactions, commitsQueFalharam: r.commitFaults, avisos: r.retries, assentosDepoisIguaisAosNovos: JSON.stringify(r.after) === JSON.stringify(plainSeats(retrySeats)), assentosDepoisIguaisAosDeAntes: JSON.stringify(r.after) === JSON.stringify(r.before), ...extra } }));
+
+  await check("refazer: 2 deadlocks no INSERT e depois sucesso = exatamente 3 transações", async () => {
+    await armInsertFaults(1213, 2);
+    try {
+      const r = await saveInChild();
+      const fired = await triggerFired();
+      retryLog("2 deadlocks + sucesso", r, { disparosDoGatilho: fired });
+      assert.equal(r.result.ok, true, `gravação: ${r.result.erro}`);
+      assert.equal(r.transactions, 3, "três transações (BEGIN)");
+      assert.equal(fired, 2, "o gatilho falhou o INSERT duas vezes");
+      assert.deepEqual(r.retries, ["transação desfeita pelo banco (1213), tentativa 2 de 3", "transação desfeita pelo banco (1213), tentativa 3 de 3"]);
+      assert.deepEqual(r.after, plainSeats(retrySeats), "no fim, os assentos novos");
+    } finally {
+      await disarmFaults();
+    }
+  });
+  await check("refazer: 3 deadlocks seguidos = erro propagado, sem 4ª tentativa, assentos de antes", async () => {
+    await armInsertFaults(1213, 99);
+    try {
+      const r = await saveInChild();
+      const fired = await triggerFired();
+      retryLog("3 deadlocks", r, { disparosDoGatilho: fired });
+      assert.equal(r.result.ok, false, "a 3ª falha chega a quem chamou");
+      assert.equal(r.result.erro, "ER_LOCK_DEADLOCK", "o erro propagado é o deadlock");
+      assert.equal(r.result.causa, "falha simulada 1213 disparo 3", "o erro propagado é o da 3ª tentativa");
+      assert.equal(r.transactions, 3, "exatamente três transações, sem uma quarta");
+      assert.equal(fired, 3, "o gatilho disparou três vezes");
+      assert.equal(r.retries.length, 2, "dois avisos de refazer (tentativas 2 e 3)");
+      assert.deepEqual(r.after, r.before, "os assentos confirmados antes continuam");
+    } finally {
+      await disarmFaults();
+    }
+  });
+  await check("refazer: erro não elegível no INSERT = uma transação só, assentos de antes", async () => {
+    await armInsertFaults(1644, 99);
+    try {
+      const r = await saveInChild();
+      const fired = await triggerFired();
+      retryLog("erro não elegível (1644)", r, { disparosDoGatilho: fired });
+      assert.equal(r.result.ok, false, "o erro chega a quem chamou");
+      assert.equal(r.transactions, 1, "uma transação só");
+      assert.equal(fired, 1, "o gatilho disparou uma vez");
+      assert.deepEqual(r.retries, [], "nenhum aviso de refazer");
+      assert.deepEqual(r.after, r.before, "os assentos confirmados antes continuam");
+    } finally {
+      await disarmFaults();
+    }
+  });
+  await check("refazer: conflito 9007 no COMMIT = nova transação completa", async () => {
+    await saveActiveOnlineGamePlayers(code, first);
+    const r = await saveInChild({ E2E_FALHA_COMMIT: "9007:1" });
+    retryLog("9007 no COMMIT, 1 vez", r);
+    assert.equal(r.result.ok, true, `gravação: ${r.result.erro}`);
+    assert.equal(r.commitFaults, 1, "um COMMIT falhou");
+    assert.equal(r.transactions, 2, "duas transações (a do COMMIT que falhou e a nova)");
+    assert.deepEqual(r.retries, ["transação desfeita pelo banco (9007), tentativa 2 de 3"]);
+    assert.deepEqual(r.after, plainSeats(retrySeats), "no fim, os assentos novos");
+  });
+  await check("refazer: 9007 em todos os COMMITs = erro propagado, 3 transações, assentos de antes", async () => {
+    await saveActiveOnlineGamePlayers(code, first);
+    const r = await saveInChild({ E2E_FALHA_COMMIT: "9007:99" });
+    retryLog("9007 no COMMIT, sempre", r);
+    assert.equal(r.result.ok, false, "a 3ª falha chega a quem chamou");
+    assert.equal(r.commitFaults, 3, "três COMMITs falharam");
+    assert.equal(r.result.causa, "falha simulada no COMMIT (9007) disparo 3", "o erro propagado é o da 3ª tentativa");
+    assert.equal(r.transactions, 3, "exatamente três transações, sem uma quarta");
+    assert.deepEqual(r.after, r.before, "os assentos confirmados antes continuam");
+  });
+
   try {
     // O INSERT dos assentos novos falha (gatilho só nesta sala).
     await conn.query(`CREATE TRIGGER \`${trigger}\` BEFORE INSERT ON \`activeOnlineGamePlayers\` FOR EACH ROW BEGIN IF NEW.roomCode = '${code}' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar os assentos'; END IF; END`);
@@ -608,6 +733,8 @@ try {
   }
 } finally {
   await conn.query(`DROP TRIGGER IF EXISTS \`${trigger}\``);
+  await conn.query(`DROP TRIGGER IF EXISTS \`tt_e2e_refazer_${run}\``);
+  await conn.query(`DROP TABLE IF EXISTS \`tt_e2e_refazer_${run}\``);
   await conn.query("DELETE FROM `activeOnlineGamePlayers` WHERE `roomCode` IN (?)", [[code, code2, code3, fence]]);
   await conn.query("DELETE FROM `activeOnlineGames` WHERE `roomCode` IN (?)", [[code, code2, code3, fence]]);
   fs.rmSync(barrierDir, { recursive: true, force: true });
