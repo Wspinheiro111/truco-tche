@@ -61,8 +61,9 @@ describe("1×1 entre instâncias: servidor", () => {
   });
 
   it("o fim gravado por outra instância chega aos jogadores desta, uma vez, sem gravar resultado", () => {
-    const deliver = between(server, "async function deliverPersistedFinish(", "/** O game_over de uma partida 1×1 encerrada");
-    expect(deliver).toContain("if (room.finishDelivered) return;");
+    const deliver = between(server, "async function deliverPersistedFinish(", "/**\n * Entrega a esta conexão o fim gravado");
+    // Rodada 8: a reserva da entrega vem antes de qualquer await (a rodada 7 só conferia a marca).
+    expect(deliver).toContain("if (room.finishDelivered || room.finishDelivering) return;");
     expect(deliver).toContain('emit("game_over", finish)');
     expect(deliver).not.toContain("recordOnlineResult");
     expect(deliver).not.toContain("settleOnlineResult");
@@ -87,9 +88,11 @@ describe("1×1 entre instâncias: servidor", () => {
     expect(adopt).toContain('scheduleNextHand(io, room, "next_hand:resume")');
     const sync = between(server, 'socket.on("sync_game_state"', '// ── Disconnect ──');
     expect(sync).toContain("adoptStartedCopy(io, room)");
-    expect(sync).toContain("persistedFinishEvent(table)");
+    expect(sync).toContain("deliverTableFinishToSocket(socket, user.userId");
     // Só quem jogou a partida recebe o fim gravado.
-    expect(sync).toContain("table.player1Id === user.userId || table.player2Id === user.userId");
+    const toSocket = between(server, "async function deliverTableFinishToSocket(", "/** O game_over de uma partida 1×1 encerrada");
+    expect(toSocket).toContain("persistedFinishEvent(table)");
+    expect(toSocket).toContain("table.player1Id !== userId && table.player2Id !== userId");
     const reconnect = between(server, 'socket.on("reconnect_game"', '// ── Authoritative sync');
     expect(reconnect).toContain("adoptStartedCopy(io, room)");
     expect(reconnect).toContain("deliverPersistedFinish(io, room)");

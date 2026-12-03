@@ -11,7 +11,7 @@
  *   DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco node scripts/repro-1v1-duas-instancias.mjs [cenário...]
  *
  * Cenários: proxima-mao, cronometro-antigo, fim-noutra-instancia, fim-e-cronometro-antigo,
- * fim-diferente, espera-vencida, tempo-valido-nas-duas, todos (padrão).
+ * fim-diferente, espera-vencida, tempo-valido-nas-duas, mesa-anterior-com-final-ativa, todos (padrão).
  * Sai com 1 se algum cenário encontrar o defeito. Só usa banco local descartável.
  */
 import { io } from "socket.io-client";
@@ -330,6 +330,89 @@ async function scenarioValidTimeoutOnBoth() {
   } finally { table.host.close(); table.guest.close(); }
 }
 
+/**
+ * mesa-anterior-com-final-ativa (rodada 8): a partida A acaba em X; o anfitrião, que na
+ * outra instância (Y) ainda não soube, já tem uma partida B ativa (aberta por outra conexão
+ * dele). O cliente pede a mesa A à Y (sync_game_state com roomCode de A, como o
+ * enterTournamentMatch antes de sentar na próxima mesa). Tem de receber o fim de A (uma vez,
+ * com a sala de A) e, depois, o estado de B. Um terceiro, sem lugar em A, não recebe o fim de A.
+ */
+async function scenarioPreviousTableWithActiveFinal() {
+  const table = await openTable();
+  const extras = [];
+  try {
+    let guard = 0;
+    while (guard++ < 40) {
+      const snap = await snapshot(table.code);
+      if (snap.status !== "active") break;
+      if (snap.state.phase === "between_hands") { await sleep(1_800); continue; }
+      if (snap.state.phase === "playing" && snap.state.turn === "p1") {
+        await table.host.sync();
+        const truco = await table.host.emit("call_truco");
+        if (!truco?.ok) { await playTurn(table); continue; }
+        await table.guest.sync();
+        const refused = await table.guest.emit("refuse_truco");
+        if (!refused?.ok) throw new Error(`recusa falhou: ${JSON.stringify(refused)}`);
+        continue;
+      }
+      if (snap.state.phase === "playing") { await playTurn(table); continue; }
+      throw new Error(`fase inesperada ${snap.state.phase}`);
+    }
+    const finished = await snapshot(table.code);
+    if (finished.status !== "finished") throw new Error("a mesa A não acabou");
+    // O anfitrião abre a mesa B por outra conexão (em X, que já soltou a mesa A).
+    const host2 = await new Seat("anfitrião#2@X", X_URL, table.host.user, table.host.cookie).connect();
+    extras.push(host2);
+    const guestReg2 = await newUser("conv2");
+    const guest2 = await new Seat("convidado2@X", X_URL, guestReg2.data.user, guestReg2.cookie).connect();
+    extras.push(guest2);
+    const roomB = await host2.emit("create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+    if (!roomB?.code) throw new Error(`mesa B não abriu: ${JSON.stringify(roomB)}`);
+    const joinedB = await guest2.emit("join_room", { code: roomB.code });
+    if (!joinedB?.success) throw new Error(`entrada na B falhou: ${JSON.stringify(joinedB)}`);
+    for (let i = 0; i < 80 && !(await snapshot(roomB.code)); i++) await sleep(50);
+    // Um terceiro, com partida própria (C), pede a mesa A: não pode receber o fim dela.
+    const [strangerReg, strangerFoeReg] = [await newUser("terc"), await newUser("terc2")];
+    const stranger = await new Seat("terceiro@Y", Y_URL, strangerReg.data.user, strangerReg.cookie).connect();
+    extras.push(stranger);
+    const strangerFoe = await new Seat("terceiro-adv@X", X_URL, strangerFoeReg.data.user, strangerFoeReg.cookie).connect();
+    extras.push(strangerFoe);
+    const roomC = await stranger.emit("create_room", { mode: "1v1", stakeTier: "amistoso", region: "43" });
+    await strangerFoe.emit("join_room", { code: roomC.code });
+    for (let i = 0; i < 80 && !(await snapshot(roomC.code)); i++) await sleep(50);
+
+    const since = Date.now();
+    // Conexão antiga do anfitrião (em Y), que não soube do fim de A.
+    const reply = await table.host.emit("sync_game_state", { roomCode: table.code });
+    for (let i = 0; i < 40 && !table.host.received("game_state", since).length; i++) await sleep(25);
+    // Duas chamadas seguidas e concorrentes: o fim de A não pode se repetir na mesma conexão.
+    await Promise.all([table.host.emit("sync_game_state", { roomCode: table.code }), table.host.emit("sync_game_state", { roomCode: table.code })]);
+    await sleep(600);
+    const strangerReply = await stranger.emit("sync_game_state", { roomCode: table.code });
+    await sleep(600);
+    // Reconexão: uma conexão nova do anfitrião (a antiga caiu) pede a mesa A e recebe o fim
+    // de novo, uma vez. Um terceiro sem partida nenhuma pede a A e não recebe nada.
+    const reconnected = await new Seat("anfitrião-reconectado@Y", Y_URL, table.host.user, table.host.cookie).connect();
+    extras.push(reconnected);
+    await reconnected.emit("sync_game_state", { roomCode: table.code });
+    await reconnected.emit("sync_game_state", { roomCode: table.code });
+    const loneReg = await newUser("sem-mesa");
+    const lone = await new Seat("sem-mesa@Y", Y_URL, loneReg.data.user, loneReg.cookie).connect();
+    extras.push(lone);
+    const loneReply = await lone.emit("sync_game_state", { roomCode: table.code });
+    await sleep(600);
+    const reconnectedOver = reconnected.received("game_over").filter(e => e.data?.roomCode === table.code);
+    const loneOver = lone.received("game_over");
+    const overA = table.host.received("game_over", since).filter(e => e.data?.roomCode === table.code);
+    const stateB = table.host.received("game_state", since).filter(e => e.data?.roomCode === roomB.code);
+    const strangerOver = stranger.received("game_over", since).filter(e => e.data?.roomCode === table.code);
+    const winnerOk = overA.every(e => e.data.winner === finished.state.winner && JSON.stringify(e.data.score) === JSON.stringify(finished.state.score));
+    const [[matchRows]] = await db.query("SELECT COUNT(*) AS total FROM onlineMatches WHERE roomCode = ?", [table.code]);
+    report("mesa-anterior-com-final-ativa", overA.length !== 1 || !winnerOk || stateB.length < 1 || strangerOver.length > 0 || reconnectedOver.length !== 1 || loneOver.length > 0 || Number(matchRows.total) > 1,
+      `mesa A ${finished.status} vencedor ${finished.state.winner} placar ${JSON.stringify(finished.state.score)}; anfitrião@Y (com a B ativa) pediu a A: ${JSON.stringify(reply)}; game_over da A recebido ${overA.length}x (esperado 1), estados da B ${stateB.length}x; terceiro com partida própria recebeu o fim da A ${strangerOver.length}x (resposta ${JSON.stringify(strangerReply)}); terceiro sem partida ${loneOver.length}x (resposta ${JSON.stringify(loneReply)}); conexão nova do anfitrião recebeu o fim da A ${reconnectedOver.length}x; partidas gravadas da A: ${matchRows.total}`);
+  } finally { table.host.close(); table.guest.close(); for (const seat of extras) seat.close(); }
+}
+
 const scenarios = {
   "proxima-mao": scenarioNextHand,
   "cronometro-antigo": scenarioStaleTimer,
@@ -338,6 +421,7 @@ const scenarios = {
   "fim-diferente": scenarioDifferentFinish,
   "espera-vencida": scenarioWaitExpired,
   "tempo-valido-nas-duas": scenarioValidTimeoutOnBoth,
+  "mesa-anterior-com-final-ativa": scenarioPreviousTableWithActiveFinal,
 };
 const wanted = process.argv.slice(2).filter(a => a !== "todos");
 for (const name of wanted.length ? wanted : Object.keys(scenarios)) {

@@ -85,6 +85,8 @@ interface RoomData {
   nextHandTimer?: ReturnType<typeof setTimeout> | null;
   /** O fim gravado já foi entregue aos jogadores desta instância. */
   finishDelivered?: boolean;
+  /** Uma entrega do fim gravado está em andamento nesta cópia (a segunda chamada espera a primeira). */
+  finishDelivering?: boolean;
   /** O que a última gravação perdida para outra instância deixou na sala: versão e evento. */
   adopted?: { version: number; eventId: string | null } | null;
 }
@@ -118,6 +120,8 @@ const matchmakingQueue: { socketId: string; userId: number; userName: string; mo
 const socketToRoom = new Map<string, string>(); // socketId -> roomCode
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
+/** Mesas 1×1 cujo fim gravado já foi entregue a cada conexão (socketId -> salas); some na desconexão. */
+const finishSentToSocket = new Map<string, Set<string>>();
 let socketIo: Server | null = null;
 
 export type RulesTestFailureAlert = {
@@ -2249,29 +2253,19 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!user) return cb?.({ error: "Authentication required" });
 
       const snapshot = await snapshotForUser(user.userId);
+      // A mesa 1×1 que o cliente diz ocupar acabou, possivelmente noutra instância: o fim
+      // gravado chega por aqui (P2-17-18). Só para quem jogou essa partida.
+      const asked = typeof data?.roomCode === "string" ? data.roomCode.toUpperCase().slice(0, 12) : null;
+      if (snapshot && snapshot.status === "active" && asked && asked !== snapshot.roomCode) {
+        // Rodada 8: o jogador já tem outra partida ativa (a próxima do campeonato), mas pediu
+        // a mesa anterior. O fim dela é entregue primeiro, e a sincronização segue com a ativa.
+        await deliverTableFinishToSocket(socket, user.userId, asked);
+      }
       if (!snapshot || snapshot.status !== "active") {
         const code = socketToRoom.get(socket.id);
         const finished = code && await getActiveOnlineGameByRoom(code);
-        // A mesa 1×1 que o cliente diz ocupar acabou, possivelmente noutra instância: o fim
-        // gravado chega por aqui (P2-17-18). Só para quem jogou essa partida.
-        const asked = typeof data?.roomCode === "string" ? data.roomCode.toUpperCase().slice(0, 12) : null;
         const tableCode = asked ?? code;
-        const table = tableCode ? (finished && finished.roomCode === tableCode ? finished : await getActiveOnlineGameByRoom(tableCode)) : null;
-        const tableFinish = table && table.status === "finished" && (table.player1Id === user.userId || table.player2Id === user.userId)
-          ? persistedFinishEvent(table) : null;
-        if (table && tableFinish) {
-          const local = rooms.get(table.roomCode);
-          if (local) {
-            adoptFinishedState(local, table);
-            clearTurnTimer(local);
-            cancelNextHand(local);
-            local.gameEnded = true;
-            local.finishDelivered = true;
-          }
-          if (socketToRoom.get(socket.id) === table.roomCode) socketToRoom.delete(socket.id);
-          if (userToRoom.get(user.userId) === table.roomCode) userToRoom.delete(user.userId);
-          await socket.leave(table.roomCode);
-          socket.emit("game_over", tableFinish);
+        if (await deliverTableFinishToSocket(socket, user.userId, tableCode, finished || null)) {
           return cb?.({ finished: true });
         }
         if (finished && finished.status === "finished" && finished.lastEventId === "leave_match") {
@@ -2335,6 +2329,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
     // ── Disconnect ──
     socket.on("disconnect", () => {
+      finishSentToSocket.delete(socket.id);
       const roomCode = socketToRoom.get(socket.id);
       if (roomCode) {
         const room = rooms.get(roomCode);
@@ -2980,22 +2975,65 @@ function cancelNextHand(room: RoomData) {
  * resultado. O registro do resultado fica com a obrigação gravada no snapshot final (a
  * instância que encerrou ou a varredura), então nada é gravado aqui.
  */
-async function deliverPersistedFinish(io: Server, room: RoomData) {
+export async function deliverPersistedFinish(io: Server, room: RoomData) {
   clearTurnTimer(room);
   cancelNextHand(room);
-  if (room.finishDelivered) return;
-  const row = await getActiveOnlineGameByRoom(room.code);
-  if (!row || row.status !== "finished") return;
-  const finish = persistedFinishEvent(row);
-  if (!finish) return;
-  adoptFinishedState(room, row);
-  room.finishDelivered = true;
-  room.gameEnded = true;
-  io.to(room.code).emit("game_over", finish);
-  for (const id of [room.userMap.p1, room.userMap.p2]) {
-    if (userToRoom.get(id) === room.code) userToRoom.delete(id);
+  // A entrega é reservada antes de qualquer await: duas chamadas concorrentes (cronômetro,
+  // sincronização, retorno do jogador) passavam juntas pela conferência de `finishDelivered`
+  // e entregavam o mesmo fim duas vezes. A segunda sai; se a primeira não achar fim gravado,
+  // a reserva é solta e uma chamada seguinte ainda pode entregar.
+  if (room.finishDelivered || room.finishDelivering) return;
+  room.finishDelivering = true;
+  try {
+    const row = await getActiveOnlineGameByRoom(room.code);
+    if (!row || row.status !== "finished") return;
+    const finish = persistedFinishEvent(row);
+    if (!finish) return;
+    adoptFinishedState(room, row);
+    room.finishDelivered = true;
+    room.gameEnded = true;
+    io.to(room.code).emit("game_over", finish);
+    for (const id of [room.userMap.p1, room.userMap.p2]) {
+      if (userToRoom.get(id) === room.code) userToRoom.delete(id);
+    }
+    setTimeout(() => { if (rooms.get(room.code) === room) rooms.delete(room.code); }, 30000);
+  } finally {
+    room.finishDelivering = false;
   }
-  setTimeout(() => { if (rooms.get(room.code) === room) rooms.delete(room.code); }, 30000);
+}
+
+/**
+ * Entrega a esta conexão o fim gravado da mesa 1×1 `tableCode`, se ela acabou e o jogador
+ * jogou nela (P2-17-18, rodada 8). Vale para a mesa pedida pelo cliente mesmo quando ele já
+ * tem outra partida ativa: o cliente fecha a mesa anterior antes de sentar na próxima. Quem
+ * não jogou a partida não recebe nada. A mesma conexão não recebe o mesmo fim duas vezes (as
+ * sincronizações chegam em sequência e em paralelo); uma conexão nova, depois de uma
+ * reconexão, recebe de novo. Devolve se há fim gravado dessa mesa para esse jogador.
+ */
+async function deliverTableFinishToSocket(socket: Socket, userId: number, tableCode: string | null | undefined, known?: Awaited<ReturnType<typeof getActiveOnlineGameByRoom>> | null): Promise<boolean> {
+  if (!tableCode) return false;
+  const table = known && known.roomCode === tableCode ? known : await getActiveOnlineGameByRoom(tableCode);
+  if (!table || table.status !== "finished" || (table.player1Id !== userId && table.player2Id !== userId)) return false;
+  const finish = persistedFinishEvent(table);
+  if (!finish) return false;
+  // Reserva antes de qualquer await: duas sincronizações em paralelo não emitem as duas.
+  const sent = finishSentToSocket.get(socket.id) ?? new Set<string>();
+  finishSentToSocket.set(socket.id, sent);
+  const alreadySent = sent.has(table.roomCode);
+  sent.add(table.roomCode);
+  const local = rooms.get(table.roomCode);
+  if (local) {
+    adoptFinishedState(local, table);
+    clearTurnTimer(local);
+    cancelNextHand(local);
+    local.gameEnded = true;
+    local.finishDelivered = true;
+  }
+  if (socketToRoom.get(socket.id) === table.roomCode) socketToRoom.delete(socket.id);
+  if (userToRoom.get(userId) === table.roomCode) userToRoom.delete(userId);
+  await socket.leave(table.roomCode);
+  if (!alreadySent) socket.emit("game_over", finish);
+  return true;
 }
 
 /** O game_over de uma partida 1×1 encerrada, lido do snapshot final gravado. */
