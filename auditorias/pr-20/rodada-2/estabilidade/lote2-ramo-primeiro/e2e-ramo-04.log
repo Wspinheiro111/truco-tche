@@ -1,0 +1,15 @@
+acesso — cadastro, senha curta recusada, sessão após recarregar, saída, senha errada e login
+acesso — conta antiga entrou com o PIN no campo de senha
+acesso — WhatsApp só registra pelo botão e a retirada funciona
+Gauchão — partida aberta e cartas jogadas com Enter e Espaço
+imagem — 7 de Espadas sem arte mostra o texto na mão e na mesa; as outras 1 seguem com a arte
+1v1 — sala EA24 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 46 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}

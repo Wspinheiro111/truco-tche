@@ -1,0 +1,657 @@
+1v1 — sala L6UC criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 55 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 54 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "main", "n": 1, "ordem": 1, "passou": true, "segundos": 52.5, "motivo": ""}
+1v1 — sala QZCH criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 56 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 58 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 11}
+{"lado": "ramo", "n": 1, "ordem": 2, "passou": true, "segundos": 54.4, "motivo": ""}
+1v1 — sala PE97 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 53 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "ramo", "n": 2, "ordem": 1, "passou": true, "segundos": 49.5, "motivo": ""}
+1v1 — sala Y7EU criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 53 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 11}
+{"lado": "main", "n": 2, "ordem": 2, "passou": true, "segundos": 53.1, "motivo": ""}
+1v1 — sala GCG2 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: empate"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+{"lado": "main", "n": 3, "ordem": 1, "passou": false, "segundos": 45.6, "motivo": "1v1 p2: faltam vazas da mão no histórico: {'n': 2, 'room': 'GCG2', 'hand': 'p1', 'reloads': 0, 'tags': ['2ª vaza: tua']}"}
+1v1 — sala CB3V criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 49 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 47 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}
+{"lado": "ramo", "n": 3, "ordem": 2, "passou": true, "segundos": 49.5, "motivo": ""}
+1v1 — sala HDME criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 52 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 9}
+{"lado": "ramo", "n": 4, "ordem": 1, "passou": true, "segundos": 50.3, "motivo": ""}
+1v1 — sala KCSF criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 57 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 56 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 11, 'p2': 12}
+{"lado": "main", "n": 4, "ordem": 2, "passou": true, "segundos": 53.5, "motivo": ""}
+1v1 — sala ETW6 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 44 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 42 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "main", "n": 5, "ordem": 1, "passou": true, "segundos": 44.8, "motivo": ""}
+1v1 — sala EKAW criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 49 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 48 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "ramo", "n": 5, "ordem": 2, "passou": true, "segundos": 48.0, "motivo": ""}
+1v1 — sala P3JH criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 44 vazas conferidas no histórico logo após o resultado
+{"lado": "ramo", "n": 6, "ordem": 1, "passou": false, "segundos": 42.1, "motivo": "1v1 p2: faltam vazas da mão no histórico: {'n': 2, 'room': 'P3JH', 'hand': 'p2', 'reloads': 0, 'tags': ['2ª vaza: tua']}"}
+1v1 — sala FSS2 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 37 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 35 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 5}
+{"lado": "main", "n": 6, "ordem": 2, "passou": true, "segundos": 38.2, "motivo": ""}
+1v1 — sala 64RH criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 57 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 11}
+{"lado": "main", "n": 7, "ordem": 1, "passou": true, "segundos": 52.4, "motivo": ""}
+1v1 — sala AVXE criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 38 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 39 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 6, 'p2': 12}
+{"lado": "ramo", "n": 7, "ordem": 2, "passou": true, "segundos": 42.3, "motivo": ""}
+1v1 — sala L8GM criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 50 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 52 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 8}
+{"lado": "ramo", "n": 8, "ordem": 1, "passou": true, "segundos": 50.1, "motivo": ""}
+1v1 — sala 2A6J criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 44 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 43 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "main", "n": 8, "ordem": 2, "passou": true, "segundos": 44.9, "motivo": ""}
+1v1 — sala 2Y3Z criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 51 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 53 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "main", "n": 9, "ordem": 1, "passou": true, "segundos": 49.8, "motivo": ""}
+1v1 — sala ZKC9 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 45 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "ramo", "n": 9, "ordem": 2, "passou": true, "segundos": 48.5, "motivo": ""}
+1v1 — sala G6G7 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 52 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}
+{"lado": "ramo", "n": 10, "ordem": 1, "passou": true, "segundos": 51.1, "motivo": ""}
+1v1 — sala QRZ2 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 38 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 37 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 5, 'p2': 12}
+{"lado": "main", "n": 10, "ordem": 2, "passou": true, "segundos": 37.6, "motivo": ""}
+1v1 — sala HVWU criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 52 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 53 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "main", "n": 11, "ordem": 1, "passou": true, "segundos": 54.3, "motivo": ""}
+1v1 — sala 77N6 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 44 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 43 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "ramo", "n": 11, "ordem": 2, "passou": true, "segundos": 43.5, "motivo": ""}
+1v1 — sala H45U criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 48 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 49 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 11, 'p2': 12}
+{"lado": "ramo", "n": 12, "ordem": 1, "passou": true, "segundos": 50.6, "motivo": ""}
+1v1 — sala P8RL criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 35 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 33 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 4}
+{"lado": "main", "n": 12, "ordem": 2, "passou": true, "segundos": 38.3, "motivo": ""}
+1v1 — sala Z738 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 46 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 44 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "main", "n": 13, "ordem": 1, "passou": true, "segundos": 48.1, "motivo": ""}
+1v1 — sala ACL3 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 34 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 33 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 4}
+{"lado": "ramo", "n": 13, "ordem": 2, "passou": true, "segundos": 39.5, "motivo": ""}
+1v1 — sala F2FU criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 49 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 47 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "ramo", "n": 14, "ordem": 1, "passou": true, "segundos": 47.0, "motivo": ""}
+1v1 — sala 5AS7 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 51 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "main", "n": 14, "ordem": 2, "passou": true, "segundos": 54.1, "motivo": ""}
+1v1 — sala 44A9 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 52 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "main", "n": 15, "ordem": 1, "passou": true, "segundos": 49.0, "motivo": ""}
+1v1 — sala QVXU criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 42 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 44 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 7, 'p2': 12}
+{"lado": "ramo", "n": 15, "ordem": 2, "passou": true, "segundos": 46.4, "motivo": ""}
+1v1 — sala ST9D criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 48 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "ramo", "n": 16, "ordem": 1, "passou": true, "segundos": 45.8, "motivo": ""}
+1v1 — sala RMD3 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 51 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 52 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "main", "n": 16, "ordem": 2, "passou": true, "segundos": 49.2, "motivo": ""}
+1v1 — sala YMXG criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 41 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 39 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 6}
+{"lado": "main", "n": 17, "ordem": 1, "passou": true, "segundos": 43.9, "motivo": ""}
+1v1 — sala 7RZE criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 51 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 53 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "ramo", "n": 17, "ordem": 2, "passou": true, "segundos": 48.1, "motivo": ""}
+1v1 — sala GAFS criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 56 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 54 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}
+{"lado": "ramo", "n": 18, "ordem": 1, "passou": true, "segundos": 52.2, "motivo": ""}
+1v1 — sala QKMN criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 44 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 45 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "main", "n": 18, "ordem": 2, "passou": true, "segundos": 47.3, "motivo": ""}
+1v1 — sala UTNP criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 54 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 52 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "main", "n": 19, "ordem": 1, "passou": true, "segundos": 53.5, "motivo": ""}
+1v1 — sala FAUE criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 39 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 38 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 6, 'p2': 12}
+{"lado": "ramo", "n": 19, "ordem": 2, "passou": true, "segundos": 40.9, "motivo": ""}
+1v1 — sala PF8T criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 49 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "ramo", "n": 20, "ordem": 1, "passou": true, "segundos": 48.6, "motivo": ""}
+1v1 — sala K4XM criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 34 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 32 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 3}
+{"lado": "main", "n": 20, "ordem": 2, "passou": true, "segundos": 37.6, "motivo": ""}
+1v1 — sala WDPM criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 53 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}
+{"lado": "main", "n": 21, "ordem": 1, "passou": true, "segundos": 49.3, "motivo": ""}
+1v1 — sala XZTG criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 50 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 49 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 11}
+{"lado": "ramo", "n": 21, "ordem": 2, "passou": true, "segundos": 49.8, "motivo": ""}
+1v1 — sala SDSH criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 45 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 8}
+{"lado": "ramo", "n": 22, "ordem": 1, "passou": true, "segundos": 46.5, "motivo": ""}
+1v1 — sala FHYK criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 42 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 43 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 7, 'p2': 12}
+{"lado": "main", "n": 22, "ordem": 2, "passou": true, "segundos": 44.4, "motivo": ""}
+1v1 — sala 2PAU criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 48 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "main", "n": 23, "ordem": 1, "passou": true, "segundos": 51.4, "motivo": ""}
+1v1 — sala MELY criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: empate']
+1v1 — p1: 40 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 38 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 5}
+{"lado": "ramo", "n": 23, "ordem": 2, "passou": true, "segundos": 39.2, "motivo": ""}
+1v1 — sala 8C45 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: empate"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 40 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 38 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 6}
+{"lado": "ramo", "n": 24, "ordem": 1, "passou": true, "segundos": 45.1, "motivo": ""}
+1v1 — sala KZZ4 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 41 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 42 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 6}
+{"lado": "main", "n": 24, "ordem": 2, "passou": true, "segundos": 42.9, "motivo": ""}
+1v1 — sala XE9B criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 54 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 11, 'p2': 12}
+{"lado": "main", "n": 25, "ordem": 1, "passou": true, "segundos": 53.7, "motivo": ""}
+1v1 — sala RQY7 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 43 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 44 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "ramo", "n": 25, "ordem": 2, "passou": true, "segundos": 47.1, "motivo": ""}
+1v1 — sala SSPJ criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 51 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 49 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}
+{"lado": "ramo", "n": 26, "ordem": 1, "passou": true, "segundos": 49.4, "motivo": ""}
+1v1 — sala YCKQ criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 45 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 46 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}
+{"lado": "main", "n": 26, "ordem": 2, "passou": true, "segundos": 47.6, "motivo": ""}
+1v1 — sala WJUG criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 1"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 39 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 37 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 5}
+{"lado": "main", "n": 27, "ordem": 1, "passou": true, "segundos": 39.3, "motivo": ""}
+1v1 — sala M83W criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: empate"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 56 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 55 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 11, 'p2': 12}
+{"lado": "ramo", "n": 27, "ordem": 2, "passou": true, "segundos": 50.8, "motivo": ""}
+1v1 — sala 25AN criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: empate"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 30 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 31 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 3, 'p2': 12}
+{"lado": "ramo", "n": 28, "ordem": 1, "passou": true, "segundos": 38.1, "motivo": ""}
+1v1 — sala MSSC criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 0, 'p2': 1}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 50 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 52 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 9}
+{"lado": "main", "n": 28, "ordem": 2, "passou": true, "segundos": 51.5, "motivo": ""}
+1v1 — sala 3EB7 criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 2']
+1v1 — p1: 55 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 53 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 11}
+{"lado": "main", "n": 29, "ordem": 1, "passou": true, "segundos": 57.2, "motivo": ""}
+1v1 — sala 5W8E criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 48 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 49 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}
+{"lado": "ramo", "n": 29, "ordem": 2, "passou": true, "segundos": 53.9, "motivo": ""}
+1v1 — sala YLTL criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: Online 2"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 47 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 48 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "ramo", "n": 30, "ordem": 1, "passou": true, "segundos": 47.4, "motivo": ""}
+1v1 — sala TRMZ criada e aceita, os dois receberam três cartas
+1v1 — p1 recarregou com uma carta na mesa e recuperou a partida
+1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram
+1v1 — correu do Truco na vaza 2: placar {'p1': 1, 'p2': 0}
+1v1 — recarregou depois da 1ª vaza para conferir a numeração da 2ª
+1v1 — depois de recarregar, a vaza seguinte apareceu como "2ª vaza: tua"
+1v1 — a conexão caiu e voltou no meio da mão; o histórico ficou igual: ['1ª vaza: Online 1']
+1v1 — p1: 49 vazas conferidas no histórico logo após o resultado
+1v1 — p2: 50 vazas conferidas no histórico logo após o resultado
+1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}
+{"lado": "main", "n": 30, "ordem": 2, "passou": true, "segundos": 46.4, "motivo": ""}
+FIM

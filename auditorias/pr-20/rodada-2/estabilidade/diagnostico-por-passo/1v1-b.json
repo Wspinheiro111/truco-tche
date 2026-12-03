@@ -1,0 +1,482 @@
+[
+ {
+  "lado": "main",
+  "n": 1,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 52.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 1,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 54.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 2,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 2,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 53.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 3,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 45.6,
+  "motivo": "1v1 p2: faltam vazas da mão no histórico: {'n': 2, 'room': 'GCG2', 'hand': 'p1', 'reloads': 0, 'tags': ['2ª vaza: tua']}"
+ },
+ {
+  "lado": "ramo",
+  "n": 3,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 49.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 4,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 50.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 4,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 53.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 5,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 44.8,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 5,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 48.0,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 6,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 42.1,
+  "motivo": "1v1 p2: faltam vazas da mão no histórico: {'n': 2, 'room': 'P3JH', 'hand': 'p2', 'reloads': 0, 'tags': ['2ª vaza: tua']}"
+ },
+ {
+  "lado": "main",
+  "n": 6,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 38.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 7,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 52.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 7,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 42.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 8,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 50.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 8,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 44.9,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 9,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.8,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 9,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 48.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 10,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 51.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 10,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 37.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 11,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 54.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 11,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 43.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 12,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 50.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 12,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 38.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 13,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 48.1,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 13,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 39.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 14,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 47.0,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 14,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 54.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 15,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.0,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 15,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 46.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 16,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 45.8,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 16,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 49.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 17,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 43.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 17,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 48.1,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 18,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 52.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 18,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 47.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 19,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 53.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 19,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 40.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 20,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 48.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 20,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 37.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 21,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 21,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 49.8,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 22,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 46.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 22,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 44.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 23,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 51.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 23,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 39.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 24,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 45.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 24,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 42.9,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 25,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 53.7,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 25,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 47.1,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 26,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 26,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 47.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 27,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 39.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 27,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 50.8,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 28,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 38.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 28,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 51.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 29,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 57.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 29,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 53.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 30,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 47.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 30,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 46.4,
+  "motivo": ""
+ }
+]

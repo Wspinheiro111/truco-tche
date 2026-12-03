@@ -1,0 +1,34 @@
+visitante-sem-historico | nativo | 100% | 11 larguras | ok
+visitante-sem-historico | nativo | 125% | 11 larguras | ok
+visitante-sem-historico | nativo | 150% | 11 larguras | ok
+visitante-sem-historico | nativo | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-266
+visitante-sem-historico | sem | 100% | 11 larguras | ok
+visitante-sem-historico | sem | 125% | 11 larguras | ok
+visitante-sem-historico | sem | 150% | 11 larguras | ok
+visitante-sem-historico | sem | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-266
+jogador | nativo | 100% | 11 larguras | ok
+jogador | nativo | 125% | 11 larguras | ok
+jogador | nativo | 150% | 11 larguras | ok
+jogador | nativo | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+jogador | sem | 100% | 11 larguras | ok
+jogador | sem | 125% | 11 larguras | ok
+jogador | sem | 150% | 11 larguras | ok
+jogador | sem | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+admin | nativo | 100% | 11 larguras | ok
+admin | nativo | 125% | 11 larguras | ok
+admin | nativo | 150% | 11 larguras | ok
+admin | nativo | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+admin | sem | 100% | 11 larguras | ok
+admin | sem | 125% | 11 larguras | ok
+admin | sem | 150% | 11 larguras | ok
+admin | sem | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+extenso | nativo | 100% | 11 larguras | ok
+extenso | nativo | 125% | 11 larguras | ok
+extenso | nativo | 150% | 11 larguras | ok
+extenso | nativo | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+extenso | sem | 100% | 11 larguras | ok
+extenso | sem | 125% | 11 larguras | ok
+extenso | sem | 150% | 11 larguras | ok
+extenso | sem | 200% | 11 larguras | PROBLEMAS: 320px: fora da tela: Ver todas@217-267
+
+RESUMO: 32 combinações, 352 medições, 8 com problema

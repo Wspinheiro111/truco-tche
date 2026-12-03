@@ -1,0 +1,64 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+Server running on http://localhost:3201/
+(node:26931) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: Jw-BheXLXd9PcnbGAAAB
+[Socket] Disconnected: Jw-BheXLXd9PcnbGAAAB from room none
+[Socket] Connected: -89NFzOIhvmKhIanAAAD
+Thu, 03 Dec 2026 22:44:35 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/home/claude/base-48706f1/dist/index.js:8971:15
+[Socket] Disconnected: -89NFzOIhvmKhIanAAAD from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: g77NrJO738TwpWbEAAAF
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: 75EBkS-zlZoZZl8eAAAH
+[Socket] Disconnected: g77NrJO738TwpWbEAAAF from room none
+[Socket] Disconnected: 75EBkS-zlZoZZl8eAAAH from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: 6uMFV4HEdSWH4x4jAAAJ
+[Socket] Disconnected: 6uMFV4HEdSWH4x4jAAAJ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: MlknKn-zxKpEEuUNAAAL
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: _gy0nfuL6jn1UUFcAAAN
+[Socket] Room 87ZV created by Online 1
+[Socket] Online 2 joined room 87ZV
+[Socket] Room 87ZV now has 2 players - starting game...
+[startGame] code=87ZV, room exists=true, guestSocket=_gy0nfuL6jn1UUFcAAAN
+[startGame] Starting game in room 87ZV
+[Socket] Disconnected: MlknKn-zxKpEEuUNAAAL from room 87ZV
+[Socket] Connected: FdHtdHrXae7lLNAGAAAP
+[Socket] Online 1 reconnected to room 87ZV as p1
+[Socket] Disconnected: FdHtdHrXae7lLNAGAAAP from room 87ZV
+[Socket] Connected: aLnOLx5hvrKMcoL0AAAR
+[Socket] Online 1 reconnected to room 87ZV as p1
+[Socket] Disconnected: _gy0nfuL6jn1UUFcAAAN from room 87ZV
+[Socket] Connected: XV3RRfEF8HPBGwCjAAAT
+[Socket] Online 2 reconnected to room 87ZV as p2
+[Socket] Disconnected: aLnOLx5hvrKMcoL0AAAR from room 87ZV
+[Socket] Connected: UKjN7-KcWUAb9yTUAAAV
+[Socket] Online 1 reconnected to room 87ZV as p1
+[Socket] Disconnected: UKjN7-KcWUAb9yTUAAAV from room 87ZV
+[Socket] Disconnected: XV3RRfEF8HPBGwCjAAAT from room 87ZV

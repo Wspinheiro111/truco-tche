@@ -1,0 +1,10 @@
+# Commits do ramo desde a base
+d6f409a0494b25ae2a8d98250914f40f6947f8c4 2026-12-03T20:19:01+00:00 Rodada 2 (PR #20): três mesas lado a lado seguem a letra (92.5em) e não apertam o título em 1480px com letra 200%
+d21f6c9fba201410d640c6e825e172dd420abf5c 2026-12-03T19:55:04+00:00 Rodada 2 (PR #20): segunda conferência independente, achados confirmados corrigidos
+073e5b39b52d5962e49f3dbe9d9380c9afadaf12 2026-12-03T18:56:34+00:00 Rodada 2 (PR #20): fecha os achados da revisão independente na Home
+ebd5f41ba4ff241f51d9e795ad57390c6a055e7e 2026-12-03T17:46:31+00:00 Home nova: rodada 2 da auditoria (perfil ilegível, placar incoerente, ordem do Tab, letra grande)
+03598311a4e3d65a231f8db1588ebac366694577 2026-12-03T15:52:08+00:00 Auditoria do PR #20: evidências da segunda rodada e da estabilidade dos testes
+d3f6cb9d7729e9a2f24374d649de35191571ab94 2026-12-03T15:47:16+00:00 Home nova: segunda rodada de revisão (singular, dia da última partida, letra grande, ordem do Tab)
+9ba73046cd1b9e017673be10e99809e4be75cebe 2026-12-03T15:00:15+00:00 Auditoria do PR #20: evidências da rodada 1
+a9d82ed25d6dd618a0969bee5dda0521e8d8c6b3 2026-12-03T14:24:57+00:00 Home nova: ajustes da revisão (textos fiéis ao dado, letras grandes e telas estreitas)
+f0317a3cde9339b7148f99a50bd249cf99cce52a 2026-12-03T12:52:18+00:00 Home nova: visual do galpão à noite na tela de início
