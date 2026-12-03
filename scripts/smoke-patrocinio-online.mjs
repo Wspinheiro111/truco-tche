@@ -1021,8 +1021,9 @@ try {
     function connectBefore(deadline, { uri = dbUrl } = {}) {
       const left = deadline - Date.now();
       if (left <= 0) return Promise.reject(new Error("prazo esgotado antes de abrir a conexão"));
-      // Sem connectTimeout próprio do mysql2: o prazo é só o timer abaixo, sempre o mesmo erro.
-      const core = mysqlCore.createConnection({ uri, ssl: {} });
+      // connectTimeout: 0 desliga o timer do mysql2 (sem o parâmetro ele usa 10s por padrão,
+      // lib/connection_config.js); o prazo é só o timer abaixo, sempre o mesmo erro.
+      const core = mysqlCore.createConnection({ uri, ssl: {}, connectTimeout: 0 });
       const rawStream = core.stream;
       const closeSockets = () => {
         for (const stream of new Set([core.stream, rawStream])) {
@@ -1187,6 +1188,20 @@ try {
           assert.equal(server.accepted(), 2, `${mode}: duas conexões recebidas`);
           assert.equal(await socketsClosedBy(server, 500), true, `${mode}: nenhuma conexão auxiliar abandonada`);
           handshakeTimes[mode] = { aberturaMs: openMs, killMs };
+        } finally {
+          await server.stop();
+        }
+      }
+      // Prazo maior que o timeout padrão do mysql2 (10s): vale o prazo próprio, não o do driver.
+      {
+        const server = await stalledServer("sem-dados");
+        try {
+          const t0 = Date.now();
+          await assert.rejects(openBefore(Date.now() + 10_500, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, "prazo de 10,5s: recusa pelo prazo próprio");
+          const ms = Date.now() - t0;
+          assert.ok(ms >= 10_400 && ms < 10_500 + 500, `prazo de 10,5s respeitado (${ms}ms)`);
+          assert.equal(await socketsClosedBy(server, 500), true, "prazo de 10,5s: socket fechado");
+          handshakeTimes["sem-dados-prazo-10500"] = { aberturaMs: ms };
         } finally {
           await server.stop();
         }
