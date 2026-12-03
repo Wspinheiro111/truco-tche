@@ -24,7 +24,7 @@ describe("sincronização da mesa pedida pelo cliente", () => {
     const asked = sync.indexOf("asked && asked !== snapshot.roomCode");
     expect(asked).toBeGreaterThan(-1);
     // Dentro do ramo da partida ativa, antes de a sincronização seguir com ela.
-    expect(sync.slice(asked, asked + 600)).toContain("deliverTableFinishToSocket(socket, user.userId, asked)");
+    expect(sync.slice(asked, asked + 600)).toContain("deliverTableFinishToSocket(io, socket, user.userId, asked)");
     expect(asked).toBeLessThan(sync.indexOf("voiceCue(snapshot.roomCode"));
     // A consulta da mesa pedida não fica mais só dentro do ramo "sem partida ativa".
     expect(sync.indexOf("snapshot.status === \"active\" && asked")).toBeLessThan(sync.indexOf("if (!snapshot || snapshot.status !== \"active\")"));
@@ -32,12 +32,12 @@ describe("sincronização da mesa pedida pelo cliente", () => {
 
   it("sem partida ativa segue pedindo a mesa informada ou, na falta dela, a que o socket ocupa", () => {
     expect(sync).toContain("const tableCode = asked ?? code;");
-    expect(sync).toContain("deliverTableFinishToSocket(socket, user.userId, tableCode, finished || null)");
+    expect(sync).toContain("deliverTableFinishToSocket(io, socket, user.userId, tableCode, finished || null)");
   });
 });
 
 describe("entrega do fim a uma conexão", () => {
-  const toSocket = between(server, "async function deliverTableFinishToSocket(", "/** O game_over de uma partida 1×1 encerrada");
+  const toSocket = between(server, "export async function deliverTableFinishToSocket(", "/** O game_over de uma partida 1×1 encerrada");
 
   it("só quem jogou a partida recebe, e só se ela estiver encerrada", () => {
     expect(toSocket).toContain('table.status !== "finished"');
@@ -47,10 +47,10 @@ describe("entrega do fim a uma conexão", () => {
   });
 
   it("a reserva por conexão vem antes de qualquer await e uma conexão nova recebe de novo", () => {
-    const reserve = toSocket.indexOf("sent.add(table.roomCode);");
+    const reserve = toSocket.indexOf("reserveFinishFor(socket.id, table.roomCode)");
     expect(reserve).toBeGreaterThan(-1);
     expect(reserve).toBeLessThan(toSocket.indexOf("await socket.leave"));
-    expect(toSocket).toContain("if (!alreadySent) socket.emit(\"game_over\", finish);");
+    expect(toSocket).toContain("if (firstDelivery) socket.emit(\"game_over\", finish);");
     expect(server).toContain("finishSentToSocket.delete(socket.id);");
   });
 });

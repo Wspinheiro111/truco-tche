@@ -115,6 +115,8 @@ interface TeamRoomData {
 
 // ── In-memory state ──
 const rooms = new Map<string, RoomData>();
+/** Só para os testes de entrega do fim (a cópia da sala que esta instância guarda). */
+export { rooms as __rooms };
 const teamRooms = new Map<string, TeamRoomData>();
 const matchmakingQueue: { socketId: string; userId: number; userName: string; mode: string }[] = [];
 const socketToRoom = new Map<string, string>(); // socketId -> roomCode
@@ -122,6 +124,32 @@ const socketToUser = new Map<string, { userId: number; userName: string }>(); //
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
 /** Mesas 1×1 cujo fim gravado já foi entregue a cada conexão (socketId -> salas); some na desconexão. */
 const finishSentToSocket = new Map<string, Set<string>>();
+
+/**
+ * Reserva a entrega do fim da mesa `code` a esta conexão: devolve true só na primeira vez.
+ * É o único controle de entrega do `game_over` 1×1, comum aos três caminhos (quem encerrou a
+ * partida, a cópia de outra instância e a sincronização de uma conexão) e síncrono, então
+ * dois caminhos em paralelo nunca emitem o mesmo fim duas vezes à mesma conexão.
+ */
+function reserveFinishFor(socketId: string, code: string): boolean {
+  const sent = finishSentToSocket.get(socketId) ?? new Set<string>();
+  finishSentToSocket.set(socketId, sent);
+  if (sent.has(code)) return false;
+  sent.add(code);
+  return true;
+}
+
+/**
+ * Emite o fim da mesa 1×1 a cada conexão desta instância que está na sala e ainda não o
+ * recebeu (jogadores e espectadores, como o `io.to(sala)` de antes). Quem já recebeu por
+ * sincronização individual é pulado; quem recebe aqui não recebe de novo depois.
+ */
+function emitFinishToRoom(io: Server, code: string, finish: unknown) {
+  for (const id of Array.from(io.sockets.adapter.rooms.get(code) ?? [])) {
+    const target = io.sockets.sockets.get(id);
+    if (target && reserveFinishFor(id, code)) target.emit("game_over", finish);
+  }
+}
 let socketIo: Server | null = null;
 
 export type RulesTestFailureAlert = {
@@ -2259,13 +2287,13 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (snapshot && snapshot.status === "active" && asked && asked !== snapshot.roomCode) {
         // Rodada 8: o jogador já tem outra partida ativa (a próxima do campeonato), mas pediu
         // a mesa anterior. O fim dela é entregue primeiro, e a sincronização segue com a ativa.
-        await deliverTableFinishToSocket(socket, user.userId, asked);
+        await deliverTableFinishToSocket(io, socket, user.userId, asked);
       }
       if (!snapshot || snapshot.status !== "active") {
         const code = socketToRoom.get(socket.id);
         const finished = code && await getActiveOnlineGameByRoom(code);
         const tableCode = asked ?? code;
-        if (await deliverTableFinishToSocket(socket, user.userId, tableCode, finished || null)) {
+        if (await deliverTableFinishToSocket(io, socket, user.userId, tableCode, finished || null)) {
           return cb?.({ finished: true });
         }
         if (finished && finished.status === "finished" && finished.lastEventId === "leave_match") {
@@ -2992,7 +3020,7 @@ export async function deliverPersistedFinish(io: Server, room: RoomData) {
     adoptFinishedState(room, row);
     room.finishDelivered = true;
     room.gameEnded = true;
-    io.to(room.code).emit("game_over", finish);
+    emitFinishToRoom(io, room.code, finish);
     for (const id of [room.userMap.p1, room.userMap.p2]) {
       if (userToRoom.get(id) === room.code) userToRoom.delete(id);
     }
@@ -3010,29 +3038,29 @@ export async function deliverPersistedFinish(io: Server, room: RoomData) {
  * sincronizações chegam em sequência e em paralelo); uma conexão nova, depois de uma
  * reconexão, recebe de novo. Devolve se há fim gravado dessa mesa para esse jogador.
  */
-async function deliverTableFinishToSocket(socket: Socket, userId: number, tableCode: string | null | undefined, known?: Awaited<ReturnType<typeof getActiveOnlineGameByRoom>> | null): Promise<boolean> {
+export async function deliverTableFinishToSocket(io: Server, socket: Socket, userId: number, tableCode: string | null | undefined, known?: Awaited<ReturnType<typeof getActiveOnlineGameByRoom>> | null): Promise<boolean> {
   if (!tableCode) return false;
   const table = known && known.roomCode === tableCode ? known : await getActiveOnlineGameByRoom(tableCode);
   if (!table || table.status !== "finished" || (table.player1Id !== userId && table.player2Id !== userId)) return false;
   const finish = persistedFinishEvent(table);
   if (!finish) return false;
   // Reserva antes de qualquer await: duas sincronizações em paralelo não emitem as duas.
-  const sent = finishSentToSocket.get(socket.id) ?? new Set<string>();
-  finishSentToSocket.set(socket.id, sent);
-  const alreadySent = sent.has(table.roomCode);
-  sent.add(table.roomCode);
+  const firstDelivery = reserveFinishFor(socket.id, table.roomCode);
   const local = rooms.get(table.roomCode);
   if (local) {
     adoptFinishedState(local, table);
     clearTurnTimer(local);
     cancelNextHand(local);
+    // Só esta conexão recebe aqui: `finishDelivered` (a entrega coletiva aos demais da sala) não é marcado.
     local.gameEnded = true;
-    local.finishDelivered = true;
   }
   if (socketToRoom.get(socket.id) === table.roomCode) socketToRoom.delete(socket.id);
   if (userToRoom.get(userId) === table.roomCode) userToRoom.delete(userId);
   await socket.leave(table.roomCode);
-  if (!alreadySent) socket.emit("game_over", finish);
+  if (firstDelivery) socket.emit("game_over", finish);
+  // A cópia desta instância ainda não entregou o fim aos outros da sala (o outro jogador, espectadores):
+  // entrega agora, só a quem ainda não recebeu. Não grava nada.
+  if (local && !local.finishDelivered) await deliverPersistedFinish(io, local);
   return true;
 }
 
@@ -3272,7 +3300,7 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   cancelNextHand(room);
   room.finishDelivered = true;
 
-  io.to(room.code).emit("game_over", {
+  emitFinishToRoom(io, room.code, {
     roomCode: room.code,
     winner,
     winnerName: room.nameMap[winner],

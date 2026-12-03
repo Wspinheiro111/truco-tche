@@ -72,11 +72,16 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
     return { code, x: roomFromSnapshot(snapshot), y: roomFromSnapshot(snapshot) };
   }
 
-  /** Um `io` que só conta o que é emitido para cada sala. */
-  function fakeIo() {
+  /** Um `io` com uma conexão em cada sala pedida; `emitted` lista o que ela recebeu. */
+  function fakeIo(...codes: string[]) {
     const emitted: { room: string; event: string; data: unknown }[] = [];
-    const io = { to: (room: string) => ({ emit: (event: string, data: unknown) => { emitted.push({ room, event, data }); return true; } }) };
-    return { io: io as never, emitted };
+    const rooms = new Map<string, Set<string>>();
+    const sockets = new Map<string, { emit: (event: string, data: unknown) => boolean }>();
+    for (const code of codes) {
+      rooms.set(code, new Set([`s-${code}`]));
+      sockets.set(`s-${code}`, { emit: (event, data) => { emitted.push({ room: code, event, data }); return true; } });
+    }
+    return { io: { sockets: { adapter: { rooms }, sockets } } as never, emitted };
   }
 
   async function finishInX() {
@@ -88,7 +93,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
 
   it("duas chamadas concorrentes entregam o fim gravado uma vez só", async () => {
     const { code, y } = await finishInX();
-    const { io, emitted } = fakeIo();
+    const { io, emitted } = fakeIo(code);
     await Promise.all([deliverPersistedFinish(io, y), deliverPersistedFinish(io, y), deliverPersistedFinish(io, y)]);
     const delivered = emitted.filter(e => e.event === "game_over");
     expect(delivered).toHaveLength(1);
@@ -98,8 +103,8 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
   });
 
   it("uma chamada depois da entrega não repete o fim", async () => {
-    const { y } = await finishInX();
-    const { io, emitted } = fakeIo();
+    const { code, y } = await finishInX();
+    const { io, emitted } = fakeIo(code);
     await deliverPersistedFinish(io, y);
     await deliverPersistedFinish(io, y);
     expect(emitted.filter(e => e.event === "game_over")).toHaveLength(1);
@@ -107,7 +112,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
 
   it("sem fim gravado a entrega não marca nada e uma chamada seguinte ainda entrega", async () => {
     const { code, x, y } = await openGame();
-    const { io, emitted } = fakeIo();
+    const { io, emitted } = fakeIo(code);
     // A partida ainda está em andamento: nada a entregar, e a tentativa não pode travar a seguinte.
     await Promise.all([deliverPersistedFinish(io, y), deliverPersistedFinish(io, y)]);
     expect(emitted).toHaveLength(0);

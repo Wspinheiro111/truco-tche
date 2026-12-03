@@ -11,7 +11,7 @@
  *   DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco node scripts/repro-1v1-duas-instancias.mjs [cenário...]
  *
  * Cenários: proxima-mao, cronometro-antigo, fim-noutra-instancia, fim-e-cronometro-antigo,
- * fim-diferente, espera-vencida, tempo-valido-nas-duas, mesa-anterior-com-final-ativa, todos (padrão).
+ * fim-diferente, espera-vencida, tempo-valido-nas-duas, mesa-anterior-com-final-ativa, entrega-mista, todos (padrão).
  * Sai com 1 se algum cenário encontrar o defeito. Só usa banco local descartável.
  */
 import { io } from "socket.io-client";
@@ -413,6 +413,68 @@ async function scenarioPreviousTableWithActiveFinal() {
   } finally { table.host.close(); table.guest.close(); for (const seat of extras) seat.close(); }
 }
 
+/** Joga a mesa até o fim por recusas de truco (cada recusa encerra a mão). */
+async function playToFinish(table) {
+  let guard = 0;
+  while (guard++ < 40) {
+    const snap = await snapshot(table.code);
+    if (snap.status !== "active") return snap;
+    if (snap.state.phase === "between_hands") { await sleep(1_800); continue; }
+    if (snap.state.phase === "playing" && snap.state.turn === "p1") {
+      await table.host.sync();
+      const truco = await table.host.emit("call_truco");
+      if (!truco?.ok) { await playTurn(table); continue; }
+      await table.guest.sync();
+      const refused = await table.guest.emit("refuse_truco");
+      if (!refused?.ok) throw new Error(`recusa falhou: ${JSON.stringify(refused)}`);
+      continue;
+    }
+    if (snap.state.phase === "playing") { await playTurn(table); continue; }
+    throw new Error(`fase inesperada ${snap.state.phase}`);
+  }
+  return snapshot(table.code);
+}
+
+/**
+ * entrega-mista (rodada 9): o fim chega por caminhos diferentes e cada conexão o recebe uma
+ * vez só. O convidado (em X) recebe o fim pela entrega coletiva de quem encerrou a partida e
+ * depois sincroniza a mesa: não pode receber de novo. O anfitrião (em Y) recebe pela
+ * sincronização individual; um segundo aparelho do convidado, também em Y, recebe uma vez
+ * pela sua própria sincronização, e não de novo pelo caminho coletivo da cópia de Y.
+ */
+async function scenarioMixedDelivery() {
+  const table = await openTable();
+  const extras = [];
+  try {
+    const finished = await playToFinish(table);
+    if (finished.status !== "finished") throw new Error("a mesa não acabou");
+    const guestDevice2 = await new Seat("convidado#2@Y", Y_URL, table.guest.user, table.guest.cookie).connect();
+    extras.push(guestDevice2);
+    const spectatorLike = await new Seat("anfitrião#2@Y", Y_URL, table.host.user, table.host.cookie).connect();
+    extras.push(spectatorLike);
+    // O convidado em X já recebeu o fim de quem encerrou a partida (coletiva). Sincroniza a mesa
+    // duas vezes, uma delas em paralelo: nada de novo.
+    await sleep(500);
+    const collectiveBefore = table.guest.received("game_over").length;
+    await Promise.all([table.guest.emit("sync_game_state", { roomCode: table.code }), table.guest.emit("sync_game_state", { roomCode: table.code })]);
+    await table.guest.emit("sync_game_state");
+    // O anfitrião em Y, depois o segundo aparelho do convidado e o segundo do anfitrião, todos em paralelo com repetição.
+    await Promise.all([
+      table.host.emit("sync_game_state", { roomCode: table.code }), table.host.emit("sync_game_state", { roomCode: table.code }),
+      guestDevice2.emit("sync_game_state", { roomCode: table.code }), guestDevice2.emit("sync_game_state"),
+      spectatorLike.emit("sync_game_state", { roomCode: table.code }),
+    ]);
+    await table.host.emit("sync_game_state");
+    await sleep(800);
+    const count = seat => seat.received("game_over").filter(e => e.data?.roomCode === table.code).length;
+    const counts = { "convidado@X": count(table.guest), "anfitrião@Y": count(table.host), "convidado#2@Y": count(guestDevice2), "anfitrião#2@Y": count(spectatorLike) };
+    const wrong = [table.guest, table.host, guestDevice2, spectatorLike].flatMap(seat => seat.received("game_over")).some(e => e.data.winner !== finished.state.winner || JSON.stringify(e.data.score) !== JSON.stringify(finished.state.score));
+    const [[matchRows]] = await db.query("SELECT COUNT(*) AS total FROM onlineMatches WHERE roomCode = ?", [table.code]);
+    report("entrega-mista", collectiveBefore !== 1 || Object.values(counts).some(n => n !== 1) || wrong || Number(matchRows.total) > 1,
+      `banco ${finished.status} vencedor ${finished.state.winner} placar ${JSON.stringify(finished.state.score)}; fim recebido pelo convidado@X antes de sincronizar: ${collectiveBefore}x; depois das sincronizações, por conexão: ${JSON.stringify(counts)} (esperado 1 em cada); vencedor/placar errado: ${wrong}; partidas gravadas: ${matchRows.total}`);
+  } finally { table.host.close(); table.guest.close(); for (const seat of extras) seat.close(); }
+}
+
 const scenarios = {
   "proxima-mao": scenarioNextHand,
   "cronometro-antigo": scenarioStaleTimer,
@@ -422,6 +484,7 @@ const scenarios = {
   "espera-vencida": scenarioWaitExpired,
   "tempo-valido-nas-duas": scenarioValidTimeoutOnBoth,
   "mesa-anterior-com-final-ativa": scenarioPreviousTableWithActiveFinal,
+  "entrega-mista": scenarioMixedDelivery,
 };
 const wanted = process.argv.slice(2).filter(a => a !== "todos");
 for (const name of wanted.length ? wanted : Object.keys(scenarios)) {
