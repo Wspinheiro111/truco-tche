@@ -18,6 +18,8 @@
 import { io } from "socket.io-client";
 import assert from "node:assert/strict";
 import mysql from "mysql2/promise";
+import mysqlCore from "mysql2";
+import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { checkMarker, checkTargets, probeSameDatabase, refuse } from "./lib/banco-descartavel.mjs";
@@ -945,15 +947,283 @@ try {
       async arm() {
         await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
         await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
-        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL) ENGINE=Aria");
-        await db.query("INSERT INTO `tt_e2e_falhas` VALUES (1)");
-        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1; SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
+        // `em`: instante (relógio do banco, em ms) em que o gatilho fez o fechamento falhar.
+        await db.query("CREATE TABLE `tt_e2e_falhas` (`n` INT NOT NULL, `em` BIGINT NULL) ENGINE=Aria");
+        await db.query("INSERT INTO `tt_e2e_falhas` (`n`) VALUES (1)");
+        await db.query("CREATE TRIGGER `tt_e2e_falha_liberacao` BEFORE UPDATE ON `activeOnlineGames` FOR EACH ROW BEGIN IF NEW.lastEventId = 'sponsor_release' AND (SELECT `n` FROM `tt_e2e_falhas` LIMIT 1) > 0 THEN UPDATE `tt_e2e_falhas` SET `n` = `n` - 1, `em` = ROUND(UNIX_TIMESTAMP(SYSDATE(3)) * 1000); SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada ao gravar a liberacao'; END IF; END");
       },
       async drop() {
         await db.query("DROP TRIGGER IF EXISTS `tt_e2e_falha_liberacao`");
         await db.query("DROP TABLE IF EXISTS `tt_e2e_falhas`");
       },
     };
+
+    // Consulta do teste com prazo rigoroso (só no caminho de adoção). Usa uma conexão só
+    // dela, aberta dentro do prazo, e só o tempo que falta até o prazo; uma resposta que chega
+    // depois do prazo é recusada. Se o prazo acabar antes da resposta, cancela em três passos,
+    // cada um com espera limitada, sem usar a conexão principal (que a limpeza usa):
+    //   1. KILL da conexão dedicada no banco, por uma conexão curta e separada; se o KILL
+    //      falhar ou não responder, segue assim mesmo;
+    //   2. fecha o socket da conexão dedicada, o que faz o mysql2 rejeitar a consulta pendente;
+    //   3. espera a consulta assentar.
+    // Toda promessa envolvida já tem tratamento de rejeição; nenhuma espera é sem limite.
+    const CANCEL_WAIT_MS = 1_000;
+    const EXPIRED = Symbol("prazo");
+    /** true se `promise` assentou (cumprida ou rejeitada) em até `ms`; false se não. */
+    function settlesWithin(promise, ms) {
+      let timer;
+      return Promise.race([
+        promise.then(() => true, () => true),
+        new Promise(resolve => { timer = setTimeout(resolve, ms, false); }),
+      ]).finally(() => clearTimeout(timer));
+    }
+    // Fecha só o socket: o mysql2 então rejeita os comandos pendentes (PROTOCOL_CONNECTION_LOST).
+    // conn.destroy() não serve aqui: marca a conexão como "fechando" e a consulta pendente
+    // fica sem resposta para sempre.
+    function destroyConnection(conn) {
+      const stream = conn?.connection?.stream;
+      try {
+        if (stream) stream.destroy();
+        else conn?.destroy?.();
+      } catch { /* já fechada */ }
+    }
+    // KILL por uma conexão curta e separada. Um prazo só (KILL_WAIT_MS) cobre abrir a
+    // conexão e o KILL; a conexão é fechada no fim em qualquer caso. KILL_WAIT_MS é menor que
+    // CANCEL_WAIT_MS para o KILL sempre assentar, com o resultado dele, antes de cancelQuery
+    // desistir de esperar.
+    const KILL_WAIT_MS = 800;
+    async function killOnServer(threadId, { uri = dbUrl } = {}) {
+      const deadline = Date.now() + KILL_WAIT_MS;
+      const killer = await openBefore(deadline, { uri });
+      const kill = killer.query(`KILL CONNECTION ${Number(threadId)}`);
+      kill.catch(() => {});
+      try {
+        if (!(await settlesWithin(kill, Math.max(0, deadline - Date.now())))) throw new Error("KILL não respondeu");
+        await kill;
+      } finally {
+        destroyConnection(killer);
+      }
+    }
+    async function cancelQuery(conn, pending, kill) {
+      const killing = Promise.resolve().then(() => kill(conn.threadId));
+      const killResult = killing.then(() => "ok", e => `falhou: ${e?.message ?? e}`);
+      const killSettled = await settlesWithin(killing, CANCEL_WAIT_MS);
+      destroyConnection(conn);
+      const settled = await settlesWithin(pending, CANCEL_WAIT_MS);
+      return { kill: killSettled ? await killResult : "sem resposta", consultaAssentou: settled };
+    }
+    // Abre uma conexão com prazo absoluto para tudo: TCP, TLS, handshake e autenticação.
+    // O connectTimeout do mysql2 3.15.1 é cancelado no primeiro dado que chega pelo socket
+    // (lib/base/connection.js, evento 'data'), antes de a autenticação terminar; um banco que
+    // manda o começo do handshake e para deixaria a abertura esperando para sempre. Por isso o
+    // prazo aqui é um timer próprio: se vencer antes do 'connect', fecha o socket (o original e
+    // o TLS, se já trocou) e rejeita. Erros depois disso caem no listener e são ignorados.
+    function connectBefore(deadline, { uri = dbUrl } = {}) {
+      const left = deadline - Date.now();
+      if (left <= 0) return Promise.reject(new Error("prazo esgotado antes de abrir a conexão"));
+      // connectTimeout: 0 desliga o timer do mysql2 (sem o parâmetro ele usa 10s por padrão,
+      // lib/connection_config.js); o prazo é só o timer abaixo, sempre o mesmo erro.
+      const core = mysqlCore.createConnection({ uri, ssl: {}, connectTimeout: 0 });
+      const rawStream = core.stream;
+      const closeSockets = () => {
+        for (const stream of new Set([core.stream, rawStream])) {
+          try { stream?.destroy(); } catch { /* já fechado */ }
+        }
+      };
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const timer = setTimeout(() => {
+          if (done) return;
+          done = true;
+          closeSockets();
+          reject(new Error("prazo esgotado ao abrir a conexão"));
+        }, left);
+        core.on("error", error => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          closeSockets();
+          reject(error);
+        });
+        core.once("connect", () => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          resolve(core.promise());
+        });
+      });
+    }
+    async function openBefore(deadline, { uri = dbUrl } = {}) {
+      const conn = await connectBefore(deadline, { uri });
+      if (Date.now() > deadline) {
+        destroyConnection(conn);
+        throw new Error("conexão aberta depois do prazo");
+      }
+      return conn;
+    }
+    async function queryBefore(conn, sql, deadline, { now = Date.now, kill = killOnServer } = {}) {
+      const left = deadline - now();
+      if (left <= 0) throw new Error("prazo esgotado antes da consulta");
+      const pending = Promise.resolve().then(() => conn.query(sql));
+      pending.catch(() => {});
+      let timer;
+      const expired = new Promise(resolve => { timer = setTimeout(resolve, left, EXPIRED); });
+      try {
+        const result = await Promise.race([pending, expired]);
+        if (result === EXPIRED) {
+          const cancel = await cancelQuery(conn, pending, kill);
+          throw Object.assign(new Error("consulta passou do prazo"), { cancel });
+        }
+        if (now() > deadline) throw new Error("resposta chegou depois do prazo");
+        return result;
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    // Espera o gatilho fazer o fechamento falhar (contador zerado), dentro do prazo.
+    // Devolve o instante real da falha (gravado pelo gatilho, relógio do banco), o instante em
+    // que o teste a viu (relógio do teste; os dois na mesma máquina) e o instante, no banco,
+    // da consulta que a viu.
+    async function waitCloseFailure(deadline) {
+      const conn = await openBefore(deadline);
+      try {
+        for (;;) {
+          const [[row]] = await queryBefore(conn, "SELECT `n`, `em`, ROUND(UNIX_TIMESTAMP(NOW(3)) * 1000) AS `agora` FROM `tt_e2e_falhas`", deadline);
+          if (row.n === 0) return { failedAtDb: Number(row.em), queryAtDb: Number(row.agora), seenAt: Date.now() };
+          if (deadline - Date.now() <= 20) throw new Error("a 1ª tentativa não chegou ao fechamento");
+          await sleep(20);
+        }
+      } finally {
+        destroyConnection(conn);
+      }
+    }
+
+    await step("espera do teste na adoção: recusa consulta travada, handshake travado e resposta depois do prazo", async () => {
+      const mainStillWorks = async label => {
+        const [[{ ok }]] = await db.query("SELECT 1 AS ok");
+        assert.equal(Number(ok), 1, `conexão principal intacta (${label})`);
+      };
+      // Consulta travada no banco (SELECT SLEEP(10), prazo 300ms), com três tipos de KILL.
+      const hung = async (label, kill) => {
+        const conn = await mysql.createConnection({ uri: dbUrl, ssl: {} });
+        const t0 = Date.now();
+        let error = null;
+        try {
+          await queryBefore(conn, "SELECT SLEEP(10)", Date.now() + 300, kill ? { kill } : {});
+        } catch (e) {
+          error = e;
+        } finally {
+          destroyConnection(conn);
+        }
+        const ms = Date.now() - t0;
+        assert.match(String(error?.message), /passou do prazo/, `${label}: recusada por prazo`);
+        assert.equal(error.cancel.consultaAssentou, true, `${label}: a consulta pendente terminou`);
+        assert.equal(conn.connection.stream.destroyed, true, `${label}: conexão dedicada fechada`);
+        assert.ok(ms < 300 + 2 * CANCEL_WAIT_MS + 500, `${label}: liberada em ${ms}ms`);
+        await mainStillWorks(label);
+        return { ms, kill: error.cancel.kill };
+      };
+      const real = await hung("KILL de verdade");
+      assert.equal(real.kill, "ok", "KILL de verdade respondeu");
+      const rejected = await hung("KILL recusado", () => Promise.reject(new Error("KILL recusado")));
+      assert.match(rejected.kill, /falhou: KILL recusado/);
+      const blocked = await hung("KILL sem resposta", () => new Promise(() => {}));
+      assert.equal(blocked.kill, "sem resposta");
+      // Consulta que nunca termina, nem com o socket fechado: a espera acaba no limite.
+      const never = { threadId: 0, query: () => new Promise(() => {}), destroy() {} };
+      const t0 = Date.now();
+      const neverError = await queryBefore(never, "x", Date.now() + 300, { kill: () => new Promise(() => {}) }).catch(e => e);
+      const neverMs = Date.now() - t0;
+      assert.match(String(neverError?.message), /passou do prazo/);
+      assert.deepEqual(neverError.cancel, { kill: "sem resposta", consultaAssentou: false });
+      assert.ok(neverMs < 300 + 2 * CANCEL_WAIT_MS + 500, `consulta que nunca termina liberada em ${neverMs}ms`);
+      // Resposta que chega depois do prazo (relógio adiantado logo após a resposta): recusada.
+      let late = false;
+      const fake = { query: () => new Promise(r => setTimeout(() => { late = true; r([[{ n: 0 }]]); }, 50)) };
+      const deadline = Date.now() + 1000;
+      await assert.rejects(queryBefore(fake, "x", deadline, { now: () => (late ? deadline + 1 : Date.now()) }), /depois do prazo/);
+      // Prazo já vencido: nem consulta, nem abre conexão.
+      let asked = false;
+      await assert.rejects(queryBefore({ query: () => { asked = true; } }, "x", Date.now() - 1), /esgotado/);
+      assert.equal(asked, false, "não consultou com o prazo vencido");
+      await assert.rejects(openBefore(Date.now() - 1), /esgotado antes de abrir/);
+      // Banco que aceita o TCP e trava no handshake: sem mandar nada, ou mandando só o começo
+      // do pacote de handshake (cabeçalho de 100 bytes, só 12 chegam). No segundo caso o
+      // connectTimeout do mysql2 é cancelado no primeiro dado; o prazo próprio tem de valer.
+      const stalledServer = async mode => {
+        const sockets = new Set();
+        let closed = 0;
+        const server = net.createServer(socket => {
+          sockets.add(socket);
+          socket.on("error", () => {});
+          socket.on("close", () => { closed++; });
+          if (mode === "parcial") socket.write(Buffer.concat([Buffer.from([100, 0, 0, 0, 10]), Buffer.from("8.0.0-x\0")]));
+        });
+        await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+        return {
+          uri: `mysql://teste:teste@127.0.0.1:${server.address().port}/teste`,
+          accepted: () => sockets.size,
+          closed: () => closed,
+          stop: () => new Promise(resolve => { for (const socket of sockets) socket.destroy(); server.close(() => resolve()); }),
+        };
+      };
+      const socketsClosedBy = async (server, ms) => {
+        const until = Date.now() + ms;
+        while (Date.now() < until && server.closed() < server.accepted()) await sleep(10);
+        return server.accepted() > 0 && server.closed() === server.accepted();
+      };
+      const handshakeTimes = {};
+      for (const mode of ["sem-dados", "parcial"]) {
+        const server = await stalledServer(mode);
+        try {
+          let t0 = Date.now();
+          await assert.rejects(openBefore(Date.now() + 300, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, `${mode}: abertura recusada no prazo`);
+          const openMs = Date.now() - t0;
+          assert.ok(openMs < 300 + 500, `${mode}: abertura liberada em ${openMs}ms`);
+          assert.equal(await socketsClosedBy(server, 500), true, `${mode}: socket da abertura fechado`);
+          t0 = Date.now();
+          await assert.rejects(killOnServer(1, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, `${mode}: KILL recusado no prazo`);
+          const killMs = Date.now() - t0;
+          assert.ok(killMs < CANCEL_WAIT_MS + 500, `${mode}: KILL liberado em ${killMs}ms`);
+          assert.equal(server.accepted(), 2, `${mode}: duas conexões recebidas`);
+          assert.equal(await socketsClosedBy(server, 500), true, `${mode}: nenhuma conexão auxiliar abandonada`);
+          handshakeTimes[mode] = { aberturaMs: openMs, killMs };
+        } finally {
+          await server.stop();
+        }
+      }
+      // Prazo maior que o timeout padrão do mysql2 (10s): vale o prazo próprio, não o do driver.
+      {
+        const server = await stalledServer("sem-dados");
+        try {
+          const t0 = Date.now();
+          await assert.rejects(openBefore(Date.now() + 10_500, { uri: server.uri }), /prazo esgotado ao abrir a conexão/, "prazo de 10,5s: recusa pelo prazo próprio");
+          const ms = Date.now() - t0;
+          assert.ok(ms >= 10_400 && ms < 10_500 + 500, `prazo de 10,5s respeitado (${ms}ms)`);
+          assert.equal(await socketsClosedBy(server, 500), true, "prazo de 10,5s: socket fechado");
+          handshakeTimes["sem-dados-prazo-10500"] = { aberturaMs: ms };
+        } finally {
+          await server.stop();
+        }
+      }
+      // A consulta travada de verdade, com o KILL indo para um banco que trava no handshake:
+      // o cancelamento segue dentro do limite e a conexão do KILL não fica aberta.
+      const stalled = await stalledServer("parcial");
+      let stalledKill;
+      try {
+        stalledKill = await hung("KILL com handshake travado", threadId => killOnServer(threadId, { uri: stalled.uri }));
+        assert.match(stalledKill.kill, /falhou: prazo esgotado ao abrir a conexão/);
+        assert.equal(await socketsClosedBy(stalled, 500), true, "conexão do KILL fechada");
+      } finally {
+        await stalled.stop();
+      }
+      await mainStillWorks("fim");
+      report.esperaDoTesteNaAdocao = {
+        consultaTravadaLiberadaEmMs: { killDeVerdade: real.ms, killRecusado: rejected.ms, killSemResposta: blocked.ms, consultaQueNuncaTermina: neverMs, killComHandshakeTravado: stalledKill.ms },
+        handshakeTravado: handshakeTimes,
+      };
+      log(`espera do teste: consulta travada liberada (KILL ok ${real.ms}ms, KILL recusado ${rejected.ms}ms, KILL sem resposta ${blocked.ms}ms, nunca termina ${neverMs}ms, KILL com handshake travado ${stalledKill.ms}ms); resposta atrasada recusada; handshake travado ${JSON.stringify(handshakeTimes)}`);
+    });
     function armReadFault(code, times, mode) {
       fs.mkdirSync(barrierDir, { recursive: true });
       fs.rmSync(barrierFile("falhas"), { force: true });
@@ -1017,7 +1287,17 @@ try {
           const errors = collect(tags(players), "game_error");
           try {
             const { code, lastJoin } = await startWithReadFault(mode, players, 1);
+            const lastJoinSentAt = Date.now();
+            // Adoção: a leitura que falha só vem na nova tentativa, depois de a 1ª falhar no
+            // fechamento e de 3s de espera. A janela de 15s para a leitura começa quando o
+            // teste observa a falha do fechamento (contador zerado; ver falhaRealAteTesteVerMs),
+            // não na entrada do último jogador: com o banco lento, entrar na mesa e a 1ª
+            // tentativa já levam vários segundos, e a janela contada da entrada podia acabar
+            // antes da nova tentativa.
+            let closeFailure = null;
+            if (adoption) closeFailure = await waitCloseFailure(Date.now() + 30_000);
             await waitReadFaults(code, 1, 15_000);
+            const readFailedAt = readFaults(code)[0]?.em ?? null;
             const atFailure = await snapshotOf(code);
             const startsAtFailure = startLog.length;
             const until = Date.now() + 15_000;
@@ -1040,6 +1320,17 @@ try {
               patrocinadorGravado: atFailure.state.sponsorAd?.name ?? null,
               avisos: errors.map(([who, d]) => [who, d?.code ?? d?.message]),
               jogadoresEmJogoA: { inicioDaEtapa: inGameBefore, depois: inGameAfter },
+              // Contados do envio da entrada do último jogador (onde a janela começava antes).
+              // A falha real do fechamento vem do gatilho (relógio do banco); "ver" é quando o
+              // teste recebeu a resposta com o contador zerado (relógio do teste; banco e teste
+              // na mesma máquina, mesmo relógio). A janela de 15s começa nesse "ver".
+              tempos: {
+                ultimaEntradaAteFalhaRealDoFechamentoMs: closeFailure === null ? null : closeFailure.failedAtDb - lastJoinSentAt,
+                falhaRealAteTesteVerMs: closeFailure === null ? null : closeFailure.seenAt - closeFailure.failedAtDb,
+                falhaRealAteConsultaQueViuNoBancoMs: closeFailure === null ? null : closeFailure.queryAtDb - closeFailure.failedAtDb,
+                ultimaEntradaAteTesteVerAFalhaMs: closeFailure === null ? null : closeFailure.seenAt - lastJoinSentAt,
+                ultimaEntradaAteLeituraQueFalhouMs: readFailedAt === null ? null : readFailedAt - lastJoinSentAt,
+              },
             };
             assert.equal(readFaults(code).length, 1, "a leitura de confirmStart falhou uma vez");
             assert.equal(atFailure.status, "active", "partida gravada e ativa na falha");
