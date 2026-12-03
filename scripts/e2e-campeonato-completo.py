@@ -57,6 +57,7 @@ def new_page(browser, contexts, errors, label, base):
                                   extra_http_headers={"X-Forwarded-Proto": "https"})
     contexts.append(context)
     page = context.new_page()
+    ALL_PAGES.append((label, page))
     page.set_default_timeout(TIMEOUT)
     page.on("pageerror", lambda error: errors.add(f"{label}: {error}"))
     page.route("https://fonts.**", lambda route: route.abort())
@@ -80,17 +81,69 @@ def card_of(page, name):
 # Defeitos conhecidos do campeonato que o teste encontrou e contornou (STRICT=1 falha).
 DEFECTS = []
 
+# Registra, no instante do evento e com os dados do próprio evento, cada fim de partida que
+# a página recebeu (sala, vencedor, placar, conexão, papel da mesa que acabou) e um diário
+# de transições (conexão, sincronização pedida, mesa em que o estado chegou). A tela de
+# resultado é lida depois, em separado (`text`/`settled`): nada do registro do evento
+# depende do estado global, que já pode estar na próxima mesa (a final) quando a leitura roda.
 RESULT_HOOK = """() => {
     if (!window.sio || window.__resultHook === window.sio) return;
     window.__resultHook = window.sio;
     window.__results = window.__results || [];
-    // Logo depois de o cliente tratar o fim da partida: a sala, o placar e o que a tela mostrou.
-    window.sio.on('game_over', d => setTimeout(() => {
-        const modal = document.getElementById('m-online-gameover');
-        window.__results.push({room: window.sioGameState?.roomCode, role: window.sioGameState?.myRole,
-            score: d.score, text: modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null});
-    }, 0));
+    window.__log = window.__log || [];
+    const where = () => ({curRoom: typeof sioRoom !== 'undefined' ? sioRoom : null, stateRoom: window.sioGameState?.roomCode ?? null});
+    const log = (type, extra) => window.__log.push({t: Date.now(), sid: window.sio.id, type, ...where(), ...extra});
+    window.sio.on('connect', () => log('connect'));
+    window.sio.on('disconnect', reason => log('disconnect', {reason}));
+    window.sio.on('tournament_started', d => log('tournament_started', {tournamentId: d && d.tournamentId}));
+    window.sio.on('tournament_completed', d => log('tournament_completed', {tournamentId: d && d.tournamentId}));
+    let lastRoom = null;
+    window.sio.on('game_state', d => {
+        if (d && d.roomCode !== lastRoom) { lastRoom = d.roomCode; log('game_state_room', {room: d.roomCode, role: d.myRole}); }
+    });
+    const emit = window.sio.emit;
+    window.sio.emit = function (event, ...args) {
+        if (event === 'sync_game_state') log('sync', {asked: (args[0] && args[0].roomCode) || null});
+        return emit.apply(this, [event, ...args]);
+    };
+    window.sio.on('game_over', d => {
+        const room = (d && d.roomCode) || null;
+        const roles = typeof onlineTableRoles !== 'undefined' ? onlineTableRoles : null;
+        const state = window.sioGameState;
+        const record = {room, winner: d.winner, score: d.score, sid: window.sio.id, at: Date.now(), ...where(),
+            role: (roles && roles.get(room)) || (state && state.roomCode === room ? state.myRole : null),
+            text: null, settled: false};
+        window.__results.push(record);
+        log('game_over', {room, winner: d.winner});
+        setTimeout(() => {
+            const modal = document.getElementById('m-online-gameover');
+            record.text = modal ? modal.innerText.split(/\\s+/).join(' ').trim() : null;
+            record.settled = true;
+        }, 0);
+    });
 }"""
+
+# O registro de uma mesa, já com a leitura da tela feita.
+RESULT_LOOKUP = "room => (window.__results || []).find(r => r.room === room && r.settled) || null"
+
+# Todas as páginas abertas, para salvar o diagnóstico se o teste falhar.
+ALL_PAGES = []
+
+
+def dump_diagnostics(reason):
+    """Salva, por página, o que ela registrou (fins de partida e diário de transições) e a mesa em que está."""
+    import json
+    report = {"run": RUN, "reason": reason, "pages": []}
+    for label, page in ALL_PAGES:
+        try:
+            report["pages"].append({"label": label, **page.evaluate(
+                "() => ({results: window.__results || [], log: window.__log || [], view: (" + VIEW + ")()})")})
+        except Exception as exc:
+            report["pages"].append({"label": label, "error": str(exc)[:300]})
+    path = pathlib.Path(os.environ.get("DIAG_DIR", ".")) / f"e2e-campeonato-diagnostico-{RUN}.json"
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=1))
+    print(f"diagnóstico salvo em {path}", flush=True)
+    return path
 
 
 def play_until_over(pages, rooms, label, deadline_s=900, on_states=None):
@@ -102,7 +155,7 @@ def play_until_over(pages, rooms, label, deadline_s=900, on_states=None):
     moves = 0
     report = time.monotonic() + 30
     while time.monotonic() < deadline:
-        ended = [page.evaluate("room => (window.__results || []).find(r => r.room === room) || null", room)
+        ended = [page.evaluate(RESULT_LOOKUP, room)
                  for page, room in zip(pages, rooms)]
         if all(ended):
             return ended, moves
@@ -327,6 +380,10 @@ def main():
         except Exception as exc:
             failed = True
             print(f"campeonato completo — FALHOU: {str(exc)[:2000]}", flush=True)
+            try:
+                dump_diagnostics(str(exc)[:500])
+            except Exception as dump_error:
+                print(f"diagnóstico não salvo: {dump_error}", flush=True)
         finally:
             for context in contexts:
                 context.close()
