@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { legacyMarkup } from "./legacyMarkup";
 
 // Contrato do Início novo. O jogo antigo (game-runtime.js) escreve na Home por
@@ -309,7 +309,11 @@ function homeTree(): HtmlNode[] {
 }
 
 describe("quem é filho de quem na Home", () => {
-  const tree = homeTree();
+  let tree: HtmlNode[] = [];
+  // Montar a árvore aqui (e não no corpo do describe) faz marcação desbalanceada derrubar só este bloco, com a tag culpada.
+  beforeAll(() => {
+    tree = homeTree();
+  });
   const only = (cls: string): HtmlNode => {
     const found = tree.filter(node => node.classes.includes(cls));
     expect(found, cls).toHaveLength(1);
@@ -350,22 +354,28 @@ describe("ligação das telas do jogo", () => {
   const source = readFileSync(resolve(root, "client/src/game/GameApp.tsx"), "utf8");
 
   it("as duas ajudas da Home entram depois que a marcação existe e saem antes de ela ser apagada", () => {
-    const mount = source.indexOf("mountLegacyScreens(hostRef.current)");
-    const live = source.indexOf("installHomeLive(hostRef.current)");
-    const order = source.indexOf("installHomeFocusOrder(hostRef.current)");
+    // Sem comentários: `// stopHomeLive();` não pode passar por uma instrução que de fato roda.
+    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const at = (pattern: RegExp, from = 0) => {
+      const found = pattern.exec(code.slice(from));
+      return found ? from + found.index : -1;
+    };
+    const mount = at(/^\s*mountLegacyScreens\(hostRef\.current\);/m);
+    const live = at(/^\s*const stopHomeLive = installHomeLive\(hostRef\.current\);/m);
+    const order = at(/^\s*const stopHomeFocusOrder = installHomeFocusOrder\(hostRef\.current\);/m);
     expect(mount).toBeGreaterThan(-1);
     expect(live).toBeGreaterThan(mount);
     expect(order).toBeGreaterThan(live);
-    const cleanup = source.slice(source.indexOf("return () => {"));
-    const stopLive = cleanup.indexOf("stopHomeLive()");
-    const stopOrder = cleanup.indexOf("stopHomeFocusOrder()");
-    const clear = cleanup.indexOf("replaceChildren()");
+    // A limpeza do MESMO useEffect: tudo que vem depois do `return () => {` da montagem.
+    const cleanupAt = at(/^\s*return \(\) => \{/m, order);
+    expect(cleanupAt).toBeGreaterThan(order);
+    const stopLive = at(/^\s*stopHomeLive\(\);/m, cleanupAt);
+    const stopOrder = at(/^\s*stopHomeFocusOrder\(\);/m, cleanupAt);
+    const clear = at(/^\s*hostRef\.current\?\.replaceChildren\(\);/m, cleanupAt);
     expect(stopLive).toBeGreaterThan(-1);
     expect(stopOrder).toBeGreaterThan(-1);
     expect(clear).toBeGreaterThan(stopLive);
     expect(clear).toBeGreaterThan(stopOrder);
-    expect(source).toMatch(/const stopHomeLive = installHomeLive\(/);
-    expect(source).toMatch(/const stopHomeFocusOrder = installHomeFocusOrder\(/);
   });
 });
 
@@ -415,7 +425,8 @@ function cssRulesWithContext(): CssRule[] {
       const prelude = head.trim();
       head = "";
       if (prelude.startsWith("@")) {
-        context.push(prelude);
+        // Espaços normalizados: escrever o mesmo corte com outro espaçamento não o esconde dos testes.
+        context.push(prelude.replace(/\s+/g, " "));
         continue;
       }
       const end = clean.indexOf("}", index);
@@ -440,6 +451,12 @@ describe("estilo do Início", () => {
       .filter(rule => rule.selectors.includes(selector) && rule.context.join(" > ") === context.join(" > "))
       .map(rule => rule.body);
 
+  it("o CSS não tem chave dentro de texto ou url(), que enganaria o leitor de regras deste arquivo", () => {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const inText = clean.match(/(["'])[^"'\n]*[{}][^"'\n]*\1|url\([^)]*[{}][^)]*\)/g);
+    expect(inText).toBeNull();
+  });
+
   it("todo seletor começa por #home.hm, então nada alcança outra tela", () => {
     expect(rules.length).toBeGreaterThan(150);
     for (const rule of rules) {
@@ -452,9 +469,10 @@ describe("estilo do Início", () => {
   });
 
   it("não declara display na própria tela (quem mostra e esconde é .scr)", () => {
-    // A regra da tela e a que só reserva o espaço da barra fixa (dentro de @supports/@media).
+    // A regra da tela e as três que só ligam ou zeram o espaço da barra fixa (dentro de @supports/@media).
     const own = rules.filter(rule => rule.selectors.includes("#home.hm"));
-    expect(own).toHaveLength(2);
+    expect(own).toHaveLength(4);
+    expect(own.filter(rule => /^scroll-padding-bottom:[^;]+$/.test(rule.body.trim()))).toHaveLength(3);
     for (const rule of own) {
       expect(rule.body).not.toMatch(/(^|[;\s])display\s*:/);
       expect(rule.body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
@@ -485,7 +503,12 @@ describe("estilo do Início", () => {
   it("tem foco visível e respeita quem pediu menos movimento", () => {
     // Contorno de verdade (espessura de ao menos 2px, cheio e com cor): `outline:0` ou `none` deixaria o Tab às cegas.
     expect(bodiesIn("#home.hm :focus-visible", [])).toHaveLength(1);
-    expect(bodiesIn("#home.hm :focus-visible", [])[0]).toMatch(/(^|;)outline:\s*([2-9]|\d{2,})(\.\d+)?px solid var\(--hm-gold2\)(;|$)/);
+    expect(bodiesIn("#home.hm :focus-visible", [])[0]).toMatch(/(^|;)outline:\s*([2-9]|[1-9]\d+)(\.\d+)?px solid var\(--hm-gold2\)(;|$)/);
+    // Nenhuma outra regra (nem num @media) desfaz o contorno: só essa declara outline, em qualquer forma.
+    const outlineRules = inContext.filter(rule => /(^|;)\s*outline(-[a-z]+)?\s*:/.test(rule.body));
+    expect(outlineRules.map(rule => rule.selectors.join(","))).toEqual(["#home.hm :focus-visible"]);
+    // A cor do contorno é um tom opaco de verdade (transparente também some).
+    expect(bodiesIn("#home.hm", [])[0]).toMatch(/--hm-gold2:#[0-9a-f]{6}(;|$)/i);
     const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
     const opening = "@media (prefers-reduced-motion:no-preference){";
     const start = clean.indexOf(opening);
@@ -586,6 +609,11 @@ describe("estilo do Início", () => {
     // O corte antigo em pixels não pode voltar a empilhar o topo.
     expect(bodiesIn("#home.hm .hm-app", ["@media (max-width:359px)"])).toEqual([]);
     expect(bodiesIn("#home.hm .hm-pills", ["@media (max-width:359px)"])).toEqual([]);
+    // E em qualquer outra escrita de um corte em pixels perto de 359px (360px, 359.98px...): o topo nunca reempilha por px.
+    for (const rule of inContext) {
+      if (!rule.context.some(entry => /max-width\s*:\s*(35[89]|360)(\.\d+)?px/.test(entry))) continue;
+      for (const selector of rule.selectors) expect(["#home.hm .hm-app", "#home.hm .hm-pills"], selector).not.toContain(selector);
+    }
     // Quatro faixas no topo só em tela larga de verdade: 100em = 1600px com a letra padrão, e nunca com letra grande.
     const wide = bodiesIn("#home.hm .hm-app", ["@media (min-width:100em)"]);
     expect(wide).toHaveLength(1);
@@ -593,16 +621,27 @@ describe("estilo do Início", () => {
     expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1600px");
   });
 
-  it("o espaço que a barra de baixo cobre só vale onde ela é fixa", () => {
-    const padded = inContext.filter(rule => /scroll-padding/.test(rule.body));
-    expect(padded).toHaveLength(1);
-    expect(padded[0].selectors).toEqual(["#home.hm"]);
-    expect(padded[0].body).toBe("scroll-padding-bottom:calc(6.8rem + 12px)");
-    // Mesmos limites em que a barra deixa de ser fixa (computador: 1024px; janela baixa: 520px), vistos do outro lado.
-    expect(padded[0].context).toEqual(["@supports (height:100dvh)", "@media (max-width:1023px) and (min-height:520.01px)"]);
+  it("o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição", () => {
+    const padded = inContext.filter(rule => /scroll-padding-bottom/.test(rule.body));
+    const byContext = padded.map(rule => `${rule.context.join(" > ") || "(base)"} => ${rule.selectors.join(",")}{${rule.body}}`);
+    // Uma regra com o espaço (só onde há barra fixa) e duas que o zeram: janela baixa e computador.
+    expect(byContext).toEqual([
+      "@supports (height:100dvh) => #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}",
+      "@media (max-height:520px) => #home.hm{scroll-padding-bottom:auto}",
+      "@media (min-width:1024px) => #home.hm{scroll-padding-bottom:auto}",
+    ]);
+    // A barra é fixa só dentro do @supports, e solta nas MESMAS duas condições que zeram o espaço. Não há par
+    // max/min de valores diferentes: o navegador arredonda o .01 e as duas regras valeriam juntas em 520px de altura.
     expect(bodiesIn("#home.hm .hm-nav", ["@supports (height:100dvh)"])[0]).toContain("position:sticky");
     expect(bodiesIn("#home.hm .hm-nav", ["@media (max-height:520px)"])[0]).toContain("position:static");
     expect(bodiesIn("#home.hm .hm-nav", ["@media (min-width:1024px)"])[0]).toContain("position:static");
+    expect(css).not.toMatch(/min-height:\s*520\.\d+px/);
+    // O zero vem depois do espaço na ordem do arquivo (mesma especificidade: a última vale).
+    const index = (needle: string) => css.indexOf(needle);
+    expect(index("scroll-padding-bottom:auto")).toBeGreaterThan(index("scroll-padding-bottom:calc(6.8rem + 12px)"));
+    expect(css.lastIndexOf("scroll-padding-bottom:auto")).toBeGreaterThan(css.indexOf("scroll-padding-bottom:auto"));
+    // Folga em cima para o anel de foco (Tab para trás alinha o elemento à borda de cima).
+    expect(bodiesIn("#home.hm", [])[0]).toMatch(/(^|;)\s*scroll-padding-top:\s*([89]|\d{2,})px(;|\s|$)/);
   });
 
   it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {

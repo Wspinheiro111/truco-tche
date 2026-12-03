@@ -18,6 +18,9 @@
   color-scheme:dark;
   font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
   line-height:1.3;
+  /* Ao focar com Tab para trás o navegador alinha o elemento à borda de cima: sem folga o anel de foco (3px + 2px de
+     afastamento) perderia o lado de cima. */
+  scroll-padding-top:8px;
 }
 #home.hm [hidden]{display:none!important}
 #home.hm :is(h1,h2,h3){font-family:Georgia,'Times New Roman',serif;font-weight:900;font-style:normal;letter-spacing:normal;color:inherit;text-shadow:none;animation:none;padding:0}
@@ -212,17 +215,16 @@
 #home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);color:var(--hm-cream);box-shadow:0 3px 0 #173d26;cursor:default}
 @supports (height:100dvh){
   #home.hm .hm-nav{position:sticky;bottom:0}
+  /* O espaço que a barra fixa de baixo cobre acompanha a letra (a barra cresce com ela). */
+  #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}
 }
+/* Onde a barra deixa de ser fixa (celular deitado aqui; computador mais abaixo) o espaço some NO MESMO LUGAR em que a
+   barra solta: é a mesma condição, então os dois nunca discordam (um par max/min de valores diferentes discordava
+   em exatamente 520px, porque o navegador arredonda o .01). Reservar espaço para uma barra que não cobre nada
+   empurraria o cartão focado para fora do topo com letra grande. */
 @media (max-height:520px){
   #home.hm .hm-nav{position:static}
-}
-/* O espaço que a barra fixa de baixo cobre acompanha a letra (a barra cresce com ela) e só vale onde a barra é
-   fixa: abaixo de 1024px e em janela alta. Onde ela fica solta (computador, celular deitado) o Tab não reserva
-   espaço à toa, que com letra grande empurraria o cartão focado para fora do topo. */
-@supports (height:100dvh){
-  @media (max-width:1023px) and (min-height:520.01px){
-    #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}
-  }
+  #home.hm{scroll-padding-bottom:auto}
 }
 
 /* Abaixo de 400px o título da mesa precisa de mais lugar: letra, folgas e assentos menores. */
@@ -273,6 +275,7 @@
   #home.hm .hm-hello{padding:2px 36px 8px}
   #home.hm .hm-hello b{display:inline;font-size:1.25rem}
   #home.hm .hm-hello-sub{display:inline;margin-left:6px;font-size:.95rem}
+  #home.hm{scroll-padding-bottom:auto}
   #home.hm .hm-nav{position:static;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding:20px 0 12px;background:none;border:0}
   #home.hm .hm-nav-it{flex:none;flex-direction:row;gap:6px;min-height:40px;padding:8px 13px;background:rgba(0,0,0,.3);font-size:.9rem}
   #home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);box-shadow:none}

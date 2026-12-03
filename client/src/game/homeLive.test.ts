@@ -437,6 +437,22 @@ describe("data da última partida", () => {
     expect(msUntilNextDay(Number.NaN)).toBe(1000);
   });
 
+  it("se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo", () => {
+    // `setTimeout` com prazo negativo dispara na hora; como o temporizador rearma a si mesmo, viraria um laço quente.
+    const RealDate = Date;
+    class BackDate extends RealDate {
+      setHours(): number {
+        return this.setTime(this.getTime() - 3_600_000);
+      }
+    }
+    vi.stubGlobal("Date", BackDate);
+    try {
+      expect(msUntilNextDay(NOON)).toBe(1000);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'", () => {
     expect(dayLabel(NOON + 1, NOON)).toBe("");
     expect(dayLabel(NOON + 60_000, NOON)).toBe("");
@@ -939,6 +955,47 @@ describe("ligar na Home montada", () => {
     expect(vi.getTimerCount()).toBe(0);
     vi.advanceTimersByTime(3 * 24 * 3_600_000);
     expect(browser.pendingFrames()).toBe(0);
+  });
+
+  it("o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo", () => {
+    const before = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      // Garante que o fuso valeu: sem isso o teste não provaria nada.
+      expect(new Date(2026, 2, 8, 12).getTimezoneOffset()).toBe(240);
+      expect(new Date(2026, 2, 7, 12).getTimezoneOffset()).toBe(300);
+      const HOUR = 3_600_000;
+      const run = (startsAt: Date, dayHours: number) => {
+        vi.useRealTimers();
+        vi.useFakeTimers({ now: startsAt });
+        const browser = fakeBrowser({
+          truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+          truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+        });
+        const { els, root } = fakeHome();
+        els["home-auth-logged"].style.display = "block";
+        const stop = installHomeLive(root);
+        // Primeiro disparo: 00:00:01 do dia seguinte (falta 1 minuto e 1 segundo).
+        vi.advanceTimersByTime(61_000);
+        expect(browser.pendingFrames()).toBe(1);
+        browser.runFrames();
+        // O dia que começou agora tem `dayHours` horas: o segundo disparo cai na meia-noite local seguinte (+1 s), nem antes nem depois.
+        vi.advanceTimersByTime(dayHours * HOUR - 1);
+        expect(browser.pendingFrames(), "disparou antes da meia-noite local").toBe(0);
+        vi.advanceTimersByTime(1);
+        expect(browser.pendingFrames(), "não disparou na meia-noite local").toBe(1);
+        browser.runFrames();
+        stop();
+        expect(vi.getTimerCount()).toBe(0);
+      };
+      // 8 de março: começa o horário de verão, o dia tem 23 horas (24 horas fixas passariam da meia-noite em 1 hora).
+      run(new Date(2026, 2, 7, 23, 59, 0), 23);
+      // 1º de novembro: acaba o horário de verão, o dia tem 25 horas (24 horas fixas disparariam 1 hora antes da meia-noite).
+      run(new Date(2026, 9, 31, 23, 59, 0), 25);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
   });
 
   it("depois de desligado não desenha mais nada", () => {

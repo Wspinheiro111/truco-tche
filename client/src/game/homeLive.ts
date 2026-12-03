@@ -365,7 +365,9 @@ export function msUntilNextDay(now: number): number {
   const next = new Date(now);
   next.setHours(24, 0, 0, 0);
   const wait = next.getTime() - now + 1000;
-  // Relógio sem sentido: um prazo inválido faria o temporizador disparar sem parar.
+  // Piso de 1 s: num fuso que volta o relógio perto da meia-noite, `setHours(24)` pode devolver uma meia-noite que já
+  // passou (prazo negativo), e `setTimeout` com prazo negativo dispara na hora, rearma e vira laço quente.
+  // Relógio sem sentido (NaN) também: um prazo inválido faria o temporizador disparar sem parar.
   return Number.isFinite(wait) ? Math.max(1000, wait) : 1000;
 }
 
