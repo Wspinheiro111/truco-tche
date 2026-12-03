@@ -551,8 +551,46 @@ export async function listInPersonTablePlayers(roomCode: string) {
 export async function saveActiveOnlineGamePlayers(roomCode: string, players: Array<{ userId: number; userName: string; seat: number; team: "A" | "B" }>): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
-  if (players.length) await db.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+  // Numa transação só: quem lê os assentos ao mesmo tempo (reconexão, partida ativa do
+  // usuário) vê os assentos antigos ou os novos, nunca a sala sem assentos entre o
+  // DELETE e o INSERT. Se o INSERT falhar, os assentos antigos ficam.
+  // A trava na linha da partida põe em fila duas regravações da mesma sala (duas
+  // instâncias ao mesmo tempo): sem ela, uma das duas cairia em deadlock.
+  // Salas vizinhas no índice (roomCode, seat) ainda podem se travar no MySQL/MariaDB: o
+  // DELETE trava também o intervalo até o próximo registro do índice, e a 1ª gravação de uma
+  // sala nova que caia nesse intervalo, enquanto a vizinha é regravada, termina em deadlock.
+  // O banco desfaz a transação inteira da sala escolhida (nada fica gravado pela metade e os
+  // assentos antigos continuam), então ela é refeita do começo, até SEAT_SAVE_ATTEMPTS vezes.
+  // Conflito de escrita do TiDB no modo otimista (9007) é tratado do mesmo jeito.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.transaction(async tx => {
+        await tx.select({ roomCode: activeOnlineGames.roomCode }).from(activeOnlineGames).where(eq(activeOnlineGames.roomCode, roomCode)).for("update");
+        await tx.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
+        if (players.length) await tx.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+      });
+      return;
+    } catch (error) {
+      if (attempt >= SEAT_SAVE_ATTEMPTS || !isRetryableTransactionError(error)) throw error;
+      console.warn(`[Database] assentos da sala ${roomCode}: transação desfeita pelo banco (${transactionErrno(error)}), tentativa ${attempt + 1} de ${SEAT_SAVE_ATTEMPTS}`);
+      await new Promise(resolve => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 30)));
+    }
+  }
+}
+
+const SEAT_SAVE_ATTEMPTS = 3;
+// 1213 = ER_LOCK_DEADLOCK (MySQL, MariaDB e TiDB pessimista); 9007 = conflito de escrita do
+// TiDB otimista. Nos dois o banco já desfez a transação inteira. Espera de trava esgotada
+// (1205) não entra: no MySQL ela desfaz só o comando, e refazer esperaria de novo.
+const RETRYABLE_TRANSACTION_ERRNOS = new Set([1213, 9007]);
+function transactionErrno(error: unknown): number | undefined {
+  // O drizzle embrulha o erro do mysql2 em `cause`.
+  const e = error as any;
+  return e?.cause?.errno ?? e?.errno;
+}
+export function isRetryableTransactionError(error: unknown): boolean {
+  const errno = transactionErrno(error);
+  return typeof errno === "number" && RETRYABLE_TRANSACTION_ERRNOS.has(errno);
 }
 
 export async function listActiveOnlineGamePlayers(roomCode: string) {
