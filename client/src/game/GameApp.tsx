@@ -11,6 +11,7 @@ import { ensureInPersonQrLibraries, prepareSocketIo } from "./socket";
 import { startLegacySponsorHooks } from "./sponsors";
 import "./game.css";
 import "./home.css";
+import { installHomeFocusOrder } from "./homeFocusOrder";
 import { installHomeLive } from "./homeLive";
 import { bootLegacyRuntime } from "./legacyRuntime";
 
@@ -44,6 +45,7 @@ export default function GameApp() {
     window.__TRUCO_OFFLINE_GAME = offlineGame;
     mountLegacyScreens(hostRef.current);
     const stopHomeLive = installHomeLive(hostRef.current);
+    const stopHomeFocusOrder = installHomeFocusOrder(hostRef.current);
     registerPwa();
     window.__trucoEnsureQrLibraries = ensureInPersonQrLibraries;
     prepareSocketIo()
@@ -52,6 +54,7 @@ export default function GameApp() {
       .catch(error => console.warn("[Runtime do jogo]", error));
     return () => {
       stopHomeLive();
+      stopHomeFocusOrder();
       hostRef.current?.replaceChildren();
     };
   }, []);

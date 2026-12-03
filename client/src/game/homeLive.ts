@@ -5,8 +5,11 @@
 // Pilas, quem entrou, salas abertas). Este módulo só LÊ o que o jogo já guardou
 // neste aparelho (perfil em "truco_P5", histórico em "truco_hist") e preenche
 // nós próprios, que nascem escondidos na marcação. Ele não chama o jogo, não
-// fala com o servidor e não grava nada. Se qualquer leitura vier estranha, os
-// nós continuam escondidos e a Home segue funcionando sem eles.
+// fala com o servidor e não grava nada (só `getItem`). Se qualquer leitura
+// vier estranha, ou o aparelho não deixar ler, os nós continuam escondidos e a
+// Home segue funcionando sem eles: número duvidoso é pior que número nenhum.
+
+import { TARGET_1V1 } from "@shared/gameEngine";
 
 /** Guarda contra perfil adulterado: nenhum número real chega perto disso. */
 const MAX_COUNT = 1_000_000_000;
@@ -36,6 +39,14 @@ export interface LastMatch {
   won: boolean;
 }
 
+/**
+ * O que a leitura de uma chave do armazenamento do aparelho devolveu. "Nada
+ * guardado" (`raw: null`) e "o navegador não deixou ler" são coisas diferentes:
+ * a primeira é um aparelho novo e legítimo; a segunda não diz nada sobre o
+ * perfil, então nada pode ser mostrado a partir dela.
+ */
+export type StoredRead = { readable: true; raw: string | null } | { readable: false };
+
 export interface HomeInput {
   /** O jogo mostrou o cartão de quem entrou (#home-auth-logged). */
   logged: boolean;
@@ -45,8 +56,10 @@ export interface HomeInput {
   levelText: string;
   /** Texto de #pb-wins, escrito pelo jogo (ex.: "12v"). */
   winsText: string;
-  profileRaw: string | null;
-  historyRaw: string | null;
+  /** Leitura de "truco_P5". */
+  profile: StoredRead;
+  /** Leitura de "truco_hist". */
+  history: StoredRead;
   now: number;
 }
 
@@ -88,7 +101,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Lê o perfil guardado pelo jogo. Sem nada guardado, vale o perfil inicial do
  * jogo (tudo zero), igual ao que ele mesmo usa. Qualquer valor fora do
- * esperado devolve null, e aí nada é mostrado.
+ * esperado, ou que contradiga o jeito como o jogo conta, devolve null, e aí
+ * nada é mostrado.
+ *
+ * O jogo só mexe nesses números em `endGame`: soma 1 em `games` e, junto, 1 em
+ * `wins` (e em `streak`) ou 1 em `losses` (e zera `streak`). Então, num perfil
+ * que ele gravou: vitórias nunca passam de partidas, a sequência nunca passa
+ * das vitórias, e vitórias mais derrotas nunca passam das partidas.
  */
 export function parseProfile(raw: string | null | undefined): LocalProfile | null {
   if (raw === null || raw === undefined || raw === "") return { xp: 0, wins: 0, games: 0, streak: 0 };
@@ -104,6 +123,9 @@ export function parseProfile(raw: string | null | undefined): LocalProfile | nul
   const games = parsed.games ?? 0;
   const streak = parsed.streak ?? 0;
   if (!isCount(xp) || !isCount(wins) || !isCount(games) || !isCount(streak)) return null;
+  if (wins > games || streak > wins) return null;
+  const losses = parsed.losses ?? 0;
+  if (!isCount(losses) || wins + losses > games) return null;
   return { xp, wins, games, streak };
 }
 
@@ -113,7 +135,14 @@ export function winRate(wins: number, games: number): number | null {
   return Math.round((wins / games) * 100);
 }
 
-/** A partida mais recente do histórico local (o jogo guarda a mais nova primeiro). */
+/**
+ * A partida mais recente do histórico local (o jogo guarda a mais nova primeiro).
+ *
+ * O jogo só grava uma partida quando alguém chega à meta de pontos (12, ou 15
+ * na variante) e o placar é "meus×dele". Então quem venceu tem pelo menos 12 e
+ * mais pontos que o outro; placar e resultado que não fecham assim (0×12 com
+ * vitória, por exemplo) não são mostrados.
+ */
 export function parseLastMatch(raw: string | null | undefined): LastMatch | null {
   if (!raw) return null;
   let parsed: unknown;
@@ -131,15 +160,14 @@ export function parseLastMatch(raw: string | null | undefined): LastMatch | null
   if (result !== "win" && result !== "lose") return null;
   const points = typeof score === "string" ? /^(\d{1,2})×(\d{1,2})$/.exec(score) : null;
   if (!points) return null;
+  const mine = Number(points[1]);
+  const theirs = Number(points[2]);
+  const won = result === "win";
+  const winner = won ? mine : theirs;
+  const loser = won ? theirs : mine;
+  if (winner < TARGET_1V1 || winner <= loser) return null;
   const avatar = typeof charAv === "string" && charAv.length > 0 && charAv.length <= 12 ? charAv : DEFAULT_AVATAR;
-  return {
-    ts,
-    charName: charName.trim(),
-    charAv: avatar,
-    mine: Number(points[1]),
-    theirs: Number(points[2]),
-    won: result === "win",
-  };
+  return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won };
 }
 
 function startOfDay(time: number): number {
@@ -148,9 +176,13 @@ function startOfDay(time: number): number {
   return date.getTime();
 }
 
-/** "hoje", "ontem", "há N dias"; vazio quando a data não ajuda (futuro ou mais de um mês). */
+/**
+ * "hoje", "ontem", "há N dias"; vazio quando a data não ajuda: mais de um mês,
+ * ou no futuro (relógio do aparelho que andou para trás), mesmo que seja ainda
+ * hoje, porque então "hoje" seria um palpite.
+ */
 export function dayLabel(ts: number, now: number): string {
-  if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";
+  if (!Number.isFinite(ts) || !Number.isFinite(now) || ts > now) return "";
   const days = Math.round((startOfDay(now) - startOfDay(ts)) / DAY_MS);
   if (!Number.isFinite(days) || days < 0 || days > 30) return "";
   if (days === 0) return "hoje";
@@ -183,7 +215,9 @@ export function homeModel(input: HomeInput): HomeModel {
   const model: HomeModel = { helloName: DEFAULT_GREETING, xp: null, stats: null, last: null, guest: "" };
   if (input.logged) model.helloName = firstName(input.accountName);
 
-  const profile = parseProfile(input.profileRaw);
+  // Sem poder ler o aparelho não dá para saber nada do perfil: o nível 1 e as
+  // zero vitórias que o próprio jogo pinta nessa hora não são de confiança.
+  const profile = input.profile.readable ? parseProfile(input.profile.raw) : null;
   if (!profile) return model;
   const progress = xpProgress(profile.xp);
   const consistent =
@@ -209,7 +243,7 @@ export function homeModel(input: HomeInput): HomeModel {
     streakLabel: profile.streak === 1 ? "seguida" : "seguidas",
   };
 
-  const last = parseLastMatch(input.historyRaw);
+  const last = input.history.readable ? parseLastMatch(input.history.raw) : null;
   if (last) {
     const when = dayLabel(last.ts, input.now);
     model.last = {
@@ -302,11 +336,13 @@ export function paint(model: HomeModel, nodes: HomeNodes): void {
   }
 }
 
-function readStorage(key: string): string | null {
+/** Só lê. Se o navegador não deixar (ou não tiver armazenamento), diz isso em vez de fingir que está vazio. */
+function readStorage(key: string): StoredRead {
   try {
-    return window.localStorage.getItem(key);
+    const value = window.localStorage.getItem(key);
+    return typeof value === "string" || value === null ? { readable: true, raw: value } : { readable: false };
   } catch {
-    return null;
+    return { readable: false };
   }
 }
 
@@ -359,8 +395,8 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
             accountName: accountName?.textContent ?? "",
             levelText: level.textContent ?? "",
             winsText: wins.textContent ?? "",
-            profileRaw: readStorage("truco_P5"),
-            historyRaw: readStorage("truco_hist"),
+            profile: readStorage("truco_P5"),
+            history: readStorage("truco_hist"),
             now: Date.now(),
           }),
           nodes,

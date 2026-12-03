@@ -56,13 +56,13 @@ const PILAS_CLICK = "show('shop-scr');shopTab('pilas',document.querySelector('[o
 /** A pílula dos Pilas é um span: Enter e Espaço precisam clicar por ela. */
 const PILAS_KEY = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}";
 
-/** Todos os cliques da Home, um por botão, na ordem da marcação. Nenhum caminho novo de jogo. */
+/** Todos os cliques da Home, um por botão, na ordem da marcação (atalhos, Pilas, corpo). Nenhum caminho novo de jogo. */
 const CLICKS = [
-  PILAS_CLICK,
   "openOnlineLobby()",
   "show('tournament-scr');renderTournament()",
   "show('history-scr');renderHistory()",
   "show('profile-scr')",
+  PILAS_CLICK,
   "openModal('m-auth');laShowScreen('la-register')",
   "openModal('m-auth');laShowScreen('la-login')",
   "openModal('m-auth');laShowScreen('la-logged')",
@@ -174,14 +174,27 @@ describe("marcação do Início", () => {
     expect(home).not.toMatch(/<a[\s>]|<form[\s>]|\shref=|javascript:/i);
   });
 
-  it("os atalhos vêm antes do corpo na marcação, para o foco seguir o cabeçalho no computador", () => {
-    const hello = home.indexOf('<p class="hm-hello">');
-    const nav = home.indexOf('<nav class="hm-nav"');
-    const body = home.indexOf('<div class="hm-body">');
-    expect(hello).toBeGreaterThan(0);
-    expect(nav).toBeGreaterThan(hello);
-    expect(body).toBeGreaterThan(nav);
-    expect(count(home, '<nav class="hm-nav"')).toBe(1);
+  it("na marcação os atalhos ficam na ordem do computador: logo, atalhos, Pilas e moedas, saudação, corpo", () => {
+    // O módulo da ordem do Tab os leva para depois do corpo no celular, onde o navegador não tem reading-flow.
+    const marks = ['<div class="hm-logo">', '<nav class="hm-nav"', '<div class="hm-pills">', '<p class="hm-hello">', '<div class="hm-body">'];
+    const at = marks.map(mark => home.indexOf(mark));
+    expect(at.every(index => index > 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    for (const mark of marks) expect(count(home, mark), mark).toBe(1);
+    // Os cinco são filhos diretos do mesmo .hm-app (é isso que o reading-flow e o módulo reordenam).
+    const app = home.slice(home.indexOf('<div class="hm-app">'));
+    expect(app.indexOf('<span class="hm-flag"')).toBeLessThan(app.indexOf('<div class="hm-logo">'));
+  });
+
+  it("nenhum tabindex positivo, e só a pílula dos Pilas entra no Tab por conta própria", () => {
+    expect([...home.matchAll(/tabindex="([^"]*)"/gi)].map(match => match[1])).toEqual(["0"]);
+    expect(home).not.toMatch(/tabindex\s*=\s*(?!"0")/i);
+    expect(css).not.toMatch(/tabindex/i);
+  });
+
+  it("a barra de atalhos e o corpo são o que o reading-flow reordena, e a barra de baixo reserva espaço para o foco", () => {
+    expect(css).toMatch(/#home\.hm \.hm-app\{[^}]*reading-flow:grid-rows/);
+    expect(css).toMatch(/#home\.hm\{[^}]*scroll-padding-bottom:[^;}]+/);
   });
 
   it("toda tela aberta pela Home existe", () => {
@@ -358,6 +371,31 @@ describe("estilo do Início", () => {
     expect(css).toContain(
       "#home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}",
     );
+  });
+
+  it("com letra grande, o que não cabe desce de linha em vez de vazar, cortar ou partir palavra", () => {
+    const bodies = (selector: string) => rules.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body).join(";");
+    // Barra de atalhos: quebra em linhas e cada botão tem ao menos a largura do próprio rótulo.
+    expect(bodies("#home.hm .hm-nav")).toContain("flex-wrap:wrap");
+    expect(bodies("#home.hm .hm-nav-it")).toContain("min-width:max-content");
+    // Mesas: a folga entre linhas cabe o assento que sai da mesa (14px) quando o texto desce.
+    expect(bodies("#home.hm .hm-mode")).toContain("gap:20px 20px");
+    // Perfil: foto e nome descem de linha; "Clique para ver…" não termina em reticências.
+    expect(bodies("#home.hm .hm-prof-id")).toContain("flex-wrap:wrap");
+    expect(bodies("#home.hm .hm-prof-info")).not.toMatch(/text-overflow|white-space:nowrap/);
+    // Números do perfil: a coluna é larga o bastante para o número com milhar e o ícone descem de linha.
+    expect(bodies("#home.hm .hm-stats")).toContain("minmax(4.6rem,1fr)");
+    expect(bodies("#home.hm .hm-stat b")).toContain("flex-wrap:wrap");
+    // Cabeçalho das salas e a linha de cada sala (que o jogo escreve) também descem de linha.
+    expect(bodies("#home.hm .hm-rooms-h")).toContain("flex-wrap:wrap");
+    expect(bodies("#home.hm #home-active-rooms-list > div")).toContain("flex-wrap:wrap");
+    expect(bodies("#home.hm #home-active-rooms-list > div > span:nth-child(2)")).toContain("flex:1 1 7rem!important");
+    // Saudação do cabeçalho largo: sem reticências nem linha única forçada.
+    const wide = css.slice(css.indexOf("@media (min-width:1600px){"), css.indexOf("/* ── Movimento"));
+    expect(wide).toContain(".hm-hello{");
+    expect(wide).not.toMatch(/text-overflow|white-space:nowrap/);
+    // O espaço que a barra de baixo ocupa acompanha o tamanho da letra (a barra cresce com ela).
+    expect(css).toContain("scroll-padding-bottom:calc(6.8rem + 12px)");
   });
 
   it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {

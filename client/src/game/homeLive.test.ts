@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { TARGET_1V1 } from "@shared/gameEngine";
 import {
   dayLabel,
   homeModel,
@@ -14,6 +15,7 @@ import {
   type HomeInput,
   type HomeNodes,
   type Paintable,
+  type StoredRead,
 } from "./homeLive";
 
 const runtime = readFileSync(resolve(process.cwd(), "client/public/game-runtime.js"), "utf8");
@@ -62,18 +64,31 @@ function allNodes() {
 
 const NOON = new Date(2026, 10, 20, 12, 0, 0).getTime();
 
-function input(over: Partial<HomeInput> = {}): HomeInput {
+/** Leitura que deu certo; `null` é "nada guardado neste aparelho". */
+const stored = (raw: string | null): StoredRead => ({ readable: true, raw });
+/** O navegador não deixou ler. */
+const UNREADABLE: StoredRead = { readable: false };
+
+const PROFILE = JSON.stringify({ name: "Peão", xp: 750, wins: 7, games: 10, streak: 3 });
+const HISTORY = JSON.stringify([
+  { ts: NOON - 3_600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win", duration: 300 },
+]);
+
+/**
+ * `profileRaw` e `historyRaw` são só atalho dos testes para uma leitura que
+ * deu certo; o módulo recebe `profile` e `history`.
+ */
+function input(over: Partial<HomeInput> & { profileRaw?: string | null; historyRaw?: string | null } = {}): HomeInput {
+  const { profileRaw, historyRaw, ...rest } = over;
   return {
     logged: true,
     accountName: "Maria da Silva",
     levelText: "2",
     winsText: "7v",
-    profileRaw: JSON.stringify({ name: "Peão", xp: 750, wins: 7, games: 10, streak: 3 }),
-    historyRaw: JSON.stringify([
-      { ts: NOON - 3_600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win", duration: 300 },
-    ]),
+    profile: stored(profileRaw === undefined ? PROFILE : profileRaw),
+    history: stored(historyRaw === undefined ? HISTORY : historyRaw),
     now: NOON,
-    ...over,
+    ...rest,
   };
 }
 
@@ -152,8 +167,93 @@ describe("perfil guardado no aparelho", () => {
     expect(parseProfile(JSON.stringify({ xp: -1 }))).toBeNull();
     expect(parseProfile(JSON.stringify({ xp: 1.5 }))).toBeNull();
     expect(parseProfile(JSON.stringify({ wins: "7" }))).toBeNull();
-    expect(parseProfile(JSON.stringify({ games: null, wins: 1 }))).toEqual({ xp: 0, wins: 1, games: 0, streak: 0 });
+    expect(parseProfile(JSON.stringify({ games: null, wins: 0 }))).toEqual({ xp: 0, wins: 0, games: 0, streak: 0 });
     expect(parseProfile(JSON.stringify({ streak: 1e12 }))).toBeNull();
+  });
+
+  it("recusa perfil que se contradiz: o jogo nunca grava assim", () => {
+    // O exemplo do parecer: 50 vitórias seguidas sem nenhuma vitória.
+    expect(parseProfile(JSON.stringify({ xp: 0, wins: 0, games: 2, streak: 50 }))).toBeNull();
+    // Mais vitórias do que partidas.
+    expect(parseProfile(JSON.stringify({ xp: 600, wins: 5, games: 4, streak: 0 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ wins: 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 120, wins: 1, games: 1, streak: 2 }))).toBeNull();
+    // Sequência acima das vitórias.
+    expect(parseProfile(JSON.stringify({ xp: 540, wins: 3, games: 5, streak: 4 }))).toBeNull();
+    // Sequência positiva sem vitória, mesmo sem partida nenhuma.
+    expect(parseProfile(JSON.stringify({ streak: 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 30, wins: 0, games: 1, streak: 1 }))).toBeNull();
+    // Vitórias mais derrotas acima das partidas, ou derrotas que não são número.
+    expect(parseProfile(JSON.stringify({ xp: 300, wins: 2, losses: 3, games: 4, streak: 0 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ wins: 0, losses: -1, games: 4 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ wins: 0, losses: "2", games: 4 }))).toBeNull();
+  });
+
+  it("aceita todo perfil que o jogo grava, inclusive nos limites", () => {
+    // Aparelho novo e perfil inicial gravado pelo jogo (com os campos extras dele).
+    expect(parseProfile(JSON.stringify({ name: "Peão", wins: 0, losses: 0, games: 0, xp: 0, coins: 0, streak: 0, bestStreak: 0 }))).toEqual({
+      xp: 0,
+      wins: 0,
+      games: 0,
+      streak: 0,
+    });
+    // Só derrotas; só vitórias; vitórias e derrotas somando as partidas; sequência igual às vitórias.
+    expect(parseProfile(JSON.stringify({ xp: 90, wins: 0, losses: 3, games: 3, streak: 0 }))).not.toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 360, wins: 3, losses: 0, games: 3, streak: 3 }))).not.toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 570, wins: 4, losses: 3, games: 7, streak: 1, bestStreak: 4 }))).not.toBeNull();
+    // Perfil antigo, sem o campo de derrotas e sem o de melhor sequência.
+    expect(parseProfile(JSON.stringify({ xp: 240, wins: 2, games: 2, streak: 2 }))).not.toBeNull();
+  });
+
+  it("todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas", () => {
+    // A mesma conta do endGame do jogo, repetida para sequências variadas de vitórias e derrotas.
+    let seed = 12345;
+    const next = () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+    for (let run = 0; run < 300; run++) {
+      const profile = { xp: 0, wins: 0, losses: 0, games: 0, streak: 0, bestStreak: 0, coins: 0 };
+      const hasPass = next() < 0.3;
+      const rounds = Math.floor(next() * 120);
+      for (let round = 0; round < rounds; round++) {
+        const won = next() < 0.55;
+        profile.games++;
+        if (won) {
+          profile.wins++;
+          profile.streak++;
+          profile.bestStreak = Math.max(profile.bestStreak, profile.streak);
+        } else {
+          profile.losses++;
+          profile.streak = 0;
+        }
+        profile.xp += won ? 120 + (hasPass ? 60 : 0) : 30;
+        const read = parseProfile(JSON.stringify(profile));
+        expect(read, JSON.stringify(profile)).toEqual({
+          xp: profile.xp,
+          wins: profile.wins,
+          games: profile.games,
+          streak: profile.streak,
+        });
+      }
+    }
+  });
+
+  it("o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem", () => {
+    expect(runtime).toContain("TT_P.games++;");
+    expect(runtime).toContain("if(hw){TT_P.wins++;TT_P.streak++;TT_P.bestStreak=Math.max(TT_P.bestStreak||0,TT_P.streak);}");
+    expect(runtime).toContain("else{TT_P.losses++;TT_P.streak=0;}");
+    // Nenhum outro lugar mexe nesses contadores.
+    expect(runtime.match(/TT_P\.(games|wins|losses|streak)\s*(\+\+|--|\+=|-=|=[^=])/g)).toEqual([
+      "TT_P.games++",
+      "TT_P.wins++",
+      "TT_P.streak++",
+      "TT_P.losses++",
+      "TT_P.streak=0",
+    ]);
+    // Perfil gravado inteiro e lido por cima do inicial: campo que falta vale o do perfil inicial.
+    expect(runtime).toContain("TT_P={...DEFAULT_P,...JSON.parse(s)}");
+    expect(runtime).toContain("const DEFAULT_P = {name:'Peão',wins:0,losses:0,games:0,xp:0,coins:0");
   });
 
   it("aproveitamento só existe quando a conta fecha", () => {
@@ -204,16 +304,93 @@ describe("última partida", () => {
     expect(parseLastMatch(JSON.stringify([{ ...ok, ts: 8.64e15 }]))).not.toBeNull();
   });
 
+  it("recusa placar e resultado que se contradizem", () => {
+    const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
+    // O exemplo do parecer: 0×12 gravado como vitória.
+    expect(parseLastMatch(entry("0×12", "win"))).toBeNull();
+    expect(parseLastMatch(entry("12×0", "lose"))).toBeNull();
+    // Quem venceu precisa ter mais pontos que o outro.
+    expect(parseLastMatch(entry("8×12", "win"))).toBeNull();
+    expect(parseLastMatch(entry("12×8", "lose"))).toBeNull();
+    expect(parseLastMatch(entry("12×12", "win"))).toBeNull();
+    expect(parseLastMatch(entry("12×12", "lose"))).toBeNull();
+    // E a meta do jogo é 12: abaixo disso ninguém ganha.
+    expect(parseLastMatch(entry("11×4", "win"))).toBeNull();
+    expect(parseLastMatch(entry("4×11", "lose"))).toBeNull();
+    expect(parseLastMatch(entry("0×0", "win"))).toBeNull();
+  });
+
+  it("aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta", () => {
+    const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
+    expect(TARGET_1V1).toBe(12);
+    for (const [score, result] of [
+      ["12×0", "win"],
+      ["12×11", "win"],
+      ["14×10", "win"],
+      ["15×13", "win"],
+      ["15×0", "win"],
+      ["0×12", "lose"],
+      ["11×12", "lose"],
+      ["10×14", "lose"],
+      ["13×15", "lose"],
+      ["0×15", "lose"],
+    ] as const) {
+      expect(parseLastMatch(entry(score, result)), `${score} ${result}`).not.toBeNull();
+    }
+    // O jogo só fecha quando alguém chega à meta e o recuo (correr da mão) nunca passa dela.
+    expect(runtime).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
+    expect(runtime).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);");
+    expect(runtime).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
+    expect(runtime).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
+    expect(runtime).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
+  });
+
   it("diz há quantos dias foi, pelo calendário", () => {
     expect(dayLabel(NOON - 60_000, NOON)).toBe("hoje");
     expect(dayLabel(new Date(2026, 10, 19, 23, 59).getTime(), new Date(2026, 10, 20, 0, 1).getTime())).toBe("ontem");
     expect(dayLabel(new Date(2026, 10, 15, 9, 0).getTime(), NOON)).toBe("há 5 dias");
     expect(dayLabel(new Date(2026, 9, 1, 9, 0).getTime(), NOON)).toBe("");
     expect(dayLabel(NOON + 3 * 86_400_000, NOON)).toBe("");
+    expect(dayLabel(NOON, NOON)).toBe("hoje");
     expect(dayLabel(Number.NaN, NOON)).toBe("");
     expect(dayLabel(1e16, NOON)).toBe("");
     expect(dayLabel(NOON, 1e16)).toBe("");
     expect(dayLabel(8.64e15, NOON)).toBe("");
+  });
+});
+
+describe("data da última partida", () => {
+  it("horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'", () => {
+    expect(dayLabel(NOON + 1, NOON)).toBe("");
+    expect(dayLabel(NOON + 60_000, NOON)).toBe("");
+    expect(dayLabel(NOON + 6 * 3_600_000, NOON)).toBe("");
+    // No dia seguinte ou mais adiante também não.
+    expect(dayLabel(NOON + 86_400_000, NOON)).toBe("");
+    // O que já passou, do mesmo dia, continua "hoje".
+    expect(dayLabel(NOON - 1, NOON)).toBe("hoje");
+    expect(dayLabel(new Date(2026, 10, 20, 0, 0, 1).getTime(), NOON)).toBe("hoje");
+  });
+
+  it("a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro", () => {
+    const late = new Date(2026, 10, 20, 23, 59, 30).getTime();
+    expect(dayLabel(late, late + 20_000)).toBe("hoje");
+    expect(dayLabel(late, late + 60_000)).toBe("ontem");
+    expect(dayLabel(late, late + 86_400_000 + 60_000)).toBe("há 2 dias");
+    // Meia-noite em ponto: o que foi gravado um segundo antes já é de ontem.
+    const midnight = new Date(2026, 10, 21, 0, 0, 0).getTime();
+    expect(dayLabel(midnight - 1000, midnight)).toBe("ontem");
+    expect(dayLabel(midnight, midnight)).toBe("hoje");
+  });
+
+  it("partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado", () => {
+    const future = JSON.stringify([{ ts: NOON + 3_600_000, charName: "Prenda", charAv: "👩", score: "12×5", result: "win" }]);
+    expect(homeModel(input({ historyRaw: future })).last).toEqual({
+      when: "Última contra os gaudérios",
+      score: "12 × 5",
+      won: true,
+      versus: "contra Prenda, neste aparelho",
+      avatar: "👩",
+    });
   });
 });
 
@@ -268,6 +445,49 @@ describe("o que a Home pode mostrar", () => {
     expect(model.xp).toEqual({ pct: 0, text: "Faltam 300 pontos pro nível 2" });
     expect(model.stats).toEqual({ wins: "0", winsLabel: "vitórias", rate: "—", streak: "0", streakLabel: "seguidas" });
     expect(model.last).toBeNull();
+  });
+
+  it("sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v", () => {
+    // O jogo, sem conseguir ler, pinta o perfil inicial: nível 1 e 0v. Isso não prova nada sobre o aparelho.
+    const zeroed = { levelText: "1", winsText: "0v" };
+    const blocked = homeModel(input({ ...zeroed, profile: UNREADABLE }));
+    expect(blocked).toEqual({ helloName: "Maria", xp: null, stats: null, last: null, guest: "" });
+    const blockedGuest = homeModel(input({ ...zeroed, logged: false, profile: UNREADABLE }));
+    expect(blockedGuest).toEqual({ helloName: "vivente", xp: null, stats: null, last: null, guest: "" });
+    // Perfil legível mas histórico não: os números ficam, a última partida não.
+    const noHistory = homeModel(input({ history: UNREADABLE }));
+    expect(noHistory.stats).not.toBeNull();
+    expect(noHistory.xp).not.toBeNull();
+    expect(noHistory.last).toBeNull();
+    // Histórico legível mas perfil não: nada.
+    const noProfile = homeModel(input({ profile: UNREADABLE, history: stored(HISTORY) }));
+    expect(noProfile.stats).toBeNull();
+    expect(noProfile.last).toBeNull();
+  });
+
+  it("aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial", () => {
+    const fresh = homeModel(input({ levelText: "1", winsText: "0v", profileRaw: null, historyRaw: null }));
+    expect(fresh.xp).toEqual({ pct: 0, text: "Faltam 300 pontos pro nível 2" });
+    expect(fresh.stats).toEqual({ wins: "0", winsLabel: "vitórias", rate: "—", streak: "0", streakLabel: "seguidas" });
+    expect(fresh.last).toBeNull();
+    // Visitante em aparelho novo: sem partida, sem linha de resumo.
+    expect(homeModel(input({ logged: false, levelText: "1", winsText: "0v", profileRaw: null })).guest).toBe("");
+  });
+
+  it("esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela", () => {
+    // 2 partidas, 0 vitórias e 50 de sequência: a tela do jogo mostraria nível 1 e 0v, e o perfil "bateria".
+    const impossible = JSON.stringify({ xp: 0, wins: 0, games: 2, streak: 50 });
+    for (const logged of [true, false]) {
+      const model = homeModel(input({ logged, levelText: "1", winsText: "0v", profileRaw: impossible }));
+      expect(model.xp).toBeNull();
+      expect(model.stats).toBeNull();
+      expect(model.last).toBeNull();
+      expect(model.guest).toBe("");
+    }
+    const tooManyWins = JSON.stringify({ xp: 1500, wins: 9, games: 5, streak: 0 });
+    const model = homeModel(input({ levelText: String(levelOf(1500)), winsText: "9v", profileRaw: tooManyWins }));
+    expect(model.stats).toBeNull();
+    expect(model.xp).toBeNull();
   });
 
   it("esconde tudo quando o guardado não bate com o que o jogo escreveu na tela", () => {
@@ -620,21 +840,135 @@ describe("ligar na Home montada", () => {
     expect(els["hm-xp"].hidden).toBe(true);
   });
 
-  it("segue de pé quando o navegador bloqueia o armazenamento", () => {
+  /** Põe um armazenamento próprio na janela falsa. */
+  function setStorage(storage: unknown) {
+    (window as unknown as { localStorage: unknown }).localStorage = storage;
+  }
+
+  it("segue de pé e não mostra número quando o navegador bloqueia o armazenamento", () => {
     const browser = fakeBrowser({});
-    (window as unknown as { localStorage: unknown }).localStorage = {
+    setStorage({
       getItem: () => {
         throw new Error("bloqueado");
       },
-    };
+    });
     const { els, root } = fakeHome();
+    // O jogo, sem conseguir ler, pintou o perfil inicial: nível 1 e 0v.
+    els["pb-lv"].textContent = "1";
+    els["pb-wins"].textContent = "0v";
     els["home-auth-logged"].style.display = "block";
     els["hcl-name"].textContent = "Maria";
     expect(() => installHomeLive(root)).not.toThrow();
     expect(browser.observers).toHaveLength(1);
-    // Sem leitura, vale o perfil inicial, que bate com o que o jogo mostra (nível 1, 0v).
+    // O nome vem do jogo e continua; zero vitórias "bonitas" não são mostradas como se fossem do aparelho.
+    expect(els["hm-hello-name"].textContent).toBe("Maria");
+    expect(els["hm-xp"].hidden).toBe(true);
+    expect(els["hm-stats"].hidden).toBe(true);
+    expect(els["hm-last"].hidden).toBe(true);
+    expect(els["hm-guest-prof"].hidden).toBe(true);
+  });
+
+  it("armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado", () => {
+    for (const odd of [null, undefined, {}, { getItem: () => undefined }, { getItem: () => 7 }, { getItem: () => ({}) }]) {
+      const browser = fakeBrowser({});
+      setStorage(odd);
+      const { els, root } = fakeHome();
+      els["pb-lv"].textContent = "1";
+      els["pb-wins"].textContent = "0v";
+      els["home-auth-logged"].style.display = "block";
+      expect(() => installHomeLive(root)).not.toThrow();
+      expect(els["hm-xp"].hidden, String(odd)).toBe(true);
+      expect(els["hm-stats"].hidden, String(odd)).toBe(true);
+      browser.runFrames();
+    }
+  });
+
+  it("nada guardado, com o navegador deixando ler, mostra o perfil inicial", () => {
+    fakeBrowser({});
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "1";
+    els["pb-wins"].textContent = "0v";
+    els["home-auth-logged"].style.display = "block";
+    installHomeLive(root);
+    expect(els["hm-xp"].hidden).toBe(false);
+    expect(els["hm-xp-txt"].textContent).toBe("Faltam 300 pontos pro nível 2");
     expect(els["hm-stats"].hidden).toBe(false);
     expect(els["hm-wins"].textContent).toBe("0");
     expect(els["hm-last"].hidden).toBe(true);
+  });
+
+  it("leitura que passa a falhar depois esconde de novo o que estava na tela", () => {
+    const browser = fakeBrowser({ truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }) });
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    expect(els["hm-stats"].hidden).toBe(false);
+    setStorage({
+      getItem: () => {
+        throw new Error("bloqueado depois");
+      },
+    });
+    browser.observers[0].fire();
+    browser.runFrames();
+    expect(els["hm-xp"].hidden).toBe(true);
+    expect(els["hm-stats"].hidden).toBe(true);
+    stop();
+  });
+
+  it("só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho", () => {
+    const calls: string[] = [];
+    const data: Record<string, string> = {
+      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+      truco_hist: JSON.stringify([{ ts: Date.now(), charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+    };
+    const browser = fakeBrowser({});
+    setStorage(
+      new Proxy(
+        {},
+        {
+          get: (_target, name) => {
+            if (name === "getItem") return (key: string) => (calls.push(`getItem:${key}`), data[key] ?? null);
+            return (...args: unknown[]) => {
+              calls.push(`${String(name)}:${args.join(",")}`);
+            };
+          },
+          set: (_target, name) => {
+            calls.push(`set:${String(name)}`);
+            return true;
+          },
+          deleteProperty: (_target, name) => {
+            calls.push(`delete:${String(name)}`);
+            return true;
+          },
+        },
+      ),
+    );
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    els["home-auth-logged"].style.display = "none";
+    browser.observers[0].fire();
+    browser.runFrames();
+    els["home-auth-logged"].style.display = "block";
+    browser.listeners[0].fn();
+    browser.runFrames();
+    stop();
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter(call => !call.startsWith("getItem:"))).toEqual([]);
+    expect(new Set(calls)).toEqual(new Set(["getItem:truco_P5", "getItem:truco_hist"]));
+  });
+
+  it("o código do módulo não tem nenhuma chamada que grave ou apague no armazenamento", () => {
+    const source = readFileSync(resolve(process.cwd(), "client/src/game/homeLive.ts"), "utf8")
+      .split("\n")
+      .filter(line => !line.trimStart().startsWith("//") && !line.trimStart().startsWith("*") && !line.trimStart().startsWith("/*"))
+      .join("\n");
+    expect(source).not.toMatch(/setItem|removeItem|\.clear\s*\(|sessionStorage|indexedDB|document\.cookie/);
+    expect(source.match(/localStorage/g)).toHaveLength(1);
+    expect(source).toContain("window.localStorage.getItem(key)");
   });
 });
