@@ -48,14 +48,21 @@ const RUNTIME_IDS = [
 const NEW_IDS = [
   "hm-hello-name", "hm-xp", "hm-xp-fill", "hm-xp-txt", "hm-stats", "hm-wins", "hm-rate", "hm-streak",
   "hm-last", "hm-last-av", "hm-last-when", "hm-last-score", "hm-last-res", "hm-last-vs",
-  "hm-modes-t", "hm-more-t",
+  "hm-modes-t", "hm-more-t", "hm-guest-prof",
 ];
 
 const PILAS_CLICK = "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))";
 
-/** Todos os cliques da Home, um por botão. Nenhum caminho novo de jogo. */
+/** A pílula dos Pilas é um span: Enter e Espaço precisam clicar por ela. */
+const PILAS_KEY = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}";
+
+/** Todos os cliques da Home, um por botão, na ordem da marcação. Nenhum caminho novo de jogo. */
 const CLICKS = [
   PILAS_CLICK,
+  "openOnlineLobby()",
+  "show('tournament-scr');renderTournament()",
+  "show('history-scr');renderHistory()",
+  "show('profile-scr')",
   "openModal('m-auth');laShowScreen('la-register')",
   "openModal('m-auth');laShowScreen('la-login')",
   "openModal('m-auth');laShowScreen('la-logged')",
@@ -79,15 +86,12 @@ const CLICKS = [
   "toggleTheme()",
   "show('admin-scr');loadAdminSponsors()",
   "openLegalScreen()",
-  "openOnlineLobby()",
-  "show('tournament-scr');renderTournament()",
-  "show('history-scr');renderHistory()",
-  "show('profile-scr')",
 ];
 
 describe("marcação do Início", () => {
   it("o arquivo continua sendo uma linha só, gerada por JSON.stringify", () => {
-    expect(rawModule).toBe(`export const legacyMarkup = ${JSON.stringify(legacyMarkup)};\n`);
+    // Em Windows o git pode entregar o arquivo com fim de linha CRLF.
+    expect(rawModule.replace(/\r\n/g, "\n")).toBe(`export const legacyMarkup = ${JSON.stringify(legacyMarkup)};\n`);
   });
 
   it("a Home abre o documento, ligada e com o visual novo", () => {
@@ -132,7 +136,13 @@ describe("marcação do Início", () => {
       expect(openTag(id), id).toContain('style="display:none"');
     }
     expect(openTag("notification-unread-badge")).toContain('style="display:none;');
-    for (const id of ["hm-xp", "hm-stats", "hm-last"]) expect(openTag(id), id).toMatch(/\shidden>$/);
+    for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) expect(openTag(id), id).toMatch(/\shidden>$/);
+  });
+
+  it("o que o jogo escreve e a Home nova não mostra fica guardado num nó escondido", () => {
+    expect(home).toContain(
+      '<span hidden><span id="pb-name">Peão</span><span id="pb-wins">0v</span><span id="pb-xp"></span></span>',
+    );
   });
 
   it("os cliques são exatamente os de antes, sem caminho novo", () => {
@@ -140,6 +150,27 @@ describe("marcação do Início", () => {
     expect(clicks).toEqual(CLICKS);
     const changes = [...home.matchAll(/\sonchange="([^"]*)"/g)].map(match => match[1]);
     expect(changes).toEqual(Array(3).fill("setRoomFilter(this.dataset.roomFilter,this.value)"));
+  });
+
+  it("nenhum outro gatilho embutido nem link: só clique, troca de filtro e a tecla da pílula", () => {
+    const handlers = [...home.matchAll(/\s(on[a-z]+)="([^"]*)"/g)].map(match => `${match[1]}=${match[2]}`);
+    const expected = [
+      ...CLICKS.map(code => `onclick=${code}`),
+      ...Array(3).fill("onchange=setRoomFilter(this.dataset.roomFilter,this.value)"),
+      `onkeydown=${PILAS_KEY}`,
+    ];
+    expect([...handlers].sort()).toEqual([...expected].sort());
+    expect(home).not.toMatch(/<a[\s>]|<form[\s>]|\shref=|javascript:/i);
+  });
+
+  it("os atalhos vêm antes do corpo na marcação, para o foco seguir o cabeçalho no computador", () => {
+    const hello = home.indexOf('<p class="hm-hello">');
+    const nav = home.indexOf('<nav class="hm-nav"');
+    const body = home.indexOf('<div class="hm-body">');
+    expect(hello).toBeGreaterThan(0);
+    expect(nav).toBeGreaterThan(hello);
+    expect(body).toBeGreaterThan(nav);
+    expect(count(home, '<nav class="hm-nav"')).toBe(1);
   });
 
   it("toda tela aberta pela Home existe", () => {
@@ -184,6 +215,13 @@ describe("marcação do Início", () => {
     for (const filter of ["mode", "stakeTier", "region"]) expect(count(home, `data-room-filter="${filter}"`)).toBe(1);
     const region = /<select data-room-filter="region"[^>]*>(.*?)<\/select>/.exec(home)?.[1] ?? "";
     expect(region).toBe('<option value="all">Toda região</option>');
+    // O jogo compara estes valores com o modo e a faixa de aposta de cada sala.
+    const values = (filter: string) => {
+      const options = new RegExp(`<select data-room-filter="${filter}"[^>]*>(.*?)</select>`).exec(home)?.[1] ?? "";
+      return [...options.matchAll(/<option value="([^"]*)">/g)].map(match => match[1]);
+    };
+    expect(values("mode")).toEqual(["all", "1v1", "desafio", "torneio"]);
+    expect(values("stakeTier")).toEqual(["all", "amistoso", "baixo", "medio", "alto"]);
   });
 
   it("só usa classes novas, fora as duas que o jogo procura", () => {
@@ -247,6 +285,8 @@ describe("estilo do Início", () => {
     for (const rule of rules) {
       for (const selector of rule.selectors) {
         expect(selector === "#home.hm" || selector.startsWith("#home.hm "), selector).toBe(true);
+        // As outras telas são irmãs da Home: "~" ou "+" logo depois da raiz sairia dela.
+        expect(selector, selector).not.toMatch(/^#home\.hm\s*[~+]/);
       }
     }
   });
@@ -281,10 +321,32 @@ describe("estilo do Início", () => {
 
   it("tem foco visível e respeita quem pediu menos movimento", () => {
     expect(css).toContain("#home.hm :focus-visible{outline:");
-    const motion = css.slice(css.indexOf("@media (prefers-reduced-motion:no-preference)"));
-    expect(motion).toContain("transition:");
-    const before = css.slice(0, css.indexOf("@media (prefers-reduced-motion:no-preference)"));
-    expect(before.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/transition\s*:|animation\s*:(?!none)/);
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    const opening = "@media (prefers-reduced-motion:no-preference){";
+    const start = clean.indexOf(opening);
+    expect(start).toBeGreaterThan(0);
+    expect(count(clean, "prefers-reduced-motion")).toBe(1);
+    // Acha a chave que fecha o bloco.
+    let depth = 0;
+    let end = -1;
+    for (let index = start + opening.length - 1; index < clean.length; index++) {
+      if (clean[index] === "{") depth++;
+      if (clean[index] === "}" && --depth === 0) {
+        end = index + 1;
+        break;
+      }
+    }
+    expect(end).toBeGreaterThan(start);
+    expect(clean.slice(start, end)).toContain("transition:");
+    // Fora dele, em qualquer ponto do arquivo, nada se move.
+    const outside = clean.slice(0, start) + clean.slice(end);
+    expect(outside).not.toMatch(/(transition|animation)(-[a-z-]+)?\s*:\s*(?!none)/);
+  });
+
+  it("a linha de cada sala quebra em vez de esconder a aposta e a região", () => {
+    expect(css).toContain(
+      "#home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}",
+    );
   });
 
   it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {
@@ -313,7 +375,11 @@ describe("arte do Início", () => {
   });
 
   it("a pasta não guarda arquivo sem uso e continua leve", () => {
-    const files = readdirSync(artDir);
+    // Arquivos que o próprio sistema cria na pasta não contam.
+    const files = readdirSync(artDir).filter(
+      name => !name.startsWith(".") && name !== "Thumbs.db" && name !== "desktop.ini",
+    );
+    expect(files.length).toBeGreaterThan(8);
     const used = new Set(urls.map(url => url.split("/").pop()));
     for (const file of files) expect(used.has(file), file).toBe(true);
     const total = files.reduce((sum, file) => sum + statSync(resolve(artDir, file)).size, 0);

@@ -49,11 +49,12 @@ function allNodes() {
     rate: node("—"),
     streak: node("0"),
     lastBox: node(),
-    lastWhen: node("Última partida"),
+    lastWhen: node("Última contra os gaudérios"),
     lastScore: node(),
     lastResult: node(),
     lastVersus: node(),
     lastAvatar: node(),
+    guest: node(),
   } satisfies HomeNodes;
 }
 
@@ -77,6 +78,19 @@ function input(over: Partial<HomeInput> = {}): HomeInput {
 describe("nível e XP", () => {
   it("o jogo continua usando a conta de nível que este módulo espelha", () => {
     expect(runtime).toContain("function lvlOf(xp){let l=1;while(300*l*l<=xp)l++;return l;}");
+  });
+
+  it("o jogo continua escrevendo e guardando do jeito que este módulo lê", () => {
+    // Quem entrou: o jogo liga o cartão com display "block".
+    expect(runtime).toContain("ctaLog.style.display = 'block'");
+    // Vitórias na tela: número seguido de "v".
+    expect(runtime).toContain("textContent=TT_P.wins+'v'");
+    // Perfil e histórico do aparelho.
+    expect(runtime).toContain("localStorage.getItem('truco_P5')");
+    expect(runtime).toContain("localStorage.setItem('truco_P5'");
+    expect(runtime).toContain("localStorage.setItem('truco_hist'");
+    // Formato de cada partida guardada: "12×8" e 'win' | 'lose'.
+    expect(runtime).toContain("score:TT_G.score.hu+'×'+TT_G.score.ai,result:winner==='hu'?'win':'lose'");
   });
 
   it("dá o mesmo nível que o jogo nos limites", () => {
@@ -183,6 +197,9 @@ describe("última partida", () => {
     expect(parseLastMatch(JSON.stringify([{ ...ok, ts: "ontem" }]))).toBeNull();
     expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "" }]))).toBeNull();
     expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "x".repeat(41) }]))).toBeNull();
+    // Instante que nenhuma data aceita: melhor não mostrar a partida.
+    expect(parseLastMatch(JSON.stringify([{ ...ok, ts: 1e16 }]))).toBeNull();
+    expect(parseLastMatch(JSON.stringify([{ ...ok, ts: 8.64e15 }]))).not.toBeNull();
   });
 
   it("diz há quantos dias foi, pelo calendário", () => {
@@ -192,12 +209,40 @@ describe("última partida", () => {
     expect(dayLabel(new Date(2026, 9, 1, 9, 0).getTime(), NOON)).toBe("");
     expect(dayLabel(NOON + 3 * 86_400_000, NOON)).toBe("");
     expect(dayLabel(Number.NaN, NOON)).toBe("");
+    expect(dayLabel(1e16, NOON)).toBe("");
+    expect(dayLabel(NOON, 1e16)).toBe("");
+    expect(dayLabel(8.64e15, NOON)).toBe("");
   });
 });
 
 describe("o que a Home pode mostrar", () => {
-  it("visitante não vê número nenhum", () => {
-    expect(homeModel(input({ logged: false }))).toEqual({ helloName: "vivente", xp: null, stats: null, last: null });
+  it("visitante vê só o resumo do aparelho, sem cartão de perfil nem partida", () => {
+    expect(homeModel(input({ logged: false }))).toEqual({
+      helloName: "vivente",
+      xp: null,
+      stats: null,
+      last: null,
+      guest: "Neste aparelho: nível 2 · 7 vitórias contra os gaudérios.",
+    });
+    const one = JSON.stringify({ xp: 180, wins: 1, games: 1, streak: 1 });
+    expect(homeModel(input({ logged: false, levelText: "1", winsText: "1v", profileRaw: one })).guest).toBe(
+      "Neste aparelho: nível 1 · 1 vitória contra os gaudérios.",
+    );
+    const lost = JSON.stringify({ xp: 30, wins: 0, games: 1, streak: 0 });
+    expect(homeModel(input({ logged: false, levelText: "1", winsText: "0v", profileRaw: lost })).guest).toBe(
+      "Neste aparelho: nível 1 · 0 vitórias contra os gaudérios.",
+    );
+  });
+
+  it("visitante em aparelho sem partida, ou com perfil que não bate, não vê resumo", () => {
+    expect(homeModel(input({ logged: false, levelText: "1", winsText: "0v", profileRaw: null })).guest).toBe("");
+    expect(homeModel(input({ logged: false, levelText: "3" })).guest).toBe("");
+    expect(homeModel(input({ logged: false, winsText: "8v" })).guest).toBe("");
+    expect(homeModel(input({ logged: false, profileRaw: "{quebrado" })).guest).toBe("");
+  });
+
+  it("quem entrou não vê o resumo de visitante", () => {
+    expect(homeModel(input()).guest).toBe("");
   });
 
   it("quem entrou vê os números reais do aparelho", () => {
@@ -205,7 +250,14 @@ describe("o que a Home pode mostrar", () => {
       helloName: "Maria",
       xp: { pct: 50, text: "Faltam 450 pontos pro nível 3" },
       stats: { wins: "7", rate: "70%", streak: "3" },
-      last: { when: "Última partida · hoje", score: "12 × 8", won: true, versus: "contra Gauchão", avatar: "🤠" },
+      last: {
+        when: "Última contra os gaudérios · hoje",
+        score: "12 × 8",
+        won: true,
+        versus: "contra Gauchão, neste aparelho",
+        avatar: "🤠",
+      },
+      guest: "",
     });
   });
 
@@ -249,15 +301,34 @@ describe("o que a Home pode mostrar", () => {
     expect(homeModel(input({ accountName: "Abcdefghijklmnopqrstuvwxyz" })).helloName).toBe("Abcdefghijklmnopqr…");
   });
 
+  it("não corta um emoji pela metade ao encurtar o nome", () => {
+    // O emoji ocupa as unidades 17 e 18: o corte recua uma para não sobrar meia letra.
+    const straddle = homeModel(input({ accountName: "Abcdefghijklmnopq😀xyz Silva" })).helloName;
+    expect(straddle).toBe("Abcdefghijklmnopq…");
+    // O emoji termina exatamente no limite: fica inteiro.
+    expect(homeModel(input({ accountName: "Abcdefghijklmnop😀xyz" })).helloName).toBe("Abcdefghijklmnop😀…");
+    for (const name of ["Abcdefghijklmnopq😀xyz Silva", "Maria𝓢𝓲𝓵𝓿𝓪𝓢𝓲𝓵 Souza", "𝓖𝓪𝓾𝓬𝓱𝓸𝓖𝓪𝓾𝓬𝓱𝓸𝓖 X"]) {
+      const hello = homeModel(input({ accountName: name })).helloName;
+      expect(hello, name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+    }
+  });
+
   it("partida antiga aparece sem a data", () => {
     const old = JSON.stringify([{ ts: NOON - 90 * 86_400_000, charName: "Prenda", charAv: "👩", score: "5×12", result: "lose" }]);
     expect(homeModel(input({ historyRaw: old })).last).toEqual({
-      when: "Última partida",
+      when: "Última contra os gaudérios",
       score: "5 × 12",
       won: false,
-      versus: "contra Prenda",
+      versus: "contra Prenda, neste aparelho",
       avatar: "👩",
     });
+  });
+
+  it("partida com data impossível não aparece", () => {
+    const odd = JSON.stringify([{ ts: 1e16, charName: "Prenda", charAv: "👩", score: "5×12", result: "lose" }]);
+    const model = homeModel(input({ historyRaw: odd }));
+    expect(model.last).toBeNull();
+    expect(model.stats).not.toBeNull();
   });
 });
 
@@ -277,8 +348,10 @@ describe("escrever na tela", () => {
     expect(nodes.lastScore.textContent).toBe("12 × 8");
     expect(nodes.lastResult.textContent).toBe("Vitória");
     expect(nodes.lastResult.attrs["data-res"]).toBe("win");
-    expect(nodes.lastVersus.textContent).toBe("contra Gauchão");
+    expect(nodes.lastWhen.textContent).toBe("Última contra os gaudérios · hoje");
+    expect(nodes.lastVersus.textContent).toBe("contra Gauchão, neste aparelho");
     expect(nodes.lastAvatar.textContent).toBe("🤠");
+    expect(nodes.guest.hidden).toBe(true);
   });
 
   it("esconde de novo quando a pessoa sai da conta", () => {
@@ -289,6 +362,12 @@ describe("escrever na tela", () => {
     expect(nodes.xpBox.hidden).toBe(true);
     expect(nodes.statsBox.hidden).toBe(true);
     expect(nodes.lastBox.hidden).toBe(true);
+    // Quem saiu passa a ver só a linha do aparelho.
+    expect(nodes.guest.hidden).toBe(false);
+    expect(nodes.guest.textContent).toBe("Neste aparelho: nível 2 · 7 vitórias contra os gaudérios.");
+    // Entrou de novo: a linha some.
+    paint(homeModel(input()), nodes);
+    expect(nodes.guest.hidden).toBe(true);
   });
 
   it("marca a derrota", () => {
@@ -333,11 +412,12 @@ describe("ligar na Home montada", () => {
       "hm-rate": el("—"),
       "hm-streak": el("0"),
       "hm-last": el(),
-      "hm-last-when": el("Última partida"),
+      "hm-last-when": el("Última contra os gaudérios"),
       "hm-last-score": el(),
       "hm-last-res": el(),
       "hm-last-vs": el(),
       "hm-last-av": el(),
+      "hm-guest-prof": el(),
     };
     const root = { querySelector: (selector: string) => els[selector.slice(1)] ?? null };
     return { els, root: root as unknown as ParentNode };
@@ -400,6 +480,8 @@ describe("ligar na Home montada", () => {
     const stop = installHomeLive(root);
     expect(els["hm-xp"].hidden).toBe(true);
     expect(els["hm-hello-name"].textContent).toBe("vivente");
+    // O jogo ainda não escreveu o nível e as vitórias: nada de resumo por enquanto.
+    expect(els["hm-guest-prof"].hidden).toBe(true);
     expect(browser.observers).toHaveLength(1);
     expect(browser.observers[0].targets).toEqual([
       els["pb-wins"],
@@ -425,7 +507,8 @@ describe("ligar na Home montada", () => {
     expect(els["hm-stats"].hidden).toBe(false);
     expect(els["hm-rate"].textContent).toBe("70%");
     expect(els["hm-last"].hidden).toBe(false);
-    expect(els["hm-last-when"].textContent).toBe("Última partida · hoje");
+    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · hoje");
+    expect(els["hm-guest-prof"].hidden).toBe(true);
 
     // Saiu da conta: some de novo.
     els["home-auth-logged"].style.display = "none";
@@ -435,6 +518,8 @@ describe("ligar na Home montada", () => {
     expect(els["hm-stats"].hidden).toBe(true);
     expect(els["hm-last"].hidden).toBe(true);
     expect(els["hm-hello-name"].textContent).toBe("vivente");
+    expect(els["hm-guest-prof"].hidden).toBe(false);
+    expect(els["hm-guest-prof"].textContent).toBe("Neste aparelho: nível 2 · 7 vitórias contra os gaudérios.");
     stop();
   });
 

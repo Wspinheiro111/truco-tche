@@ -1,4 +1,5 @@
-// Início novo: os números do cartão de perfil e da "última partida".
+// Início novo: os números do cartão de perfil, a última partida contra os
+// gaudérios e o resumo do aparelho para quem ainda não entrou.
 //
 // O jogo antigo continua dono do que já escrevia na Home (nome, nível, moedas,
 // Pilas, quem entrou, salas abertas). Este módulo só LÊ o que o jogo já guardou
@@ -11,7 +12,13 @@
 const MAX_COUNT = 1_000_000_000;
 const DEFAULT_GREETING = "vivente";
 const DEFAULT_AVATAR = "🤠";
+/** Só as partidas contra os gaudérios ficam guardadas no aparelho; as online ficam no servidor. */
+const LAST_LABEL = "Última contra os gaudérios";
 const DAY_MS = 86_400_000;
+/** O maior instante que uma data do navegador aceita. */
+const MAX_TIME = 8.64e15;
+/** Quantas unidades do nome cabem na saudação. */
+const HELLO_MAX = 18;
 
 export interface LocalProfile {
   xp: number;
@@ -48,6 +55,8 @@ export interface HomeModel {
   xp: { pct: number; text: string } | null;
   stats: { wins: string; rate: string; streak: string } | null;
   last: { when: string; score: string; won: boolean; versus: string; avatar: string } | null;
+  /** Resumo do aparelho para quem não entrou na conta; vazio quando não há o que contar. */
+  guest: string;
 }
 
 /** Mesma regra do jogo (lvlOf): o menor nível L em que 300·L² passa do XP. */
@@ -117,7 +126,7 @@ export function parseLastMatch(raw: string | null | undefined): LastMatch | null
   const entry = parsed.find(isRecord);
   if (!entry) return null;
   const { ts, charName, charAv, score, result } = entry;
-  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return null;
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0 || ts > MAX_TIME) return null;
   if (typeof charName !== "string" || !charName.trim() || charName.length > 40) return null;
   if (result !== "win" && result !== "lose") return null;
   const points = typeof score === "string" ? /^(\d{1,2})×(\d{1,2})$/.exec(score) : null;
@@ -143,7 +152,7 @@ function startOfDay(time: number): number {
 export function dayLabel(ts: number, now: number): string {
   if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";
   const days = Math.round((startOfDay(now) - startOfDay(ts)) / DAY_MS);
-  if (days < 0 || days > 30) return "";
+  if (!Number.isFinite(days) || days < 0 || days > 30) return "";
   if (days === 0) return "hoje";
   if (days === 1) return "ontem";
   return `há ${days} dias`;
@@ -156,18 +165,23 @@ function thousands(value: number): string {
 function firstName(accountName: string): string {
   const first = accountName.trim().split(/\s+/)[0] ?? "";
   if (!first || first === "—") return DEFAULT_GREETING;
-  return first.length > 18 ? `${first.slice(0, 18)}…` : first;
+  if (first.length <= HELLO_MAX) return first;
+  // Não corta um emoji (ou outra letra de duas unidades) pela metade.
+  const lastKept = first.charCodeAt(HELLO_MAX - 1);
+  const cut = lastKept >= 0xd800 && lastKept <= 0xdbff ? HELLO_MAX - 1 : HELLO_MAX;
+  return `${first.slice(0, cut)}…`;
 }
 
 /**
- * Decide o que a Home pode mostrar. Os números só aparecem para quem entrou e
- * quando o perfil guardado bate com o que o próprio jogo acabou de escrever na
- * tela (nível e vitórias); se não bater, é melhor não mostrar nada.
+ * Decide o que a Home pode mostrar. Os números só aparecem quando o perfil
+ * guardado bate com o que o próprio jogo acabou de escrever na tela (nível e
+ * vitórias); se não bater, é melhor não mostrar nada. Quem entrou vê o cartão
+ * completo; quem não entrou vê só uma linha com o nível e as vitórias do
+ * aparelho, que a Home antiga já mostrava para todo mundo.
  */
 export function homeModel(input: HomeInput): HomeModel {
-  const model: HomeModel = { helloName: DEFAULT_GREETING, xp: null, stats: null, last: null };
-  if (!input.logged) return model;
-  model.helloName = firstName(input.accountName);
+  const model: HomeModel = { helloName: DEFAULT_GREETING, xp: null, stats: null, last: null, guest: "" };
+  if (input.logged) model.helloName = firstName(input.accountName);
 
   const profile = parseProfile(input.profileRaw);
   if (!profile) return model;
@@ -175,6 +189,14 @@ export function homeModel(input: HomeInput): HomeModel {
   const consistent =
     String(progress.level) === input.levelText.trim() && `${profile.wins}v` === input.winsText.trim();
   if (!consistent) return model;
+
+  if (!input.logged) {
+    if (profile.games > 0) {
+      const wins = profile.wins === 1 ? "1 vitória" : `${thousands(profile.wins)} vitórias`;
+      model.guest = `Neste aparelho: nível ${thousands(progress.level)} · ${wins} contra os gaudérios.`;
+    }
+    return model;
+  }
 
   const unit = progress.missing === 1 ? "Falta 1 ponto" : `Faltam ${thousands(progress.missing)} pontos`;
   model.xp = { pct: progress.pct, text: `${unit} pro nível ${progress.level + 1}` };
@@ -189,10 +211,10 @@ export function homeModel(input: HomeInput): HomeModel {
   if (last) {
     const when = dayLabel(last.ts, input.now);
     model.last = {
-      when: when ? `Última partida · ${when}` : "Última partida",
+      when: when ? `${LAST_LABEL} · ${when}` : LAST_LABEL,
       score: `${last.mine} × ${last.theirs}`,
       won: last.won,
-      versus: `contra ${last.charName}`,
+      versus: `contra ${last.charName}, neste aparelho`,
       avatar: last.charAv,
     };
   }
@@ -222,6 +244,7 @@ export interface HomeNodes {
   lastResult?: Paintable | null;
   lastVersus?: Paintable | null;
   lastAvatar?: Paintable | null;
+  guest?: Paintable | null;
 }
 
 function setText(node: Paintable | null | undefined, text: string): void {
@@ -263,6 +286,13 @@ export function paint(model: HomeModel, nodes: HomeNodes): void {
     setHidden(nodes.lastBox, false);
   } else {
     setHidden(nodes.lastBox, true);
+  }
+
+  if (model.guest) {
+    setText(nodes.guest, model.guest);
+    setHidden(nodes.guest, false);
+  } else {
+    setHidden(nodes.guest, true);
   }
 }
 
@@ -306,6 +336,7 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
       lastResult: find("hm-last-res"),
       lastVersus: find("hm-last-vs"),
       lastAvatar: find("hm-last-av"),
+      guest: find("hm-guest-prof"),
     };
 
     let stopped = false;
