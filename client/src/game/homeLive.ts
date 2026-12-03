@@ -1,0 +1,357 @@
+// Início novo: os números do cartão de perfil e da "última partida".
+//
+// O jogo antigo continua dono do que já escrevia na Home (nome, nível, moedas,
+// Pilas, quem entrou, salas abertas). Este módulo só LÊ o que o jogo já guardou
+// neste aparelho (perfil em "truco_P5", histórico em "truco_hist") e preenche
+// nós próprios, que nascem escondidos na marcação. Ele não chama o jogo, não
+// fala com o servidor e não grava nada. Se qualquer leitura vier estranha, os
+// nós continuam escondidos e a Home segue funcionando sem eles.
+
+/** Guarda contra perfil adulterado: nenhum número real chega perto disso. */
+const MAX_COUNT = 1_000_000_000;
+const DEFAULT_GREETING = "vivente";
+const DEFAULT_AVATAR = "🤠";
+const DAY_MS = 86_400_000;
+
+export interface LocalProfile {
+  xp: number;
+  wins: number;
+  games: number;
+  streak: number;
+}
+
+export interface LastMatch {
+  ts: number;
+  charName: string;
+  charAv: string;
+  mine: number;
+  theirs: number;
+  won: boolean;
+}
+
+export interface HomeInput {
+  /** O jogo mostrou o cartão de quem entrou (#home-auth-logged). */
+  logged: boolean;
+  /** Texto de #hcl-name. */
+  accountName: string;
+  /** Texto de #pb-lv, escrito pelo jogo. */
+  levelText: string;
+  /** Texto de #pb-wins, escrito pelo jogo (ex.: "12v"). */
+  winsText: string;
+  profileRaw: string | null;
+  historyRaw: string | null;
+  now: number;
+}
+
+export interface HomeModel {
+  helloName: string;
+  xp: { pct: number; text: string } | null;
+  stats: { wins: string; rate: string; streak: string } | null;
+  last: { when: string; score: string; won: boolean; versus: string; avatar: string } | null;
+}
+
+/** Mesma regra do jogo (lvlOf): o menor nível L em que 300·L² passa do XP. */
+export function levelOf(xp: number): number {
+  if (!Number.isFinite(xp) || xp < 0) return 1;
+  let level = Math.floor(Math.sqrt(xp / 300)) + 1;
+  while (300 * level * level <= xp) level++;
+  while (level > 1 && 300 * (level - 1) * (level - 1) > xp) level--;
+  return level;
+}
+
+/** O nível L vai de 300·(L−1)² até 300·L². */
+export function xpProgress(xp: number): { level: number; pct: number; missing: number } {
+  const level = levelOf(xp);
+  const floor = 300 * (level - 1) * (level - 1);
+  const ceil = 300 * level * level;
+  const pct = Math.round(((xp - floor) / (ceil - floor)) * 100);
+  return { level, pct: Math.max(0, Math.min(100, pct)), missing: ceil - xp };
+}
+
+function isCount(value: unknown): value is number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= MAX_COUNT;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Lê o perfil guardado pelo jogo. Sem nada guardado, vale o perfil inicial do
+ * jogo (tudo zero), igual ao que ele mesmo usa. Qualquer valor fora do
+ * esperado devolve null, e aí nada é mostrado.
+ */
+export function parseProfile(raw: string | null | undefined): LocalProfile | null {
+  if (raw === null || raw === undefined || raw === "") return { xp: 0, wins: 0, games: 0, streak: 0 };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed)) return null;
+  const xp = parsed.xp ?? 0;
+  const wins = parsed.wins ?? 0;
+  const games = parsed.games ?? 0;
+  const streak = parsed.streak ?? 0;
+  if (!isCount(xp) || !isCount(wins) || !isCount(games) || !isCount(streak)) return null;
+  return { xp, wins, games, streak };
+}
+
+/** Aproveitamento em %, ou null quando ainda não dá para calcular. */
+export function winRate(wins: number, games: number): number | null {
+  if (!isCount(wins) || !isCount(games) || games === 0 || wins > games) return null;
+  return Math.round((wins / games) * 100);
+}
+
+/** A partida mais recente do histórico local (o jogo guarda a mais nova primeiro). */
+export function parseLastMatch(raw: string | null | undefined): LastMatch | null {
+  if (!raw) return null;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!Array.isArray(parsed)) return null;
+  const entry = parsed.find(isRecord);
+  if (!entry) return null;
+  const { ts, charName, charAv, score, result } = entry;
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return null;
+  if (typeof charName !== "string" || !charName.trim() || charName.length > 40) return null;
+  if (result !== "win" && result !== "lose") return null;
+  const points = typeof score === "string" ? /^(\d{1,2})×(\d{1,2})$/.exec(score) : null;
+  if (!points) return null;
+  const avatar = typeof charAv === "string" && charAv.length > 0 && charAv.length <= 12 ? charAv : DEFAULT_AVATAR;
+  return {
+    ts,
+    charName: charName.trim(),
+    charAv: avatar,
+    mine: Number(points[1]),
+    theirs: Number(points[2]),
+    won: result === "win",
+  };
+}
+
+function startOfDay(time: number): number {
+  const date = new Date(time);
+  date.setHours(0, 0, 0, 0);
+  return date.getTime();
+}
+
+/** "hoje", "ontem", "há N dias"; vazio quando a data não ajuda (futuro ou mais de um mês). */
+export function dayLabel(ts: number, now: number): string {
+  if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";
+  const days = Math.round((startOfDay(now) - startOfDay(ts)) / DAY_MS);
+  if (days < 0 || days > 30) return "";
+  if (days === 0) return "hoje";
+  if (days === 1) return "ontem";
+  return `há ${days} dias`;
+}
+
+function thousands(value: number): string {
+  return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
+}
+
+function firstName(accountName: string): string {
+  const first = accountName.trim().split(/\s+/)[0] ?? "";
+  if (!first || first === "—") return DEFAULT_GREETING;
+  return first.length > 18 ? `${first.slice(0, 18)}…` : first;
+}
+
+/**
+ * Decide o que a Home pode mostrar. Os números só aparecem para quem entrou e
+ * quando o perfil guardado bate com o que o próprio jogo acabou de escrever na
+ * tela (nível e vitórias); se não bater, é melhor não mostrar nada.
+ */
+export function homeModel(input: HomeInput): HomeModel {
+  const model: HomeModel = { helloName: DEFAULT_GREETING, xp: null, stats: null, last: null };
+  if (!input.logged) return model;
+  model.helloName = firstName(input.accountName);
+
+  const profile = parseProfile(input.profileRaw);
+  if (!profile) return model;
+  const progress = xpProgress(profile.xp);
+  const consistent =
+    String(progress.level) === input.levelText.trim() && `${profile.wins}v` === input.winsText.trim();
+  if (!consistent) return model;
+
+  const unit = progress.missing === 1 ? "Falta 1 ponto" : `Faltam ${thousands(progress.missing)} pontos`;
+  model.xp = { pct: progress.pct, text: `${unit} pro nível ${progress.level + 1}` };
+  const rate = winRate(profile.wins, profile.games);
+  model.stats = {
+    wins: thousands(profile.wins),
+    rate: rate === null ? "—" : `${rate}%`,
+    streak: thousands(profile.streak),
+  };
+
+  const last = parseLastMatch(input.historyRaw);
+  if (last) {
+    const when = dayLabel(last.ts, input.now);
+    model.last = {
+      when: when ? `Última partida · ${when}` : "Última partida",
+      score: `${last.mine} × ${last.theirs}`,
+      won: last.won,
+      versus: `contra ${last.charName}`,
+      avatar: last.charAv,
+    };
+  }
+  return model;
+}
+
+/** O mínimo que `paint` usa de um elemento; facilita testar sem navegador. */
+export interface Paintable {
+  textContent: string | null;
+  hidden: boolean;
+  style: { width: string };
+  setAttribute(name: string, value: string): void;
+}
+
+export interface HomeNodes {
+  helloName?: Paintable | null;
+  xpBox?: Paintable | null;
+  xpFill?: Paintable | null;
+  xpText?: Paintable | null;
+  statsBox?: Paintable | null;
+  wins?: Paintable | null;
+  rate?: Paintable | null;
+  streak?: Paintable | null;
+  lastBox?: Paintable | null;
+  lastWhen?: Paintable | null;
+  lastScore?: Paintable | null;
+  lastResult?: Paintable | null;
+  lastVersus?: Paintable | null;
+  lastAvatar?: Paintable | null;
+}
+
+function setText(node: Paintable | null | undefined, text: string): void {
+  if (node && node.textContent !== text) node.textContent = text;
+}
+
+function setHidden(node: Paintable | null | undefined, hidden: boolean): void {
+  if (node && node.hidden !== hidden) node.hidden = hidden;
+}
+
+/** Escreve o modelo na tela: só texto, largura da barra e mostrar/esconder. */
+export function paint(model: HomeModel, nodes: HomeNodes): void {
+  setText(nodes.helloName, model.helloName);
+
+  if (model.xp && nodes.xpFill && nodes.xpText) {
+    nodes.xpFill.style.width = `${model.xp.pct}%`;
+    setText(nodes.xpText, model.xp.text);
+    setHidden(nodes.xpBox, false);
+  } else {
+    setHidden(nodes.xpBox, true);
+  }
+
+  if (model.stats && nodes.wins && nodes.rate && nodes.streak) {
+    setText(nodes.wins, model.stats.wins);
+    setText(nodes.rate, model.stats.rate);
+    setText(nodes.streak, model.stats.streak);
+    setHidden(nodes.statsBox, false);
+  } else {
+    setHidden(nodes.statsBox, true);
+  }
+
+  if (model.last && nodes.lastScore && nodes.lastResult && nodes.lastVersus) {
+    setText(nodes.lastWhen, model.last.when);
+    setText(nodes.lastScore, model.last.score);
+    setText(nodes.lastResult, model.last.won ? "Vitória" : "Derrota");
+    nodes.lastResult.setAttribute("data-res", model.last.won ? "win" : "lose");
+    setText(nodes.lastVersus, model.last.versus);
+    setText(nodes.lastAvatar, model.last.avatar);
+    setHidden(nodes.lastBox, false);
+  } else {
+    setHidden(nodes.lastBox, true);
+  }
+}
+
+function readStorage(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+const noop = (): void => {};
+
+/**
+ * Liga o módulo à Home já montada. Redesenha quando o jogo reescreve o nível
+ * ou as vitórias (ele faz isso toda vez que a Home aparece) e quando alguém
+ * entra ou sai da conta. Devolve a função que desliga tudo. Nunca lança erro.
+ */
+export function installHomeLive(root: ParentNode | null | undefined): () => void {
+  try {
+    if (!root || typeof MutationObserver === "undefined") return noop;
+    const find = (id: string) => root.querySelector<HTMLElement>(`#${id}`);
+    const logged = find("home-auth-logged");
+    const level = find("pb-lv");
+    const wins = find("pb-wins");
+    if (!logged || !level || !wins) return noop;
+    const guest = find("home-auth-cta");
+    const accountName = find("hcl-name");
+    const nodes: HomeNodes = {
+      helloName: find("hm-hello-name"),
+      xpBox: find("hm-xp"),
+      xpFill: find("hm-xp-fill"),
+      xpText: find("hm-xp-txt"),
+      statsBox: find("hm-stats"),
+      wins: find("hm-wins"),
+      rate: find("hm-rate"),
+      streak: find("hm-streak"),
+      lastBox: find("hm-last"),
+      lastWhen: find("hm-last-when"),
+      lastScore: find("hm-last-score"),
+      lastResult: find("hm-last-res"),
+      lastVersus: find("hm-last-vs"),
+      lastAvatar: find("hm-last-av"),
+    };
+
+    let stopped = false;
+    let frame = 0;
+    const render = (): void => {
+      frame = 0;
+      if (stopped) return;
+      try {
+        paint(
+          homeModel({
+            logged: logged.style.display === "block",
+            accountName: accountName?.textContent ?? "",
+            levelText: level.textContent ?? "",
+            winsText: wins.textContent ?? "",
+            profileRaw: readStorage("truco_P5"),
+            historyRaw: readStorage("truco_hist"),
+            now: Date.now(),
+          }),
+          nodes,
+        );
+      } catch (error) {
+        console.warn("[Início]", error);
+      }
+    };
+    // Várias escritas seguidas do jogo viram um desenho só.
+    const schedule = (): void => {
+      if (!stopped && !frame) frame = window.requestAnimationFrame(render);
+    };
+
+    const observer = new MutationObserver(schedule);
+    const text = { childList: true, characterData: true, subtree: true };
+    const style = { attributes: true, attributeFilter: ["style"] };
+    observer.observe(wins, text);
+    observer.observe(level, text);
+    if (accountName) observer.observe(accountName, text);
+    observer.observe(logged, style);
+    if (guest) observer.observe(guest, style);
+    render();
+
+    return () => {
+      stopped = true;
+      observer.disconnect();
+      if (frame) window.cancelAnimationFrame(frame);
+    };
+  } catch (error) {
+    console.warn("[Início]", error);
+    return noop;
+  }
+}

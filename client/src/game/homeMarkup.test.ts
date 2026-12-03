@@ -1,0 +1,322 @@
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { legacyMarkup } from "./legacyMarkup";
+
+// Contrato do Início novo. O jogo antigo (game-runtime.js) escreve na Home por
+// id, sem conferir se o nó existe, e os testes manuais de ponta a ponta acham
+// os botões por texto e por seletor. Estes testes prendem o que não pode
+// sumir nem duplicar quando alguém mexer na marcação ou no estilo.
+
+const root = process.cwd();
+const rawModule = readFileSync(resolve(root, "client/src/game/legacyMarkup.ts"), "utf8");
+const css = readFileSync(resolve(root, "client/src/game/home.css"), "utf8");
+const artDir = resolve(root, "client/public/arte/home");
+
+const END = '<section class="scr" id="ai-selection"';
+const home = legacyMarkup.slice(0, legacyMarkup.indexOf(END));
+
+function count(text: string, piece: string): number {
+  return text.split(piece).length - 1;
+}
+
+/** A tag de abertura do elemento com esse id. */
+function openTag(id: string): string {
+  const match = new RegExp(`<[a-z0-9]+[^>]*\\sid="${id}"[^>]*>`).exec(legacyMarkup);
+  if (!match) throw new Error(`id não encontrado: ${id}`);
+  return match[0];
+}
+
+/** O que vem dentro do elemento, quando ele só tem texto. */
+function textOnlyContent(id: string): string | null {
+  const tag = openTag(id);
+  const from = legacyMarkup.indexOf(tag) + tag.length;
+  const next = legacyMarkup.indexOf("<", from);
+  return legacyMarkup.startsWith("</", next) ? legacyMarkup.slice(from, next) : null;
+}
+
+/** Ids em que o jogo antigo escreve ou que ele mostra e esconde. */
+const RUNTIME_IDS = [
+  "home", "pb-name", "pb-lv", "pb-wins", "pb-coins", "pb-xp", "pb-pilas",
+  "home-auth-cta", "home-auth-logged", "hcl-name", "hcl-info",
+  "header-online-count", "online-badge",
+  "home-active-rooms", "home-active-rooms-count", "home-active-rooms-list",
+  "notification-unread-badge", "admin-btn",
+];
+
+/** Ids novos, preenchidos pelo módulo homeLive ou usados para acessibilidade. */
+const NEW_IDS = [
+  "hm-hello-name", "hm-xp", "hm-xp-fill", "hm-xp-txt", "hm-stats", "hm-wins", "hm-rate", "hm-streak",
+  "hm-last", "hm-last-av", "hm-last-when", "hm-last-score", "hm-last-res", "hm-last-vs",
+  "hm-modes-t", "hm-more-t",
+];
+
+const PILAS_CLICK = "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))";
+
+/** Todos os cliques da Home, um por botão. Nenhum caminho novo de jogo. */
+const CLICKS = [
+  PILAS_CLICK,
+  "openModal('m-auth');laShowScreen('la-register')",
+  "openModal('m-auth');laShowScreen('la-login')",
+  "openModal('m-auth');laShowScreen('la-logged')",
+  "openAISelection()",
+  "openOnlineLobby()",
+  "openInPersonTableScreen()",
+  "openOnlineLobby()",
+  "startTournament()",
+  "openAISelection()",
+  "show('tutorial-scr')",
+  "show('rules-scr')",
+  "show('ranking-scr');renderRanking()",
+  "show('regional-scr');renderRegional()",
+  "toast('Conquistas em breve, tchê! 🏆','info')",
+  "show('shop-scr');loadServerPurchases();renderShop()",
+  "openFriendsScreen()",
+  "openNotificationsCenter()",
+  "openModal('m-auth');renderAuthModal()",
+  "openSettings()",
+  "cycleLang()",
+  "toggleTheme()",
+  "show('admin-scr');loadAdminSponsors()",
+  "openLegalScreen()",
+  "openOnlineLobby()",
+  "show('tournament-scr');renderTournament()",
+  "show('history-scr');renderHistory()",
+  "show('profile-scr')",
+];
+
+describe("marcação do Início", () => {
+  it("o arquivo continua sendo uma linha só, gerada por JSON.stringify", () => {
+    expect(rawModule).toBe(`export const legacyMarkup = ${JSON.stringify(legacyMarkup)};\n`);
+  });
+
+  it("a Home abre o documento, ligada e com o visual novo", () => {
+    expect(legacyMarkup.startsWith('<!-- ══ HOME ══ -->\n<div id="home" class="scr on hm">')).toBe(true);
+    expect(home.length).toBeGreaterThan(5000);
+    expect(count(legacyMarkup, END)).toBe(1);
+  });
+
+  it("cada id que o jogo usa existe uma vez só", () => {
+    for (const id of [...RUNTIME_IDS, ...NEW_IDS]) {
+      expect(count(legacyMarkup, `id="${id}"`), id).toBe(1);
+      expect(count(home, `id="${id}"`), id).toBe(1);
+    }
+  });
+
+  it("nenhum id se repete dentro da Home", () => {
+    const ids = [...home.matchAll(/\sid="([^"]+)"/g)].map(match => match[1]);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
+  it("os nós em que o jogo escreve texto não têm filhos para ele apagar", () => {
+    expect(textOnlyContent("pb-coins")).toBe("🪙0");
+    expect(textOnlyContent("pb-pilas")).toBe("0");
+    expect(textOnlyContent("pb-lv")).toBe("1");
+    expect(textOnlyContent("pb-name")).toBe("Peão");
+    expect(textOnlyContent("pb-wins")).toBe("0v");
+    expect(textOnlyContent("pb-xp")).toBe("");
+    expect(textOnlyContent("hcl-name")).toBe("—");
+    expect(textOnlyContent("hcl-info")).toBe("Clique para ver perfil");
+    expect(textOnlyContent("online-badge")).toBe("0 online");
+    expect(textOnlyContent("home-active-rooms-count")).toBe("Entre em um desafio disponível");
+    expect(textOnlyContent("home-active-rooms-list")).toBe("");
+    expect(textOnlyContent("notification-unread-badge")).toBe("");
+  });
+
+  it("não promete gente online antes de o servidor dizer", () => {
+    expect(home).toContain('<div id="header-online-count" class="hm-online" role="status" aria-live="polite"></div>');
+  });
+
+  it("o que o jogo liga e desliga nasce desligado, do jeito que ele espera", () => {
+    for (const id of ["home-auth-cta", "home-auth-logged", "online-badge", "admin-btn"]) {
+      expect(openTag(id), id).toContain('style="display:none"');
+    }
+    expect(openTag("notification-unread-badge")).toContain('style="display:none;');
+    for (const id of ["hm-xp", "hm-stats", "hm-last"]) expect(openTag(id), id).toMatch(/\shidden>$/);
+  });
+
+  it("os cliques são exatamente os de antes, sem caminho novo", () => {
+    const clicks = [...home.matchAll(/\sonclick="([^"]*)"/g)].map(match => match[1]);
+    expect(clicks).toEqual(CLICKS);
+    const changes = [...home.matchAll(/\sonchange="([^"]*)"/g)].map(match => match[1]);
+    expect(changes).toEqual(Array(3).fill("setRoomFilter(this.dataset.roomFilter,this.value)"));
+  });
+
+  it("toda tela aberta pela Home existe", () => {
+    const targets = [...home.matchAll(/show\('([^']+)'\)/g)].map(match => match[1]);
+    expect(targets.length).toBeGreaterThan(5);
+    for (const id of targets) expect(count(legacyMarkup, `id="${id}"`), id).toBe(1);
+  });
+
+  it("a pílula dos Pilas continua sendo o primeiro elemento com 'pilas' no clique", () => {
+    const first = /<([a-z0-9]+)[^>]*\sonclick="([^"]*pilas[^"]*)"/.exec(legacyMarkup);
+    expect(first?.[1]).toBe("span");
+    expect(first?.[2]).toBe(PILAS_CLICK);
+    expect(first?.[0]).toContain('role="button" tabindex="0"');
+    expect(count(home, 'class="pilas-balance-display" id="pb-pilas"')).toBe(1);
+  });
+
+  it("visitante vê um botão 'Criar conta' e um 'Entrar', nessa ordem", () => {
+    expect(count(home, ">Criar conta</button>")).toBe(1);
+    expect(count(home, ">Entrar</button>")).toBe(1);
+    const cta = home.slice(home.indexOf('id="home-auth-cta"'), home.indexOf('id="home-auth-logged"'));
+    expect(cta).toContain(
+      `<div class="hm-row"><button type="button" class="hm-btn hm-btn-gold" onclick="openModal('m-auth');laShowScreen('la-register')">Criar conta</button>` +
+        `<button type="button" class="hm-btn hm-btn-ghost" onclick="openModal('m-auth');laShowScreen('la-login')">Entrar</button></div>`,
+    );
+    expect(count(cta, "<button")).toBe(2);
+  });
+
+  it("os atalhos que os testes de ponta a ponta procuram continuam únicos", () => {
+    expect([...home.matchAll(/class="[^"]*\bai-entry\b[^"]*"/g)]).toHaveLength(1);
+    expect(count(home, 'aria-label="Abrir Mesa Presencial"')).toBe(1);
+    expect([...home.matchAll(/<button[^>]*show\('shop-scr'\)/g)]).toHaveLength(1);
+    expect([...home.matchAll(/<button[^>]*show\('regional-scr'\)/g)]).toHaveLength(1);
+    expect(count(home, 'aria-label="Abrir notificações"')).toBe(1);
+    // O primeiro "Torneio dos Piquetes" do documento é o cartão que começa o torneio.
+    const first = legacyMarkup.indexOf("Torneio dos Piquetes");
+    const button = legacyMarkup.lastIndexOf("<button", first);
+    expect(legacyMarkup.slice(button, first)).toContain('onclick="startTournament()"');
+    expect(legacyMarkup.slice(button, first)).not.toContain("</button>");
+  });
+
+  it("os filtros de sala chegam como o jogo espera para preencher", () => {
+    for (const filter of ["mode", "stakeTier", "region"]) expect(count(home, `data-room-filter="${filter}"`)).toBe(1);
+    const region = /<select data-room-filter="region"[^>]*>(.*?)<\/select>/.exec(home)?.[1] ?? "";
+    expect(region).toBe('<option value="all">Toda região</option>');
+  });
+
+  it("só usa classes novas, fora as duas que o jogo procura", () => {
+    const allowed = new Set(["scr", "on", "hm", "ai-entry", "pilas-balance-display"]);
+    const classes = [...home.matchAll(/\sclass="([^"]*)"/g)].flatMap(match => match[1].split(/\s+/));
+    expect(classes.length).toBeGreaterThan(100);
+    for (const name of classes) expect(allowed.has(name) || name.startsWith("hm-"), name).toBe(true);
+    expect(classes.filter(name => name === "on")).toHaveLength(1);
+  });
+
+  it("não traz imagem solta, dado de exemplo nem texto do mock", () => {
+    expect(home).not.toMatch(/<img|<details|<script|<style|<iframe/i);
+    for (const sample of ["Will", "1.250", "Copa do Pago", "01:42:17", "Lida do dia", "Baú"]) {
+      expect(home, sample).not.toContain(sample);
+    }
+  });
+
+  it("todo botão declara o tipo e toda arte é decorativa", () => {
+    const buttons = [...home.matchAll(/<button[^>]*>/g)].map(match => match[0]);
+    expect(buttons.length).toBeGreaterThan(20);
+    for (const tag of buttons) expect(tag, tag).toContain('type="button"');
+    const art = [...home.matchAll(/<span class="hm-(?:art|ic|rays|flag|mini)\b[^>]*>/g)].map(match => match[0]);
+    expect(art.length).toBeGreaterThan(8);
+    for (const tag of art) expect(tag, tag).toContain('aria-hidden="true"');
+  });
+});
+
+/** Regras do CSS, já sem comentários: seletores e corpo de cada bloco mais interno. */
+function cssRules(): Array<{ selectors: string[]; body: string }> {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  return [...clean.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map(match => ({
+    selectors: splitSelectors(match[1]),
+    body: match[2],
+  }));
+}
+
+/** Separa por vírgula, sem cortar dentro de :is(...). */
+function splitSelectors(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let current = "";
+  for (const char of list) {
+    if (char === "(") depth++;
+    if (char === ")") depth--;
+    if (char === "," && depth === 0) {
+      parts.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  parts.push(current.trim());
+  return parts;
+}
+
+describe("estilo do Início", () => {
+  const rules = cssRules();
+
+  it("todo seletor começa por #home.hm, então nada alcança outra tela", () => {
+    expect(rules.length).toBeGreaterThan(150);
+    for (const rule of rules) {
+      for (const selector of rule.selectors) {
+        expect(selector === "#home.hm" || selector.startsWith("#home.hm "), selector).toBe(true);
+      }
+    }
+  });
+
+  it("não declara display na própria tela (quem mostra e esconde é .scr)", () => {
+    const own = rules.filter(rule => rule.selectors.includes("#home.hm"));
+    expect(own).toHaveLength(1);
+    expect(own[0].body).not.toMatch(/(^|[;\s])display\s*:/);
+    expect(own[0].body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
+  });
+
+  it("só usa !important onde o jogo traz estilo embutido", () => {
+    const forced = rules.filter(rule => rule.body.includes("!important")).flatMap(rule => rule.selectors);
+    expect(forced.length).toBeGreaterThan(0);
+    for (const selector of forced) {
+      const allowed =
+        selector === "#home.hm [hidden]" ||
+        selector.startsWith("#home.hm #home-active-rooms-list ") ||
+        selector === "#home.hm .hm-tiles > .hfb";
+      expect(allowed, selector).toBe(true);
+    }
+  });
+
+  it("não usa regra global nem importa nada de fora", () => {
+    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+    for (const banned of ["@import", "@font-face", "@keyframes", "http:", "https:", ":root"]) {
+      expect(clean.includes(banned), banned).toBe(false);
+    }
+    const atRules = [...clean.matchAll(/@([a-z-]+)/g)].map(match => match[1]);
+    for (const name of atRules) expect(["media", "supports"], name).toContain(name);
+  });
+
+  it("tem foco visível e respeita quem pediu menos movimento", () => {
+    expect(css).toContain("#home.hm :focus-visible{outline:");
+    const motion = css.slice(css.indexOf("@media (prefers-reduced-motion:no-preference)"));
+    expect(motion).toContain("transition:");
+    const before = css.slice(0, css.indexOf("@media (prefers-reduced-motion:no-preference)"));
+    expect(before.replace(/\/\*[\s\S]*?\*\//g, "")).not.toMatch(/transition\s*:|animation\s*:(?!none)/);
+  });
+
+  it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {
+    const used = new Set(
+      [...home.matchAll(/\sclass="([^"]*)"/g)].flatMap(match => match[1].split(/\s+/)).filter(name => name.startsWith("hm-")),
+    );
+    const styled = new Set([...css.replace(/\/\*[\s\S]*?\*\//g, "").matchAll(/\.(hm-[a-z0-9-]+)/g)].map(match => match[1]));
+    for (const name of used) expect(styled.has(name), `sem estilo: ${name}`).toBe(true);
+    for (const name of styled) expect(used.has(name), `estilo sem uso: ${name}`).toBe(true);
+  });
+});
+
+describe("arte do Início", () => {
+  const urls = [...css.matchAll(/url\(([^)]*)\)/g)].map(match => match[1].replace(/['"]/g, ""));
+
+  it("toda imagem do estilo é um arquivo .webp de verdade em /arte/home", () => {
+    expect(urls.length).toBeGreaterThan(8);
+    for (const url of urls) {
+      expect(url, url).toMatch(/^\/arte\/home\/[a-z0-9-]+\.webp$/);
+      const file = resolve(root, "client/public", url.slice(1));
+      expect(existsSync(file), url).toBe(true);
+      const head = readFileSync(file).subarray(0, 12);
+      expect(head.subarray(0, 4).toString("latin1"), url).toBe("RIFF");
+      expect(head.subarray(8, 12).toString("latin1"), url).toBe("WEBP");
+    }
+  });
+
+  it("a pasta não guarda arquivo sem uso e continua leve", () => {
+    const files = readdirSync(artDir);
+    const used = new Set(urls.map(url => url.split("/").pop()));
+    for (const file of files) expect(used.has(file), file).toBe(true);
+    const total = files.reduce((sum, file) => sum + statSync(resolve(artDir, file)).size, 0);
+    expect(total).toBeLessThan(130 * 1024);
+  });
+});
