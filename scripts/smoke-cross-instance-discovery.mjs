@@ -32,8 +32,8 @@ async function connectAndAuth(baseUrl, user, cookie) {
   return socket;
 }
 
-const hostReg = await trpc("localAuth.register", { name: `Cross Host ${runId}`, email: `cross-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-const guestReg = await trpc("localAuth.register", { name: `Cross Guest ${runId}`, email: `cross-guest-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
+const hostReg = await trpc("localAuth.register", { name: `Cross Host ${runId}`, email: `cross-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+const guestReg = await trpc("localAuth.register", { name: `Cross Guest ${runId}`, email: `cross-guest-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
 const host = await connectAndAuth(hostUrl, hostReg.data.user, hostReg.cookie);
 const guest = await connectAndAuth(guestUrl, guestReg.data.user, guestReg.cookie);
 let hostReconnected;

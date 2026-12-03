@@ -152,6 +152,39 @@ describe("histórico das vazas numa retomada de estado (P3-15-01 residual)", () 
     expect(show(synced)).toEqual([]);
   });
 
+  // P3-17-17: com a CPU ocupada, a sincronização periódica chegou com a mão já encerrada
+  // (a vaza que fechou a mão e o ponto) antes do aviso dessa vaza; o histórico da mão
+  // era apagado e só a última vaza aparecia.
+  it("sincronização adiantada com a mão recém-encerrada mantém as vazas da mão (P3-17-17)", () => {
+    const { sync, call, show } = setup();
+    const first = hand(["p1"], [0, 0], { myHand: [card(7, "Espadas"), card(5, "Copas")] });
+    sync(first);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), first);
+    const second = hand(["p1", "p2"], [0, 0], { myHand: [card(5, "Copas")] });
+    sync(second);
+    call("rememberOnlineTrick", played(["p1", "p2"], "p2", card(7, "Espadas"), card(1, "Espadas")), second);
+    const ended = hand(["p1", "p2", "p1"], [1, 0], { synchronized: true, phase: "between_hands" });
+    sync(ended);
+    call("rememberOnlineTrick", played(["p1", "p2", "p1"], "p1", card(5, "Copas"), card(4, "Ouros")), ended);
+    expect(show(ended)).toEqual(["1ª vaza: tua", "2ª vaza: Gaudério", "3ª vaza: tua"]);
+  });
+
+  it.each([
+    ["depois de uma queda", { gap: true, flag: {} }],
+    ["na reconexão", { gap: false, flag: { reconnected: true } }],
+    ["com duas vazas a mais", { gap: false, flag: {}, skip: true }],
+  ])("mão encerrada com placar novo não passa sem conferência %s", (_label, opts: { gap: boolean; flag: Record<string, unknown>; skip?: boolean }) => {
+    const { sync, gap, call, show } = setup();
+    const first = hand(["p1"], [0, 0], { myHand: [card(7, "Espadas"), card(5, "Copas")] });
+    sync(first);
+    call("rememberOnlineTrick", played(["p1"], "p1", card(3, "Ouros"), card(2, "Copas")), first);
+    if (opts.gap) gap();
+    const rounds = opts.skip ? ["p1", "p2", "p1"] : ["p1", "p2"];
+    const ended = hand(rounds, [1, 0], { synchronized: true, phase: "between_hands", ...opts.flag });
+    sync(ended);
+    expect(show(ended)).toEqual([]);
+  });
+
   it("vaza guardada com resultado diferente do que o servidor diz: descarta", () => {
     const { sync, call, show } = setup();
     const state = hand(["p1"], [0, 0]);

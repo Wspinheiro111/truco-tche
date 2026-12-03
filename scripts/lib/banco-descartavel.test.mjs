@@ -1,4 +1,5 @@
 // node --test scripts/lib/banco-descartavel.test.mjs
+import bcrypt from "bcryptjs";
 import test from "node:test";
 import assert from "node:assert/strict";
 import { AUTH_VALUE, MARKER_TEXT, NOT_SAME_DATABASE, checkMarker, checkTargets, probeSameDatabase } from "./banco-descartavel.mjs";
@@ -47,6 +48,12 @@ test("sonda: grava só no banco conferido e o servidor só faz login (nenhuma gr
     // O servidor só recebe o login da sonda (sem cadastro, sem nenhuma outra chamada).
     assert.deepEqual(calls.map(c => c.url), ["http://127.0.0.1:3130/api/trpc/localAuth.login"]);
     assert.equal(calls[0].body.json.email, "sonda-banco@e2e-1.test");
+    // O login leva `password` (nunca `pin`) e uma senha que não é um número de 6 dígitos, que
+    // o servidor trataria como o PIN antigo; o hash gravado confere com ela.
+    assert.deepEqual(Object.keys(calls[0].body.json).sort(), ["email", "password"]);
+    const password = calls[0].body.json.password;
+    assert.ok(password.length >= 8 && !/^\d{6}$/.test(password), `senha inadequada: ${password}`);
+    assert.ok(await bcrypt.compare(password, inserts[0].values[3]), "o hash gravado é o da senha enviada");
   }
 });
 

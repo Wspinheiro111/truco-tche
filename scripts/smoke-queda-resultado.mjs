@@ -72,7 +72,7 @@ function waitFor(socket, event, timeoutMs = 8000) {
 let playerSeq = 0;
 async function player(baseUrl) {
   playerSeq += 1;
-  const reg = await trpc(baseUrl, "localAuth.register", { name: `Queda ${playerSeq} ${runId}`, email: `queda-${playerSeq}-${runId}@test.local`, pin: `44${String(playerSeq).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
+  const reg = await trpc(baseUrl, "localAuth.register", { name: `Queda ${playerSeq} ${runId}`, email: `queda-${playerSeq}-${runId}@test.local`, password: `senha-44${String(playerSeq).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
   assert.ok(reg.data?.user?.id, JSON.stringify(reg.data));
   const socket = io(baseUrl, { path: "/api/socketio", extraHeaders: { cookie: reg.cookie }, transports: ["websocket"], reconnection: false });
   await waitFor(socket, "connect");

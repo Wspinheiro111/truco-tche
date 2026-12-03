@@ -12,17 +12,18 @@ import {
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
-import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
+import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
-import { eq, and, or, desc, gte, sql } from "drizzle-orm";
-import { sdk } from "./_core/sdk";
+import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
+import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
+import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
-import { asSocketError, guardSocketHandlers, SocketRequestError } from "./socketGuard";
+import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
 import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
@@ -80,6 +81,14 @@ interface RoomData {
    * primeira gravação com a partida encerrada e repetida, igual, nas seguintes.
    */
   resultObligation?: OnlineResultObligation | null;
+  /** A próxima mão marcada nesta instância (no máximo uma por sala). */
+  nextHandTimer?: ReturnType<typeof setTimeout> | null;
+  /** O fim gravado já foi entregue aos jogadores desta instância. */
+  finishDelivered?: boolean;
+  /** Uma entrega do fim gravado está em andamento nesta cópia (a segunda chamada espera a primeira). */
+  finishDelivering?: boolean;
+  /** O que a última gravação perdida para outra instância deixou na sala: versão e evento. */
+  adopted?: { version: number; eventId: string | null } | null;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -106,11 +115,41 @@ interface TeamRoomData {
 
 // ── In-memory state ──
 const rooms = new Map<string, RoomData>();
+/** Só para os testes de entrega do fim (a cópia da sala que esta instância guarda). */
+export { rooms as __rooms };
 const teamRooms = new Map<string, TeamRoomData>();
 const matchmakingQueue: { socketId: string; userId: number; userName: string; mode: string }[] = [];
 const socketToRoom = new Map<string, string>(); // socketId -> roomCode
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
+/** Mesas 1×1 cujo fim gravado já foi entregue a cada conexão (socketId -> salas); some na desconexão. */
+const finishSentToSocket = new Map<string, Set<string>>();
+
+/**
+ * Reserva a entrega do fim da mesa `code` a esta conexão: devolve true só na primeira vez.
+ * É o único controle de entrega do `game_over` 1×1, comum aos três caminhos (quem encerrou a
+ * partida, a cópia de outra instância e a sincronização de uma conexão) e síncrono, então
+ * dois caminhos em paralelo nunca emitem o mesmo fim duas vezes à mesma conexão.
+ */
+function reserveFinishFor(socketId: string, code: string): boolean {
+  const sent = finishSentToSocket.get(socketId) ?? new Set<string>();
+  finishSentToSocket.set(socketId, sent);
+  if (sent.has(code)) return false;
+  sent.add(code);
+  return true;
+}
+
+/**
+ * Emite o fim da mesa 1×1 a cada conexão desta instância que está na sala e ainda não o
+ * recebeu (jogadores e espectadores, como o `io.to(sala)` de antes). Quem já recebeu por
+ * sincronização individual é pulado; quem recebe aqui não recebe de novo depois.
+ */
+function emitFinishToRoom(io: Server, code: string, finish: unknown) {
+  for (const id of Array.from(io.sockets.adapter.rooms.get(code) ?? [])) {
+    const target = io.sockets.sockets.get(id);
+    if (target && reserveFinishFor(id, code)) target.emit("game_over", finish);
+  }
+}
 let socketIo: Server | null = null;
 
 export type RulesTestFailureAlert = {
@@ -126,6 +165,127 @@ export function emitRulesTestFailureToAdmins(alert: RulesTestFailureAlert): bool
   if (!socketIo) return false;
   socketIo.to("admins").emit("rules_test_failure", alert);
   return true;
+}
+
+/** Sessão que autenticou o socket: o jogador e a versão gravada no cookie. */
+type SocketSession = { userId: number; sessionVersion: number };
+
+/**
+ * De quanto em quanto tempo os sockets desta instância são conferidos no banco, para
+ * que um socket parado (que só recebe transmissões) também saia quando a sessão é
+ * encerrada em outra instância. É o maior atraso possível nesse caso.
+ */
+export const SESSION_SWEEP_INTERVAL_MS = 2_000;
+
+export type SocketSessionStatus = "current" | "revoked" | "unverifiable";
+
+/**
+ * A sessão do socket ainda vale? A versão é lida no banco a cada evento, sem cache: um
+ * "sair de todos os aparelhos" ou uma senha nova feitos em outra instância valem já
+ * para o próximo evento. Conta apagada conta como sessão encerrada. Se o banco não
+ * responde, a resposta é "unverifiable": o evento é recusado (não passa sem conferir),
+ * mas o socket fica, porque a sessão pode continuar valendo.
+ */
+export async function isSocketSessionCurrent(
+  session: SocketSession | undefined,
+  readVersions: typeof getSessionVersions = getSessionVersions,
+): Promise<SocketSessionStatus> {
+  if (!session) return "current";
+  let versions: Map<number, number> | null;
+  try {
+    versions = await readVersions([session.userId]);
+  } catch (error) {
+    console.error("[Socket] Não foi possível conferir a sessão no banco:", error instanceof Error ? error.message : error);
+    return "unverifiable";
+  }
+  if (!versions) return "unverifiable";
+  const version = versions.get(session.userId);
+  if (version === undefined) return "revoked";
+  return isSessionCurrent(session.sessionVersion, version) ? "current" : "revoked";
+}
+
+/**
+ * Tira o socket de todas as salas na hora, inclusive da sala do próprio id (por onde
+ * passam as mensagens privadas, como a mão de cartas): nenhuma transmissão, pública ou
+ * privada, chega mais a ele. Depois avisa o jogador e fecha a conexão.
+ */
+function cutOffSocket(socket: Socket, event: "session_revoked" | "session_unverifiable", message: string) {
+  if ((socket.data as { revoked?: boolean }).revoked) return;
+  (socket.data as { revoked?: boolean }).revoked = true;
+  for (const room of Array.from(socket.rooms)) void socket.leave(room);
+  socket.emit(event, { message });
+  // Um instante para o aviso chegar ao jogador antes de fechar a conexão.
+  setTimeout(() => socket.disconnect(true), 50);
+}
+
+function dropRevokedSocket(socket: Socket) {
+  cutOffSocket(socket, "session_revoked", SESSION_REVOKED_MESSAGE);
+}
+
+/**
+ * Por quanto tempo seguido a varredura aceita não conseguir conferir as sessões no banco
+ * antes de cortar os sockets desta instância. Sem banco, nenhum evento passa (é recusado
+ * como "unverifiable"), mas as transmissões seguiriam chegando: depois deste prazo, os
+ * sockets autenticados saem das salas e caem, e só voltam com o banco de pé.
+ */
+export const SESSION_UNVERIFIABLE_GRACE_MS = 3 * SESSION_SWEEP_INTERVAL_MS;
+let unverifiableSince: number | null = null;
+
+/** Confere de uma vez os sockets desta instância e derruba os de sessão encerrada. */
+export async function sweepRevokedSockets(
+  readVersions: typeof getSessionVersions = getSessionVersions,
+  now: number = Date.now(),
+): Promise<number> {
+  if (!socketIo) return 0;
+  const sockets = Array.from(socketIo.sockets.sockets.values())
+    .filter(socket => (socket.data as { session?: SocketSession; revoked?: boolean }).session && !socket.data.revoked);
+  if (sockets.length === 0) {
+    unverifiableSince = null;
+    return 0;
+  }
+  let versions: Map<number, number> | null;
+  try {
+    versions = await readVersions(sockets.map(socket => (socket.data.session as SocketSession).userId));
+  } catch (error) {
+    console.error("[Socket] Varredura de sessões sem banco:", error instanceof Error ? error.message : error);
+    versions = null;
+  }
+  if (!versions) {
+    unverifiableSince ??= now;
+    if (now - unverifiableSince < SESSION_UNVERIFIABLE_GRACE_MS) return 0;
+    for (const socket of sockets) cutOffSocket(socket, "session_unverifiable", SESSION_UNVERIFIABLE_MESSAGE);
+    unverifiableSince = null;
+    return sockets.length;
+  }
+  unverifiableSince = null;
+  let dropped = 0;
+  for (const socket of sockets) {
+    const session = socket.data.session as SocketSession;
+    const version = versions.get(session.userId);
+    if (version !== undefined && isSessionCurrent(session.sessionVersion, version)) continue;
+    dropRevokedSocket(socket);
+    dropped++;
+  }
+  return dropped;
+}
+
+/**
+ * Derruba na hora as conexões em tempo real de um jogador nesta instância, depois de
+ * "sair de todos os aparelhos" ou de uma senha nova. Nas outras instâncias, o próximo
+ * evento do socket já é recusado (a versão vem do banco, sem cache) e a varredura
+ * derruba os sockets parados em até SESSION_SWEEP_INTERVAL_MS.
+ */
+export function disconnectUserSockets(userId: number): number {
+  if (!socketIo) return 0;
+  let count = 0;
+  for (const socket of Array.from(socketIo.sockets.sockets.values())) {
+    const sessionUser = (socket.data as { session?: SocketSession }).session?.userId;
+    const mappedUser = socketToUser.get(socket.id)?.userId;
+    if (sessionUser !== userId && mappedUser !== userId) continue;
+    dropRevokedSocket(socket);
+    count++;
+  }
+  return count;
 }
 
 // Atomic counter: tracks players currently in an active (playing) game.
@@ -349,9 +509,28 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   if (latest?.status === "active") {
     room.state = JSON.parse(latest.stateJson) as GameState;
     room.snapshotVersion = latest.version;
+    room.adopted = { version: latest.version, eventId: latest.lastEventId };
     return false;
   }
-  return adoptPersistedFinish(room, latest);
+  if (adoptPersistedFinish(room, latest)) return true;
+  // A partida já terminou com outro resultado (gravado por outra instância): a memória
+  // fica com o fim gravado, nunca com a mudança que não foi gravada (P2-17-18).
+  if (latest?.status === "finished") adoptFinishedState(room, latest);
+  return false;
+}
+
+/** A versão e o evento que a última gravação perdida deixou na sala (ver persistRoomState). */
+function adoptedByLostWrite(room: RoomData) {
+  return room.adopted ?? null;
+}
+
+/** A sala passa a ter o estado final gravado, sem a obrigação do resultado. */
+function adoptFinishedState(room: RoomData, latest: { stateJson: string; version: number }) {
+  const recorded = readOnlineResult(latest.stateJson);
+  const persisted = (recorded?.state ?? JSON.parse(latest.stateJson)) as Record<string, unknown>;
+  const { [ONLINE_RESULT_KEY]: _obligation, ...state } = persisted;
+  room.state = state as unknown as GameState;
+  room.snapshotVersion = latest.version;
 }
 
 export { guardSocketHandlers };
@@ -433,6 +612,20 @@ export function initSocketServer(httpServer: HttpServer): Server {
   // timers recorrentes não são fonte de verdade para limpeza ou recuperação.
   void cleanupStaleRooms();
 
+  // Avisos do campeonato para os jogadores ligados a esta instância (P2-17-15): o
+  // sorteio, a chave, o confronto pronto e o campeão podem ter saído de outra instância.
+  const relayTimer = setInterval(() => {
+    void relayTournamentNotices(io).catch(error => console.error('[Tournament] Repasse de avisos falhou:', error));
+  }, TOURNAMENT_RELAY_INTERVAL_MS);
+  relayTimer.unref?.();
+  httpServer.once("close", () => clearInterval(relayTimer));
+
+  // Sockets parados também saem quando a sessão é encerrada em outra instância.
+  const sessionSweep = setInterval(() => {
+    void sweepRevokedSockets().catch(error => console.error('[Socket] Falha ao conferir sessões:', error));
+  }, SESSION_SWEEP_INTERVAL_MS);
+  sessionSweep.unref?.();
+
   // ── Helper: broadcast online stats ──
   function broadcastOnlineStats() {
     const totalOnline = getTotalOnlinePlayers(socketToUser.values());
@@ -451,7 +644,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
   io.on("connection", (socket: Socket) => {
     console.log(`[Socket] Connected: ${socket.id}`);
-    guardSocketHandlers(socket);
+    guardSocketHandlers(socket, {
+      checkSession: async () => {
+        if ((socket.data as { revoked?: boolean }).revoked) return "revoked";
+        const status = await isSocketSessionCurrent((socket.data as { session?: SocketSession }).session);
+        if (status === "revoked") dropRevokedSocket(socket);
+        return status;
+      },
+    });
     // Contagem do patrocinador: nenhuma jogada antes da hora de liberação gravada na partida.
     gateUntilRelease(socket, () => {
       const code = socketToRoom.get(socket.id);
@@ -487,19 +687,39 @@ export function initSocketServer(httpServer: HttpServer): Server {
           // JWT is valid — use the verified openId to look up the real userId in DB
           // This prevents a malicious client from passing a different userId
           const d = await getDb();
-          const dbRows = d ? await d.select({ id: users.id, name: users.name, role: users.role })
+          const dbRows = d ? await d.select({ id: users.id, name: users.name, role: users.role, sessionVersion: users.sessionVersion })
             .from(users)
             .where(eq(users.openId, session.openId))
             .limit(1)
             .catch(() => []) : [];
           const dbUser = dbRows[0] ?? null;
 
+          if (dbUser && !isSessionCurrent(session.sessionVersion, dbUser.sessionVersion)) {
+            console.warn(`[Socket] Auth rejected for socket ${socket.id}: session revoked`);
+            cb?.({ success: false, error: 'Invalid session' });
+            return;
+          }
+
           if (dbUser) {
-            // Use the DB-verified userId and name — ignore what the client sent
+            // Use the DB-verified userId and name — ignore what the client sent.
+            // A versão do cookie fica no socket: cada evento seguinte confere se ela ainda vale.
+            socket.data.session = { userId: dbUser.id, sessionVersion: session.sessionVersion } satisfies SocketSession;
             socketToUser.set(socket.id, { userId: dbUser.id, userName: dbUser.name || "Jogador" });
+            // Corrida com a revogação: se a sessão foi encerrada entre a leitura acima e
+            // o registro do socket, o "sair de todos" desta instância pode não ter visto
+            // este socket. Uma segunda leitura, já com o socket registrado, fecha a brecha.
+            if (await isSocketSessionCurrent(socket.data.session as SocketSession) !== "current") {
+              socketToUser.delete(socket.id);
+              socket.data.session = undefined;
+              console.warn(`[Socket] Auth rejected for socket ${socket.id}: session revoked during auth`);
+              cb?.({ success: false, error: 'Invalid session' });
+              return;
+            }
             if (dbUser.role === 'admin') socket.join('admins');
             broadcastOnlineStats();
             cb?.({ success: true });
+            // Conexão nova (recarga, outro aparelho, reconexão): o estado do campeonato vem já.
+            scheduleTournamentRelay(io);
             return;
           }
           // A valid JWT without a local row cannot safely be mapped to a numeric player.
@@ -531,6 +751,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         socketToUser.set(socket.id, { userId: localUser.id, userName: localUser.name || "Jogador" });
         broadcastOnlineStats();
         cb?.({ success: true });
+        scheduleTournamentRelay(io);
       } catch (err) {
         console.error(`[Socket] Auth error for socket ${socket.id}:`, err);
         cb?.({ success: false, error: 'Authentication failed' });
@@ -704,19 +925,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       userToRoom.set(user.userId, code);
       socket.join(code);
 
-      // Start waiting timeout — close room if no guest joins in 5 minutes
-      room.waitingTimer = setTimeout(() => {
-        const r = rooms.get(code);
-        if (r && !r.guestSocket) {
-          io.to(r.hostSocket).emit("room_timeout", { code });
-          rooms.delete(code);
-          socketToRoom.delete(r.hostSocket);
-          userToRoom.delete(r.hostUserId);
-          void db().then(d => d.update(onlineRooms).set({ status: "abandoned" }).where(eq(onlineRooms.code, code))).catch(() => {});
-          broadcastWaitingRooms();
-          console.log(`[Socket] Room ${code} timed out (no opponent joined)`);
-        }
-      }, ROOM_WAIT_TIMEOUT_MS);
+      // Start waiting timeout — close room if no guest joins in 15 minutes
+      room.waitingTimer = setTimeout(() => void expireWaitingRoom(io, code, broadcastWaitingRooms), ROOM_WAIT_TIMEOUT_MS);
 
       // Persistir antes de anunciar a sala. O banco é a fonte compartilhada entre
       // instâncias Autoscale; uma sala que não foi salva não pode ser descoberta.
@@ -818,16 +1028,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       userToRoom.set(user.userId, room.code);
       socket.join(room.code);
       if (isWaiting) {
-        room.waitingTimer = setTimeout(() => {
-          const active = rooms.get(room!.code);
-          if (!active || active.guestSocket) return;
-          io.to(active.hostSocket).emit("room_timeout", { code: active.code });
-          rooms.delete(active.code);
-          socketToRoom.delete(active.hostSocket);
-          userToRoom.delete(active.hostUserId);
-          void db().then(d => d.update(onlineRooms).set({ status: "abandoned" }).where(eq(onlineRooms.code, active.code))).catch(() => {});
-          broadcastWaitingRooms();
-        }, remainingMs);
+        const code = room.code;
+        room.waitingTimer = setTimeout(() => void expireWaitingRoom(io, code, broadcastWaitingRooms), remainingMs);
       }
       cb?.({ found: true, started: !isWaiting, code: room.code, mode: room.mode, stakeTier: room.stakeTier, region: room.region });
     });
@@ -1847,8 +2049,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
           .orderBy(desc(onlineRooms.createdAt))
           .limit(1);
         if (!matchRoom) return cb?.({ found: false });
+        // Mesa já em jogo, mas a partida pode ter começado noutra instância e ainda não
+        // ter o estado gravado: só dá para entrar (reconnect_game) quando ele existe.
+        const snapshot = matchRoom.status === "playing" ? await getActiveOnlineGameByRoom(matchRoom.code) : null;
         cb?.({
           found: true,
+          ready: matchRoom.status !== "playing" || snapshot?.status === "active",
           tournamentId: matchRoom.tournamentId,
           roomCode: matchRoom.code,
           status: matchRoom.status,
@@ -2030,6 +2236,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!await persistRoomState(room, `reconnect:${role}`)) {
         console.warn(`[Socket] Could not persist reconnection marker for ${resolvedRoomCode}`);
       }
+      // A marca perdeu a versão para o fim gravado por outra instância: entrega o fim.
+      if ((room.state?.phase as string | undefined) === "game_over") {
+        await deliverPersistedFinish(io, room);
+        return cb?.({ error: "Game no longer active" });
+      }
+      adoptStartedCopy(io, room);
 
       // Notify opponent
       const opponentRole: Player = role === "p1" ? "p2" : "p1";
@@ -2064,14 +2276,26 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Authoritative sync: refresh state from the persistent snapshot ──
-    socket.on("sync_game_state", async (_data, cb) => {
+    socket.on("sync_game_state", async (data: { roomCode?: string } | undefined, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Authentication required" });
 
       const snapshot = await snapshotForUser(user.userId);
+      // A mesa 1×1 que o cliente diz ocupar acabou, possivelmente noutra instância: o fim
+      // gravado chega por aqui (P2-17-18). Só para quem jogou essa partida.
+      const asked = typeof data?.roomCode === "string" ? data.roomCode.toUpperCase().slice(0, 12) : null;
+      if (snapshot && snapshot.status === "active" && asked && asked !== snapshot.roomCode) {
+        // Rodada 8: o jogador já tem outra partida ativa (a próxima do campeonato), mas pediu
+        // a mesa anterior. O fim dela é entregue primeiro, e a sincronização segue com a ativa.
+        await deliverTableFinishToSocket(io, socket, user.userId, asked);
+      }
       if (!snapshot || snapshot.status !== "active") {
         const code = socketToRoom.get(socket.id);
         const finished = code && await getActiveOnlineGameByRoom(code);
+        const tableCode = asked ?? code;
+        if (await deliverTableFinishToSocket(io, socket, user.userId, tableCode, finished || null)) {
+          return cb?.({ finished: true });
+        }
         if (finished && finished.status === "finished" && finished.lastEventId === "leave_match") {
           const state = JSON.parse(finished.stateJson) as GameState | TeamGameState;
           socketToRoom.delete(socket.id);
@@ -2100,6 +2324,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         room.state = JSON.parse(snapshot.stateJson) as GameState;
         room.snapshotVersion = snapshot.version;
       }
+      adoptStartedCopy(io, room);
 
       const role: Player | null = room.userMap.p1 === user.userId ? "p1" : room.userMap.p2 === user.userId ? "p2" : null;
       if (!role || !room.state) return cb?.({ error: "Not a player in this game" });
@@ -2132,6 +2357,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
     // ── Disconnect ──
     socket.on("disconnect", () => {
+      finishSentToSocket.delete(socket.id);
       const roomCode = socketToRoom.get(socket.id);
       if (roomCode) {
         const room = rooms.get(roomCode);
@@ -2215,6 +2441,43 @@ export function initSocketServer(httpServer: HttpServer): Server {
 }
 
 // ── Helper: start game in room ──
+/**
+ * Fim da espera de uma sala sem convidado. O convidado pode ter entrado por outra
+ * instância (a partida começou lá e esta só tem a cópia do anfitrião): quem decide é o
+ * banco. A sala só fecha se ainda estiver esperando; uma sala em jogo segue (P2-17-18).
+ */
+async function expireWaitingRoom(io: Server, code: string, onClosed: () => void) {
+  const room = rooms.get(code);
+  if (!room) return;
+  room.waitingTimer = null;
+  if (room.guestSocket || room.state) return;
+  try {
+    const closed = await (await db()).update(onlineRooms).set({ status: "abandoned" })
+      .where(and(eq(onlineRooms.code, code), eq(onlineRooms.status, "waiting")));
+    if (closed[0].affectedRows !== 1) return;
+  } catch (error) {
+    console.error(`[Socket] Room ${code}: não foi possível fechar a sala sem convidado:`, error);
+    return;
+  }
+  if (rooms.get(code) !== room) return;
+  io.to(room.hostSocket).emit("room_timeout", { code });
+  rooms.delete(code);
+  socketToRoom.delete(room.hostSocket);
+  if (userToRoom.get(room.hostUserId) === code) userToRoom.delete(room.hostUserId);
+  onClosed();
+  console.log(`[Socket] Room ${code} timed out (no opponent joined)`);
+}
+
+/**
+ * A cópia desta instância recebeu a partida gravada (o jogo pode ter começado noutra
+ * instância): a espera da sala acabou, e uma mão encerrada no banco tem a próxima mão
+ * marcada também aqui; a versão do snapshot deixa só uma instância distribuir (P2-17-18).
+ */
+function adoptStartedCopy(io: Server, room: RoomData) {
+  if (room.waitingTimer) { clearTimeout(room.waitingTimer); room.waitingTimer = null; }
+  if (room.state?.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+}
+
 async function startGame(io: Server, code: string) {
   const room = rooms.get(code);
   console.log(`[startGame] code=${code}, room exists=${!!room}, guestSocket=${room?.guestSocket}`);
@@ -2633,23 +2896,41 @@ function startTurnTimer(io: Server, room: RoomData) {
     // jogador: só encerra se o prazo dessa vez também venceu.
     if (Date.now() < room.state.turnStartedAt + TURN_TIMEOUT_MS - 250) return;
 
-    console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
-
-    // Notify both players about the timeout
-    io.to(room.code).emit("turn_timeout", {
-      player: currentPlayer,
-      playerName: room.nameMap[currentPlayer],
-    });
-
-    // Auto-fold the timed-out player
+    // Auto-fold the timed-out player. Esta cópia da sala pode estar atrasada em relação ao
+    // banco (a jogada pode ter chegado por outra instância): o tempo esgotado só vale, e só
+    // é avisado, depois de gravado sobre a versão que esta cópia leu (P2-17-18).
     const result = fold(room.state!, currentPlayer);
+    const versionRead = room.snapshotVersion;
+    room.adopted = null;
     room.state = handEndedByFold(result);
-    if (!await persistAndEmitGameState(io, room, "turn_timeout")) return;
-    io.to(room.code).emit("player_folded", {
-      folderName: room.nameMap[currentPlayer],
-      winnerName: room.nameMap[result.handWinner],
-      reason: "timeout",
-    });
+    const announceTimeout = () => {
+      // Notify both players about the timeout
+      io.to(room.code).emit("turn_timeout", {
+        player: currentPlayer,
+        playerName: room.nameMap[currentPlayer],
+      });
+      io.to(room.code).emit("player_folded", {
+        folderName: room.nameMap[currentPlayer],
+        winnerName: room.nameMap[result.handWinner],
+        reason: "timeout",
+      });
+    };
+    if (!await persistAndEmitGameState(io, room, "turn_timeout")) {
+      // A gravação perdeu a versão e a sala ficou com o que está gravado. Se o gravado é o
+      // mesmo tempo esgotado deste jogador, na versão seguinte à que esta cópia leu (as duas
+      // instâncias venceram o prazo juntas e a outra gravou primeiro), os jogadores daqui
+      // recebem só o aviso: o estado já foi enviado. Qualquer outra versão descarta o tempo.
+      const adopted = adoptedByLostWrite(room);
+      if (adopted?.eventId === "turn_timeout" && versionRead !== null && adopted.version === versionRead + 1) {
+        console.log(`[TurnTimeout] Room ${room.code}: o tempo de ${currentPlayer} já foi gravado por outra instância; só o aviso.`);
+        announceTimeout();
+      } else {
+        console.log(`[TurnTimeout] Room ${room.code}: tempo de ${currentPlayer} descartado; o banco já tinha outra versão.`);
+      }
+      return;
+    }
+    console.log(`[TurnTimeout] Player ${currentPlayer} (${room.nameMap[currentPlayer]}) timed out in room ${room.code}`);
+    announceTimeout();
     if (result.gameWinner) {
       finishOnlineGame(io, room, result.gameWinner);
     } else {
@@ -2661,7 +2942,12 @@ function startTurnTimer(io: Server, room: RoomData) {
 async function persistAndEmitGameState(io: Server, room: RoomData, eventId: string): Promise<boolean> {
   const saved = await persistRoomState(room, eventId);
   if (!saved) {
-    emitGameState(io, room);
+    // A sala ficou com o que está gravado: a partida em andamento ou o fim gravado.
+    if (room.state?.phase === "game_over") await deliverPersistedFinish(io, room);
+    else {
+      emitGameState(io, room);
+      if (room.state?.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+    }
     return false;
   }
   emitGameState(io, room);
@@ -2682,10 +2968,115 @@ function handEndedByFold(result: { state: GameState; gameWinner?: Player }): Gam
 
 async function dealNextHand(io: Server, room: RoomData, eventId: string) {
   // Só distribui depois de uma mão encerrada. Uma nova tentativa, depois de outra
-  // instância já ter distribuído, não troca as cartas de ninguém.
-  if (!room.state || room.state.phase !== "between_hands") return;
-  room.state = dealHand(room.state);
-  await persistAndEmitGameState(io, room, eventId);
+  // instância já ter distribuído, não troca as cartas de ninguém. Se a gravação perdeu a
+  // versão para outra gravação que manteve a mão encerrada (por exemplo, a marca de retorno
+  // de um jogador gravada por outra instância), a sala adotou essa versão e distribui de
+  // novo sobre ela; sem isso a partida ficava parada entre as mãos (P2-17-18).
+  for (let attempt = 0; attempt < NEXT_HAND_ATTEMPTS; attempt++) {
+    if (!room.state || room.state.phase !== "between_hands" || room.gameEnded) return;
+    room.state = dealHand(room.state);
+    const saved = await persistRoomState(room, eventId);
+    if (room.state?.phase === "game_over") return deliverPersistedFinish(io, room);
+    emitGameState(io, room);
+    if (saved) {
+      const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state?.trucoLevel ?? 1);
+      if (cue) io.to(room.code).emit("negotiation_voice", cue);
+      return;
+    }
+  }
+  // Versões perdidas seguidas: o controlador da sala volta ao estado gravado e retoma.
+  throw new Error(`sala ${room.code}: a próxima mão perdeu a versão ${NEXT_HAND_ATTEMPTS} vezes seguidas`);
+}
+
+const NEXT_HAND_ATTEMPTS = 3;
+
+/** Cancela a próxima mão marcada nesta instância. */
+function cancelNextHand(room: RoomData) {
+  if (room.nextHandTimer) clearTimeout(room.nextHandTimer);
+  room.nextHandTimer = null;
+}
+
+/**
+ * O fim gravado chega aos jogadores desta instância, uma vez (P2-17-18). Sem adaptador
+ * entre instâncias, o game_over de quem encerrou a partida só alcança os sockets de lá;
+ * a cópia desta instância adota o fim gravado, para os cronômetros e entrega o mesmo
+ * resultado. O registro do resultado fica com a obrigação gravada no snapshot final (a
+ * instância que encerrou ou a varredura), então nada é gravado aqui.
+ */
+export async function deliverPersistedFinish(io: Server, room: RoomData) {
+  clearTurnTimer(room);
+  cancelNextHand(room);
+  // A entrega é reservada antes de qualquer await: duas chamadas concorrentes (cronômetro,
+  // sincronização, retorno do jogador) passavam juntas pela conferência de `finishDelivered`
+  // e entregavam o mesmo fim duas vezes. A segunda sai; se a primeira não achar fim gravado,
+  // a reserva é solta e uma chamada seguinte ainda pode entregar.
+  if (room.finishDelivered || room.finishDelivering) return;
+  room.finishDelivering = true;
+  try {
+    const row = await getActiveOnlineGameByRoom(room.code);
+    if (!row || row.status !== "finished") return;
+    const finish = persistedFinishEvent(row);
+    if (!finish) return;
+    adoptFinishedState(room, row);
+    room.finishDelivered = true;
+    room.gameEnded = true;
+    emitFinishToRoom(io, room.code, finish);
+    for (const id of [room.userMap.p1, room.userMap.p2]) {
+      if (userToRoom.get(id) === room.code) userToRoom.delete(id);
+    }
+    setTimeout(() => { if (rooms.get(room.code) === room) rooms.delete(room.code); }, 30000);
+  } finally {
+    room.finishDelivering = false;
+  }
+}
+
+/**
+ * Entrega a esta conexão o fim gravado da mesa 1×1 `tableCode`, se ela acabou e o jogador
+ * jogou nela (P2-17-18, rodada 8). Vale para a mesa pedida pelo cliente mesmo quando ele já
+ * tem outra partida ativa: o cliente fecha a mesa anterior antes de sentar na próxima. Quem
+ * não jogou a partida não recebe nada. A mesma conexão não recebe o mesmo fim duas vezes (as
+ * sincronizações chegam em sequência e em paralelo); uma conexão nova, depois de uma
+ * reconexão, recebe de novo. Devolve se há fim gravado dessa mesa para esse jogador.
+ */
+export async function deliverTableFinishToSocket(io: Server, socket: Socket, userId: number, tableCode: string | null | undefined, known?: Awaited<ReturnType<typeof getActiveOnlineGameByRoom>> | null): Promise<boolean> {
+  if (!tableCode) return false;
+  const table = known && known.roomCode === tableCode ? known : await getActiveOnlineGameByRoom(tableCode);
+  if (!table || table.status !== "finished" || (table.player1Id !== userId && table.player2Id !== userId)) return false;
+  const finish = persistedFinishEvent(table);
+  if (!finish) return false;
+  // Reserva antes de qualquer await: duas sincronizações em paralelo não emitem as duas.
+  const firstDelivery = reserveFinishFor(socket.id, table.roomCode);
+  const local = rooms.get(table.roomCode);
+  if (local) {
+    adoptFinishedState(local, table);
+    clearTurnTimer(local);
+    cancelNextHand(local);
+    // Só esta conexão recebe aqui: `finishDelivered` (a entrega coletiva aos demais da sala) não é marcado.
+    local.gameEnded = true;
+  }
+  if (socketToRoom.get(socket.id) === table.roomCode) socketToRoom.delete(socket.id);
+  if (userToRoom.get(userId) === table.roomCode) userToRoom.delete(userId);
+  await socket.leave(table.roomCode);
+  if (firstDelivery) socket.emit("game_over", finish);
+  // A cópia desta instância ainda não entregou o fim aos outros da sala (o outro jogador, espectadores):
+  // entrega agora, só a quem ainda não recebeu. Não grava nada.
+  if (local && !local.finishDelivered) await deliverPersistedFinish(io, local);
+  return true;
+}
+
+/** O game_over de uma partida 1×1 encerrada, lido do snapshot final gravado. */
+function persistedFinishEvent(row: { roomCode: string; stateJson: string; lastEventId: string | null; player1Name: string; player2Name: string }) {
+  const recorded = readOnlineResult(row.stateJson);
+  const state = (recorded?.state ?? JSON.parse(row.stateJson)) as Partial<GameState> & { kind?: string };
+  if (state.kind === "team" || state.phase !== "game_over" || (state.winner !== "p1" && state.winner !== "p2")) return null;
+  return {
+    roomCode: row.roomCode,
+    winner: state.winner,
+    winnerName: state.winner === "p1" ? row.player1Name : row.player2Name,
+    score: state.score,
+    isWalkover: recorded?.obligation.isWalkover === true,
+    left: row.lastEventId === "leave_match",
+  };
 }
 
 const ROOM_UNAVAILABLE = "A partida está pausada por instabilidade no servidor. Vamos retomar sozinhos assim que possível.";
@@ -2770,7 +3161,13 @@ function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string
 }
 
 function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
-  setTimeout(() => oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId)), 1500);
+  // Uma próxima mão marcada por sala nesta instância. Outra instância pode marcar a dela
+  // (as duas cópias veem a mão encerrada): a versão do snapshot deixa só uma distribuir.
+  if (room.nextHandTimer || room.gameEnded) return;
+  room.nextHandTimer = setTimeout(() => {
+    room.nextHandTimer = null;
+    oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId));
+  }, 1500);
 }
 
 /** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */
@@ -2895,11 +3292,16 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   }
   if (!persisted) {
     room.gameEnded = false;
+    // Outra instância gravou outro fim: os jogadores daqui recebem o fim gravado.
+    if (room.state?.phase === "game_over") await deliverPersistedFinish(io, room);
     return false;
   }
   if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - 2); // Atomic counter: 2 players left the game
+  cancelNextHand(room);
+  room.finishDelivered = true;
 
-  io.to(room.code).emit("game_over", {
+  emitFinishToRoom(io, room.code, {
+    roomCode: room.code,
     winner,
     winnerName: room.nameMap[winner],
     score: room.state.score,
@@ -2912,10 +3314,10 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   // descartado porque a versão mudou.
   oneVsOneTasks(io, room).run("record_result", () => recordOnlineResult(io, room), { durable: true });
 
-  if (left) {
-    for (const id of [room.userMap.p1, room.userMap.p2]) {
-      if (userToRoom.get(id) === room.code) userToRoom.delete(id);
-    }
+  // A partida acabou: os dois ficam livres para outra mesa (a próxima rodada do
+  // campeonato, a sala de um amigo). Antes isso só acontecia quando alguém saía.
+  for (const id of [room.userMap.p1, room.userMap.p2]) {
+    if (userToRoom.get(id) === room.code) userToRoom.delete(id);
   }
 
   // Cleanup after delay
@@ -3019,6 +3421,82 @@ async function prepareTournamentRound(
       tournamentId,
     });
     match.roomCode = roomCode;
+  }
+}
+
+/**
+ * O que esta instância já repassou a cada conexão: socket → campeonato → avisos (P2-17-15).
+ * A entrega é por conexão, não por jogador: uma página recarregada, um segundo aparelho ou
+ * um socket que caiu e voltou é uma conexão nova e recebe o estado completo do campeonato
+ * (início, chave, confronto aberto e, se acabou há pouco, o campeão).
+ */
+const tournamentRelaySeen = new Map<string, Map<number, RelaySeen>>();
+let tournamentRelayRunning = false;
+let tournamentRelayAgain = false;
+
+/** Repasse logo depois de uma autenticação, sem esperar a próxima volta do intervalo. */
+function scheduleTournamentRelay(io: Server) {
+  if (tournamentRelayRunning) { tournamentRelayAgain = true; return; }
+  void relayTournamentNotices(io).catch(error => console.error('[Tournament] Repasse de avisos falhou:', error));
+}
+
+/**
+ * Repasse dos avisos do campeonato entre instâncias (ver tournamentRelay.ts): para cada
+ * conexão autenticada nesta instância cujo jogador está num campeonato em andamento (ou
+ * que acabou há pouco), manda o que essa conexão ainda não recebeu, lido do banco.
+ */
+async function relayTournamentNotices(io: Server) {
+  if (tournamentRelayRunning) { tournamentRelayAgain = true; return; }
+  tournamentRelayRunning = true;
+  try {
+    do {
+      tournamentRelayAgain = false;
+      await relayTournamentNoticesOnce(io);
+    } while (tournamentRelayAgain);
+  } finally {
+    tournamentRelayRunning = false;
+  }
+}
+
+async function relayTournamentNoticesOnce(io: Server) {
+  const socketsByUser = new Map<number, string[]>();
+  socketToUser.forEach((user, socketId) => {
+    const list = socketsByUser.get(user.userId) ?? [];
+    list.push(socketId);
+    socketsByUser.set(user.userId, list);
+  });
+  // Conexões que saíram (ou perderam a sessão) deixam de ser acompanhadas.
+  tournamentRelaySeen.forEach((_seen, socketId) => { if (!socketToUser.has(socketId)) tournamentRelaySeen.delete(socketId); });
+  if (socketsByUser.size === 0) return;
+  const database = await getDb();
+  if (!database) return;
+  const rows = await database.select({
+    id: onlineTournaments.id,
+    status: onlineTournaments.status,
+    bracketData: onlineTournaments.bracketData,
+    completedAt: onlineTournaments.completedAt,
+    championCertificateUrl: onlineTournaments.championCertificateUrl,
+    userId: onlineTournamentPlayers.userId,
+  }).from(onlineTournamentPlayers)
+    .innerJoin(onlineTournaments, eq(onlineTournaments.id, onlineTournamentPlayers.tournamentId))
+    .where(and(
+      inArray(onlineTournamentPlayers.userId, Array.from(socketsByUser.keys())),
+      or(
+        eq(onlineTournaments.status, "active"),
+        and(eq(onlineTournaments.status, "completed"), gte(onlineTournaments.completedAt, new Date(Date.now() - TOURNAMENT_RELAY_COMPLETED_WINDOW_MS))),
+      ),
+    ));
+  const now = Date.now();
+  for (const row of rows) {
+    for (const socketId of socketsByUser.get(row.userId) ?? []) {
+      // Ainda é a mesma conexão do mesmo jogador? (o socket pode ter saído durante a consulta)
+      if (socketToUser.get(socketId)?.userId !== row.userId) continue;
+      const perSocket = tournamentRelaySeen.get(socketId) ?? new Map<number, RelaySeen>();
+      const { events, seen } = planTournamentRelay(row, row.userId, perSocket.get(row.id) ?? emptyRelaySeen(), now);
+      perSocket.set(row.id, seen);
+      tournamentRelaySeen.set(socketId, perSocket);
+      for (const { event, payload } of events) io.to(socketId).emit(event, payload);
+    }
   }
 }
 

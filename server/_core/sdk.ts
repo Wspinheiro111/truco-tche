@@ -7,6 +7,7 @@ import { SignJWT, jwtVerify } from "jose";
 import type { User } from "../../drizzle/schema";
 import * as db from "../db";
 import { ENV } from "./env";
+import { decodeOAuthState } from "./oauthState";
 import type {
   ExchangeTokenRequest,
   ExchangeTokenResponse,
@@ -22,6 +23,8 @@ export type SessionPayload = {
   openId: string;
   appId: string;
   name: string;
+  /** Versão das sessões do jogador; "sair de todos os aparelhos" sobe o número. */
+  sessionVersion?: number;
 };
 
 const EXCHANGE_TOKEN_PATH = `/webdev.v1.WebDevAuthPublicService/ExchangeToken`;
@@ -44,7 +47,9 @@ function buildCronUser(userInfo: GetUserInfoWithJwtResponse): AuthenticatedUser 
     phone: null,
     state: null,
     city: null,
-    pinHash: null,
+    passwordHash: null,
+    emailVerifiedAt: null,
+    sessionVersion: 0,
     loginMethod: null,
     googleLinked: false,
     failedLoginAttempts: 0,
@@ -69,8 +74,8 @@ class OAuthService {
   }
 
   private decodeState(state: string): string {
-    const redirectUri = atob(state);
-    return redirectUri;
+    // O nonce de uso único vai como fragmento do endereço; a troca usa o endereço sem ele.
+    return decodeOAuthState(state).redirectUri;
   }
 
   async getTokenByCode(
@@ -196,13 +201,14 @@ class SDKServer {
    */
   async createSessionToken(
     openId: string,
-    options: { expiresInMs?: number; name?: string } = {}
+    options: { expiresInMs?: number; name?: string; sessionVersion?: number } = {}
   ): Promise<string> {
     return this.signSession(
       {
         openId,
         appId: ENV.appId || (openId.startsWith("local:") ? "truco-tche" : ""),
         name: options.name || "",
+        sessionVersion: options.sessionVersion ?? 0,
       },
       options
     );
@@ -221,6 +227,7 @@ class SDKServer {
       openId: payload.openId,
       appId: payload.appId,
       name: payload.name,
+      sv: payload.sessionVersion ?? 0,
     })
       .setProtectedHeader({ alg: "HS256", typ: "JWT" })
       .setExpirationTime(expirationSeconds)
@@ -229,7 +236,7 @@ class SDKServer {
 
   async verifySession(
     cookieValue: string | undefined | null
-  ): Promise<{ openId: string; appId: string; name: string } | null> {
+  ): Promise<{ openId: string; appId: string; name: string; sessionVersion: number } | null> {
     if (!cookieValue) {
       console.warn("[Auth] Missing session cookie");
       return null;
@@ -240,7 +247,7 @@ class SDKServer {
       const { payload } = await jwtVerify(cookieValue, secretKey, {
         algorithms: ["HS256"],
       });
-      const { openId, appId, name } = payload as Record<string, unknown>;
+      const { openId, appId, name, sv } = payload as Record<string, unknown>;
 
       if (
         !isNonEmptyString(openId) ||
@@ -254,6 +261,8 @@ class SDKServer {
         openId,
         appId,
         name: typeof name === 'string' ? name : '',
+        // Sessões emitidas antes desta versão não têm "sv": valem como versão 0.
+        sessionVersion: typeof sv === 'number' && Number.isInteger(sv) ? sv : 0,
       };
     } catch (error) {
       console.warn("[Auth] Session verification failed", String(error));
@@ -303,40 +312,33 @@ class SDKServer {
       return buildCronUser(userInfo);
     }
 
-    const sessionUserId = session.openId;
     const signedInAt = new Date();
-    let user = await db.getUserByOpenId(sessionUserId);
-
-    // If user not in DB, sync from OAuth server automatically
-    // Skip OAuth sync for local auth users (openId starts with 'local:')
-    if (!user && !sessionUserId.startsWith('local:')) {
-      try {
-        const userInfo = await this.getUserInfoWithJwt(sessionCookie ?? "");
-        await db.upsertUser({
-          openId: userInfo.openId,
-          name: userInfo.name || null,
-          email: userInfo.email ?? null,
-          loginMethod: userInfo.loginMethod ?? userInfo.platform ?? null,
-          lastSignedIn: signedInAt,
-        });
-        user = await db.getUserByOpenId(userInfo.openId);
-      } catch (error) {
-        console.error("[Auth] Failed to sync user from OAuth:", error);
-        throw ForbiddenError("Failed to sync user info");
-      }
-    }
-
+    // Validar uma sessão nunca cria nem recria conta (P1-17-02). Uma identidade sem linha
+    // no banco (por exemplo, o openId do Google depois do desvínculo, ou o local depois do
+    // vínculo) não volta a existir por causa de um cookie antigo: quem precisa de conta
+    // passa pela volta do login externo, que cria e confere tudo na transação.
+    const user = await db.getUserByOpenId(session.openId);
     if (!user) {
       throw ForbiddenError("User not found");
     }
 
-    await db.upsertUser({
-      openId: user.openId,
-      lastSignedIn: signedInAt,
-    });
+    if (!isSessionCurrent(session.sessionVersion, user.sessionVersion)) {
+      throw ForbiddenError("Session revoked");
+    }
+
+    // O último acesso é gravado pelo id, e só se a conta ainda tem a identidade e a versão
+    // conferidas acima. Se mudou entre a leitura e aqui, a sessão não vale.
+    if (!await db.touchSessionUser(user.id, user.openId, user.sessionVersion ?? 0, signedInAt)) {
+      throw ForbiddenError("Session revoked");
+    }
 
     return user;
   }
+}
+
+/** A sessão só vale enquanto a versão gravada no cookie for a atual da conta. */
+export function isSessionCurrent(tokenVersion: number, userVersion: number | null | undefined): boolean {
+  return tokenVersion === (userVersion ?? 0);
 }
 
 export const sdk = new SDKServer();

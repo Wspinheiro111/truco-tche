@@ -1,4 +1,4 @@
-"""Cadastro, login, PIN antigo, partida contra o Gauchão e partida online 1×1 no Chromium.
+"""Cadastro, login, partida contra o Gauchão e partida online 1×1 no Chromium.
 
 Use uma aplicação local e um banco descartável. O teste cadastra quatro jogadores.
 Instale com 'python -m pip install playwright' e 'playwright install chromium'.
@@ -125,14 +125,11 @@ def check_access(browser, contexts, errors):
     login_ui(page, email, "senha-forte-123")
     print("acesso — cadastro, senha curta recusada, sessão após recarregar, saída, senha errada e login", flush=True)
 
-    # Conta antiga criada com PIN de seis dígitos entra pelo mesmo campo.
-    pin_email = f"{uuid.uuid4().hex}@test.local"
+    # O cadastro antigo com PIN de seis dígitos não existe mais.
     response = page.context.request.post(BASE + "/api/trpc/localAuth.register", data={
-        "json": {"name": "Teste PIN", "email": pin_email, "pin": "482913"}})
-    assert response.ok, f"Cadastro com PIN: HTTP {response.status}"
-    legacy = new_page(browser, contexts, errors, "pin")
-    login_ui(legacy, pin_email, "482913")
-    print("acesso — conta antiga entrou com o PIN no campo de senha", flush=True)
+        "json": {"name": "Teste PIN", "email": f"{uuid.uuid4().hex}@test.local", "pin": "482913"}})
+    assert response.status == 400, f"Cadastro com PIN deveria ser recusado: HTTP {response.status}"
+    print("acesso — cadastro com PIN é recusado", flush=True)
 
     # Autorização de WhatsApp: a caixa vem marcada, mas só o botão registra.
     page.evaluate("closeModal('m-auth');openLegalScreen()")

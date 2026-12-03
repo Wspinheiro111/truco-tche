@@ -32,11 +32,11 @@ async function connectAndAuth(user, cookie) {
 }
 
 const registrations = await Promise.all(Array.from({ length: 4 }, async (_, index) => {
-  const pin = `${index + 1}`.repeat(6);
+  const password = `senha-${`${index + 1}`.repeat(6)}`;
   return trpc("localAuth.register", {
     name: `Torneio ${index + 1} ${runId}`,
     email: `tournament-${runId}-${index + 1}@test.local`,
-    pin,
+    password,
     city: "Porto Alegre",
     state: "RS",
   });

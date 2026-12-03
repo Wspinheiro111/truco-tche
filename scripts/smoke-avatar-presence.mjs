@@ -41,8 +41,8 @@ function avatarIndex(roomCode, role) {
   return role === "p2" ? (first + 1) % 9 : first;
 }
 
-const hostReg = await trpc("localAuth.register", { name: `Presence Host ${runId}`, email: `presence-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-const guestReg = await trpc("localAuth.register", { name: `Presence Guest ${runId}`, email: `presence-guest-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
+const hostReg = await trpc("localAuth.register", { name: `Presence Host ${runId}`, email: `presence-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+const guestReg = await trpc("localAuth.register", { name: `Presence Guest ${runId}`, email: `presence-guest-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
 const host = await connectAndAuth(hostReg.data.user, hostReg.cookie);
 let guest = await connectAndAuth(guestReg.data.user, guestReg.cookie);
 

@@ -97,15 +97,17 @@ def probe_same_database():
     """
     import urllib.request
     email = f"sonda-banco@{DOMAIN}"
-    pin = str(100000 + int(uuid.uuid4().int % 900000))
+    # Senha de verdade (8 ou mais caracteres, com letras): um número de 6 dígitos seria tratado
+    # como o PIN antigo (PR #17). A coluna segue com o nome antigo (pinHash), mas guarda a senha.
+    password = f"Sonda-{100000 + int(uuid.uuid4().int % 900000)}-x"
     repo = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    pin_hash = subprocess.run(["node", "-e", "process.stdout.write(require('bcryptjs').hashSync(process.argv[1], 4))", pin],
+    password_hash = subprocess.run(["node", "-e", "process.stdout.write(require('bcryptjs').hashSync(process.argv[1], 4))", password],
                               cwd=repo, check=True, capture_output=True, text=True).stdout
     sql("INSERT INTO users (openId, name, email, pinHash, loginMethod) VALUES (?, ?, ?, ?, 'local')",
-        f"local:{email}", f"Sonda Banco {RUN}", email, pin_hash)
+        f"local:{email}", f"Sonda Banco {RUN}", email, password_hash)
     user_id = int(sql("SELECT id FROM users WHERE email = ?", email)[0][0])
     created_users.add(user_id)
-    req = urllib.request.Request(f"{BASE}/api/trpc/localAuth.login", data=json.dumps({"json": {"email": email, "pin": pin}}).encode(),
+    req = urllib.request.Request(f"{BASE}/api/trpc/localAuth.login", data=json.dumps({"json": {"email": email, "password": password}}).encode(),
                                  headers={"content-type": "application/json"}, method="POST")
     try:
         with urllib.request.urlopen(req, timeout=15) as r:

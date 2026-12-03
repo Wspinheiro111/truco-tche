@@ -22,11 +22,16 @@ export const users = mysqlTable("users", {
   phone: varchar("phone", { length: 20 }),
   state: varchar("state", { length: 2 }),
   city: varchar("city", { length: 100 }),
-  pinHash: varchar("pinHash", { length: 255 }),
+  /** Hash bcrypt da senha. A coluna mantém o nome antigo para não exigir renomeação em produção. */
+  passwordHash: varchar("pinHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
   googleLinked: boolean("googleLinked").default(false).notNull(),
   failedLoginAttempts: int("failedLoginAttempts").default(0).notNull(),
   lockedUntil: timestamp("lockedUntil"),
+  /** Quando o jogador confirmou o e-mail pelo link. Nulo enquanto não confirmar. */
+  emailVerifiedAt: timestamp("emailVerifiedAt"),
+  /** Sobe a cada "sair de todos os aparelhos" ou troca de senha: sessões antigas deixam de valer. */
+  sessionVersion: int("sessionVersion").default(0).notNull(),
   role: mysqlEnum("role", ["user", "admin"]).default("user").notNull(),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
@@ -61,22 +66,87 @@ export type Match = typeof matches.$inferSelect;
 export type InsertMatch = typeof matches.$inferInsert;
 
 /**
- * PIN reset tokens table
+ * Links de redefinição de senha (a tabela mantém o nome antigo em produção).
+ * A coluna `token` guarda só o SHA-256 do link, nunca o link em si.
  */
-export const pinResetTokens = mysqlTable("pinResetTokens", {
+export const passwordResetTokens = mysqlTable("pinResetTokens", {
   id: int("id").autoincrement().primaryKey(),
-  token: varchar("token", { length: 128 }).notNull().unique(),
+  tokenHash: varchar("token", { length: 128 }).notNull().unique(),
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   expiresAt: timestamp("expiresAt").notNull(),
   used: boolean("used").default(false).notNull(),
+  /**
+   * Identidade da conta quando o link foi emitido. O link só vale enquanto o e-mail e o
+   * openId da conta continuarem os mesmos (vincular ou desvincular o Google, ou trocar o
+   * e-mail, invalida o link).
+   */
+  email: varchar("email", { length: 320 }),
+  openId: varchar("openId", { length: 64 }),
+  /**
+   * Quando o link foi usado para gravar a senha. `used` sem `consumedAt` quer dizer que
+   * o link foi substituído por outro ou invalidado por uma mudança da conta.
+   */
+  consumedAt: timestamp("consumedAt"),
+  /** Pedido da fila (passwordResetJobs) que emitiu o link; null para a troca do PIN. */
+  jobId: int("jobId"),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
 }, (table) => ({
-  tokenIdx: index("token_idx").on(table.token),
+  tokenIdx: index("token_idx").on(table.tokenHash),
+  jobIdx: index("pin_reset_tokens_job_idx").on(table.jobId),
   userIdIdx: index("userId_idx").on(table.userId),
 }));
 
-export type PinResetToken = typeof pinResetTokens.$inferSelect;
-export type InsertPinResetToken = typeof pinResetTokens.$inferInsert;
+export type PasswordResetToken = typeof passwordResetTokens.$inferSelect;
+export type InsertPasswordResetToken = typeof passwordResetTokens.$inferInsert;
+
+/**
+ * Links de confirmação de e-mail. Só o SHA-256 do token fica no banco.
+ */
+export const emailVerificationTokens = mysqlTable("emailVerificationTokens", {
+  id: int("id").autoincrement().primaryKey(),
+  tokenHash: varchar("tokenHash", { length: 64 }).notNull().unique(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  email: varchar("email", { length: 320 }).notNull(),
+  expiresAt: timestamp("expiresAt").notNull(),
+  usedAt: timestamp("usedAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+}, (table) => ({
+  userIdx: index("email_verification_user_idx").on(table.userId),
+}));
+
+export type EmailVerificationToken = typeof emailVerificationTokens.$inferSelect;
+
+/**
+ * Contadores dos limites de tentativas (login, cadastro, nova senha), compartilhados
+ * entre as instâncias. A chave leva o SHA-256 do IP ou do e-mail, nunca o valor em si.
+ */
+export const authRateLimits = mysqlTable("authRateLimits", {
+  bucketKey: varchar("bucketKey", { length: 96 }).primaryKey(),
+  hits: int("hits").default(0).notNull(),
+  resetAt: timestamp("resetAt", { fsp: 3 }).notNull(),
+}, (table) => ({
+  resetIdx: index("auth_rate_limits_reset_idx").on(table.resetAt),
+}));
+
+/**
+ * Pedidos de link de nova senha, processados fora da resposta ao jogador. Cada pedido
+ * fica gravado até o e-mail sair (ou até as tentativas acabarem), então um servidor que
+ * reinicia no meio do envio retoma o trabalho. Depois do fim, o e-mail é apagado da linha.
+ */
+export const passwordResetJobs = mysqlTable("passwordResetJobs", {
+  id: int("id").autoincrement().primaryKey(),
+  /** E-mail pedido; fica nulo quando o pedido termina. */
+  email: varchar("email", { length: 320 }),
+  status: mysqlEnum("status", ["pending", "processing", "sent", "skipped", "failed"]).default("pending").notNull(),
+  attempts: int("attempts").default(0).notNull(),
+  nextAttemptAt: timestamp("nextAttemptAt", { fsp: 3 }).notNull(),
+  /** Enquanto uma instância processa o pedido; depois disso outra pode retomar. */
+  lockedUntil: timestamp("lockedUntil", { fsp: 3 }),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  dueIdx: index("password_reset_jobs_due_idx").on(table.status, table.nextAttemptAt),
+}));
 
 // ─── Tournament Tables ────────────────────────────────────────────────────────
 

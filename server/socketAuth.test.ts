@@ -1,25 +1,34 @@
 /**
  * Tests for JWT-validated Socket.IO auth and Google login URL endpoint
  */
-import { describe, it, expect } from "vitest";
+import { afterAll, beforeAll, describe, it, expect, vi } from "vitest";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
+import { decodeOAuthState, OAUTH_STATE_COOKIE } from "./_core/oauthState";
 
 // ── Helper: create a public test context ──
-function createPublicCtx(): TrpcContext {
+function createPublicCtx(cookie = vi.fn()): TrpcContext {
   return {
-    req: { headers: { cookie: "" } } as any,
-    res: {} as any,
+    req: { protocol: "https", headers: { cookie: "" } } as any,
+    res: { cookie } as any,
     user: null,
   };
 }
+
+// As origens de retorno vêm da configuração do servidor.
+const savedAllowed = process.env.OAUTH_ALLOWED_ORIGINS;
+beforeAll(() => { process.env.OAUTH_ALLOWED_ORIGINS = "https://example1.com,https://example2.com,https://trucotche.manus.space"; });
+afterAll(() => {
+  if (savedAllowed === undefined) delete process.env.OAUTH_ALLOWED_ORIGINS;
+  else process.env.OAUTH_ALLOWED_ORIGINS = savedAllowed;
+});
 
 // ── auth.loginUrl procedure tests ──
 describe("auth.loginUrl", () => {
   it("returns a URL string when origin is provided", async () => {
     const caller = appRouter.createCaller(createPublicCtx());
 
-    const result = await caller.auth.loginUrl({ origin: "https://example.com" });
+    const result = await caller.auth.loginUrl({ origin: "https://example1.com" });
     expect(result).toHaveProperty("url");
     expect(typeof result.url).toBe("string");
     expect(result.url.length).toBeGreaterThan(0);
@@ -41,6 +50,25 @@ describe("auth.loginUrl", () => {
     const result2 = await caller.auth.loginUrl({ origin: "https://example2.com" });
     // URLs should differ because they encode different origins
     expect(result1.url).not.toBe(result2.url);
+  });
+
+  it("recusa origem que não está na configuração do servidor", async () => {
+    const caller = appRouter.createCaller(createPublicCtx());
+    await expect(caller.auth.loginUrl({ origin: "https://atacante.example" })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("cada ida leva um nonce novo no state e o mesmo nonce no cookie httpOnly", async () => {
+    const cookie = vi.fn();
+    const caller = appRouter.createCaller(createPublicCtx(cookie));
+    const first = new URL((await caller.auth.loginUrl({ origin: "https://example1.com" })).url);
+    const second = new URL((await caller.auth.loginUrl({ origin: "https://example1.com" })).url);
+    const a = decodeOAuthState(first.searchParams.get("state")!);
+    const b = decodeOAuthState(second.searchParams.get("state")!);
+    expect(a.redirectUri).toBe("https://example1.com/api/oauth/callback");
+    expect(first.searchParams.get("redirectUri")).toBe(a.redirectUri);
+    expect(a.nonce).toBeTruthy();
+    expect(a.nonce).not.toBe(b.nonce);
+    expect(cookie).toHaveBeenCalledWith(OAUTH_STATE_COOKIE, expect.any(String), expect.objectContaining({ httpOnly: true }));
   });
 });
 
