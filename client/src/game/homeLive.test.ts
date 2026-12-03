@@ -1,12 +1,13 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TARGET_1V1 } from "@shared/gameEngine";
 import {
   dayLabel,
   homeModel,
   installHomeLive,
   levelOf,
+  msUntilNextDay,
   paint,
   parseLastMatch,
   parseProfile,
@@ -320,6 +321,23 @@ describe("última partida", () => {
     expect(parseLastMatch(entry("0×0", "win"))).toBeNull();
   });
 
+  it("recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo", () => {
+    const entry = (extra: object) => JSON.stringify([{ ...ok, ...extra }]);
+    expect(parseLastMatch(entry({ ts: 0 }))).toBeNull();
+    expect(parseLastMatch(entry({ ts: -1 }))).toBeNull();
+    expect(parseLastMatch(entry({ ts: 1 }))).not.toBeNull();
+    // O jogo ignora o que não é registro ao ler o histórico; este módulo também.
+    expect(parseLastMatch(JSON.stringify([null, ok]))?.charName).toBe("Gauchão");
+    expect(parseLastMatch(JSON.stringify([7, "x", [1], ok]))?.charName).toBe("Gauchão");
+    // O primeiro registro de verdade é quem manda: se ele não serve, a Home não procura um melhor mais atrás.
+    expect(parseLastMatch(JSON.stringify([{}, ok]))).toBeNull();
+  });
+
+  it("nome só com espaços não vale, e os espaços das pontas saem do nome", () => {
+    expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "   " }]))).toBeNull();
+    expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "  Dona Bernardina  " }]))?.charName).toBe("Dona Bernardina");
+  });
+
   it("aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta", () => {
     const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
     expect(TARGET_1V1).toBe(12);
@@ -345,6 +363,24 @@ describe("última partida", () => {
     expect(runtime).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
   });
 
+  it("o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico", () => {
+    const lines = runtime.split("\n").filter(line => !line.trimStart().startsWith("//"));
+    const calls: string[] = [];
+    for (const line of lines) {
+      for (const match of line.matchAll(/endGame\(/g)) {
+        if (line.slice(Math.max(0, match.index - 9), match.index) === "function ") continue;
+        // Cada chamada vem logo depois do teste "a pontuação chegou à meta".
+        expect(line.slice(0, match.index), line.trim()).toMatch(/if\(TT_G\.score(\.[a-z]+|\[[a-zA-Z]+\])>=TT_G\.target\)\{$/);
+        calls.push(line.trim());
+      }
+    }
+    // Hoje são nove pontos. Um décimo (um W.O. local, por exemplo) gravaria placar parcial e a Home o esconderia:
+    // quem criar esse caminho precisa mexer aqui de propósito.
+    expect(calls).toHaveLength(9);
+    const saves = lines.join("\n").match(/saveMatchHistory\(/g) ?? [];
+    expect(saves).toHaveLength(2); // a definição e a única chamada, dentro de endGame
+  });
+
   it("diz há quantos dias foi, pelo calendário", () => {
     expect(dayLabel(NOON - 60_000, NOON)).toBe("hoje");
     expect(dayLabel(new Date(2026, 10, 19, 23, 59).getTime(), new Date(2026, 10, 20, 0, 1).getTime())).toBe("ontem");
@@ -360,6 +396,47 @@ describe("última partida", () => {
 });
 
 describe("data da última partida", () => {
+  it("até 30 dias atrás ainda conta; com 31 a data some", () => {
+    const at = (month: number, day: number) => new Date(2026, month, day, 9, 0).getTime();
+    expect(dayLabel(at(9, 21), NOON)).toBe("há 30 dias");
+    expect(dayLabel(at(9, 20), NOON)).toBe("");
+    expect(dayLabel(at(9, 22), NOON)).toBe("há 29 dias");
+  });
+
+  it("conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão", () => {
+    const before = process.env.TZ;
+    try {
+      process.env.TZ = "America/New_York";
+      // Garante que o fuso valeu: sem isso o teste não provaria nada.
+      expect(new Date(2026, 2, 8, 12).getTimezoneOffset()).toBe(240);
+      expect(new Date(2026, 2, 7, 12).getTimezoneOffset()).toBe(300);
+      // 8 de março: o dia tem 23 horas. 00h30 de domingo vista do 00h30 de segunda continua sendo "ontem".
+      const sunday = new Date(2026, 2, 8, 0, 30).getTime();
+      const monday = new Date(2026, 2, 9, 0, 30).getTime();
+      expect(monday - sunday).toBe(23 * 3_600_000);
+      expect(dayLabel(sunday, monday)).toBe("ontem");
+      // 1º de novembro: o dia tem 25 horas.
+      const sunNov = new Date(2026, 10, 1, 0, 30).getTime();
+      const monNov = new Date(2026, 10, 2, 0, 30).getTime();
+      expect(monNov - sunNov).toBe(25 * 3_600_000);
+      expect(dayLabel(sunNov, monNov)).toBe("ontem");
+      // E a meia-noite local de depois, com o relógio andando, também é calculada pelo calendário.
+      expect(msUntilNextDay(sunday)).toBe(new Date(2026, 2, 9, 0, 0, 0).getTime() - sunday + 1000);
+      expect(msUntilNextDay(sunNov)).toBe(new Date(2026, 10, 2, 0, 0, 0).getTime() - sunNov + 1000);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it("diz quanto falta para a virada do dia, nunca menos de um segundo", () => {
+    const late = new Date(2026, 10, 20, 23, 59, 30).getTime();
+    expect(msUntilNextDay(late)).toBe(31_000);
+    expect(msUntilNextDay(new Date(2026, 10, 21, 0, 0, 0).getTime())).toBe(86_400_000 + 1000);
+    expect(msUntilNextDay(NOON)).toBe(12 * 3_600_000 + 1000);
+    expect(msUntilNextDay(Number.NaN)).toBe(1000);
+  });
+
   it("horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'", () => {
     expect(dayLabel(NOON + 1, NOON)).toBe("");
     expect(dayLabel(NOON + 60_000, NOON)).toBe("");
@@ -642,7 +719,12 @@ describe("escrever na tela", () => {
 });
 
 describe("ligar na Home montada", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  // O módulo arma um relógio para a virada do dia; aqui ele só anda quando o teste manda.
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
 
   function el(text = "", display = "") {
     return { ...node(text), style: { width: "", display } };
@@ -824,6 +906,41 @@ describe("ligar na Home montada", () => {
     expect(browser.listeners).toHaveLength(0);
   });
 
+  it("na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada", () => {
+    // Relógio inteiro de mentira (inclusive a data), começando um minuto antes da meia-noite.
+    vi.useRealTimers();
+    vi.useFakeTimers({ now: new Date(2026, 10, 20, 23, 59, 0) });
+    const browser = fakeBrowser({
+      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+      truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+    });
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · hoje");
+
+    // Falta 1 minuto e 1 segundo de folga: antes disso, nada.
+    vi.advanceTimersByTime(60_000);
+    expect(browser.pendingFrames()).toBe(0);
+    vi.advanceTimersByTime(1_000);
+    expect(browser.pendingFrames()).toBe(1);
+    browser.runFrames();
+    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · ontem");
+
+    // Ele se arma de novo para a noite seguinte.
+    vi.advanceTimersByTime(24 * 3_600_000);
+    expect(browser.pendingFrames()).toBe(1);
+    browser.runFrames();
+    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · há 2 dias");
+
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(3 * 24 * 3_600_000);
+    expect(browser.pendingFrames()).toBe(0);
+  });
+
   it("depois de desligado não desenha mais nada", () => {
     const browser = fakeBrowser({});
     const { els, root } = fakeHome();
@@ -873,14 +990,35 @@ describe("ligar na Home montada", () => {
       const browser = fakeBrowser({});
       setStorage(odd);
       const { els, root } = fakeHome();
+      // Os blocos já estavam na tela: o teste só passa se o módulo de fato os esconde.
+      for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) els[id].hidden = false;
       els["pb-lv"].textContent = "1";
       els["pb-wins"].textContent = "0v";
       els["home-auth-logged"].style.display = "block";
       expect(() => installHomeLive(root)).not.toThrow();
-      expect(els["hm-xp"].hidden, String(odd)).toBe(true);
-      expect(els["hm-stats"].hidden, String(odd)).toBe(true);
+      for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) expect(els[id].hidden, `${String(odd)} ${id}`).toBe(true);
       browser.runFrames();
     }
+  });
+
+  it("o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo", () => {
+    const browser = fakeBrowser({});
+    Object.defineProperty(window, "localStorage", {
+      configurable: true,
+      get() {
+        throw new Error("SecurityError: bloqueado");
+      },
+    });
+    const { els, root } = fakeHome();
+    for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) els[id].hidden = false;
+    els["pb-lv"].textContent = "1";
+    els["pb-wins"].textContent = "0v";
+    els["home-auth-logged"].style.display = "block";
+    els["hcl-name"].textContent = "Maria";
+    expect(() => installHomeLive(root)).not.toThrow();
+    for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) expect(els[id].hidden, id).toBe(true);
+    expect(els["hm-hello-name"].textContent).toBe("Maria");
+    browser.runFrames();
   });
 
   it("nada guardado, com o navegador deixando ler, mostra o perfil inicial", () => {

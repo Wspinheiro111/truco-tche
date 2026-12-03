@@ -8,6 +8,18 @@
 // fala com o servidor e não grava nada (só `getItem`). Se qualquer leitura
 // vier estranha, ou o aparelho não deixar ler, os nós continuam escondidos e a
 // Home segue funcionando sem eles: número duvidoso é pior que número nenhum.
+//
+// O que a conferência NÃO cobre (limites conhecidos, de propósito):
+//   - O XP não é cruzado com as vitórias. Só o jogo sabe quanto cada partida
+//     rende (120 por vitória, 30 por derrota, mais o que o Passe soma); copiar
+//     essa conta aqui esconderia o perfil de gente real se ela mudasse.
+//   - Os números são conferidos com a tela só pelo nível e pelas vitórias. Se o
+//     jogo não conseguir gravar uma derrota (armazenamento cheio), o guardado
+//     fica uma partida atrás do que ele tem na memória, e a Home mostra o
+//     guardado: ler a memória do jogo está fora do que este módulo faz.
+//   - O selo de nível e as moedas do cartão (#pb-lv, #pb-coins) são do jogo, que
+//     trata armazenamento ilegível como perfil inicial; este módulo só esconde
+//     o que ele mesmo escreve.
 
 import { TARGET_1V1 } from "@shared/gameEngine";
 
@@ -348,6 +360,15 @@ function readStorage(key: string): StoredRead {
 
 const noop = (): void => {};
 
+/** Quanto falta para a próxima meia-noite local (mais 1 s de folga), pelo calendário; vale também nos dias de 23 e 25 horas. */
+export function msUntilNextDay(now: number): number {
+  const next = new Date(now);
+  next.setHours(24, 0, 0, 0);
+  const wait = next.getTime() - now + 1000;
+  // Relógio sem sentido: um prazo inválido faria o temporizador disparar sem parar.
+  return Number.isFinite(wait) ? Math.max(1000, wait) : 1000;
+}
+
 /**
  * Liga o módulo à Home já montada. Redesenha quando o jogo reescreve o nível
  * ou as vitórias (ele faz isso toda vez que a Home aparece) e quando alguém
@@ -419,18 +440,30 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
     observer.observe(logged, style);
     if (guest) observer.observe(guest, style);
     // O "hoje" e o "ontem" da última partida dependem da data: quando o app
-    // volta a aparecer (aba retomada no dia seguinte), a Home é redesenhada.
+    // volta a aparecer (aba retomada no dia seguinte), a Home é redesenhada, e
+    // também na virada do dia, se ela ficar aberta e visível a noite toda.
     const doc = typeof document === "undefined" ? null : document;
     const onVisible = (): void => {
       if (doc?.visibilityState === "visible") schedule();
     };
     doc?.addEventListener("visibilitychange", onVisible);
+    let midnight: ReturnType<typeof setTimeout> | undefined;
+    const armMidnight = (): void => {
+      if (stopped) return;
+      midnight = setTimeout(() => {
+        midnight = undefined;
+        schedule();
+        armMidnight();
+      }, msUntilNextDay(Date.now()));
+    };
+    armMidnight();
     render();
 
     return () => {
       stopped = true;
       observer.disconnect();
       doc?.removeEventListener("visibilitychange", onVisible);
+      if (midnight !== undefined) clearTimeout(midnight);
       if (frame) window.cancelAnimationFrame(frame);
     };
   } catch (error) {

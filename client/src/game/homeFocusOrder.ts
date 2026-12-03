@@ -9,6 +9,9 @@
 //   1. A barra de atalhos (.hm-nav)
 //      computador (>= 1024px): logo, atalhos, Pilas e moedas, saudação, corpo
 //      celular    (<  1024px): logo, Pilas e moedas, saudação, corpo, atalhos
+//      Limite conhecido: só em tela larga de verdade (>= 100em, 1600px com a letra padrão) o CSS desenha a
+//      saudação entre o logo e os atalhos. Ela é só texto, não recebe foco, então o Tab não muda; sem
+//      reading-flow, um leitor de tela ainda a lê depois dos atalhos e das moedas.
 //
 //   2. "Mais do Pago" (.hm-col-d), dentro do corpo
 //      computador (>= 1024px): fica na coluna da esquerda, embaixo do perfil

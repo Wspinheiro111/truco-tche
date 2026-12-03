@@ -12,6 +12,8 @@ import {
 
 /** Uma árvore mínima: o bastante para ver quem vem antes de quem. */
 class FakeEl {
+  /** No navegador, mudar de lugar um nó que tem o foco tira o foco dele; os testes de foco ligam isto. */
+  static onDetach: ((node: FakeEl) => void) | null = null;
   children: FakeEl[] = [];
   parentElement: FakeEl | null = null;
   constructor(readonly name: string) {}
@@ -28,6 +30,7 @@ class FakeEl {
     return list[list.indexOf(this) + 1] ?? null;
   }
   private detach(node: FakeEl): void {
+    FakeEl.onDetach?.(node);
     const list = node.parentElement?.children;
     if (list) list.splice(list.indexOf(node), 1);
     node.parentElement = null;
@@ -108,8 +111,21 @@ const BODY_MOBILE = ["col-a", "col-b", "col-c", "col-d"];
 const BODY_DESKTOP = ["col-a", "col-d", "col-b", "col-c"];
 const unsupported = () => false;
 
+/** Um `document` em que o foco some quando o nó que o tem muda de lugar, como no navegador. */
+function stubFocus(initial: FakeEl) {
+  const doc = { activeElement: initial as FakeEl | null };
+  FakeEl.onDetach = node => {
+    if (node.contains(doc.activeElement)) doc.activeElement = null;
+  };
+  vi.stubGlobal("document", doc);
+  return doc;
+}
+
 describe("ordem do Tab sem reading-flow", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    FakeEl.onDetach = null;
+    vi.unstubAllGlobals();
+  });
 
   it("onde reading-flow funciona, não mexe em nada nem escuta nada", () => {
     const { root, order } = fakeHome();
@@ -164,19 +180,25 @@ describe("ordem do Tab sem reading-flow", () => {
 
   it("quem estava com o foco na barra continua com ele depois da mudança de lugar", () => {
     const { root, nav, online } = fakeHome();
-    const focus = vi.fn();
+    const doc = stubFocus(online);
+    const focus = vi.fn(() => {
+      doc.activeElement = online;
+    });
     (online as unknown as { focus: unknown }).focus = focus;
-    vi.stubGlobal("document", { activeElement: online });
     const { media, set } = fakeMedia(true);
     installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
     expect(focus).not.toHaveBeenCalled();
+    expect(doc.activeElement).toBe(online);
+    // Mudar a barra de lugar tira o foco dela (como no navegador); o módulo o devolve.
     set(false);
     expect(focus).toHaveBeenCalledTimes(1);
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(doc.activeElement).toBe(online);
     // Foco fora da barra: ninguém é mexido.
-    vi.stubGlobal("document", { activeElement: nav.parentElement });
+    doc.activeElement = nav.parentElement;
     set(true);
     expect(focus).toHaveBeenCalledTimes(1);
+    expect(doc.activeElement).toBe(nav.parentElement);
   });
 
   it("navegadores antigos, que só têm addListener, também funcionam", () => {
@@ -244,6 +266,35 @@ describe("ordem do Tab sem reading-flow", () => {
     expect(navPlacement(false)).toBe("after-body");
   });
 
+  it("a ordem esperada pelos testes é a das áreas do CSS, no celular, no celular estreito, no computador e na tela larga", () => {
+    const css = readFileSync(resolve(process.cwd(), "client/src/game/home.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+    /** Nomes das áreas na ordem em que a grade as lê (linha a linha), sem repetir. */
+    const areas = (text: string): string[] => {
+      const list = /#home\.hm \.hm-app\{[^}]*?grid-template-areas:([^;}]+)/.exec(text)?.[1] ?? "";
+      return [...new Set(list.match(/[a-z]+/g) ?? [])];
+    };
+    /** O texto do bloco @media que começa em `opening`, até a chave que o fecha. */
+    const block = (opening: string): string => {
+      const start = css.indexOf(opening);
+      expect(start, opening).toBeGreaterThan(-1);
+      let depth = 0;
+      for (let index = start + opening.length - 1; index < css.length; index++) {
+        if (css[index] === "{") depth++;
+        if (css[index] === "}" && --depth === 0) return css.slice(start, index + 1);
+      }
+      throw new Error(`bloco sem fim: ${opening}`);
+    };
+    const withoutFlag = (order: string[]) => order.filter(name => name !== "flag");
+    // Celular: a regra da própria Home, antes de qualquer @media.
+    expect(areas(css.slice(0, css.indexOf("@media")))).toEqual(withoutFlag(MOBILE_ORDER));
+    // Celular estreito (empilha logo e moedas): a mesma ordem de leitura.
+    expect(areas(block("@media (max-width:22.4375em){"))).toEqual(withoutFlag(MOBILE_ORDER));
+    // Computador.
+    expect(areas(block("@media (min-width:1024px){"))).toEqual(withoutFlag(DESKTOP_ORDER));
+    // Tela larga: a saudação sobe para entre o logo e os atalhos (único ponto fora da ordem do HTML; veja o módulo).
+    expect(areas(block("@media (min-width:100em){"))).toEqual(["logo", "hello", "nav", "pills", "body"]);
+  });
+
   it('o "Mais do Pago" sobe para baixo do perfil no computador e volta ao fim no celular', () => {
     const { root, bodyOrder } = fakeHome();
     const { media, set } = fakeMedia(true);
@@ -299,9 +350,11 @@ describe("ordem do Tab sem reading-flow", () => {
 
   it('quem estava com o foco no "Mais do Pago" continua com ele depois da mudança de lugar', () => {
     const { root, regras } = fakeHome();
-    const focus = vi.fn();
+    const doc = stubFocus(regras);
+    const focus = vi.fn(() => {
+      doc.activeElement = regras;
+    });
     (regras as unknown as { focus: unknown }).focus = focus;
-    vi.stubGlobal("document", { activeElement: regras });
     // O corpo nasce na ordem do celular: começar nela não move nada.
     const { media, set } = fakeMedia(false);
     installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
@@ -309,8 +362,10 @@ describe("ordem do Tab sem reading-flow", () => {
     set(true);
     expect(focus).toHaveBeenCalledTimes(1);
     expect(focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(doc.activeElement).toBe(regras);
     set(false);
     expect(focus).toHaveBeenCalledTimes(2);
+    expect(doc.activeElement).toBe(regras);
   });
 
   it('sem o "Mais do Pago" na Home, só a barra de atalhos muda de lugar', () => {

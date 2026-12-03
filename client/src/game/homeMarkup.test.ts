@@ -273,6 +273,102 @@ describe("marcação do Início", () => {
   });
 });
 
+interface HtmlNode {
+  tag: string;
+  classes: string[];
+  id: string | null;
+  parent: HtmlNode | null;
+}
+
+const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
+
+/** A árvore da Home, lida da marcação (sem navegador): o bastante para saber quem é filho direto de quem. */
+function homeTree(): HtmlNode[] {
+  const nodes: HtmlNode[] = [];
+  const stack: HtmlNode[] = [];
+  const markup = home.replace(/<!--[\s\S]*?-->/g, "");
+  for (const match of markup.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z-]+(?:="[^"]*")?)*)\s*(\/?)>/g)) {
+    const [, closing, name, attrs, selfClosing] = match;
+    const tag = name.toLowerCase();
+    if (closing) {
+      expect(stack.at(-1)?.tag, `fecha </${tag}>`).toBe(tag);
+      stack.pop();
+      continue;
+    }
+    const node: HtmlNode = {
+      tag,
+      classes: (/\sclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/).filter(Boolean),
+      id: /\sid="([^"]*)"/.exec(attrs)?.[1] ?? null,
+      parent: stack.at(-1) ?? null,
+    };
+    nodes.push(node);
+    if (!selfClosing && !VOID_TAGS.has(tag)) stack.push(node);
+  }
+  expect(stack.map(open => open.tag), "tags abertas que ninguém fechou").toEqual([]);
+  return nodes;
+}
+
+describe("quem é filho de quem na Home", () => {
+  const tree = homeTree();
+  const only = (cls: string): HtmlNode => {
+    const found = tree.filter(node => node.classes.includes(cls));
+    expect(found, cls).toHaveLength(1);
+    return found[0];
+  };
+
+  it("os blocos que o Tab reordena são filhos diretos de .hm-app e .hm-body, como os seletores de homeFocusOrder esperam", () => {
+    const app = only("hm-app");
+    expect(app.parent?.id).toBe("home");
+    for (const cls of ["hm-flag", "hm-logo", "hm-nav", "hm-pills", "hm-hello", "hm-body"]) {
+      expect(only(cls).parent, cls).toBe(app);
+    }
+    const body = only("hm-body");
+    for (const cls of ["hm-col-a", "hm-col-b", "hm-col-c", "hm-col-d"]) expect(only(cls).parent, cls).toBe(body);
+    // Os mesmos seletores que o módulo usa, escritos como o módulo os escreve.
+    const source = readFileSync(resolve(root, "client/src/game/homeFocusOrder.ts"), "utf8");
+    for (const selector of [
+      "#home .hm-app > .hm-nav",
+      "#home .hm-app > .hm-pills",
+      "#home .hm-body > .hm-col-a",
+      "#home .hm-body > .hm-col-d",
+    ]) {
+      expect(source, selector).toContain(`"${selector}"`);
+    }
+  });
+
+  it("a ordem dos filhos de .hm-app e de .hm-body é a que o módulo e o CSS supõem", () => {
+    const app = only("hm-app");
+    const names = (parent: HtmlNode) =>
+      tree.filter(node => node.parent === parent).map(node => node.classes.filter(cls => cls.startsWith("hm-")).at(-1) ?? node.tag);
+    // Ordem do HTML: a de computador para a barra (antes dos Pilas), e a de celular para o corpo.
+    expect(names(app)).toEqual(["hm-flag", "hm-logo", "hm-nav", "hm-pills", "hm-hello", "hm-body"]);
+    expect(names(only("hm-body"))).toEqual(["hm-col-a", "hm-col-b", "hm-col-c", "hm-col-d"]);
+  });
+});
+
+describe("ligação das telas do jogo", () => {
+  const source = readFileSync(resolve(root, "client/src/game/GameApp.tsx"), "utf8");
+
+  it("as duas ajudas da Home entram depois que a marcação existe e saem antes de ela ser apagada", () => {
+    const mount = source.indexOf("mountLegacyScreens(hostRef.current)");
+    const live = source.indexOf("installHomeLive(hostRef.current)");
+    const order = source.indexOf("installHomeFocusOrder(hostRef.current)");
+    expect(mount).toBeGreaterThan(-1);
+    expect(live).toBeGreaterThan(mount);
+    expect(order).toBeGreaterThan(live);
+    const cleanup = source.slice(source.indexOf("return () => {"));
+    const stopLive = cleanup.indexOf("stopHomeLive()");
+    const stopOrder = cleanup.indexOf("stopHomeFocusOrder()");
+    const clear = cleanup.indexOf("replaceChildren()");
+    expect(stopLive).toBeGreaterThan(-1);
+    expect(stopOrder).toBeGreaterThan(-1);
+    expect(clear).toBeGreaterThan(stopLive);
+    expect(clear).toBeGreaterThan(stopOrder);
+    expect(source).toMatch(/const stopHomeLive = installHomeLive\(/);
+    expect(source).toMatch(/const stopHomeFocusOrder = installHomeFocusOrder\(/);
+  });
+});
+
 /** Regras do CSS, já sem comentários: seletores e corpo de cada bloco mais interno. */
 function cssRules(): Array<{ selectors: string[]; body: string }> {
   const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -301,8 +397,48 @@ function splitSelectors(list: string): string[] {
   return parts;
 }
 
+/** Regra do CSS com os blocos @media/@supports em que ela está (de fora para dentro). */
+interface CssRule {
+  context: string[];
+  selectors: string[];
+  body: string;
+}
+
+function cssRulesWithContext(): CssRule[] {
+  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+  const found: CssRule[] = [];
+  const context: string[] = [];
+  let head = "";
+  for (let index = 0; index < clean.length; index++) {
+    const char = clean[index];
+    if (char === "{") {
+      const prelude = head.trim();
+      head = "";
+      if (prelude.startsWith("@")) {
+        context.push(prelude);
+        continue;
+      }
+      const end = clean.indexOf("}", index);
+      found.push({ context: [...context], selectors: splitSelectors(prelude), body: clean.slice(index + 1, end) });
+      index = end;
+    } else if (char === "}") {
+      context.pop();
+      head = "";
+    } else {
+      head += char;
+    }
+  }
+  return found;
+}
+
 describe("estilo do Início", () => {
   const rules = cssRules();
+  const inContext = cssRulesWithContext();
+  /** Corpo(s) da regra desse seletor que vale nesse contexto exato (`[]` = fora de qualquer @media). */
+  const bodiesIn = (selector: string, context: string[]) =>
+    inContext
+      .filter(rule => rule.selectors.includes(selector) && rule.context.join(" > ") === context.join(" > "))
+      .map(rule => rule.body);
 
   it("todo seletor começa por #home.hm, então nada alcança outra tela", () => {
     expect(rules.length).toBeGreaterThan(150);
@@ -316,10 +452,13 @@ describe("estilo do Início", () => {
   });
 
   it("não declara display na própria tela (quem mostra e esconde é .scr)", () => {
+    // A regra da tela e a que só reserva o espaço da barra fixa (dentro de @supports/@media).
     const own = rules.filter(rule => rule.selectors.includes("#home.hm"));
-    expect(own).toHaveLength(1);
-    expect(own[0].body).not.toMatch(/(^|[;\s])display\s*:/);
-    expect(own[0].body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
+    expect(own).toHaveLength(2);
+    for (const rule of own) {
+      expect(rule.body).not.toMatch(/(^|[;\s])display\s*:/);
+      expect(rule.body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
+    }
   });
 
   it("só usa !important onde o jogo traz estilo embutido", () => {
@@ -340,11 +479,13 @@ describe("estilo do Início", () => {
       expect(clean.includes(banned), banned).toBe(false);
     }
     const atRules = [...clean.matchAll(/@([a-z-]+)/g)].map(match => match[1]);
-    for (const name of atRules) expect(["media", "supports"], name).toContain(name);
+    for (const name of atRules) expect(["media", "supports", "container"], name).toContain(name);
   });
 
   it("tem foco visível e respeita quem pediu menos movimento", () => {
-    expect(css).toContain("#home.hm :focus-visible{outline:");
+    // Contorno de verdade (espessura de ao menos 2px, cheio e com cor): `outline:0` ou `none` deixaria o Tab às cegas.
+    expect(bodiesIn("#home.hm :focus-visible", [])).toHaveLength(1);
+    expect(bodiesIn("#home.hm :focus-visible", [])[0]).toMatch(/(^|;)outline:\s*([2-9]|\d{2,})(\.\d+)?px solid var\(--hm-gold2\)(;|$)/);
     const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
     const opening = "@media (prefers-reduced-motion:no-preference){";
     const start = clean.indexOf(opening);
@@ -367,6 +508,32 @@ describe("estilo do Início", () => {
     expect(outside).not.toMatch(/(transition|animation)(-[a-z-]+)?\s*:\s*(?!none)/);
   });
 
+  it("a seta do perfil só ocupa a linha da foto quando o texto desceu: o corte do @container é a conta do cartão", () => {
+    // Quem manda é o cartão do perfil (.hm-prof), não a janela: ele é o container.
+    expect(bodiesIn("#home.hm .hm-prof", [])[0]).toContain("container-type:inline-size");
+    const query = inContext.filter(rule => rule.context.some(entry => entry.startsWith("@container")));
+    const contexts = [...new Set(query.map(rule => rule.context.join(" > ")))];
+    expect(contexts).toHaveLength(1);
+    const [context] = contexts;
+    // Dentro do corte: a reserva da seta some, o texto ocupa a linha de baixo inteira e a seta sobe para a linha da foto.
+    const inside = (selector: string) => query.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body);
+    expect(inside("#home.hm .hm-prof-id")).toEqual(["padding-right:0"]);
+    expect(inside("#home.hm .hm-prof-tx")).toEqual(["flex-basis:100%"]);
+    expect(inside("#home.hm .hm-chev")).toEqual(["top:34px"]);
+    // 34px é o centro da foto de 68px: se a foto mudar de tamanho, a seta tem de acompanhar.
+    const photo = Number(/width:(\d+)px/.exec(bodiesIn("#home.hm .hm-prof-av .hm-art", [])[0])?.[1]);
+    expect(photo).toBe(68);
+    expect(34).toBe(photo / 2);
+    // O corte = foto + folga entre colunas + base do texto + reserva da seta (mesmos números das regras de fora).
+    const gap = Number(/gap:\d+px (\d+)px/.exec(bodiesIn("#home.hm .hm-prof-id", [])[0])?.[1]);
+    const basis = Number(/flex:1 1 ([\d.]+)rem/.exec(bodiesIn("#home.hm .hm-prof-tx", [])[0])?.[1]);
+    const reserve = /padding:0 calc\(([\d.]+)rem \+ (\d+)px\) 0 0/.exec(bodiesIn("#home.hm .hm-prof-id", [])[0]);
+    expect([gap, basis, Boolean(reserve)]).toEqual([12, 9, true]);
+    const px = photo + gap + Number(reserve?.[2]);
+    const rem = basis + Number(reserve?.[1]);
+    expect(context).toBe(`@container (max-width: calc(${px}px + ${rem}rem - .02px))`);
+  });
+
   it("a linha de cada sala quebra em vez de esconder a aposta e a região", () => {
     expect(css).toContain(
       "#home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}",
@@ -376,12 +543,24 @@ describe("estilo do Início", () => {
   it("com letra grande, o que não cabe desce de linha em vez de vazar, cortar ou partir palavra", () => {
     const bodies = (selector: string) => rules.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body).join(";");
     // Barra de atalhos: quebra em linhas e cada botão tem ao menos a largura do próprio rótulo.
-    expect(bodies("#home.hm .hm-nav")).toContain("flex-wrap:wrap");
+    // A de baixo (celular) e a de cima (computador) são regras diferentes; tirar o `wrap` de qualquer uma é defeito.
+    expect(bodiesIn("#home.hm .hm-nav", [])[0]).toContain("flex-wrap:wrap");
+    expect(bodiesIn("#home.hm .hm-nav", ["@media (min-width:1024px)"])[0]).toContain("flex-wrap:wrap");
     expect(bodies("#home.hm .hm-nav-it")).toContain("min-width:max-content");
+    // Base zero: o botão só pede a largura que o rótulo precisa; uma base em rem cresceria com a letra e quebraria linhas à toa.
+    expect(bodiesIn("#home.hm .hm-nav-it", [])[0]).toMatch(/(^|;)flex:1 1 0px(;|$)/);
     // Mesas: a folga entre linhas cabe o assento que sai da mesa (14px) quando o texto desce.
     expect(bodies("#home.hm .hm-mode")).toContain("gap:20px 20px");
     // Perfil: foto e nome descem de linha; "Clique para ver…" não termina em reticências.
     expect(bodies("#home.hm .hm-prof-id")).toContain("flex-wrap:wrap");
+    // A seta fica presa ao canto do botão, então nunca cai sozinha numa linha de baixo.
+    expect(bodies("#home.hm .hm-prof-id")).toContain("position:relative");
+    expect(bodiesIn("#home.hm .hm-prof-id", [])[0]).toMatch(/padding:0 calc\(\.7rem \+ 8px\) 0 0/);
+    expect(bodies("#home.hm .hm-chev")).toContain("position:absolute");
+    expect(bodies("#home.hm .hm-chev")).not.toMatch(/flex:/);
+    // Treino: o botão desce para a linha de baixo em vez de cobrir o texto.
+    expect(bodies("#home.hm .hm-train")).toContain("flex-wrap:wrap");
+    expect(bodies("#home.hm .hm-train-tx")).toMatch(/flex:1 1 4rem/);
     expect(bodies("#home.hm .hm-prof-info")).not.toMatch(/text-overflow|white-space:nowrap/);
     // Números do perfil: a coluna é larga o bastante para o número com milhar e o ícone descem de linha.
     expect(bodies("#home.hm .hm-stats")).toContain("minmax(4.6rem,1fr)");
@@ -391,11 +570,39 @@ describe("estilo do Início", () => {
     expect(bodies("#home.hm #home-active-rooms-list > div")).toContain("flex-wrap:wrap");
     expect(bodies("#home.hm #home-active-rooms-list > div > span:nth-child(2)")).toContain("flex:1 1 7rem!important");
     // Saudação do cabeçalho largo: sem reticências nem linha única forçada.
-    const wide = css.slice(css.indexOf("@media (min-width:1600px){"), css.indexOf("/* ── Movimento"));
+    const wide = css.slice(css.indexOf("@media (min-width:100em){"), css.indexOf("/* ── Movimento"));
     expect(wide).toContain(".hm-hello{");
     expect(wide).not.toMatch(/text-overflow|white-space:nowrap/);
     // O espaço que a barra de baixo ocupa acompanha o tamanho da letra (a barra cresce com ela).
     expect(css).toContain("scroll-padding-bottom:calc(6.8rem + 12px)");
+  });
+
+  it("os cortes que mexem no topo seguem o tamanho da letra (em), não só a largura em pixels", () => {
+    // Logo e moedas empilham quando não cabem lado a lado: 22.4375em = 359px com a letra padrão.
+    const stacked = bodiesIn("#home.hm .hm-app", ["@media (max-width:22.4375em)"]);
+    expect(stacked).toHaveLength(1);
+    expect(stacked[0]).toContain('grid-template-areas:"logo logo" "pills pills" "hello hello" "body body" "nav nav"');
+    expect(bodiesIn("#home.hm .hm-pills", ["@media (max-width:22.4375em)"])[0]).toContain("justify-content:flex-start");
+    // O corte antigo em pixels não pode voltar a empilhar o topo.
+    expect(bodiesIn("#home.hm .hm-app", ["@media (max-width:359px)"])).toEqual([]);
+    expect(bodiesIn("#home.hm .hm-pills", ["@media (max-width:359px)"])).toEqual([]);
+    // Quatro faixas no topo só em tela larga de verdade: 100em = 1600px com a letra padrão, e nunca com letra grande.
+    const wide = bodiesIn("#home.hm .hm-app", ["@media (min-width:100em)"]);
+    expect(wide).toHaveLength(1);
+    expect(wide[0]).toContain('grid-template-areas:"logo hello nav pills" "body body body body"');
+    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1600px");
+  });
+
+  it("o espaço que a barra de baixo cobre só vale onde ela é fixa", () => {
+    const padded = inContext.filter(rule => /scroll-padding/.test(rule.body));
+    expect(padded).toHaveLength(1);
+    expect(padded[0].selectors).toEqual(["#home.hm"]);
+    expect(padded[0].body).toBe("scroll-padding-bottom:calc(6.8rem + 12px)");
+    // Mesmos limites em que a barra deixa de ser fixa (computador: 1024px; janela baixa: 520px), vistos do outro lado.
+    expect(padded[0].context).toEqual(["@supports (height:100dvh)", "@media (max-width:1023px) and (min-height:520.01px)"]);
+    expect(bodiesIn("#home.hm .hm-nav", ["@supports (height:100dvh)"])[0]).toContain("position:sticky");
+    expect(bodiesIn("#home.hm .hm-nav", ["@media (max-height:520px)"])[0]).toContain("position:static");
+    expect(bodiesIn("#home.hm .hm-nav", ["@media (min-width:1024px)"])[0]).toContain("position:static");
   });
 
   it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {
