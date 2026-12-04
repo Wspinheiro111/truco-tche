@@ -1,11 +1,18 @@
 """Mutação: cada linha troca um trecho do código/CSS por uma versão errada, roda a suíte de client/src/game e confere que algum teste falha.
-O arquivo é restaurado depois de cada tentativa. Rodada 3: a lista da rodada 2 (49) mais os mutantes do placar possível (prefixo "placar:"). Uso: REPO=<repositório> python3 mutacoes.py [filtro de nome]"""
+O arquivo é restaurado depois de cada tentativa. Rodada 3: a lista da rodada 2 (49), os mutantes do placar possível (prefixo "placar:" e "formato:"),
+os da ponte jogo/servidor ("ponte:") e os do texto do jogo em que a conta do placar se apoia ("motor:"). Os "motor:" rodam numa CÓPIA do repositório
+(/tmp/arena/mut-engine): o arquivo real do jogo nunca é editado. Os "equivalente:" mudam só formatação ou comentário: devem SOBREVIVER (os testes leem o
+código sem comentário e sem espaço sobrando).
+Uso: REPO=<repositório> python3 mutacoes.py [filtro de nome]"""
 import subprocess, shutil, json, sys, os, re
 R=os.environ.get('REPO', os.getcwd())
 G=R+'/client/src/game/'
 env=dict(os.environ, VAPID_PUBLIC_KEY='A'*60)
-def vitest():
-    r=subprocess.run(['npx','vitest','run','client/src/game'],cwd=R,env=env,capture_output=True,text=True,timeout=300)
+SCR='/tmp/arena/mut-engine'
+def E(name,old,new,survive=False):
+    return (name,SCR+'/client/public/game-runtime.js',old,new,{'cwd':SCR,'files':['client/src/game/homeLive.test.ts'],'survive':survive})
+def vitest(cwd=None,files=None):
+    r=subprocess.run(['npx','vitest','run']+(files or ['client/src/game']),cwd=cwd or R,env=env,capture_output=True,text=True,timeout=300)
     out=r.stdout+r.stderr
     m=re.search(r'Tests\s+(?:(\d+) failed \| )?(\d+) passed',out)
     failed=int(m.group(1) or 0) if m else -1
@@ -97,35 +104,121 @@ MUT=[
  ('GameApp comment stopHomeLive', G+'GameApp.tsx','      stopHomeLive();\n','      // stopHomeLive();\n'),
  ('GameApp comment stopHomeFocusOrder', G+'GameApp.tsx','      stopHomeFocusOrder();\n','      // stopHomeFocusOrder();\n'),
  ('css brace in string', G+'home.css','#home.hm .hm-tile-admin{','#home.hm .hm-tile-admin::after{content:"}"}\n#home.hm .hm-tile-admin{'),
- # ── Rodada 3: placar possível (parseLastMatch / isPossibleFinalScore) ──
- ('placar: loser max 15', G+'homeLive.ts','export const LOSER_MAX = TARGET_VARIANT_15 - 1;','export const LOSER_MAX = TARGET_VARIANT_15;'),
- ('placar: loser max 13', G+'homeLive.ts','export const LOSER_MAX = TARGET_VARIANT_15 - 1;','export const LOSER_MAX = TARGET_VARIANT_15 - 2;'),
- ('placar: winner max +1', G+'homeLive.ts','export const WINNER_MAX = LOSER_MAX + MAX_AWARD;','export const WINNER_MAX = LOSER_MAX + MAX_AWARD + 1;'),
- ('placar: winner max -1', G+'homeLive.ts','export const WINNER_MAX = LOSER_MAX + MAX_AWARD;','export const WINNER_MAX = LOSER_MAX + MAX_AWARD - 1;'),
+ # ── Rodada 3: placar possível (parseLastMatch / isPossibleFinalScore), regra exata de 126 placares ──
+ ('placar: winner >= target -> >', G+'homeLive.ts','    winner >= target &&\n','    winner > target &&\n'),
+ ('placar: winner >= target removed', G+'homeLive.ts','    winner >= target &&\n',''),
+ ('placar: winner <= target-1+MAX -> <', G+'homeLive.ts','winner <= target - 1 + MAX_AWARD &&','winner < target - 1 + MAX_AWARD &&'),
+ ('placar: winner max +1', G+'homeLive.ts','winner <= target - 1 + MAX_AWARD &&','winner <= target + MAX_AWARD &&'),
+ ('placar: winner max -1', G+'homeLive.ts','winner <= target - 1 + MAX_AWARD &&','winner <= target - 2 + MAX_AWARD &&'),
+ ('placar: winner max removed', G+'homeLive.ts','    winner <= target - 1 + MAX_AWARD &&\n',''),
+ ('placar: loser >= 0 -> > 0', G+'homeLive.ts','    loser >= 0 &&\n','    loser > 0 &&\n'),
+ ('placar: loser >= 0 removed', G+'homeLive.ts','    loser >= 0 &&\n',''),
+ ('placar: loser <= target-1 -> <= target', G+'homeLive.ts','    loser <= target - 1\n','    loser <= target\n'),
+ ('placar: loser <= target-1 -> <', G+'homeLive.ts','    loser <= target - 1\n','    loser < target - 1\n'),
+ ('placar: loser <= target-1 -> target-2', G+'homeLive.ts','    loser <= target - 1\n','    loser <= target - 2\n'),
+ ('placar: loser max removed', G+'homeLive.ts','    loser >= 0 &&\n    loser <= target - 1\n','    loser >= 0\n'),
  ('placar: max award 5', G+'homeLive.ts','const MAX_AWARD = 6;','const MAX_AWARD = 5;'),
  ('placar: max award 7', G+'homeLive.ts','const MAX_AWARD = 6;','const MAX_AWARD = 7;'),
  ('placar: variant 16', G+'homeLive.ts','const TARGET_VARIANT_15 = 15;','const TARGET_VARIANT_15 = 16;'),
  ('placar: variant 14', G+'homeLive.ts','const TARGET_VARIANT_15 = 15;','const TARGET_VARIANT_15 = 14;'),
- ('placar: winner >= target -> >', G+'homeLive.ts','winner >= TARGET_1V1 &&','winner > TARGET_1V1 &&'),
- ('placar: winner >= target removed', G+'homeLive.ts','    winner >= TARGET_1V1 &&\n',''),
- ('placar: winner > loser -> >=', G+'homeLive.ts','    winner > loser\n','    winner >= loser\n'),
- ('placar: winner > loser removed', G+'homeLive.ts','    loser <= LOSER_MAX &&\n    winner > loser\n','    loser <= LOSER_MAX\n'),
- ('placar: loser >= 0 removed', G+'homeLive.ts','    loser >= 0 &&\n',''),
- ('placar: loser <= -> <', G+'homeLive.ts','loser <= LOSER_MAX &&','loser < LOSER_MAX &&'),
- ('placar: winner <= -> <', G+'homeLive.ts','winner <= WINNER_MAX &&','winner < WINNER_MAX &&'),
- ('placar: winner max removed', G+'homeLive.ts','    winner <= WINNER_MAX &&\n',''),
- ('placar: loser max removed', G+'homeLive.ts','    loser <= LOSER_MAX &&\n',''),
- ('placar: integer winner removed', G+'homeLive.ts','    Number.isInteger(winner) &&\n',''),
- ('placar: integer loser removed', G+'homeLive.ts','    Number.isInteger(loser) &&\n',''),
+ ('placar: union -> intersection', G+'homeLive.ts','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser)','reachableWith(TARGET_1V1, winner, loser) && reachableWith(TARGET_VARIANT_15, winner, loser)'),
+ ('placar: only target 12', G+'homeLive.ts','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser)','reachableWith(TARGET_1V1, winner, loser)'),
+ ('placar: only target 15', G+'homeLive.ts','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser)','reachableWith(TARGET_VARIANT_15, winner, loser)'),
+ ('placar: target 12 twice', G+'homeLive.ts','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser)','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_1V1, winner, loser)'),
+ ('placar: mixed targets (caixa solta da primeira versao)', G+'homeLive.ts','reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser)','winner >= TARGET_1V1 && winner <= TARGET_VARIANT_15 - 1 + MAX_AWARD && loser >= 0 && loser <= TARGET_VARIANT_15 - 1 && winner > loser'),
+ ('placar: integer winner removed', G+'homeLive.ts','if (!Number.isInteger(winner) || !Number.isInteger(loser)) return false;','if (!Number.isInteger(loser)) return false;'),
+ ('placar: integer loser removed', G+'homeLive.ts','if (!Number.isInteger(winner) || !Number.isInteger(loser)) return false;','if (!Number.isInteger(winner)) return false;'),
+ ('placar: integer check || -> &&', G+'homeLive.ts','if (!Number.isInteger(winner) || !Number.isInteger(loser)) return false;','if (!Number.isInteger(winner) && !Number.isInteger(loser)) return false;'),
+ ('placar: integer checks removed', G+'homeLive.ts','  if (!Number.isInteger(winner) || !Number.isInteger(loser)) return false;\n',''),
  ('placar: swapped args', G+'homeLive.ts','if (!isPossibleFinalScore(winner, loser)) return null;','if (!isPossibleFinalScore(loser, winner)) return null;'),
  ('placar: check disabled', G+'homeLive.ts','if (!isPossibleFinalScore(winner, loser)) return null;','if (false) return null;'),
  ('placar: rodada 2 rule restored', G+'homeLive.ts','if (!isPossibleFinalScore(winner, loser)) return null;','if (winner < TARGET_1V1 || winner <= loser) return null;'),
  ('placar: winner/loser picked by result inverted', G+'homeLive.ts','const winner = won ? mine : theirs;','const winner = won ? theirs : mine;'),
+ ('placar: loser picked wrong', G+'homeLive.ts','const loser = won ? theirs : mine;','const loser = won ? mine : theirs;'),
+ # formato do texto do placar
+ ('formato: ^ removed', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;'),
+ ('formato: $ removed', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)/;'),
+ ('formato: first number \\d{1,2}', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(\\d{1,2})×(0|[1-9]\\d?)$/;'),
+ ('formato: second number \\d{1,2}', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(\\d{1,2})$/;'),
+ ('formato: both \\d{1,2} (rodada 2)', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(\\d{1,2})×(\\d{1,2})$/;'),
+ ('equivalente: \\d? -> \\d* (3 algarismos passam de 20, o intervalo recusa)', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d*)×(0|[1-9]\\d*)$/;',{'survive':True}),
+ ('equivalente: \\d? -> \\d{0,2} (3 algarismos passam de 20, o intervalo recusa)', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d{0,2})×(0|[1-9]\\d{0,2})$/;',{'survive':True}),
+ ('formato: zero alternative removed (first)', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^([1-9]\\d?)×(0|[1-9]\\d?)$/;'),
+ ('formato: zero alternative removed (second)', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?)×([1-9]\\d?)$/;'),
+ ('formato: x also accepted', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?)[×x](0|[1-9]\\d?)$/;'),
+ ('formato: spaces around x accepted', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?) ?× ?(0|[1-9]\\d?)$/;'),
+ ('formato: multiline flag', G+'homeLive.ts','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/;','const SCORE_FORMAT = /^(0|[1-9]\\d?)×(0|[1-9]\\d?)$/m;'),
+ ('formato: non-string coerced', G+'homeLive.ts','const points = typeof score === "string" ? SCORE_FORMAT.exec(score) : null;','const points = SCORE_FORMAT.exec(String(score));'),
+ ('formato: any string type check removed', G+'homeLive.ts','const points = typeof score === "string" ? SCORE_FORMAT.exec(score) : null;','const points = SCORE_FORMAT.exec(score as string);'),
+ # a ponte entre o jogo e o servidor (meta e tabela do truco)
+ ('ponte: TARGET_1v1 15', G+'GameApp.tsx','  TARGET_1v1: TARGET_1V1,','  TARGET_1v1: 15,'),
+ ('ponte: TT_TP table', G+'GameApp.tsx','  TT_TP: TRUCO_POINTS,','  TT_TP: { 1: 1, 2: 2, 3: 3, 4: 9 },'),
+ # ── Rodada 3: o texto do jogo em que a conta se apoia (copia do repositório; o arquivo real do jogo não é tocado) ──
+ E('motor: contra-flor 6 -> 7 (IA)', "TT_G.florChain.push('contra_flor');TT_G.flBet=6;", "TT_G.florChain.push('contra_flor');TT_G.flBet=7;"),
+ E('motor: contra-flor 6 -> 7 (jogador)', "let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);", "let bet=action==='flor'?3:action==='contra_flor'?7:Math.max(1,target-maxSc);"),
+ E('motor: flor 3 -> 4 (IA)', "TT_G.florChain=['flor'];TT_G.flBet=3;", "TT_G.florChain=['flor'];TT_G.flBet=4;"),
+ E('motor: flor recusada resto 6 -> 9', "if(last==='contra_flor_resto') return 6;", "if(last==='contra_flor_resto') return 9;"),
+ E('motor: flor recusada contra 3 -> 8', "if(last==='contra_flor')       return 3;", "if(last==='contra_flor')       return 8;"),
+ E('motor: flor recusada padrao 3 -> 7', "  return 3;\n}", "  return 7;\n}"),
+ E('motor: envido recusado falta 5 -> 9', "if(last==='falta_envido') return chain.length>=2?5:1;", "if(last==='falta_envido') return chain.length>=2?9:1;"),
+ E('motor: envido recusado real 2 -> 7', "if(last==='real_envido')  return chain.length>=2?2:1;", "if(last==='real_envido')  return chain.length>=2?7:1;"),
+ E('motor: envido recusado envido_envido 2 -> 9', "if(last==='envido_envido')return 2;", "if(last==='envido_envido')return 9;"),
+ E('motor: envido recusado padrao 1 -> 9', "  return 1; // envido direct", "  return 9; // envido direct"),
+ E('motor: IA sobe real envido +3 -> +5', "const newBet=TT_G.envBet+3;", "const newBet=TT_G.envBet+5;"),
+ E('motor: jogador real envido prev+3 -> prev+6', "(prev===0?3:prev+3)", "(prev===0?3:prev+6)"),
+ E('motor: jogador envido prev+2 -> prev+4', "(prev===0?2:prev+2)", "(prev===0?2:prev+4)"),
+ E('motor: jogador contra-sobe +3 -> +5', "action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2", "action==='real_envido'?TT_G.envBet+5:action==='falta_envido'?falta:TT_G.envBet+2"),
+ E('motor: jogador contra-sobe envido +2 -> +4', "action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2", "action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+4"),
+ E('motor: IA abre com 3 ou 2 -> 4 ou 2', "let bet=action==='real_envido'?3:2;", "let bet=action==='real_envido'?4:2;"),
+ E('motor: falta da IA = target + maxSc', "  const falta=Math.max(1,target-maxSc);\n\n  // IA sobe de Envido", "  const falta=Math.max(1,target+maxSc);\n\n  // IA sobe de Envido"),
+ E('motor: falta do jogador (menu) target+maxSc', "const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const falta=Math.max(1,target+maxSc), prev=TT_G.envBet;"),
+ E('motor: falta do jogador (sobe) +5', "  const falta=Math.max(1,target-maxSc);\n  const newBet=action==='real_envido'", "  const falta=Math.max(1,target-maxSc)+5;\n  const newBet=action==='real_envido'"),
+ E('motor: resto da flor +5', "resto=Math.max(1,target-maxSc);\n  TT_G.florChain=['flor']", "resto=Math.max(1,target-maxSc)+5;\n  TT_G.florChain=['flor']"),
+ E('motor: maxSc com min (menu do envido)', "const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);\n  const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const target=TT_G.target,maxSc=Math.min(TT_G.score.ai,TT_G.score.hu);\n  const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;"),
+ E('motor: falta com piso 1 -> 0', "const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const falta=Math.max(0,target-maxSc), prev=TT_G.envBet;"),
+ E('motor: meta 12 -> 15 na abertura', "char:ch,target:TARGET_1v1,", "char:ch,target:15,"),
+ E('motor: meta do deal 15 -> 16', "const target=(CFG&&CFG.variant15)?15:TARGET_1v1;", "const target=(CFG&&CFG.variant15)?16:TARGET_1v1;"),
+ E('motor: envido aceito soma mais um', "TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;", "TT_G.score[winner]+=TT_G.envBet+1;TT_G.envRes=true;"),
+ E('motor: envido aceito soma o dobro', "TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;", "TT_G.score[winner]+=TT_G.envBet*2;TT_G.envRes=true;"),
+ E('motor: truco da mao no nivel seguinte', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl+1];TT_G.score[hw]+=pts;"),
+ E('motor: ponto extra por chave aspas simples', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.score['hu']+=3;"),
+ E('motor: ponto extra por chave aspas duplas', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", 'const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.score["ai"]+=3;'),
+ E('motor: ponto extra por ++', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.score.hu++;"),
+ E('motor: ponto extra por ++ antes', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;++TT_G.score.ai;"),
+ E('motor: ponto extra por atribuicao simples', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.score.hu=TT_G.score.hu+3;"),
+ E('motor: placar por apelido', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];const sc=TT_G.score;sc.hu+=3;TT_G.score[hw]+=pts;"),
+ E('motor: aposta do envido somada aos poucos', "TT_G.envChain.push('real_envido');TT_G.envBet=newBet;", "TT_G.envChain.push('real_envido');TT_G.envBet+=newBet;"),
+ E('motor: aposta da flor somada aos poucos', "TT_G.florChain=['flor'];TT_G.flBet=3;", "TT_G.florChain=['flor'];TT_G.flBet+=3;"),
+ E('motor: IA sobe Real a partir de Real (guarda 1904)', "if(TT_G.lastEnvChal==='hu'&&last==='envido'&&pts>=28", "if(TT_G.lastEnvChal==='hu'&&(last==='envido'||last==='real_envido')&&pts>=28"),
+ E('motor: IA sobe Falta a partir de Envido (guarda 1915)', "if(TT_G.lastEnvChal==='hu'&&last==='real_envido'&&pts>=30", "if(TT_G.lastEnvChal==='hu'&&(last==='envido'||last==='real_envido')&&pts>=30"),
+ E('motor: IA sobe sem esperar o jogador (guarda 1904)', "if(TT_G.lastEnvChal==='hu'&&last==='envido'&&pts>=28", "if(last==='envido'&&pts>=28"),
+ E('motor: jogador sobe de novo depois de Real', "if(lastCall==='envido'){\n      // Pode subir para Real Envido ou Falta Envido", "if(lastCall==='envido'||lastCall==='real_envido'){\n      // Pode subir para Real Envido ou Falta Envido"),
+ E('motor: jogador canta duas vezes seguidas', "function humanEnvido(action){\n  if(TT_G.lastEnvChal==='hu')return;", "function humanEnvido(action){\n  if(false)return;"),
+ E('motor: um decimo ponto de fim de partida', "renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}", "renderScores();if(TT_G.score.hu>=TT_G.target-1){endGame('hu');return;}"),
+ E('motor: segunda gravacao do historico', "function saveMatchHistory(entry){", "function saveMatchHistory(entry){saveMatchHistory(entry);"),
+ # equivalentes: o jogo reformatado ou comentado NAO deve derrubar os testes (eles leem o texto sem comentario e sem espaco sobrando)
+ E('equivalente: espacos em volta do +=', "TT_G.score[winner]+=pts;TT_G.envRes=true;\n    addHist('Envido não-querido.", "TT_G.score[winner] += pts ; TT_G.envRes=true;\n    addHist('Envido não-querido.", survive=True),
+ E('equivalente: quebra de linha dentro da conta da falta', "const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const falta=Math.max(\n    1,\n    target-maxSc\n  ), prev=TT_G.envBet;", survive=True),
+ E('equivalente: comentario com placar impossivel', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts; // TT_G.score.hu+=99;", survive=True),
+ E('equivalente: comentario de bloco com placar impossivel', "function envRefusePts(){", "/* TT_G.score.ai+=50; */\nfunction envRefusePts(){", survive=True),
 ]
 only=sys.argv[1:]
 res=[]
-for name,path,old,new in MUT:
-    if only and not any(o in name for o in only): continue
+def prepare_scratch():
+    if os.path.exists(SCR): shutil.rmtree(SCR)
+    shutil.copytree(R,SCR,symlinks=True,ignore=shutil.ignore_patterns('node_modules','.git','dist','auditorias'))
+    os.symlink(R+'/node_modules',SCR+'/node_modules')
+selected=[m for m in MUT if not only or any(o in m[0] for o in only)]
+if any(len(m)>4 and 'cwd' in m[4] for m in selected):
+    prepare_scratch()
+    failed,names,out=vitest(SCR,['client/src/game/homeLive.test.ts'])
+    print('base na cópia:',failed,'falhas',flush=True)
+    assert failed==0, out[-2000:]
+for m in selected:
+    name,path,old,new=m[:4]
+    opt=m[4] if len(m)>4 else {}
+    cwd=opt.get('cwd',R)
+    files=opt.get('files',['client/src/game'])
     try:
         orig,t=mutate(path,old,new)
     except AssertionError:
@@ -134,11 +227,14 @@ for name,path,old,new in MUT:
         continue
     open(path,'w',encoding='utf8').write(t)
     try:
-        failed,names,out=vitest()
+        failed,names,out=vitest(cwd,files)
     finally:
         open(path,'w',encoding='utf8').write(orig)
-    status='MORTO' if failed>0 else 'SOBREVIVEU'
+    if opt.get('survive'):
+        status='OK-SOBREVIVEU' if failed==0 else 'QUEBROU-SEM-DEVER'
+    else:
+        status='MORTO' if failed>0 else 'SOBREVIVEU'
     print(f'{status:10} {name}  ({failed} falhas) {names[:2]}',flush=True)
     res.append((name,status))
 print()
-print('mortos:',sum(1 for n,s in res if s=='MORTO'),'| sobreviveram:',[n for n,s in res if s=='SOBREVIVEU'],'| obsoletos:',[n for n,s in res if s=='OBSOLETO'])
+print('mortos:',sum(1 for n,s in res if s=='MORTO'),'| equivalentes ok:',sum(1 for n,s in res if s=='OK-SOBREVIVEU'),'| sobreviveram:',[n for n,s in res if s=='SOBREVIVEU'],'| quebraram sem dever:',[n for n,s in res if s=='QUEBROU-SEM-DEVER'],'| obsoletos:',[n for n,s in res if s=='OBSOLETO'])
