@@ -1,11 +1,14 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TARGET_1V1 } from "@shared/gameEngine";
+import { TARGET_1V1, TRUCO_POINTS } from "@shared/gameEngine";
 import {
+  LOSER_MAX,
+  WINNER_MAX,
   dayLabel,
   homeModel,
   installHomeLive,
+  isPossibleFinalScore,
   levelOf,
   msUntilNextDay,
   paint,
@@ -361,6 +364,213 @@ describe("última partida", () => {
     expect(runtime).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
     expect(runtime).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
     expect(runtime).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
+  });
+
+  describe("placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)", () => {
+    const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
+    /** Mostra o placar na ordem em que o jogador o vê ("meus×dele"), venha de vitória ou de derrota. */
+    const shown = (winner: number, loser: number, won: boolean) =>
+      parseLastMatch(entry(won ? `${winner}×${loser}` : `${loser}×${winner}`, won ? "win" : "lose"));
+
+    it("os limites são 14 para quem perde e 20 para quem vence", () => {
+      expect(LOSER_MAX).toBe(14);
+      expect(WINNER_MAX).toBe(20);
+      expect(WINNER_MAX - LOSER_MAX).toBe(6);
+    });
+
+    it("recusa o que o parecer apontou, nos dois sentidos", () => {
+      for (const [winner, loser] of [
+        [16, 15], // o perdedor teria chegado à meta de 15 antes do fim
+        [99, 98],
+        [17, 15],
+        [20, 15],
+      ] as const) {
+        expect(shown(winner, loser, true), `${winner}×${loser} vitória`).toBeNull();
+        expect(shown(winner, loser, false), `${loser}×${winner} derrota`).toBeNull();
+        expect(isPossibleFinalScore(winner, loser)).toBe(false);
+      }
+    });
+
+    it("fronteiras do vencedor: 11 não fecha, 12 e 20 sim, 21 não", () => {
+      for (const won of [true, false]) {
+        expect(shown(11, 0, won)).toBeNull();
+        expect(shown(12, 0, won)).not.toBeNull();
+        expect(shown(20, 0, won)).not.toBeNull();
+        expect(shown(21, 0, won)).toBeNull();
+        expect(shown(99, 0, won)).toBeNull();
+        // Mesma fronteira com o perdedor no teto.
+        expect(shown(20, 14, won)).not.toBeNull();
+        expect(shown(21, 14, won)).toBeNull();
+      }
+    });
+
+    it("fronteiras do perdedor: 14 ainda vale (meta 15), 15 já não", () => {
+      for (const won of [true, false]) {
+        expect(shown(15, 14, won)).not.toBeNull();
+        expect(shown(16, 14, won)).not.toBeNull();
+        expect(shown(20, 14, won)).not.toBeNull();
+        expect(shown(15, 15, won)).toBeNull();
+        expect(shown(16, 15, won)).toBeNull();
+        expect(shown(20, 15, won)).toBeNull();
+        expect(shown(12, 11, won)).not.toBeNull();
+        expect(shown(12, 12, won)).toBeNull();
+      }
+    });
+
+    it("aceita o que o jogo grava de verdade, com excesso sobre a meta", () => {
+      for (const [winner, loser] of [
+        [12, 0],
+        [12, 11],
+        [13, 10], // 11 + truco (2)
+        [14, 11], // 11 + truco retruco (3)
+        [15, 11], // 11 + vale quatro (4)
+        [16, 11], // 11 + envido acumulado (5)
+        [17, 11], // 11 + Contra-Flor aceita (6)
+        [15, 14], // meta de 15
+        [20, 14], // 14 + Contra-Flor (6) na meta de 15
+        [20, 0],
+      ] as const) {
+        expect(shown(winner, loser, true), `${winner}×${loser} vitória`).not.toBeNull();
+        expect(shown(winner, loser, false), `${loser}×${winner} derrota`).not.toBeNull();
+        expect(isPossibleFinalScore(winner, loser)).toBe(true);
+      }
+    });
+
+    it("aceita o que só sai quando a opção de 15 pontos muda no meio da partida (o jogo permite)", () => {
+      // O jogo lê a opção de novo a cada mão: com meta 15 o perdedor chega a 12, 13 ou 14; se a opção
+      // volta para 12, quem pontuar depois fecha com menos de 15. A entrada não guarda a meta.
+      for (const [winner, loser] of [
+        [13, 12],
+        [14, 12],
+        [14, 13],
+      ] as const) {
+        expect(shown(winner, loser, true), `${winner}×${loser} vitória`).not.toBeNull();
+        expect(isPossibleFinalScore(winner, loser)).toBe(true);
+      }
+    });
+
+    it("não mostra vitória com placar contrário nem empate, mesmo quando a troca de meta os permitiria", () => {
+      for (const [mine, theirs] of [
+        [12, 14],
+        [12, 13],
+        [13, 14],
+        [14, 14],
+        [12, 12],
+      ] as const) {
+        expect(parseLastMatch(entry(`${mine}×${theirs}`, "win")), `${mine}×${theirs} vitória`).toBeNull();
+        expect(parseLastMatch(entry(`${theirs}×${mine}`, "lose")), `${theirs}×${mine} derrota`).toBeNull();
+      }
+      expect(isPossibleFinalScore(12, 14)).toBe(false);
+      expect(isPossibleFinalScore(12, 12)).toBe(false);
+    });
+
+    it("recusa o que não é número inteiro", () => {
+      expect(isPossibleFinalScore(12.5, 3)).toBe(false);
+      expect(isPossibleFinalScore(13, 2.5)).toBe(false);
+      expect(isPossibleFinalScore(Number.NaN, 3)).toBe(false);
+      expect(isPossibleFinalScore(13, Number.NaN)).toBe(false);
+      expect(isPossibleFinalScore(Number.POSITIVE_INFINITY, 3)).toBe(false);
+      expect(isPossibleFinalScore(13, -1)).toBe(false);
+    });
+
+    /**
+     * Modelo próprio do teste (não usa as constantes do código): joga o placar jogada a jogada, a meta
+     * podendo ser 12 ou 15 em cada jogada (o jogo relê a opção a cada mão), cada jogada somando de 1 a 6
+     * ou a falta (o que falta ao líder para a meta). A partida fecha quando quem pontuou chega à meta.
+     */
+    function finalScoresTheGameCanProduce(): Set<string> {
+      const finals = new Set<string>();
+      const seen = new Set<string>(["0,0"]);
+      const stack: Array<[number, number]> = [[0, 0]];
+      while (stack.length > 0) {
+        const [hu, ai] = stack.pop() as [number, number];
+        for (const side of ["hu", "ai"] as const) {
+          for (const target of [12, 15]) {
+            const falta = Math.max(1, target - Math.max(hu, ai));
+            for (const gain of [1, 2, 3, 4, 5, 6, falta]) {
+              const nextHu = side === "hu" ? hu + gain : hu;
+              const nextAi = side === "ai" ? ai + gain : ai;
+              if ((side === "hu" ? nextHu : nextAi) >= target) {
+                finals.add(`${side}:${nextHu}×${nextAi}`);
+              } else if (!seen.has(`${nextHu},${nextAi}`)) {
+                seen.add(`${nextHu},${nextAi}`);
+                stack.push([nextHu, nextAi]);
+              }
+            }
+          }
+        }
+      }
+      return finals;
+    }
+
+    it("confere com o modelo de todas as partidas possíveis, placar por placar", () => {
+      const finals = finalScoresTheGameCanProduce();
+      expect(finals.size).toBeGreaterThan(100);
+      let accepted = 0;
+      for (let mine = 0; mine <= 40; mine++) {
+        for (let theirs = 0; theirs <= 40; theirs++) {
+          // Vitória: eu pontuei por último. Derrota: ele pontuou por último. O que o modelo produz E mostra
+          // um resultado coerente (quem venceu tem mais pontos) é o que a Home pode mostrar.
+          const canWin = finals.has(`hu:${mine}×${theirs}`) && mine > theirs;
+          const canLose = finals.has(`ai:${mine}×${theirs}`) && theirs > mine;
+          expect(parseLastMatch(entry(`${mine}×${theirs}`, "win")) !== null, `${mine}×${theirs} vitória`).toBe(canWin);
+          expect(parseLastMatch(entry(`${mine}×${theirs}`, "lose")) !== null, `${mine}×${theirs} derrota`).toBe(canLose);
+          if (canWin) accepted++;
+        }
+      }
+      // 20 − 12 + 1 = 9 valores de vencedor; para cada um, os perdedores 0..14 que ficam abaixo dele.
+      expect(accepted).toBe(
+        Array.from({ length: 9 }, (_, i) => 12 + i).reduce((sum, winner) => sum + Math.min(winner, 15), 0),
+      );
+    });
+
+    it("o modelo parte do que o jogo faz: onde ele soma placar e quanto cada jogada soma, no máximo", () => {
+      const code = runtime
+        .split("\n")
+        .filter(line => !line.trimStart().startsWith("//"))
+        .join("\n");
+      // Todo ponto em que o jogo soma ao placar. Um novo (um bônus, por exemplo) exige rever MAX_AWARD.
+      const adds = [...code.matchAll(/TT_G\.score(?:\.[a-z]+|\[[a-zA-Z]+\])\s*\+?=(?!=)\s*[^;]*;/g)].map(m => m[0]);
+      expect(adds).toEqual([
+        "TT_G.score.hu+=pts;", // aceitou-se o recuo de um truco (rede antiga)
+        "TT_G.score[winner]+=TT_G.envBet;", // envido aceito
+        "TT_G.score[winner]+=pts;", // envido recusado
+        "TT_G.score[hw]+=pts;", // ganhou a mão
+        "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);", // correr da mão (nunca passa da meta)
+        "TT_G.score[winner]+=pts;", // truco recusado
+        "TT_G.score[winner]+=TT_G.flBet;", // flor aceita
+        "TT_G.score[winner]+=pts;", // flor recusada
+        "TT_G.score.hu+=pts;", // IA recusou o truco
+      ]);
+      const maxAward = WINNER_MAX - LOSER_MAX;
+      // Truco: a tabela do jogo (compartilhada com o servidor) e a leitura dela (nível − 1, ou o nível da mão).
+      expect(Math.max(...Object.values(TRUCO_POINTS))).toBeLessThanOrEqual(maxAward);
+      expect(code).toContain("const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;");
+      expect(code.split("const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;")).toHaveLength(3);
+      expect(code).toContain("const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];");
+      expect(code).toContain("const winner=TT_G.envChal,pts=envRefusePts();");
+      expect(code).toContain("const winner=TT_G.florChal,pts=florRefusePts();");
+      // Envido: cada aposta do encadeamento. O maior é Envido (2) + Real Envido (3) = 5; a Falta Envido
+      // vale o que falta ao líder (Math.max(1,target-maxSc)): leva o líder até a meta, nunca além.
+      expect(code).toContain("let action=pts>=30?'real_envido':'envido';");
+      expect(code).toContain("let bet=action==='real_envido'?3:2;");
+      expect(code).toContain("const newBet=TT_G.envBet+3;");
+      expect(code).toContain("let newBet=action==='envido'?(prev===0?2:prev+2):action==='real_envido'?(prev===0?3:prev+3):Math.max(1,target-maxSc);");
+      expect(code).toContain("const newBet=action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2;");
+      expect(code).toContain("TT_G.envChain.push('falta_envido');TT_G.envBet=falta;");
+      expect(code).toContain("if(last==='falta_envido') return chain.length>=2?5:1;");
+      expect(code).toContain("if(last==='real_envido')  return chain.length>=2?2:1;");
+      expect(code).toContain("if(last==='envido_envido')return 2;");
+      // Flor: 3, Contra-Flor 6, Contra-Flor e o Resto (o que falta); recusada vale 6 no máximo.
+      expect(code).toContain("TT_G.flBet=3;");
+      expect(code).toContain("TT_G.flBet=6;");
+      expect(code).toContain("let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);");
+      expect(code).toContain("if(last==='contra_flor_resto') return 6;");
+      expect(code).toContain("if(last==='contra_flor')       return 3;");
+      expect(code).toContain("  return 3;\n}");
+      // O maior valor de uma jogada que o jogo soma é a Contra-Flor (6): é a constante MAX_AWARD do código.
+      expect(maxAward).toBe(6);
+    });
   });
 
   it("o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico", () => {

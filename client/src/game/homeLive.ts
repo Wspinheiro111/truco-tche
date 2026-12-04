@@ -148,12 +148,58 @@ export function winRate(wins: number, games: number): number | null {
 }
 
 /**
+ * A opção "Truco a 15" do jogo (`deal()` lê a opção de novo a cada mão, então a
+ * meta pode mudar no meio de uma partida; a entrada guardada não diz qual era).
+ */
+const TARGET_VARIANT_15 = 15;
+
+/**
+ * O maior número de pontos que uma única jogada soma no jogo contra os
+ * gaudérios: Contra-Flor aceita (6) e Contra-Flor e o Resto recusada (6). O
+ * envido soma no máximo 5, o truco 4, e a falta/o resto levam quem lidera
+ * exatamente até a meta, nunca além. Um teste lê o jogo e confere cada ponto
+ * onde ele soma placar.
+ */
+const MAX_AWARD = 6;
+
+/** Quem perde nunca chegou à meta (senão teria ganho): com a meta de 15, no máximo 14. */
+export const LOSER_MAX = TARGET_VARIANT_15 - 1;
+
+/** Quem vence parte de menos que a meta (no máximo 14) e soma, no máximo, uma jogada: 14 + 6. */
+export const WINNER_MAX = LOSER_MAX + MAX_AWARD;
+
+/**
+ * Se o jogo pode ter fechado uma partida com esse placar, e se ele mostra o
+ * resultado de um jeito que faz sentido (quem venceu tem mais pontos).
+ *
+ * O jogo fecha a partida no instante em que quem acabou de pontuar chega à meta
+ * (12, ou 15 na variante). Por isso o vencedor sempre tem a meta ou mais, mas
+ * não "exatamente a meta": pontuar de 11 para 17 é possível (Contra-Flor aceita
+ * soma 6). E quem perdeu nunca chegou à meta. Como a entrada não guarda a meta,
+ * valem as duas: o vencedor fica entre 12 e 20 e o perdedor entre 0 e 14. Com a
+ * meta trocada no meio da partida, o vencedor pode até acabar com menos pontos
+ * que o outro (12×14); nesse caso a Home prefere esconder a partida a mostrar
+ * "vitória" com placar contrário. 16×15 e 99×98 nunca saem do jogo.
+ */
+export function isPossibleFinalScore(winner: number, loser: number): boolean {
+  return (
+    Number.isInteger(winner) &&
+    Number.isInteger(loser) &&
+    winner >= TARGET_1V1 &&
+    winner <= WINNER_MAX &&
+    loser >= 0 &&
+    loser <= LOSER_MAX &&
+    winner > loser
+  );
+}
+
+/**
  * A partida mais recente do histórico local (o jogo guarda a mais nova primeiro).
  *
  * O jogo só grava uma partida quando alguém chega à meta de pontos (12, ou 15
- * na variante) e o placar é "meus×dele". Então quem venceu tem pelo menos 12 e
- * mais pontos que o outro; placar e resultado que não fecham assim (0×12 com
- * vitória, por exemplo) não são mostrados.
+ * na variante) e o placar é "meus×dele". Placar e resultado que o jogo não
+ * consegue produzir, ou que se contradizem (0×12 com vitória, 12×12, 16×15),
+ * não são mostrados: ver `isPossibleFinalScore`.
  */
 export function parseLastMatch(raw: string | null | undefined): LastMatch | null {
   if (!raw) return null;
@@ -177,7 +223,7 @@ export function parseLastMatch(raw: string | null | undefined): LastMatch | null
   const won = result === "win";
   const winner = won ? mine : theirs;
   const loser = won ? theirs : mine;
-  if (winner < TARGET_1V1 || winner <= loser) return null;
+  if (!isPossibleFinalScore(winner, loser)) return null;
   const avatar = typeof charAv === "string" && charAv.length > 0 && charAv.length <= 12 ? charAv : DEFAULT_AVATAR;
   return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won };
 }
