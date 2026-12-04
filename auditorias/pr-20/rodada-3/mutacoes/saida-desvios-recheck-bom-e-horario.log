@@ -1,0 +1,6 @@
+base na cópia: 0 falhas
+MORTO      desvio: horário abaixo de 1 recusado  (1 falhas) ['última partida > nome, avatar e horário: cada limite, de um lado e do outro']
+MORTO      desvio: BOM tirado antes do JSON (perfil)  (1 falhas) ['perfil guardado no aparelho > recusa qualquer coisa fora do esperado']
+MORTO      desvio: BOM tirado antes do JSON (última partida)  (1 falhas) ['última partida > nome, avatar e horário: cada limite, de um lado e do outro']
+
+mortos: 3 | equivalentes ok: 0 | sobreviveram: [] | quebraram sem dever: [] | obsoletos: []

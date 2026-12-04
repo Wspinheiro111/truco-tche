@@ -1,9 +1,10 @@
 """Mutação: cada linha troca um trecho do código/CSS por uma versão errada, roda a suíte de client/src/game e confere que algum teste falha.
 Rodada 3: a lista da rodada 2 (49), os mutantes do placar possível (prefixo "placar:" e "formato:"), os da ponte jogo/servidor ("ponte:") e os do texto
-do jogo em que a conta do placar se apoia ("motor:", incluindo as formas de esconder uma gravação que a revisão independente apontou). TODOS rodam numa
+do jogo em que a conta do placar se apoia ("motor:", incluindo as formas de esconder uma gravação que a revisão independente apontou), e as "desvio:", que
+recriam, uma a uma, as classes de desvio que a revisão adversarial (workflow de 91 agentes) mostrou passar pelos testes de texto da versão anterior. TODOS rodam numa
 CÓPIA do repositório (/tmp/arena/mut-engine): nenhum arquivo real é editado, nem o do jogo, nem os da Home. Os "equivalente:" mudam só formatação ou
 comentário: devem SOBREVIVER (os testes leem o código sem comentário e sem espaço sobrando).
-Uso: REPO=<repositório> python3 mutacoes.py [filtro de nome]"""
+Uso: REPO=<repositório> python3 mutacoes.py [filtro de nome]   (TESTES_ANTIGOS=<commit> usa o arquivo de testes daquele commit)"""
 import subprocess, shutil, json, sys, os, re
 R=os.environ.get('REPO', os.getcwd())
 G=R+'/client/src/game/'
@@ -30,6 +31,13 @@ def mutate(path, old, new, count=1, which=0):
         for _ in range(which+1): idx=s.index(old, idx+1)
         t=s[:idx]+new+s[idx+len(old):]
     return s,t
+_A="const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"
+def X(name,extra,survive=False):
+    """Mutante do jogo: o trecho extra entra logo depois da gravação do truco da mão."""
+    return E(name,_A,_A+extra,survive)
+def H(name,old,new,survive=False,path='homeLive.ts'):
+    """Mutante dos módulos do cliente: roda só o arquivo de testes da Home, na cópia."""
+    return (name,G+path,old,new,{'files':['client/src/game/homeLive.test.ts'],'survive':survive})
 MUT=[
  ('homeLive ts<=0 -> ts<0', G+'homeLive.ts','ts <= 0','ts < 0'),
  ('homeLive remove ts guard', G+'homeLive.ts','|| ts <= 0 ',''),
@@ -221,6 +229,70 @@ MUT=[
  E('motor: nova mão com placar', "  Object.assign(TT_G,{\n    target,pHand:ph,", "  Object.assign(TT_G,{\n    target,score:{ai:0,hu:0},pHand:ph,"),
  E('motor: nova mão com campo a mais', "  Object.assign(TT_G,{\n    target,pHand:ph,", "  Object.assign(TT_G,{\n    target,bonus:5,pHand:ph,"),
  E('motor: abertura com placar 1x0', "char:ch,target:TARGET_1v1,\n    score:{ai:0,hu:0},", "char:ch,target:TARGET_1v1,\n    score:{ai:1,hu:0},"),
+ # ── Desvios que a revisão adversarial mostrou passar pelos testes de texto: a leitura pela árvore do analisador e o modelo de todas as partidas têm de pegá-los ──
+ X('desvio: comentário de linha terminado por U+2028 esconde endGame e gravação', "// nota endGame('hu'); TT_G.score.ai+=9; "),
+ X('desvio: comentário de linha terminado por U+2029 esconde gravação', "// nota TT_G.score.ai+=9; "),
+ X('desvio: comentário de linha terminado por CR esconde gravação', "// nota\rTT_G.score.ai+=9;\r"),
+ X('desvio: identificador TT_G com escape \\u', "TT\\u005fG.score.hu+=9;"),
+ X('desvio: nome score com escape \\u', "TT_G.sc\\u006fre.hu+=9;"),
+ X('desvio: alvo entre parênteses', "(TT_G.score.ai)+=9;"),
+ X('desvio: gravação dentro de ${ }', "`${TT_G.score.hu+=9}`;"),
+ X('desvio: gravação dentro de ${ } com espaços', "`${ TT_G.score.hu += 9 }`;"),
+ X('desvio: endGame novo dentro de ${ }', "`${endGame('hu')}`;"),
+ X('desvio: eval dentro de ${ }', "`${eval('TT_G.score.hu+=9')}`;"),
+ X('desvio: eval indireto', "(0,eval)('TT_G.score.hu += 9');"),
+ X('desvio: window.eval', "window.eval('TT_G.score.hu+=9');"),
+ X('desvio: setTimeout com texto (gravação)', 'setTimeout("TT_G.score.hu+=9",0);'),
+ X('desvio: setTimeout com texto (endGame)', 'setTimeout("endGame(\'hu\')",0);'),
+ X('desvio: setTimeout com função achada por nome montado', "setTimeout(window['end'+'Game'].bind(null,'hu'),0);"),
+ X('desvio: Function com texto montado em pedaços', "new Function('TT_G.score.'+'hu'+'+=9')();"),
+ X('desvio: endGame por nome montado em window', "window['end'+'Game']('hu');"),
+ X('desvio: endGame com escape \\u', "\\u0065ndGame('hu');"),
+ X('desvio: saveMatchHistory com escape \\u e placar impossível', "\\u0073aveMatchHistory({ts:1,charName:'x',charAv:'x',score:'16×15',result:'win'});"),
+ X('desvio: __baseEndGame com escape \\u', "\\u005f_baseEndGame('hu');"),
+ X('desvio: segunda gravação de truco_hist com chave montada', "localStorage.setItem('truco_'+'hist','[]');"),
+ X('desvio: segunda gravação de truco_hist com chave numa variável', "const k9='truco_hist';localStorage.setItem(k9,'[]');"),
+ X('desvio: meta mexida por atribuição composta', "TT_G.target-=9;"),
+ X('desvio: tabela de pontos do truco mexida', "TT_TP[4]=99;"),
+ X('desvio: meta do 1x1 reatribuída', "TARGET_1v1=9;"),
+ X('desvio: contador do perfil por colchetes', "TT_P['wins']++;"),
+ X('desvio: Storage.prototype.setItem trocado', "Storage.prototype.setItem=function(k,v){};"),
+ X('desvio: botão com onclick endGame num texto de modelo', "const b9=`<button onclick=\"endGame('ai')\">x</button>`;"),
+ X('desvio: applyNetMove (código morto) religada com aposta de 99', "applyNetMove({action:'envido',bet:99});"),
+ E('desvio: gravação do histórico dentro de um laço', "    saveMatchHistory({\n      ts:Date.now(),", "    for(let i9=0;i9<2;i9++)saveMatchHistory({\n      ts:Date.now(),"),
+ E('desvio: horário do histórico negativo', "ts:Date.now(),charName:TT_G.char.name,", "ts:-Date.now(),charName:TT_G.char.name,"),
+ E('desvio: chave result repetida no histórico', "result:winner==='hu'?'win':'lose',duration,", "result:winner==='hu'?'win':'lose',duration,result:'win',"),
+ E('desvio: placar do histórico com espaços em volta do ×', "score:TT_G.score.hu+'×'+TT_G.score.ai,", "score:TT_G.score.hu+' × '+TT_G.score.ai,"),
+ E('desvio: segunda declaração de função fixada (vale a última)', "function florRefusePts(){", "function florRefusePts(){return 99;}\nfunction florRefusePts(){"),
+ E('desvio: apelido do placar por getter no objeto inicial', "char:ch,target:TARGET_1v1,\n    score:{ai:0,hu:0},", "char:ch,target:TARGET_1v1,get s9(){return this.score;},\n    score:{ai:0,hu:0},"),
+ E('desvio: partida salva passa a funcionar (G vira TT_G)', "try{localStorage.setItem('truco_save',JSON.stringify({G,ts:Date.now()}));}catch(e){}", "try{localStorage.setItem('truco_save',JSON.stringify({G:TT_G,ts:Date.now()}));}catch(e){}"),
+ # a Home (homeLive.ts) e os outros módulos do cliente
+ H('desvio: vencedor acima de 40 aceito (a grade 0..40 não via)', "winner <= target - 1 + MAX_AWARD &&", "(winner <= target - 1 + MAX_AWARD || winner > 40) &&"),
+ H('desvio: perdedor 0 aceita qualquer vencedor', "winner <= target - 1 + MAX_AWARD &&", "(winner <= target - 1 + MAX_AWARD || loser === 0) &&"),
+ H('desvio: resultado desconhecido vira derrota', '  if (result !== "win" && result !== "lose") return null;\n', ''),
+ H('desvio: campo guardado a mais vaza (duration)', "return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won };", "return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won, duration: (entry as Record<string, unknown>).duration } as LastMatch;"),
+ H('desvio: avatar vazio aceito', "charAv.length > 0 && charAv.length <= 12", "charAv.length >= 0 && charAv.length <= 12"),
+ H('desvio: avatar sem checar o tipo', 'typeof charAv === "string" && charAv.length > 0 && charAv.length <= 12 ? charAv : DEFAULT_AVATAR', '(charAv as string)?.length > 0 && (charAv as string).length <= 12 ? (charAv as string) : DEFAULT_AVATAR'),
+ H('desvio: avatar de até 4 (o jogo grava avatares de 5)', "charAv.length > 0 && charAv.length <= 12", "charAv.length > 0 && charAv.length <= 4"),
+ H('desvio: nome sem checar o tipo', 'typeof charName !== "string" || !charName.trim()', 'charName == null || !String(charName).trim()'),
+ H('desvio: limite do nome medido depois do trim', "charName.length > 40", "charName.trim().length > 40"),
+ H('desvio: nome só de espaços comuns é recusado (tab e NBSP passam)', "!charName.trim() ||", "!charName.replace(/ /g, \"\") ||"),
+ H('desvio: horário aceito como texto numérico', 'typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0 || ts > MAX_TIME', '!Number.isFinite(Number(ts)) || Number(ts) <= 0 || Number(ts) > MAX_TIME'),
+ H('desvio: horário máximo acima do que o Date aceita', "const MAX_TIME = 8.64e15;", "const MAX_TIME = 9e15;"),
+ H('desvio: horário abaixo de 1 recusado', "ts <= 0 ||", "ts < 1 ||"),
+ H('desvio: BOM tirado antes do JSON (perfil)', "parsed = JSON.parse(raw);", 'parsed = JSON.parse(raw.replace(/^\\uFEFF/, ""));'),
+ H('desvio: BOM tirado antes do JSON (última partida)', "export function parseLastMatch(raw: string | null | undefined): LastMatch | null {\n  if (!raw) return null;", 'export function parseLastMatch(raw: string | null | undefined): LastMatch | null {\n  if (!raw) return null;\n  raw = raw.replace(/^\\uFEFF/, "");'),
+ H('desvio: Home apaga o histórico quando o placar é impossível', "  if (!isPossibleFinalScore(winner, loser)) return null;", '  if (!isPossibleFinalScore(winner, loser)) { try { localStorage.removeItem("truco_hist"); } catch { /* ok */ } return null; }'),
+ H('desvio: Home apaga o histórico por nomes montados', "  if (!isPossibleFinalScore(winner, loser)) return null;", '  if (!isPossibleFinalScore(winner, loser)) { try { (window as never)["local" + "Storage"]["remove" + "Item"]("truco_hist"); } catch { /* ok */ } return null; }'),
+ H('desvio: Home apaga o histórico atrás de uma linha de comentário', "  if (!isPossibleFinalScore(winner, loser)) return null;", '  /* hm */ if (!isPossibleFinalScore(winner, loser)) { try { /* x */ localStorage.removeItem("truco_hist"); } catch { /* ok */ } return null; }'),
+ H('desvio: Home escreve cookie por colchetes (código que não roda)', "  if (!raw) return null;", '  void 0 && ((document as never)["coo" + "kie"] = "x=1");\n  if (!raw) return null;'),
+ H('desvio: Home grava truco_P5 quando não bate (código que não roda)', "  if (!raw) return null;", '  void 0 && localStorage.setItem("truco_P5", "{}");\n  if (!raw) return null;'),
+ H('desvio: Home fala com o servidor (código que não roda)', "  if (!raw) return null;", '  void 0 && fetch("/x", { method: "POST", body: raw });\n  if (!raw) return null;'),
+ H('desvio: Home importa módulo novo (onde a gravação poderia morar)', 'import { TARGET_1V1 } from "@shared/gameEngine";', 'import { TARGET_1V1 } from "@shared/gameEngine";\nimport "./sponsorSlots";'),
+ H('desvio: resumo lê o histórico por uma conta própria, mais frouxa que parseLastMatch', "input.history.readable ? parseLastMatch(input.history.raw) : null", 'input.history.readable ? ((raw: string | null) => { try { const e = JSON.parse(raw ?? "[]")[0]; return e ? { ts: Number(e.ts), charName: String(e.charName), charAv: String(e.charAv), mine: Number(String(e.score).split("×")[0]), theirs: Number(String(e.score).split("×")[1]), won: e.result === "win" } : null; } catch { return null; } })(input.history.raw) : null'),
+ H('desvio: nível na tela sem aparar espaços', "String(progress.level) === input.levelText.trim()", "String(progress.level) === input.levelText"),
+ H('desvio: vitórias na tela sem aparar espaços', "`${profile.wins}v` === input.winsText.trim()", "`${profile.wins}v` === input.winsText"),
+ H('desvio: outro módulo do cliente troca window.endGame', "// Espaços de patrocinador do Truco Tchê.\n", "// Espaços de patrocinador do Truco Tchê.\nconst w9 = window as unknown as { endGame?: (winner: string) => void };\nconst p9 = w9.endGame;\nw9.endGame = winner => p9?.(winner === 'hu' ? 'ai' : 'hu');\n", path='sponsorSlots.ts'),
  # equivalentes: o jogo reformatado ou comentado NAO deve derrubar os testes (eles leem o texto sem comentario e sem espaco sobrando)
  E('equivalente: espacos em volta do +=', "TT_G.score[winner]+=pts;TT_G.envRes=true;\n    addHist('Envido não-querido.", "TT_G.score[winner] += pts ; TT_G.envRes=true;\n    addHist('Envido não-querido.", survive=True),
  E('equivalente: quebra de linha dentro da conta da falta', "const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const falta=Math.max(\n    1,\n    target-maxSc\n  ), prev=TT_G.envBet;", survive=True),
@@ -246,6 +318,11 @@ def place(m):
     return (name,path,old,new,opt)
 selected=[place(m) for m in MUT if not only or any(o in m[0] for o in only)]
 prepare_scratch()
+# TESTES_ANTIGOS=<commit>: roda os mesmos mutantes contra o arquivo de testes daquele commit (mostra quais já passavam batido)
+if os.environ.get('TESTES_ANTIGOS'):
+    old=subprocess.run(['git','show',os.environ['TESTES_ANTIGOS']+':client/src/game/homeLive.test.ts'],cwd=R,capture_output=True,text=True,check=True).stdout
+    open(SCR+'/client/src/game/homeLive.test.ts','w',encoding='utf8').write(old)
+    print('testes de',os.environ['TESTES_ANTIGOS'],'no lugar dos atuais',flush=True)
 failed,names,out=vitest(SCR,['client/src/game'])
 print('base na cópia:',failed,'falhas',flush=True)
 assert failed==0, out[-2000:]
