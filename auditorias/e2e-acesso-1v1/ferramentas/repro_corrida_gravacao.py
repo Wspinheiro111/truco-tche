@@ -12,8 +12,11 @@ Para cada rodada, com sala nova em banco novo:
 Resultado de cada rodada: a resposta (ack) de cada jogada, o estado que o servidor devolve a `sync_game_state` depois, e `version` e
 `lastEventId` da linha gravada.
 
-Uso: python3 repro_corrida_gravacao.py <pasta com dist/> <saida.json> [--rodadas 5] [--segurar 800] [--porta 3411]
-Precisa do contêiner `truco-mysql` (root/root), do modelo `e2e_modelo_main` e de `NODE_EXTRA_CA_CERTS`."""
+Uso: python3 repro_corrida_gravacao.py <pasta com dist/> <saida.json> [--rodadas 5] [--segurar 800] [--intervalo 150] [--porta 3411] [--modelo e2e_modelo_main]
+Precisa do contêiner `truco-mysql` (root/root) e do banco modelo migrado (`--modelo`, padrão `e2e_modelo_main`). O caminho do `ca.pem` do contêiner vem da
+variável `CA_PEM` (padrão `/tmp/claude-0/ca.pem`) e é passado ao servidor como `NODE_EXTRA_CA_CERTS`; o Chromium vem de `CHROMIUM_PATH`.
+Limites: as jogadas são emitidas direto pelo socket (`window.sio.emit('play_card')`), não pela interface, e os `game_state` emitidos não são registrados
+(o estado é lido só no fim, por `sync_game_state`)."""
 import argparse, importlib.util, json, os, subprocess, sys, time, urllib.request, uuid
 
 ap = argparse.ArgumentParser()
