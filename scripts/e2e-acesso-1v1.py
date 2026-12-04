@@ -4,13 +4,18 @@ Use uma aplicação local e um banco descartável. O teste cadastra quatro jogad
 Instale com 'python -m pip install playwright' e 'playwright install chromium'.
 Execute 'python scripts/e2e-acesso-1v1.py' com BASE_URL (padrão localhost:3000).
 CHROMIUM_PATH permite usar um Chromium já instalado.
+
+DIAG_DIR (opcional): pasta onde o passo "online 1×1" grava, quando falha, o que cada página viu
+(eventos recebidos, reconexões, desenhos do histórico das vazas e o estado guardado). Com
+DIAG_SEMPRE=1 grava também quando passa. Nada disso muda o que o teste confere.
 """
+import json
 import os
 import re
 import time
 import uuid
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, expect, sync_playwright
 
 
 BASE = os.environ.get("BASE_URL", "http://localhost:3000").rstrip("/")
@@ -41,6 +46,149 @@ TAG_HOOK = """() => {
 TRUCO_BAR = """() => [...document.querySelectorAll('#og-actions button')].map(b => b.getAttribute('aria-label'))"""
 
 
+# Gravador de voo do passo "online 1×1". Entra em cada página antes de qualquer script dela
+# (add_init_script) e só OBSERVA: ouve os eventos do socket (onAny), não responde a nenhum e
+# não mexe na mesa. Serve para, quando o teste falhar, separar atraso de desenho (a página
+# ainda não chegou ao estado do servidor) de perda de informação (a página chegou e o
+# histórico das vazas não está lá). Os eventos sobrevivem ao recarregamento pelo
+# sessionStorage (gravado antes de cada recarga que o teste provoca).
+RECORDER_INIT = r"""(() => {
+    if (window.__rec) return;
+    const KEY = '__rec_eventos_v1';
+    const stamp = () => Math.round((performance.timeOrigin + performance.now()) * 10) / 10;
+    let events = [];
+    try { events = JSON.parse(sessionStorage.getItem(KEY) || '[]'); } catch (e) {}
+    const rec = window.__rec = {events, boot: stamp()};
+    rec.log = (kind, data) => { events.push(Object.assign({t: stamp(), kind}, data || {})); if (events.length > 6000) events.splice(0, 1500); };
+    rec.flush = () => { try { sessionStorage.setItem(KEY, JSON.stringify(events)); } catch (e) {} };
+    addEventListener('pagehide', rec.flush);
+    const cardId = c => (c && (c.id || (c.rank + '|' + c.suit))) || null;
+    rec.sum = s => s ? {room: s.roomCode, role: s.myRole, turn: s.turn, phase: s.phase, hand: s.handMano,
+        vira: cardId(s.vira), score: s.score, rw: s.roundWins, table: (s.table || []).map(t => cardId(t.card)),
+        mine: (s.myHand || []).length, last: s.lastTrick ? s.lastTrick.result : null, recon: !!s.reconnected, sync: !!s.synchronized} : null;
+    const hook = sock => {
+        if (!sock || sock.__recHooked || typeof sock.onAny !== 'function') return;
+        sock.__recHooked = true;
+        sock.onAny((ev, ...args) => {
+            const d = args[0];
+            if (ev === 'game_state') rec.log('rx', Object.assign({ev}, rec.sum(d)));
+            else if (ev === 'round_result') rec.log('rx', {ev, rw: d && d.roundWins, res: d && d.result, cards: ((d && d.cards) || []).map(c => cardId(c.card))});
+            else rec.log('rx', {ev});
+        });
+        if (typeof sock.onAnyOutgoing === 'function') sock.onAnyOutgoing((ev, ...args) => {
+            const d = args[0];
+            rec.log('tx', {ev, arg: d && typeof d === 'object' ? (d.cardId || d.card || d.action || d.roomCode || null) : null});
+        });
+        ['connect', 'disconnect', 'connect_error'].forEach(name => sock.on(name, reason => rec.log('sock', {ev: name, reason: typeof reason === 'string' ? reason : null})));
+    };
+    let current = window.sio;
+    Object.defineProperty(window, 'sio', {configurable: true, enumerable: true,
+        get() { return current; }, set(value) { current = value; try { hook(value); } catch (e) {} }});
+})();"""
+# Depois que o motor carregou: anota cada chamada das funções que guardam e desenham o histórico.
+RECORDER_WRAP = r"""() => {
+    if (!window.__rec || window.__recWrapped) return;
+    window.__recWrapped = true;
+    const view = () => { const s = window._ogDoneTricks; return s && !Array.isArray(s) ? {key: s.key, n: (s.tricks || []).map(t => t.number), seen: s.seen, gap: !!s.gap} : null; };
+    const wrap = (name, extra) => {
+        const original = window[name];
+        if (typeof original !== 'function') return;
+        window[name] = function (...args) {
+            const before = view();
+            const result = original.apply(this, args);
+            try {
+                const more = extra(args, result);
+                if (more) window.__rec.log('fn', Object.assign({fn: name, before, after: view()}, more));
+            } catch (e) {}
+            return result;
+        };
+    };
+    wrap('syncOnlineTrickHistory', args => ({state: window.__rec.sum(args[0])}));
+    wrap('rememberOnlineTrick', args => ({rw: args[0] && args[0].roundWins, res: args[0] && args[0].result}));
+    // O desenho acontece a cada estado; só vale anotar quando as etiquetas na tela mudam.
+    let lastTags = null;
+    wrap('renderOnlineDoneTricks', () => {
+        const tags = [...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent);
+        const same = JSON.stringify(tags) === lastTags;
+        lastTags = JSON.stringify(tags);
+        return same ? null : {tags};
+    });
+    wrap('markOnlineTrickGap', () => ({}));
+    wrap('resetOnlineTrickHistory', () => ({}));
+}"""
+COLLECT = r"""() => {
+    const rec = window.__rec;
+    const s = window.sioGameState;
+    const store = window._ogDoneTricks;
+    return {role: s && s.myRole, state: rec && s ? rec.sum(s) : null,
+        store: store && !Array.isArray(store) ? {key: store.key, tricks: (store.tricks || []).map(t => ({n: t.number, before: t.before, res: t.result})), seen: store.seen, gap: !!store.gap} : null,
+        dom: [...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent),
+        tagsAfterResult: window.__tagsAfterResult || [],
+        connected: !!(window.sio && window.sio.connected), authenticated: !!window.sioAuthenticated,
+        events: rec ? rec.events.slice(-3000) : []};
+}"""
+# A página chegou ao mesmo estado que o servidor mostrou ao anfitrião (sala, fase, vez, vazas, mesa, placar).
+SETTLED = """snap => { const s = window.sioGameState; if (!s || s.isTeamGame) return false;
+    const cards = (s.table || []).map(c => c.card.id);
+    return s.roomCode === snap.room && s.phase === snap.phase && s.turn === snap.turn
+        && JSON.stringify(s.roundWins || []) === JSON.stringify(snap.rounds)
+        && JSON.stringify(cards) === JSON.stringify(snap.cards)
+        && JSON.stringify(s.score) === JSON.stringify(snap.score); }"""
+DIAG_DIR = os.environ.get("DIAG_DIR")
+ACTIONS = []
+
+
+def note(text, **extra):
+    """Anotação do próprio teste na mesma escala de tempo das páginas (ms desde 1970)."""
+    ACTIONS.append({"t": round(time.time() * 1000, 1), "acao": text, **extra})
+
+
+def collect(pages, reason):
+    out = {"motivo": str(reason)[:1500], "acoes": ACTIONS[-300:], "paginas": []}
+    for page in pages:
+        try:
+            out["paginas"].append(page.evaluate(COLLECT))
+        except Exception as exc:  # a página pode ter fechado
+            out["paginas"].append({"erro": str(exc)[:300]})
+    return out
+
+
+def explain(dump):
+    """Leitura rápida do dump (heurística; os eventos brutos ficam no arquivo): em cada página, o
+    primeiro momento em que o histórico guardado encolheu e que estado do servidor chegou ali."""
+    lines = []
+    for page in dump["paginas"]:
+        events = page.get("events") or []
+        seen_rw = {}
+        shrunk = None
+        for ev in events:
+            if ev.get("kind") == "rx" and ev.get("ev") == "game_state":
+                seen_rw[(ev.get("room"), ev.get("hand"), ev.get("vira"))] = max(seen_rw.get((ev.get("room"), ev.get("hand"), ev.get("vira")), 0), len(ev.get("rw") or []))
+            if ev.get("kind") == "fn" and ev.get("fn") in ("syncOnlineTrickHistory", "renderOnlineDoneTricks"):
+                before, after = ev.get("before") or {}, ev.get("after") or {}
+                if len(after.get("n") or []) < len(before.get("n") or []) and before.get("key") == after.get("key"):
+                    shrunk = ev
+        if shrunk:
+            st = shrunk.get("state") or {}
+            earlier = seen_rw.get((st.get("room"), st.get("hand"), st.get("vira")), 0)
+            lines.append(f"{page.get('role')}: histórico encolheu {shrunk['before'].get('n')}->{shrunk['after'].get('n')} em {shrunk['fn']}"
+                         f" (estado: fase={st.get('phase')} rw={st.get('rw')} placar={st.get('score')} recon={st.get('recon')} sync={st.get('sync')};"
+                         f" a página já tinha visto {earlier} vaza(s) nesta mão)")
+        else:
+            lines.append(f"{page.get('role')}: o histórico guardado não encolheu em nenhum momento gravado")
+    return " | ".join(lines)
+
+
+def save_dump(dump, name):
+    if not DIAG_DIR:
+        return None
+    os.makedirs(DIAG_DIR, exist_ok=True)
+    path = os.path.join(DIAG_DIR, f"{name}-{int(time.time() * 1000)}-{os.getpid()}.json")
+    with open(path, "w") as handle:
+        json.dump(dump, handle, ensure_ascii=False)
+    return path
+
+
 def check_trick_tags(page, label, reloaded_hand=None):
     """Cada resultado de vaza: a última etiqueta é a vaza que acabou, com o número certo,
     e as etiquetas vêm em ordem. Na página que não recarregou, todas as vazas da mão aparecem."""
@@ -54,10 +202,12 @@ def check_trick_tags(page, label, reloaded_hand=None):
     return records
 
 
-def new_page(browser, contexts, errors, label):
+def new_page(browser, contexts, errors, label, record=False):
     context = browser.new_context(viewport={"width": 393, "height": 852}, is_mobile=True, has_touch=True,
                                   extra_http_headers={"X-Forwarded-Proto": "https"})
     contexts.append(context)
+    if record:
+        context.add_init_script(RECORDER_INIT)
     page = context.new_page()
     page.set_default_timeout(TIMEOUT)
     page.on("pageerror", lambda error: errors.add(f"{label}: {error} {(error.stack or '').splitlines()[1:3]}"))
@@ -69,6 +219,15 @@ def new_page(browser, contexts, errors, label):
 
 def ready(page):
     page.wait_for_function("typeof closeModal === 'function' && typeof localRegister === 'function'")
+    page.evaluate(RECORDER_WRAP)  # só faz algo nas páginas com gravador
+
+
+def reload_page(page, label):
+    """Recarrega a página guardando antes o que o gravador já viu (a memória da página se perde)."""
+    page.evaluate("window.__rec && window.__rec.flush()")
+    note(f"recarrega {label}")
+    page.reload(wait_until="domcontentloaded")
+    ready(page)
 
 
 def open_auth(page, screen):
@@ -176,9 +335,14 @@ def check_card_image_fallback(browser, contexts, errors):
     register_ui(page, "Teste Imagem", f"{uuid.uuid4().hex}@test.local", "senha-forte-123")
     page.evaluate("closeModal('m-auth'); localStorage.setItem('truco_ob_done', '1'); show('home')")
     page.route("**/cartas/espadas-7.jpg", lambda route: route.abort())
+    # A primeira distribuição da partida espera a lista de patrocinadores (alguns milissegundos,
+    # sponsorSlots.ts). Se a mão de teste entrar antes, essa distribuição a sobrescreve. Por isso
+    # o teste só injeta a mão depois que o jogo distribuiu a primeira mão de verdade.
+    page.evaluate("startGame(CHARS[0])")
+    page.wait_for_function("typeof TT_G !== 'undefined' && TT_G.handNo >= 1 && document.querySelectorAll('#p-hand .hc').length === 3")
     page.evaluate("""() => {
         const C = (r, s) => ({id: s + r, rank: r, suit: s, tv: window.__TRUCO_OFFLINE_GAME.tv(r, s), ev: window.__TRUCO_OFFLINE_GAME.ev(r)});
-        startGame(CHARS[0]); stopTimer(); window.aiTurn = function () {};
+        stopTimer(); window.aiTurn = function () {};
         Object.assign(TT_G, {phase: 'playing', turn: 'hu', pHand: [C(7, 'Espadas'), C(4, 'Copas'), C(1, 'Bastos')], table: [{card: C(7, 'Espadas'), player: 'ai'}]});
         renderAll();
     }""")
@@ -193,13 +357,35 @@ def check_card_image_fallback(browser, contexts, errors):
     print(f"imagem — 7 de Espadas sem arte mostra o texto na mão e na mesa; as outras {len(shown) - 2} seguem com a arte", flush=True)
 
 
+def settle(page, snap, label):
+    """Espera a página chegar ao estado que o anfitrião mostrou. Sem isso, o teste lê de uma
+    página o que só a outra já viu (as duas recebem os mesmos avisos, mas não no mesmo instante)."""
+    try:
+        page.wait_for_function(SETTLED, arg=snap, timeout=TIMEOUT)
+    except PlaywrightTimeout:
+        raise AssertionError(f"1v1: {label} não chegou ao estado do anfitrião em {TIMEOUT // 1000} s: "
+                             f"anfitrião={ {k: snap[k] for k in ('room', 'phase', 'turn', 'rounds', 'cards', 'score')} }, página={page.evaluate(VIEW)}") from None
+
+
 def check_online_1v1(browser, contexts, errors):
     pages = []
+    ACTIONS.clear()
+    try:
+        _online_1v1(browser, contexts, errors, pages)
+    except Exception as exc:
+        dump = collect(pages, exc)
+        path = save_dump(dump, "falha-1v1")
+        raise AssertionError(f"{str(exc)[:800]} [leitura do registro: {explain(dump)}]" + (f" [registro: {path}]" if path else "")) from exc
+    if os.environ.get("DIAG_SEMPRE"):
+        save_dump(collect(pages, "passou"), "ok-1v1")
+
+
+def _online_1v1(browser, contexts, errors, pages):
     for seat in (1, 2):
-        page = new_page(browser, contexts, errors, f"1v1-p{seat}")
+        page = new_page(browser, contexts, errors, f"1v1-p{seat}", record=True)
+        pages.append(page)
         register_ui(page, f"Online {seat}", f"{uuid.uuid4().hex}@test.local", "senha-forte-123")
         page.evaluate("closeModal('m-auth')")
-        pages.append(page)
     host, guest = pages
     host.evaluate("openOnlineLobby()")
     host.wait_for_function("window.sioAuthenticated")
@@ -211,6 +397,7 @@ def check_online_1v1(browser, contexts, errors):
     for page in pages:
         expect(page.locator("#online-game")).to_be_visible(timeout=TIMEOUT)
         page.wait_for_function("window.sioGameState?.myHand?.length === 3")
+    note("sala aberta", room=room)
     print(f"1v1 — sala {room} criada e aceita, os dois receberam três cartas", flush=True)
 
     reconnected = refuse_checked = keyboard_checked = False
@@ -239,9 +426,9 @@ def check_online_1v1(browser, contexts, errors):
         if not reconnected and state["cards"]:
             # Reconexão com uma carta na mesa: a mão, a vez e o placar voltam iguais.
             reloaded = other
+            settle(reloaded, state, "quem vai recarregar")
             before = reloaded.evaluate(VIEW)
-            reloaded.reload(wait_until="domcontentloaded")
-            ready(reloaded)
+            reload_page(reloaded, f"{before['role']} com uma carta na mesa")
             reloaded.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=TIMEOUT * 2)
             expect(reloaded.locator("#online-game")).to_be_visible(timeout=TIMEOUT)
             after = reloaded.evaluate(VIEW)
@@ -255,6 +442,7 @@ def check_online_1v1(browser, contexts, errors):
 
         if not refuse_checked and state["truco"] == 1 and state["rounds"]:
             before = state["score"]
+            note("pede Truco", quem=state["turn"])
             actor.locator("#og-actions .sb-truco").click()
             # A faixa aparece na mesa e a resposta fica na barra de baixo, com o valor de cada uma.
             expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
@@ -262,8 +450,7 @@ def check_online_1v1(browser, contexts, errors):
             bar = other.evaluate(TRUCO_BAR)
             assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco: {bar}"
             # Quem responde recarrega a página no meio do pedido: a faixa e a resposta voltam.
-            other.reload(wait_until="domcontentloaded")
-            ready(other)
+            reload_page(other, "quem responde o Truco")
             other.wait_for_function("window.sioGameState?.phase === 'truco_neg' && window.sioAuthenticated", timeout=TIMEOUT * 2)
             other.evaluate(TAG_HOOK)
             expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
@@ -280,10 +467,10 @@ def check_online_1v1(browser, contexts, errors):
 
         if refuse_checked and not renumber_checked and renumber_page is None and len(state["rounds"]) == 1 and not state["cards"]:
             # Recarrega depois da 1ª vaza: a vaza seguinte tem de aparecer como 2ª.
+            settle(other, state, "quem vai recarregar depois da 1ª vaza")
             renumber_page = other
             renumber_hand = (state["room"], host.evaluate("sioGameState.handMano"))
-            other.reload(wait_until="domcontentloaded")
-            ready(other)
+            reload_page(other, "depois da 1ª vaza")
             other.wait_for_function("window.sioGameState?.myHand && window.sioAuthenticated", timeout=TIMEOUT * 2)
             other.evaluate("window.__reloads = 1")
             other.evaluate(TAG_HOOK)
@@ -294,8 +481,17 @@ def check_online_1v1(browser, contexts, errors):
             # A conexão cai e volta sozinha, sem recarregar a página, no meio da mesma mão:
             # o histórico guardado passa pela retomada porque é a mesma mão (mesmo placar,
             # vazas e cartas conferem) e a 1ª vaza continua lá.
+            # A página lê o que o servidor mandou com o seu próprio relógio: espera chegar ao
+            # estado que o anfitrião já mostra e receber o resultado da 1ª vaza, que vem logo
+            # depois do estado. Se ela está no mesmo estado e a 1ª vaza não aparece, aí sim falta.
+            settle(other, state, "quem vai cair")
+            try:
+                other.wait_for_function("() => document.querySelectorAll('#og-won .g2-trick-tag').length >= 1", timeout=TIMEOUT)
+            except PlaywrightTimeout:
+                pass
             tags_before = other.evaluate("[...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent)")
-            assert tags_before and tags_before[0].startswith("1ª vaza"), f"1v1: antes da queda, a 1ª vaza deveria estar no histórico: {tags_before}"
+            assert tags_before and tags_before[0].startswith("1ª vaza"), f"1v1: antes da queda, a 1ª vaza deveria estar no histórico: {tags_before} (a página já estava no mesmo estado do anfitrião)"
+            note("derruba a conexão", quem=other.evaluate("sioGameState.myRole"))
             other.evaluate("""() => {
                 window.__reconSeen = false;
                 window.__dropHand = window.sioGameState.handMano;
@@ -303,6 +499,7 @@ def check_online_1v1(browser, contexts, errors):
                 window.sio.io.engine.close();
             }""")
             other.wait_for_function("window.__reconSeen && window.sioAuthenticated", timeout=TIMEOUT * 2)
+            settle(other, state, "quem caiu, depois de voltar")
             other.wait_for_timeout(300)
             tags_after = other.evaluate("[...document.querySelectorAll('#og-won .g2-trick-tag')].map(t => t.textContent)")
             assert tags_after == tags_before, f"1v1: depois da reconexão na mesma mão o histórico mudou: {tags_before} -> {tags_after}"
@@ -321,6 +518,7 @@ def check_online_1v1(browser, contexts, errors):
             assert other.locator("#og-my-hand .hc[tabindex='0']").count() == 0, "1v1: carta fora da vez com foco"
             keyboard_checked = True
         moves += 1
+        note("joga uma carta", quem=state["turn"], n=moves)
         if moves % 3 == 0:
             playable.first.click()
         else:
