@@ -1,8 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { Script } from "node:vm";
 import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TARGET_1V1, TRUCO_POINTS } from "@shared/gameEngine";
+import { CHARS } from "./characters";
+import { legacyMarkup } from "./legacyMarkup";
 import {
   dayLabel,
   homeModel,
@@ -625,6 +628,22 @@ describe("nível e XP", () => {
     expect(xpProgress(1199)).toEqual({ level: 2, pct: 100, missing: 1 });
     expect(xpProgress(1200)).toEqual({ level: 3, pct: 0, missing: 1500 });
   });
+
+  it("a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo)", () => {
+    // 1/300 = 0,33% -> 0; 2/300 = 0,67% -> 1; 298/300 = 99,33% -> 99; 299/300 = 99,67% -> 100.
+    expect(xpProgress(1).pct).toBe(0);
+    expect(xpProgress(2).pct).toBe(1);
+    expect(xpProgress(298).pct).toBe(99);
+    expect(xpProgress(299).pct).toBe(100);
+    // Em toda a faixa plausível, contra a conta feita à parte com o nível do jogo. Nunca dá metade exata
+    // (a largura de cada nível é 300 vezes um número ímpar), então o arredondamento não tem empate.
+    for (let xp = 0; xp <= 60_000; xp++) {
+      const level = runtimeLevel(xp);
+      const floor = 300 * (level - 1) * (level - 1);
+      const ceil = 300 * level * level;
+      expect(xpProgress(xp), `xp ${xp}`).toEqual({ level, pct: Math.round(((xp - floor) * 100) / (ceil - floor)), missing: ceil - xp });
+    }
+  });
 });
 
 describe("perfil guardado no aparelho", () => {
@@ -657,6 +676,43 @@ describe("perfil guardado no aparelho", () => {
     // Um BOM na frente quebra o JSON (o jogo não grava assim): não se tenta consertar. É escrito com a escapada, não com o caractere solto.
     expect(parseProfile(`\uFEFF${JSON.stringify({ xp: 10, wins: 1, games: 1 })}`)).toBeNull();
     expect(parseProfile(JSON.stringify({ xp: 10, wins: 1, games: 1 }))).not.toBeNull();
+  });
+
+  it("campo que existe e não é número é recusado, mesmo quando 'vale falso' (texto vazio, false)", () => {
+    // Só campo que falta (ou null) vale zero. Texto vazio e false são campos presentes e errados: o perfil inteiro é recusado,
+    // em cada um dos cinco campos (um `||` no lugar do `??` aceitaria todos como zero).
+    for (const field of ["xp", "wins", "games", "streak", "losses"]) {
+      for (const odd of ["", false, "0", true, [], {}]) {
+        expect(parseProfile(JSON.stringify({ [field]: odd })), `${field}: ${JSON.stringify(odd)}`).toBeNull();
+      }
+      expect(parseProfile(JSON.stringify({ [field]: 0 })), field).toEqual({ xp: 0, wins: 0, games: 0, streak: 0 });
+      expect(parseProfile(JSON.stringify({ [field]: null })), field).toEqual({ xp: 0, wins: 0, games: 0, streak: 0 });
+    }
+  });
+
+  it("o teto de 1 bilhão vale em cada campo: no limite passa, um acima não", () => {
+    const BILLION = 1_000_000_000;
+    // xp: sozinho, sem depender de outro campo.
+    expect(parseProfile(JSON.stringify({ xp: BILLION }))).toEqual({ xp: BILLION, wins: 0, games: 0, streak: 0 });
+    expect(parseProfile(JSON.stringify({ xp: BILLION + 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 1e21 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: Number.MAX_SAFE_INTEGER }))).toBeNull();
+    // games, wins, streak e losses no limite (as contas entre eles fecham) passam; um acima de qualquer um, não.
+    const top = { xp: 0, wins: BILLION, games: BILLION, streak: BILLION, losses: 0 };
+    expect(parseProfile(JSON.stringify(top))).toEqual({ xp: 0, wins: BILLION, games: BILLION, streak: BILLION });
+    expect(parseProfile(JSON.stringify({ ...top, games: BILLION + 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ ...top, games: BILLION + 1, wins: BILLION + 1, streak: BILLION + 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 0, wins: 0, games: BILLION, streak: 0, losses: BILLION }))).toEqual({
+      xp: 0,
+      wins: 0,
+      games: BILLION,
+      streak: 0,
+    });
+    expect(parseProfile(JSON.stringify({ xp: 0, wins: 0, games: BILLION + 1, streak: 0, losses: BILLION + 1 }))).toBeNull();
+    expect(parseProfile(JSON.stringify({ xp: 0, wins: 0, games: Number.MAX_SAFE_INTEGER, streak: 0, losses: 0 }))).toBeNull();
+    // A contagem de vitórias e o aproveitamento também respeitam o mesmo teto.
+    expect(winRate(BILLION, BILLION)).toBe(100);
+    expect(winRate(BILLION + 1, BILLION + 1)).toBeNull();
   });
 
   it("recusa perfil que se contradiz: o jogo nunca grava assim", () => {
@@ -892,6 +948,38 @@ describe("última partida", () => {
     expect(game).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
     expect(game).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
     expect(game).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
+  });
+
+  it("devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações", () => {
+    // Feito à parte da regra do módulo: a meta 12 (vencedor 12 a 17, perdedor 0 a 11) e a meta 15 (vencedor 15 a 20, perdedor 0 a 14).
+    const finals = new Set<string>();
+    for (let w = 12; w <= 17; w++) for (let l = 0; l <= 11; l++) finals.add(`${w}:${l}`);
+    for (let w = 15; w <= 20; w++) for (let l = 0; l <= 14; l++) finals.add(`${w}:${l}`);
+    expect(finals.size).toBe(126);
+    const entry = (score: string, result: string) => JSON.stringify([{ ts: NOON, charName: "Gauchão", charAv: "🤠", score, result }]);
+    const base = { ts: NOON, charName: "Gauchão", charAv: "🤠" };
+    for (const key of finals) {
+      const [w, l] = key.split(":").map(Number);
+      expect(parseLastMatch(entry(`${w}×${l}`, "win")), key).toEqual({ ...base, mine: w, theirs: l, won: true });
+      expect(parseLastMatch(entry(`${l}×${w}`, "lose")), key).toEqual({ ...base, mine: l, theirs: w, won: false });
+      // O que a tela escreve é o mesmo placar, na ordem do jogo ("meus × dele").
+      expect(homeModel(input({ historyRaw: entry(`${w}×${l}`, "win") })).last?.score, key).toBe(`${w} × ${l}`);
+      expect(homeModel(input({ historyRaw: entry(`${l}×${w}`, "lose") })).last?.score, key).toBe(`${l} × ${w}`);
+    }
+  });
+
+  it("os personagens do jogo cabem na regra: nome de 1 a 40 unidades e avatar de 1 a 12 unidades chegam à tela sem troca", () => {
+    // O jogo grava `TT_G.char.name` e `TT_G.char.av` na partida. Nome comprido demais esconderia toda partida contra ele;
+    // avatar comprido demais seria trocado pelo padrão sem ninguém ver.
+    expect(CHARS.length).toBeGreaterThan(5);
+    for (const char of CHARS) {
+      expect(char.name.trim().length, char.id).toBeGreaterThan(0);
+      expect(char.name.length, char.id).toBeLessThanOrEqual(40);
+      expect(char.av.length, char.id).toBeGreaterThan(0);
+      expect(char.av.length, char.id).toBeLessThanOrEqual(12);
+      const raw = JSON.stringify([{ ts: NOON, charName: char.name, charAv: char.av, score: "12×7", result: "win" }]);
+      expect(parseLastMatch(raw), char.id).toEqual({ ts: NOON, charName: char.name.trim(), charAv: char.av, mine: 12, theirs: 7, won: true });
+    }
   });
 
   describe("placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)", () => {
@@ -1362,6 +1450,10 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(rooted("TT_TP")).toEqual([]);
     expect(rooted("TARGET_1v1")).toEqual([]);
     expect(writes.filter(item => item.path === "TT_G").map(item => item.via)).toEqual(["assign"]); // a abertura da partida
+    // O adversário que a linha "Última contra os gaudérios" mostra é `TT_G.char` no instante em que a partida acaba: só é
+    // trocado ao escolher o gaudério da partida e para o modo espectador. Uma terceira troca (por exemplo, ao encerrar a
+    // partida) faria a Home mostrar contra quem o jogador não jogou, e um valor possível não tem como ser flagrado pela regra do placar.
+    expect(rooted("TT_G.char")).toEqual(["TT_G.char:assign", "TT_G.char:assign"]);
     // E o que chega de fora para o jogo (partida salva, estado de quem assiste) não é reescrito antes de entrar.
     expect(rooted("savedG")).toEqual([]);
     expect(rooted("data.state")).toEqual([]);
@@ -1652,6 +1744,394 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       expect(readFileSync(file, "utf8"), relative(process.cwd(), file)).not.toMatch(/endGame|saveMatchHistory|truco_hist|truco_save|\bTT_G\b|TT_TP|applyNetMove/);
     }
   });
+
+  it("o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos", () => {
+    // Cada nome de propriedade que o jogo usa (acesso `a.b`, `a['b']`, chave de objeto, método), contado. Os que servem para
+    // reescrever um objeto por baixo (`.constructor`, `valueOf`, `toJSON`) ou chamar por referência (`.call`) quase não existem:
+    // os que existem são os usos de verdade, e eles são conferidos um a um logo abaixo.
+    const names = new Map<string, number>();
+    const note = (name: string | undefined): void => {
+      if (name !== undefined) names.set(name, (names.get(name) ?? 0) + 1);
+    };
+    const shape = { accessors: 0, classes: 0, computedNames: 0, taggedTemplates: 0, withStatements: 0 };
+    const callees: string[] = [];
+    walk(engine, node => {
+      if (ts.isPropertyAccessExpression(node)) note(node.name.text);
+      if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(unwrap(node.argumentExpression))) note((unwrap(node.argumentExpression) as ts.StringLiteralLike).text);
+      if (ts.isPropertyAssignment(node) || ts.isMethodDeclaration(node)) {
+        const name = node.name;
+        note(ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name) ? name.text : undefined);
+      }
+      if (ts.isShorthandPropertyAssignment(node)) note(node.name.text);
+      if (ts.isGetAccessor(node) || ts.isSetAccessor(node)) shape.accessors++;
+      if (ts.isClassLike(node)) shape.classes++;
+      if (ts.isComputedPropertyName(node)) shape.computedNames++;
+      if (ts.isTaggedTemplateExpression(node)) shape.taggedTemplates++;
+      if (ts.isWithStatement(node)) shape.withStatements++;
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && /^(?:call|toJSON|valueOf)$/.test(node.expression.name.text)) {
+        callees.push(node.expression.getText(engine));
+      }
+    });
+    const doors = [
+      "constructor", "__proto__", "prototype", "valueOf", "toJSON", "call", "apply", "bind", "getPrototypeOf", "setPrototypeOf",
+      "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "__defineGetter__",
+      "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "create", "fromEntries", "freeze", "seal", "preventExtensions", "raw",
+    ];
+    expect(Object.fromEntries(doors.map(name => [name, names.get(name) ?? 0]))).toEqual({
+      ...Object.fromEntries(doors.map(name => [name, 0])),
+      prototype: 2, // `Object.prototype.hasOwnProperty.call(...)`, duas vezes, nos filtros das salas
+      call: 2, // essas mesmas duas
+      toJSON: 1, // a inscrição de notificações do navegador (`subscription.toJSON()`), que nada tem a ver com o jogo
+    });
+    expect(callees.sort()).toEqual(["Object.prototype.hasOwnProperty.call", "Object.prototype.hasOwnProperty.call", "subscription.toJSON"]);
+    // Sem acessor (`get x(){}`), classe, nome calculado, modelo etiquetado nem `with`: nada muda de valor só por ser lido.
+    expect(shape).toEqual({ accessors: 0, classes: 0, computedNames: 0, taggedTemplates: 0, withStatements: 0 });
+
+    // Os dois leitores precisam concordar: o do navegador (script clássico) e o do analisador. E `<!--`/`-->` fora de texto:
+    // o navegador trata o resto da linha como comentário, o analisador não (a forma mais comum de enganar um dos dois leitores).
+    expect(() => new Script(runtime)).not.toThrow();
+    expect((engine as unknown as { parseDiagnostics: unknown[] }).parseDiagnostics).toEqual([]);
+    expect(tokenize(runtime, false).code).not.toMatch(/<!--|-->/);
+
+    // Nenhuma função declarada é reatribuída por um nome solto (`envRefusePts = function () { return 9; }`): para o navegador
+    // vale a última. Nomes que também são variável ou parâmetro em algum lugar ficam de fora (`t` serve para as duas coisas).
+    const bindingNames = (name: ts.BindingName): string[] =>
+      ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(item => (ts.isOmittedExpression(item) ? [] : bindingNames(item.name)));
+    const functionNames = new Set<string>();
+    const otherNames = new Set<string>();
+    walk(engine, node => {
+      if (ts.isFunctionDeclaration(node) && node.name) functionNames.add(node.name.text);
+      if (ts.isVariableDeclaration(node) || ts.isParameter(node)) bindingNames(node.name).forEach(name => otherNames.add(name));
+      if (ts.isFunctionExpression(node) && node.name) otherNames.add(node.name.text);
+    });
+    const reassigned = writes.filter(item => item.path !== null && functionNames.has(item.path) && !otherNames.has(item.path)).map(item => item.path);
+    expect(reassigned).toEqual([]);
+    expect(functionNames.size).toBeGreaterThan(400);
+    // Os embutidos (`Object.assign = ...`, `Math.floor = ...`, `localStorage.setItem = ...`) também não são trocados, nem por `window.`.
+    expect(
+      writes.filter(item => item.path !== null && /^(?:window\.)?(?:Object|JSON|Math|Date|Array|Number|String|Boolean|Promise|Symbol|Reflect|Intl|localStorage|sessionStorage|Storage)(?:[.[]|$)/.test(item.path)),
+    ).toEqual([]);
+    // `Object` só aparece chamando (`Object.assign(...)`, `Object.keys(...)`): ninguém guarda `Object.assign` num apelido.
+    const objectNotCalled: string[] = [];
+    walk(engine, node => {
+      if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "Object") {
+        const called = ts.isCallExpression(node.parent) && node.parent.expression === node;
+        if (!called) objectNotCalled.push(node.getText(engine));
+      }
+    });
+    expect(objectNotCalled).toEqual(["Object.prototype", "Object.prototype"]);
+  });
+
+  it("as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)", () => {
+    // Cada chamada de endGame vem logo depois de `if (placar de quem acabou de pontuar >= meta)`, no lado de quem pontuou.
+    // Trocar `hu` por `ai` na condição (ou a meta por outra coisa) mudaria quando a partida acaba e qual placar fica gravado.
+    const guards = [...game.matchAll(/if\((TT_G\.score(?:\.[a-z]+|\[[a-z]+\])>=TT_G\.target)\)\{endGame\(([^()]*)\);return;\}/g)].map(match => `${match[1]} -> ${match[2]}`).sort();
+    expect(guards).toEqual([
+      "TT_G.score.ai>=TT_G.target -> 'ai'",
+      "TT_G.score.hu>=TT_G.target -> 'hu'",
+      "TT_G.score.hu>=TT_G.target -> 'hu'",
+      "TT_G.score[hw]>=TT_G.target -> hw",
+      "TT_G.score[winner]>=TT_G.target -> winner",
+      "TT_G.score[winner]>=TT_G.target -> winner",
+      "TT_G.score[winner]>=TT_G.target -> winner",
+      "TT_G.score[winner]>=TT_G.target -> winner",
+      "TT_G.score[winner]>=TT_G.target -> winner",
+    ]);
+
+    // Nomes que o jogo usa sem declarar em lugar nenhum do arquivo: só os do navegador, das bibliotecas que a página carrega e
+    // alguns restos antigos que ninguém executa (`G`, `conn`, `peer`... o próprio salvamento da partida usa `G`, ver abaixo).
+    // Um nome novo aqui (`getMyElo2` no lugar de `getMyElo`) é um ReferenceError: dentro de `endGame` ele é engolido por um
+    // `try/catch` e o histórico deixa de ser gravado sem ninguém ver.
+    const bindingNames = (name: ts.BindingName): string[] =>
+      ts.isIdentifier(name) ? [name.text] : name.elements.flatMap(item => (ts.isOmittedExpression(item) ? [] : bindingNames(item.name)));
+    const declared = new Set<string>();
+    walk(engine, node => {
+      if ((ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node)) && node.name) declared.add(node.name.text);
+      if (ts.isVariableDeclaration(node) || ts.isParameter(node)) bindingNames(node.name).forEach(name => declared.add(name));
+    });
+    const isReference = (node: ts.Identifier): boolean => {
+      const parent = node.parent;
+      if (ts.isPropertyAccessExpression(parent) && parent.name === node) return false;
+      if ((ts.isPropertyAssignment(parent) || ts.isMethodDeclaration(parent)) && parent.name === node) return false;
+      if (ts.isBindingElement(parent) && parent.propertyName === node) return false;
+      if ((ts.isFunctionDeclaration(parent) || ts.isFunctionExpression(parent) || ts.isVariableDeclaration(parent) || ts.isParameter(parent)) && parent.name === node) return false;
+      if (ts.isBreakOrContinueStatement(parent) || ts.isLabeledStatement(parent)) return false;
+      return true;
+    };
+    const undeclared = new Set<string>();
+    walk(engine, node => {
+      if (ts.isIdentifier(node) && isReference(node) && !declared.has(node.text)) undeclared.add(node.text);
+    });
+    expect([...undeclared].sort()).toEqual([
+      // do navegador e da linguagem
+      "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON", "Map", "Math", "Notification", "Number", "Object", "Promise", "Set",
+      "SpeechSynthesisUtterance", "String", "SyntaxError", "TextEncoder", "TypeError", "URL", "URLSearchParams", "Uint8Array", "btoa", "clearInterval",
+      "clearTimeout", "confirm", "console", "crypto", "document", "encodeURIComponent", "fetch", "innerHeight", "innerWidth", "localStorage",
+      "navigator", "parseInt", "prompt", "queueMicrotask", "requestAnimationFrame", "sessionStorage", "setInterval", "setTimeout", "undefined", "window",
+      // de bibliotecas que a página carrega (gráficos, QR, sala por rede)
+      "Chart", "Html5Qrcode", "QRCode", "io",
+      // restos antigos, sem declaração e sem quem os execute hoje (definidos fora deste arquivo ou nunca)
+      "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
+    ].sort());
+  });
+
+  it("o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas", () => {
+    // Nunca por referência (`localStorage.setItem.call(...)`, `const s = localStorage.setItem`): sempre o acesso é a própria chamada.
+    const notCalled: string[] = [];
+    const used: Record<string, number> = {};
+    const owners: Record<string, string> = {};
+    walk(engine, node => {
+      if (!ts.isPropertyAccessExpression(node)) return;
+      const base = accessPath(node.expression);
+      if (base === null || !/^(?:window\.)?(?:local|session)Storage$/.test(base)) return;
+      const call = node.parent;
+      if (!ts.isCallExpression(call) || call.expression !== node) {
+        notCalled.push(node.getText(engine));
+        return;
+      }
+      if (!/^(?:setItem|removeItem)$/.test(node.name.text)) return;
+      const first = call.arguments[0] ? unwrap(call.arguments[0]) : undefined;
+      const key = first && ts.isStringLiteralLike(first) ? first.text : `(${first ? ts.SyntaxKind[first.kind] : "nada"}) ${first?.getText(engine)}`;
+      const label = `${base.replace(/^window\./, "")}.${node.name.text} ${key}`;
+      used[label] = (used[label] ?? 0) + 1;
+      if (!(first && ts.isStringLiteralLike(first))) owners[label] = (inside(node, candidate => ts.isFunctionDeclaration(candidate)) as ts.FunctionDeclaration | undefined)?.name?.text ?? "";
+    });
+    expect(notCalled).toEqual([]);
+    // Uma chave nova (ou trocada, como `truco_P6` no lugar de `truco_P5`) quebra aqui para alguém conferir o que a Home lê.
+    expect(Object.fromEntries(Object.entries(used).sort(([a], [b]) => a.localeCompare(b)))).toEqual({
+      "localStorage.removeItem truco_local_user": 2,
+      "localStorage.removeItem truco_save": 1,
+      "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": 1,
+      "localStorage.setItem (Identifier) key": 1,
+      "localStorage.setItem sb_key": 1,
+      "localStorage.setItem sb_url": 1,
+      "localStorage.setItem truco_P5": 2,
+      "localStorage.setItem truco_auth": 1,
+      "localStorage.setItem truco_cfg": 1,
+      "localStorage.setItem truco_dark": 1,
+      "localStorage.setItem truco_elo": 1,
+      "localStorage.setItem truco_hist": 1,
+      "localStorage.setItem truco_lang": 1,
+      "localStorage.setItem truco_leaderboard": 1,
+      "localStorage.setItem truco_local_user": 2,
+      "localStorage.setItem truco_ob_done": 1,
+      "localStorage.setItem truco_region": 1,
+      "localStorage.setItem truco_save": 1,
+      "localStorage.setItem truco_tips_done": 2,
+      "sessionStorage.removeItem truco_active_room": 2,
+      "sessionStorage.setItem truco_active_room": 3,
+    });
+    // As duas gravações com chave em variável vêm de funções conhecidas, que não têm como chegar a "truco_hist" ou "truco_P5".
+    expect(owners).toEqual({
+      "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": "writeTourneyPrizes", // `const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes'`
+      "localStorage.setItem (Identifier) key": "markRulesFailureSeen", // marca a falha de regras já vista (o painel do administrador)
+    });
+    expect(game).toContain(squash("const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes';"));
+    expect(game).toContain(squash("return user && user.id ? 'truco_rules_failure_seen_' + user.id : null;")); // a chave de `markRulesFailureSeen`
+  });
+});
+
+describe("o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico", () => {
+  // Segunda caça adversarial da rodada 3. Estes testes leem os OUTROS arquivos do cliente (o jogo está nos de cima) e travam o que
+  // eles são hoje: quem mexer aqui precisa rever MAX_AWARD e estas listas. O que não fecham, e é dito: um arquivo novo escrito
+  // para esconder uma gravação (nome montado em outra variável, por exemplo) não é visto por nenhum teste de texto; o que protege
+  // a Home disso é a regra do placar, que não depende do jogo (126 finais possíveis), e a revisão do PR.
+  const root = process.cwd();
+  const codeFiles: string[] = [];
+  const collectFiles = (dir: string): void => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) collectFiles(full);
+      else if (/\.test\.[cm]?[jt]sx?$/.test(entry.name) || full === resolve(root, "client/public/game-runtime.js")) continue;
+      else if (/\.[cm]?[jt]sx?$/.test(entry.name)) codeFiles.push(full);
+    }
+  };
+  for (const dir of ["client/src", "client/public", "shared"]) collectFiles(resolve(root, dir));
+  codeFiles.push(resolve(root, "vite.config.ts"));
+  const sources = new Map<string, ts.SourceFile>();
+  for (const file of codeFiles) {
+    const kind = /\.tsx$/.test(file) ? ts.ScriptKind.TSX : /\.[cm]?js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS;
+    sources.set(relative(root, file), parseScript(file, readFileSync(file, "utf8"), kind));
+  }
+  const each = (visit: (node: ts.Node, file: string, source: ts.SourceFile) => void): void => {
+    for (const [file, source] of sources) walk(source, node => visit(node, file, source));
+  };
+  const sortedObject = (table: Record<string, number>): Record<string, number> =>
+    Object.fromEntries(Object.entries(table).sort(([a], [b]) => a.localeCompare(b)));
+
+  it("o armazenamento do aparelho só é tocado por estes arquivos, cada um com a mesma quantidade de menções de hoje", () => {
+    expect(sources.size).toBeGreaterThan(80);
+    const mentions: Record<string, number> = {};
+    each((node, file, source) => {
+      if (ts.isIdentifier(node) && /^(?:localStorage|sessionStorage|indexedDB|caches|openDatabase)$/.test(node.text)) mentions[file] = (mentions[file] ?? 0) + 1;
+      if (ts.isPropertyAccessExpression(node) && node.name.text === "cookie" && /^(?:window\.)?document$/.test(node.expression.getText(source))) mentions[file] = (mentions[file] ?? 0) + 1;
+    });
+    expect(sortedObject(mentions)).toEqual({
+      "client/src/_core/hooks/useAuth.ts": 1,
+      "client/src/components/DashboardLayout.tsx": 2,
+      "client/src/components/ui/sidebar.tsx": 1,
+      "client/src/contexts/ThemeContext.tsx": 2,
+      "client/src/game/cards.ts": 1,
+      "client/src/game/homeLive.ts": 1, // o único `window.localStorage.getItem(key)` da Home: só lê
+    });
+  });
+
+  it("nenhum arquivo do cliente usa reflexão, código como texto ou troca de protótipo; os poucos usos legítimos estão listados", () => {
+    const banned = new Set([
+      "Reflect", "Function", "eval", "constructor", "__proto__", "getPrototypeOf", "setPrototypeOf", "defineProperty", "defineProperties",
+      "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "Proxy", "respondWith", "valueOf", "importScripts", "execScript", "Storage",
+      "__defineGetter__", "__defineSetter__", "__lookupGetter__", "__lookupSetter__", "globalThis", "prototype",
+    ]);
+    const found: Record<string, number> = {};
+    each((node, file) => {
+      if (ts.isIdentifier(node) && banned.has(node.text)) found[`${file}: ${node.text}`] = (found[`${file}: ${node.text}`] ?? 0) + 1;
+    });
+    expect(sortedObject(found)).toEqual({
+      "client/public/__manus__/debug-collector.js: prototype": 6, // o coletor de depuração do Manus (fora do jogo)
+      "client/src/main.tsx: globalThis": 1, // `globalThis.fetch(...)` do cliente de rede
+      "shared/gameEngine.ts: globalThis": 1, // `globalThis.crypto.getRandomValues` do baralho
+      "shared/shopCatalog.ts: prototype": 1, // `Object.prototype.hasOwnProperty`
+    });
+  });
+
+  it("nenhum arquivo do cliente monta um nome em tempo de execução para chegar a outro objeto, campo ou função", () => {
+    const hits: string[] = [];
+    each((node, file, source) => {
+      const note = (what: ts.Node): void => void hits.push(`${file}: ${what.getText(source).slice(0, 80)}`);
+      if (ts.isElementAccessExpression(node)) {
+        const key = unwrap(node.argumentExpression);
+        // Chave feita de texto somado, de modelo com expressão, de `join`/`concat`, de `fromCharCode`, ou um nome vigiado entre aspas.
+        const built =
+          (ts.isBinaryExpression(key) && key.operatorToken.kind === ts.SyntaxKind.PlusToken && (ts.isStringLiteralLike(unwrap(key.left)) || ts.isStringLiteralLike(unwrap(key.right)))) ||
+          ts.isTemplateExpression(key) ||
+          (ts.isCallExpression(key) && /(?:join|concat|fromCharCode|replace|toLowerCase|toUpperCase)$/.test(key.expression.getText(source))) ||
+          (ts.isStringLiteralLike(key) && /^(?:constructor|__proto__|prototype|Storage|TT_[A-Za-z]+|endGame|saveMatchHistory|truco_hist|truco_P5)$/.test(key.text));
+        if (built) note(node);
+      }
+      // Nome de campo calculado em literal de objeto (`{ ["TT_" + "TP"]: ... }`) e nome montado por `join` de uma lista de pedaços.
+      // (Um nome calculado só a partir de uma variável, `{ [player]: x }`, é comum nos motores e não é montagem aqui.)
+      if (ts.isComputedPropertyName(node)) {
+        const expression = unwrap(node.expression);
+        if (ts.isBinaryExpression(expression) || ts.isTemplateExpression(expression) || ts.isCallExpression(expression) || ts.isConditionalExpression(expression)) note(node);
+      }
+      if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === "join") {
+        const list = unwrap(node.expression.expression);
+        if (ts.isArrayLiteralExpression(list) && list.elements.length > 1 && list.elements.every(item => ts.isStringLiteralLike(item))) note(node);
+      }
+      if (ts.isCallExpression(node) && /(?:^|\.)fromCharCode$|(?:^|\.)fromCodePoint$/.test(node.expression.getText(source))) note(node);
+    });
+    expect(hits).toEqual([]);
+  });
+
+  it("o Vale Quatro, a meta e o carregador do jogo: nada muda o que o motor compartilhado calcula, só de acordo com o navegador", () => {
+    // A tabela de pontos do truco, pelas chaves e pelos valores (uma lista de valores sozinha não vê chaves deslocadas).
+    expect(TRUCO_POINTS).toEqual({ 1: 1, 2: 2, 3: 3, 4: 4 });
+    expect(Object.keys(TRUCO_POINTS)).toEqual(["1", "2", "3", "4"]);
+    expect(Object.getOwnPropertyNames(TRUCO_POINTS)).toEqual(["1", "2", "3", "4"]);
+    expect(TARGET_1V1).toBe(12);
+    // O motor compartilhado dá o mesmo resultado em qualquer ambiente: não consulta janela, documento, navegador nem armazenamento.
+    const engineFile = sources.get("shared/gameEngine.ts") as ts.SourceFile;
+    const environment: string[] = [];
+    walk(engineFile, node => {
+      if (ts.isIdentifier(node) && /^(?:window|document|navigator|localStorage|sessionStorage|location|process|self)$/.test(node.text)) environment.push(node.text);
+    });
+    expect(environment).toEqual([]);
+    // Ninguém escreve nessas tabelas de dentro do próprio arquivo, por nome ou por colchetes (`TRUCO_POINTS[4] = 9`).
+    expect(writeTargets(engineFile).filter(item => item.path !== null && /^(?:TRUCO_POINTS|TARGET_1V1|TT_TP|TT_TN)(?:[.[]|$)/.test(item.path))).toEqual([]);
+
+    // O carregador põe o jogo na página por `script.src` e só: não busca o texto para reescrevê-lo nem executa texto.
+    const loader = sources.get("client/src/game/legacyRuntime.ts") as ts.SourceFile;
+    const loaderNames: string[] = [];
+    walk(loader, node => {
+      if (ts.isIdentifier(node) && /^(?:fetch|eval|Function|Blob|createObjectURL|innerHTML|outerHTML|insertAdjacentHTML|text|textContent|innerText|split|replace|join|XMLHttpRequest)$/.test(node.text)) loaderNames.push(node.text);
+    });
+    expect(loaderNames).toEqual([]);
+    expect(loader.getText()).toContain('script.src = "/game-runtime.js";');
+    // A configuração de build não mexe no jogo depois de copiado: os ganchos são só estes dois e o jogo nem aparece no arquivo.
+    const hooks: string[] = [];
+    walk(sources.get("vite.config.ts") as ts.SourceFile, node => {
+      if (ts.isIdentifier(node) && /^(?:closeBundle|writeBundle|generateBundle|renderChunk|transform|load|resolveId|buildStart|buildEnd|handleHotUpdate|configResolved|configurePreviewServer|transformIndexHtml|configureServer)$/.test(node.text)) hooks.push(node.text);
+    });
+    expect(hooks.sort()).toEqual(["configureServer", "transformIndexHtml"]);
+    expect(readFileSync(resolve(root, "vite.config.ts"), "utf8")).not.toMatch(/game-runtime/);
+  });
+
+  it("a Home só lê o aparelho e só escreve na tela: toda gravação do módulo, listada", () => {
+    const home = sources.get("client/src/game/homeLive.ts") as ts.SourceFile;
+    const written: Record<string, number> = {};
+    for (const item of writeTargets(home)) {
+      const label = `${item.path ?? "(sem caminho)"}:${item.via}`;
+      written[label] = (written[label] ?? 0) + 1;
+    }
+    // Só variáveis do próprio módulo (`frame`, `stopped`, `midnight`, `parsed`, `level`), o modelo que ele mesmo monta (`model.*`) e os
+    // três campos da tela que ele escreve (`textContent`, `hidden`, a largura da barra). Nada em `window`, `document`, `localStorage`,
+    // nem em campo com nome do jogo: uma gravação nova (ou um apelido do armazenamento com `area.truco_hist = ...`) quebra aqui.
+    expect(sortedObject(written)).toEqual({
+      "frame:assign": 2,
+      "level:update": 2,
+      "midnight:assign": 2,
+      "model.guest:assign": 1,
+      "model.helloName:assign": 1,
+      "model.last:assign": 1,
+      "model.stats:assign": 1,
+      "model.xp:assign": 1,
+      "node.hidden:assign": 1,
+      "node.textContent:assign": 1,
+      "nodes.xpFill.style.width:assign": 1,
+      "parsed:assign": 2,
+      "stopped:assign": 1,
+    });
+    // E as chamadas que mudariam a página, o armazenamento ou a rede: só o atributo `data-res` do próprio nó do resultado.
+    const effects: string[] = [];
+    walk(home, node => {
+      if (ts.isCallExpression(node) && /(?:^|\.)(?:setAttribute|setItem|removeItem|clear|dispatchEvent|postMessage|appendChild|insertAdjacentHTML|replaceChildren|remove|append|prepend|fetch|sendBeacon|open|write)$/.test(node.expression.getText(home))) {
+        effects.push(`${node.expression.getText(home)}(${node.arguments[0]?.getText(home) ?? ""})`);
+      }
+    });
+    expect(effects).toEqual(['nodes.lastResult.setAttribute("data-res")']);
+    // O armazenamento aparece uma só vez, como leitura direta, sem apelido: `window.localStorage.getItem(key)`.
+    const uses: string[] = [];
+    walk(home, node => {
+      if (ts.isIdentifier(node) && node.text === "localStorage") uses.push(node.parent.parent.parent.getText(home));
+    });
+    expect(uses).toEqual(["window.localStorage.getItem(key)"]);
+  });
+
+  it("o service worker só cuida de notificações: não intercepta nem reescreve nenhuma resposta, o jogo chega como está", () => {
+    const worker = sources.get("client/public/sw.js") as ts.SourceFile;
+    const events: string[] = [];
+    const names = new Set<string>();
+    walk(worker, node => {
+      if (ts.isCallExpression(node) && accessPath(node.expression) === "self.addEventListener" && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) events.push(node.arguments[0].text);
+      if (ts.isIdentifier(node)) names.add(node.text);
+    });
+    expect(events).toEqual(["install", "activate", "push", "notificationclick"]);
+    for (const forbidden of ["fetch", "respondWith", "caches", "importScripts", "Response", "XMLHttpRequest", "eval", "Function"]) expect(names.has(forbidden), forbidden).toBe(false);
+  });
+
+  it("a página e a marcação do jogo não têm script de fora nem botão que chame o jogo por baixo: o texto dos onclick, já decodificado", () => {
+    // A página: só o script que carrega o aplicativo, por arquivo (nada embutido no texto da página).
+    const page = readFileSync(resolve(root, "client/index.html"), "utf8");
+    expect([...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)].map(match => [match[1].trim(), match[2].trim()])).toEqual([['type="module" src="/src/main.tsx"', ""]]);
+    expect(page).not.toMatch(/\son[a-z]+\s*=/i);
+    // A marcação: nenhum `<script`, `javascript:`, `<iframe`, `srcdoc`...; e nenhum manipulador (onclick, oninput...) mexe no placar, no perfil, no
+    // armazenamento ou no fim da partida, nem escreve o nome por entidade (`end&#71;ame`), que o navegador decodifica antes de executar.
+    expect(legacyMarkup).not.toMatch(/<script|javascript:|<iframe|<object|<embed|srcdoc|<base\b|http-equiv=/i);
+    const decode = (text: string): string =>
+      text
+        .replace(/&#x([0-9a-f]+);?/gi, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&#(\d+);?/g, (_, dec: string) => String.fromCodePoint(Number(dec)))
+        .replace(/&quot;/g, '"')
+        .replace(/&apos;/g, "'")
+        .replace(/&lt;/g, "<")
+        .replace(/&gt;/g, ">")
+        .replace(/&amp;/g, "&");
+    const handlers = [...legacyMarkup.matchAll(/\son([a-z]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/gi)].map(match => ({ event: match[1], raw: match[2] ?? match[3], code: decode(match[2] ?? match[3]) }));
+    expect(handlers.length).toBeGreaterThan(100);
+    expect(handlers.filter(item => item.raw !== item.code).map(item => item.raw)).toEqual([]); // nenhum com entidade: o que está escrito é o que roda
+    const wanted = /TT_[A-Za-z]+|endGame|saveMatchHistory|saveGameState|checkSavedGame|applyNetMove|loadLocalHistory|\bsaveP\b|truco_|localStorage|sessionStorage|\beval\b|Function|constructor|__proto__|\.score\b|\bscore\b/;
+    expect(handlers.filter(item => wanted.test(item.code)).map(item => item.code)).toEqual([]);
+  });
 });
 
 describe("data da última partida", () => {
@@ -1682,6 +2162,36 @@ describe("data da última partida", () => {
       // E a meia-noite local de depois, com o relógio andando, também é calculada pelo calendário.
       expect(msUntilNextDay(sunday)).toBe(new Date(2026, 2, 9, 0, 0, 0).getTime() - sunday + 1000);
       expect(msUntilNextDay(sunNov)).toBe(new Date(2026, 10, 2, 0, 0, 0).getTime() - sunNov + 1000);
+    } finally {
+      if (before === undefined) delete process.env.TZ;
+      else process.env.TZ = before;
+    }
+  });
+
+  it("o dia é o do calendário local do aparelho, não o de Greenwich (fusos a oeste e a leste)", () => {
+    const before = process.env.TZ;
+    try {
+      // A oeste (UTC−3): 23h00 de sexta é 02h00 de sábado em UTC; 00h30 de sábado é 03h30 em UTC.
+      // Em UTC os dois cairiam no mesmo dia; no calendário do aparelho são dois dias seguidos.
+      process.env.TZ = "America/Sao_Paulo";
+      expect(new Date(2026, 10, 20, 12).getTimezoneOffset()).toBe(180);
+      const lateFriday = new Date(2026, 10, 20, 23, 0).getTime();
+      const earlySaturday = new Date(2026, 10, 21, 0, 30).getTime();
+      expect(new Date(lateFriday).getUTCDate()).toBe(new Date(earlySaturday).getUTCDate());
+      expect(dayLabel(lateFriday, earlySaturday)).toBe("ontem");
+      expect(homeModel(input({ now: earlySaturday, historyRaw: JSON.stringify([{ ts: lateFriday, charName: "Prenda", charAv: "👩", score: "12×5", result: "win" }]) })).last?.when).toBe(
+        "Última contra os gaudérios · ontem",
+      );
+      // A leste (UTC+9): 08h00 de sábado é 23h00 de sexta em UTC; 10h00 de sábado é 01h00 de sábado em UTC.
+      // Em UTC seriam dias diferentes; no calendário do aparelho é o mesmo dia.
+      process.env.TZ = "Asia/Tokyo";
+      expect(new Date(2026, 10, 20, 12).getTimezoneOffset()).toBe(-540);
+      const morning = new Date(2026, 10, 21, 8, 0).getTime();
+      const midMorning = new Date(2026, 10, 21, 10, 0).getTime();
+      expect(new Date(morning).getUTCDate()).not.toBe(new Date(midMorning).getUTCDate());
+      expect(dayLabel(morning, midMorning)).toBe("hoje");
+      // E na meia-noite do aparelho, a virada é a dele.
+      expect(msUntilNextDay(midMorning)).toBe(new Date(2026, 10, 22, 0, 0, 0).getTime() - midMorning + 1000);
     } finally {
       if (before === undefined) delete process.env.TZ;
       else process.env.TZ = before;
@@ -1895,6 +2405,37 @@ describe("o que a Home pode mostrar", () => {
     expect(one.xp).toEqual({ pct: 100, text: "Falta 1 ponto pro nível 3" });
   });
 
+  it("o ponto de milhar entra de três em três, em todos os grupos (999, 1.000, 12.345, 1.234.567)", () => {
+    const show = (wins: number, streak: number) =>
+      homeModel(
+        input({
+          levelText: String(levelOf(0)),
+          winsText: `${wins}v`,
+          profileRaw: JSON.stringify({ xp: 0, wins, games: wins + 5, streak }),
+        }),
+      ).stats;
+    expect(show(999, 0)?.wins).toBe("999");
+    expect(show(1000, 1000)).toMatchObject({ wins: "1.000", streak: "1.000" });
+    expect(show(123456, 100000)).toMatchObject({ wins: "123.456", streak: "100.000" });
+    expect(show(1234567, 1234567)).toMatchObject({ wins: "1.234.567", streak: "1.234.567" });
+    expect(show(123456789, 23456789)).toMatchObject({ wins: "123.456.789", streak: "23.456.789" });
+    // Os pontos que faltam e o nível, no cartão e no resumo do aparelho, usam a mesma regra.
+    const big = homeModel(
+      input({ levelText: String(levelOf(1_000_000)), winsText: "0v", profileRaw: JSON.stringify({ xp: 1_000_000, wins: 0, games: 1 }) }),
+    );
+    const dots = (n: number) => {
+      const digits = String(n);
+      let out = "";
+      for (let i = 0; i < digits.length; i++) out += (i > 0 && (digits.length - i) % 3 === 0 ? "." : "") + digits[i];
+      return out;
+    };
+    expect(big.xp?.text).toBe(`Faltam ${dots(300 * levelOf(1_000_000) ** 2 - 1_000_000)} pontos pro nível ${levelOf(1_000_000) + 1}`);
+    const guest = homeModel(
+      input({ logged: false, levelText: "1", winsText: "1234567v", profileRaw: JSON.stringify({ xp: 100, wins: 1234567, games: 2000000 }) }),
+    );
+    expect(guest.guest).toBe("Neste aparelho: nível 1 · 1.234.567 vitórias contra os gaudérios.");
+  });
+
   it("concorda no singular: 1 vitória e 1 seguida", () => {
     const one = homeModel(
       input({
@@ -2050,6 +2591,50 @@ describe("escrever na tela", () => {
     expect(nodes.lastBox.hidden).toBe(true);
     expect(() => paint(homeModel(input()), {})).not.toThrow();
   });
+
+  it("falta qualquer nó que o bloco precisa: o bloco inteiro some e nada dele é escrito pela metade", () => {
+    // Cada bloco só aparece quando TODOS os nós de que depende existem; o resto (rótulos, caixa) é opcional.
+    const needs = {
+      xpBox: ["xpFill", "xpText"],
+      statsBox: ["wins", "rate", "streak"],
+      lastBox: ["lastScore", "lastResult", "lastVersus"],
+    } as const;
+    const watched = ["xpFill", "xpText", "wins", "rate", "streak", "winsLabel", "streakLabel", "lastWhen", "lastScore", "lastResult", "lastVersus", "lastAvatar"] as const;
+    for (const [box, required] of Object.entries(needs)) {
+      for (const gone of required) {
+        for (const how of [null, undefined]) {
+          const nodes = allNodes();
+          // Já estava na tela: se o módulo não esconder, o teste vê.
+          (nodes as unknown as Record<string, Paintable>)[box].hidden = false;
+          const before = Object.fromEntries(watched.map(key => [key, nodes[key].textContent]));
+          const partial = { ...nodes, [gone]: how } as HomeNodes;
+          paint(homeModel(input()), partial);
+          expect((nodes as unknown as Record<string, Paintable>)[box].hidden, `${box} sem ${gone} (${how})`).toBe(true);
+          // Nenhum dos outros nós do bloco foi escrito pela metade.
+          for (const key of watched) {
+            if (key === gone) continue;
+            const inBlock = (box === "xpBox" && key.startsWith("xp")) || (box === "statsBox" && ["wins", "rate", "streak", "winsLabel", "streakLabel"].includes(key)) || (box === "lastBox" && key.startsWith("last"));
+            if (inBlock) expect(nodes[key].textContent, `${box} sem ${gone}: ${key}`).toBe(before[key]);
+          }
+        }
+      }
+    }
+    // O que é opcional pode faltar sem esconder o bloco nem lançar erro.
+    const optional = { xpBox: [], statsBox: ["winsLabel", "streakLabel"], lastBox: ["lastWhen", "lastAvatar"] } as const;
+    for (const [box, list] of Object.entries(optional)) {
+      for (const gone of list) {
+        const nodes = allNodes();
+        const partial = { ...nodes, [gone]: null } as HomeNodes;
+        expect(() => paint(homeModel(input()), partial)).not.toThrow();
+        expect((nodes as unknown as Record<string, Paintable>)[box].hidden, `${box} sem ${gone}`).toBe(false);
+      }
+    }
+    // Sem a caixa do bloco, os números ainda são escritos nos nós que existem e nada lança erro.
+    const noBoxes = allNodes();
+    expect(() => paint(homeModel(input()), { ...noBoxes, xpBox: null, statsBox: undefined, lastBox: null })).not.toThrow();
+    expect(noBoxes.wins.textContent).toBe("7");
+    expect(noBoxes.lastScore.textContent).toBe("12 × 8");
+  });
 });
 
 describe("ligar na Home montada", () => {
@@ -2089,7 +2674,8 @@ describe("ligar na Home montada", () => {
       "hm-last-av": el(),
       "hm-guest-prof": el(),
     };
-    const root = { querySelector: (selector: string) => els[selector.slice(1)] ?? null };
+    // Só acha por id (`#id`): um seletor de classe (`.id`), de tag ou sem prefixo não acha nada, como no navegador.
+    const root = { querySelector: (selector: string) => (/^#[a-z0-9-]+$/i.test(selector) ? els[selector.slice(1)] ?? null : null) };
     return { els, root: root as unknown as ParentNode };
   }
 
@@ -2207,6 +2793,84 @@ describe("ligar na Home montada", () => {
     expect(els["hm-hello-name"].textContent).toBe("vivente");
     expect(els["hm-guest-prof"].hidden).toBe(false);
     expect(els["hm-guest-prof"].textContent).toBe("Neste aparelho: nível 2 · 7 vitórias contra os gaudérios.");
+    stop();
+  });
+
+  it("cada número vai para o seu próprio elemento, com valores todos diferentes", () => {
+    fakeBrowser({
+      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+      truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+    });
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["hcl-name"].textContent = "Maria da Silva";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    const shown = (id: string) => ({ text: els[id].textContent, hidden: els[id].hidden });
+    // Tudo o que a Home escreve, elemento por elemento: um nó ligado ao id errado muda este quadro.
+    expect(Object.fromEntries(Object.keys(els).map(id => [id, shown(id)]))).toEqual({
+      "home-auth-logged": { text: "", hidden: true },
+      "home-auth-cta": { text: "", hidden: true },
+      "pb-lv": { text: "2", hidden: true },
+      "pb-wins": { text: "7v", hidden: true },
+      "hcl-name": { text: "Maria da Silva", hidden: true },
+      "hm-hello-name": { text: "Maria", hidden: true },
+      "hm-xp": { text: "", hidden: false },
+      "hm-xp-fill": { text: "", hidden: true },
+      "hm-xp-txt": { text: "Faltam 450 pontos pro nível 3", hidden: true },
+      "hm-stats": { text: "", hidden: false },
+      "hm-wins": { text: "7", hidden: true },
+      "hm-wins-lb": { text: "vitórias", hidden: true },
+      "hm-rate": { text: "70%", hidden: true },
+      "hm-streak": { text: "3", hidden: true },
+      "hm-streak-lb": { text: "seguidas", hidden: true },
+      "hm-last": { text: "", hidden: false },
+      "hm-last-when": { text: "Última contra os gaudérios · hoje", hidden: true },
+      "hm-last-score": { text: "12 × 8", hidden: true },
+      "hm-last-res": { text: "Vitória", hidden: true },
+      "hm-last-vs": { text: "contra Gauchão, neste aparelho", hidden: true },
+      "hm-last-av": { text: "🤠", hidden: true },
+      "hm-guest-prof": { text: "", hidden: true },
+    });
+    expect(els["hm-xp-fill"].style.width).toBe("50%");
+    expect(els["hm-last-res"].attrs["data-res"]).toBe("win");
+    // Os elementos que o jogo é dono não ganham atributo nem largura da Home.
+    for (const id of ["pb-lv", "pb-wins", "hcl-name", "home-auth-logged", "home-auth-cta"]) expect(els[id].attrs, id).toEqual({});
+    stop();
+  });
+
+  it("lê o aparelho de novo a cada desenho: a última partida e o perfil de agora, não os da instalação", () => {
+    const storage: Record<string, string> = {
+      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
+      truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
+    };
+    const browser = fakeBrowser(storage);
+    const { els, root } = fakeHome();
+    els["pb-lv"].textContent = "2";
+    els["pb-wins"].textContent = "7v";
+    els["home-auth-logged"].style.display = "block";
+    const stop = installHomeLive(root);
+    expect(els["hm-last-score"].textContent).toBe("12 × 8");
+    expect(els["hm-last-res"].textContent).toBe("Vitória");
+    // O jogo grava uma derrota: o perfil e o histórico do aparelho mudam, e o jogo reescreve nível e vitórias.
+    storage.truco_P5 = JSON.stringify({ xp: 780, wins: 7, games: 11, streak: 0, losses: 1 });
+    storage.truco_hist = JSON.stringify([{ ts: Date.now(), charName: "Prenda", charAv: "👩", score: "10×12", result: "lose" }]);
+    els["pb-wins"].textContent = "7v ";
+    browser.observers[0].fire();
+    browser.runFrames();
+    expect(els["hm-last-score"].textContent).toBe("10 × 12");
+    expect(els["hm-last-res"].textContent).toBe("Derrota");
+    expect(els["hm-last-vs"].textContent).toBe("contra Prenda, neste aparelho");
+    expect(els["hm-last-av"].textContent).toBe("👩");
+    expect(els["hm-rate"].textContent).toBe("64%");
+    expect(els["hm-streak"].textContent).toBe("0");
+    expect(els["hm-xp-txt"].textContent).toBe("Faltam 420 pontos pro nível 3");
+    // E quando o histórico some do aparelho, a partida some da tela.
+    delete storage.truco_hist;
+    browser.observers[0].fire();
+    browser.runFrames();
+    expect(els["hm-last"].hidden).toBe(true);
     stop();
   });
 

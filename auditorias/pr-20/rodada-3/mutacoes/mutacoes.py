@@ -323,9 +323,10 @@ if os.environ.get('TESTES_ANTIGOS'):
     old=subprocess.run(['git','show',os.environ['TESTES_ANTIGOS']+':client/src/game/homeLive.test.ts'],cwd=R,capture_output=True,text=True,check=True).stdout
     open(SCR+'/client/src/game/homeLive.test.ts','w',encoding='utf8').write(old)
     print('testes de',os.environ['TESTES_ANTIGOS'],'no lugar dos atuais',flush=True)
-failed,names,out=vitest(SCR,['client/src/game'])
-print('base na cópia:',failed,'falhas',flush=True)
-assert failed==0, out[-2000:]
+if not os.environ.get('SO_SINTAXE'):
+    failed,names,out=vitest(SCR,['client/src/game'])
+    print('base na cópia:',failed,'falhas',flush=True)
+    assert failed==0, out[-2000:]
 for m in selected:
     name,path,old,new,opt=m
     cwd=opt.get('cwd',SCR)
@@ -337,6 +338,21 @@ for m in selected:
         res.append((name,'OBSOLETO'))
         continue
     open(path,'w',encoding='utf8').write(t)
+    if os.environ.get('SO_SINTAXE'):
+        # SO_SINTAXE=1: não roda teste nenhum, só confere que o mutante é código válido (um mutante que nem compila "morre" pelo motivo errado)
+        try:
+            if path.endswith('.js'):
+                # script clássico, como o navegador lê o jogo (o `node --check` leria como módulo e recusaria a função declarada duas vezes)
+                r=subprocess.run(['node','-e',"new (require('vm').Script)(require('fs').readFileSync(process.argv[1],'utf8'))",path],capture_output=True,text=True)
+            else:
+                loader={'.ts':'ts','.tsx':'tsx','.css':'css'}[os.path.splitext(path)[1]]
+                r=subprocess.run([R+'/node_modules/.bin/esbuild','--loader='+loader,'--log-level=error'],input=open(path,encoding='utf8').read(),capture_output=True,text=True)
+            status='SINTAXE-OK' if r.returncode==0 else 'SINTAXE-ERRO'
+            print(f'{status:12} {name}  {(r.stderr or "")[:160]!r}' if r.returncode else f'{status:12} {name}',flush=True)
+            res.append((name,status))
+        finally:
+            open(path,'w',encoding='utf8').write(orig)
+        continue
     try:
         failed,names,out=vitest(cwd,files)
     finally:
