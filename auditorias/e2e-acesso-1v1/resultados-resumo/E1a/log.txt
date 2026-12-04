@@ -1,0 +1,61 @@
+{"par": 1, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 72.9, "carga1min": 0.08} carta-sem-imagem
+{"par": 1, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.4, "carga1min": 0.41}
+{"par": 2, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 60.9, "carga1min": 0.8}
+{"par": 2, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 69.9, "carga1min": 1.87} carta-sem-imagem
+{"par": 3, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 55.7, "carga1min": 1.52} carta-sem-imagem
+{"par": 3, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 65.8, "carga1min": 1.17}
+{"par": 4, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.2, "carga1min": 1.24}
+{"par": 4, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.2, "carga1min": 2.26}
+{"par": 5, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 80.5, "carga1min": 1.41} carta-sem-imagem
+{"par": 5, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 51.3, "carga1min": 1.52}
+{"par": 6, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 56.8, "carga1min": 1.21}
+{"par": 6, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 76.0, "carga1min": 1.5} carta-sem-imagem
+{"par": 7, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 73.2, "carga1min": 1.37} carta-sem-imagem
+{"par": 7, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.0, "carga1min": 1.58}
+{"par": 8, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.0, "carga1min": 1.03}
+{"par": 8, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 67.2, "carga1min": 0.95}
+{"par": 9, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 68.7, "carga1min": 3.01}
+{"par": 9, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 66.8, "carga1min": 2.94}
+{"par": 10, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 57.5, "carga1min": 1.89}
+{"par": 10, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.4, "carga1min": 2.04}
+{"par": 11, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 55.8, "carga1min": 2.86}
+{"par": 11, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 50.2, "carga1min": 2.3}
+{"par": 12, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 57.9, "carga1min": 2.03}
+{"par": 12, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 62.5, "carga1min": 1.81}
+{"par": 13, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 69.5, "carga1min": 1.91} carta-sem-imagem
+{"par": 13, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 51.6, "carga1min": 1.4}
+{"par": 14, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.9, "carga1min": 1.03}
+{"par": 14, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 60.3, "carga1min": 0.9}
+{"par": 15, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 74.3, "carga1min": 0.85} carta-sem-imagem
+{"par": 15, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.5, "carga1min": 1.66}
+{"par": 16, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 55.4, "carga1min": 0.98}
+{"par": 16, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.5, "carga1min": 0.59}
+{"par": 17, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 56.1, "carga1min": 1.24}
+{"par": 17, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 46.1, "carga1min": 1.25}
+{"par": 18, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.2, "carga1min": 2.32}
+{"par": 18, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 66.5, "carga1min": 3.06}
+{"par": 19, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 69.1, "carga1min": 1.65} carta-sem-imagem
+{"par": 19, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 66.4, "carga1min": 1.22}
+{"par": 20, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 67.8, "carga1min": 1.32}
+{"par": 20, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 66.0, "carga1min": 0.88} carta-sem-imagem
+{"par": 21, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.5, "carga1min": 0.77}
+{"par": 21, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 56.2, "carga1min": 1.07}
+{"par": 22, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 62.3, "carga1min": 1.35}
+{"par": 22, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 82.0, "carga1min": 1.13} carta-sem-imagem
+{"par": 23, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 59.7, "carga1min": 1.41}
+{"par": 23, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.0, "carga1min": 2.33}
+{"par": 24, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 67.7, "carga1min": 1.71}
+{"par": 24, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 50.7, "carga1min": 1.34}
+{"par": 25, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 60.6, "carga1min": 1.07}
+{"par": 25, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.0, "carga1min": 1.27}
+{"par": 26, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 64.9, "carga1min": 1.39}
+{"par": 26, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 81.5, "carga1min": 1.28} carta-sem-imagem
+{"par": 27, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 51.7, "carga1min": 2.04}
+{"par": 27, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 64.6, "carga1min": 1.94}
+{"par": 28, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 64.2, "carga1min": 1.71}
+{"par": 28, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 70.8, "carga1min": 1.61} carta-sem-imagem
+{"par": 29, "lado": "original", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 77.1, "carga1min": 1.34} carta-sem-imagem
+{"par": 29, "lado": "novo", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 62.6, "carga1min": 1.01}
+{"par": 30, "lado": "novo", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 66.6, "carga1min": 1.06}
+{"par": 30, "lado": "original", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 67.7, "carga1min": 1.08} carta-sem-imagem
+FIM
