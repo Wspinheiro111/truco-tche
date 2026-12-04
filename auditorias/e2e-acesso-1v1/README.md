@@ -1,22 +1,24 @@
 # `e2e-acesso-1v1` — estabilizar o teste e medir se a Home do PR #20 o piora
 
 Este PR muda **um** arquivo executável, `scripts/e2e-acesso-1v1.py` (o teste de navegador de acesso, Gauchão, carta sem imagem e
-online 1×1), e acrescenta a medição que o parecer do GPT pediu sobre o PR #20 (P2-20-04: "a regressão do online 1×1 não está
-demonstrada; a `main` também falha"). Não toca em jogo, motor, servidor, Home, cartas, regras, banco nem dependências.
+online 1×1), e acrescenta a medição que o parecer do GPT pediu sobre o PR #20 (achado P2-20-04, em paráfrase: a ausência de regressão do
+online 1×1 não estava demonstrada, e a `main` também falha; o texto do parecer não está neste repositório). Não toca em jogo, motor,
+servidor, Home, cartas, regras, banco nem dependências.
 **Nada aqui é nota de mim mesmo**: são o que se mediu, como, e o que não se pode afirmar.
 
-Origem: `main` `78f16dcb3952c277089c977082a300fed926b9df`. O protocolo (`PROTOCOLO.md`) foi commitado **antes** de qualquer medição
-(commit `f6748d69e58a401dbe327a3116bf2296dbf915e9`) e não foi alterado depois.
+Origem: `main` `78f16dcb3952c277089c977082a300fed926b9df`. O protocolo (`PROTOCOLO.md`) foi commitado antes de qualquer uma das 204 execuções
+deste relatório (commit `f6748d69e58a401dbe327a3116bf2296dbf915e9`) e não foi alterado depois. Diagnósticos exploratórios anteriores existiam
+(as três séries da rodada 2 do PR #20 e `diag_original.py`) e não fazem parte do desenho.
 
 ## 1. O que o script novo muda (e o que não muda)
 
 | Mudança | Por quê |
 |---|---|
-| Espera a primeira mão (`TT_G.handNo >= 1` e três cartas na mesa) antes de injetar a mão sintética do passo "carta sem imagem" | O jogo adia a primeira distribuição até a lista de patrocinadores responder (`sponsorSlots.ts`, `dealWrapper`, 25 a 35 ms) e essa distribuição **sobrescreve** a mão injetada. O teste injetava cedo demais. Causa estudada na rodada 2 do PR #20 (`auditorias/pr-20/rodada-2/estabilidade/` naquele PR) |
-| No "online 1×1", antes de conferir o histórico das vazas, espera o estado oficial e a etiqueta da 1ª vaza | Conferir o histórico antes de o estado chegar leu `[]`; passa a esperar o mesmo que o jogador espera, sem alargar o que se aceita |
-| Registro de voo por execução (sala, mão, `roundWins`, eventos recebidos e enviados, reconexões, renderizações, estado do histórico), gravado quando falha (`DIAG_DIR`) ou sempre (`DIAG_SEMPRE=1`) | Separar atraso de desenho, perda de informação e divergência de ordem |
+| Espera a primeira mão (`TT_G.handNo >= 1` e três cartas na mão do jogador, `#p-hand .hc`) antes de injetar a mão sintética do passo "carta sem imagem" | O jogo adia a primeira distribuição até a lista de patrocinadores responder (`sponsorSlots.ts`, `dealWrapper`, 25 a 35 ms) e essa distribuição **sobrescreve** a mão injetada. O teste injetava cedo demais. Causa estudada na rodada 2 do PR #20 (`auditorias/pr-20/rodada-2/estabilidade/` naquele PR) |
+| No "online 1×1", antes de conferir o histórico das vazas, espera o estado oficial e a etiqueta da 1ª vaza (`settle`: a página alcançar o estado do anfitrião, até 15 s). São **quatro** pontos de espera: antes da recarga do passo "reconexão com uma carta na mesa", antes da recarga depois da 1ª vaza, antes da queda e depois da reconexão | Conferir o histórico antes de o estado chegar leu `[]`; passa a esperar o mesmo que o jogador espera. As expressões das asserções não mudam, mas a leitura depois da reconexão passa a acontecer depois dessa espera: um histórico que volta atrás e se corrige dentro dela já não é visto por aquela asserção. "Sem alargar o que se aceita" é um julgamento, não uma medida |
+| Registro de voo **do passo "online 1×1"** (sala, mão, `roundWins`, eventos recebidos e enviados, reconexões, renderizações, estado do histórico), gravado em `DIAG_DIR` quando o passo falha, ou também quando passa se `DIAG_SEMPRE=1` (que precisa de `DIAG_DIR`) | Separar atraso de desenho, perda de informação e divergência de ordem. `comparar.py` define `DIAG_DIR` em toda execução e `DIAG_SEMPRE` em nenhuma: só as falhas foram gravadas (um registro, o do par 17 do E2) |
 
-**Não muda:** nenhuma asserção foi removida ou afrouxada; `TIMEOUT` continua 15 000 ms; histórico incompleto continua reprovando;
+**Não muda:** nenhuma expressão de asserção foi removida ou afrouxada; `TIMEOUT` continua 15 000 ms; histórico incompleto continua reprovando;
 nenhuma regra do jogo é tocada. O script antigo está guardado, sem alteração, em `auditorias/e2e-acesso-1v1/scripts/e2e-acesso-1v1.original.py`, para a comparação.
 
 ## 2. Como se mediu (resumo; o protocolo completo está em `PROTOCOLO.md`)
@@ -33,7 +35,7 @@ nenhuma regra do jogo é tocada. O script antigo está guardado, sem alteração
 
 | Id | Lado A | Lado B | Pares | Para responder |
 |---|---|---|---|---|
-| E1a | script original na `main` | script novo na `main` | 30 | o script novo é mais estável? (máquina quieta) |
+| E1a | script original na `main` | script novo na `main` | 30 | o script novo é mais estável? (sem carga forçada; máquina não isolada, ver seção 6) |
 | E2 | script novo na `main` | script novo no `integrado` | 30 | **regressão (principal)** |
 | E3 | script original na `main` | script original no `integrado` | 30 | regressão com o teste que o parecer citava |
 | E1b | script original na `main` | script novo na `main` | 12, com 4 processos ocupando a CPU | a diferença aparece sob estresse? (exploratório) |
@@ -44,7 +46,7 @@ Tabelas de `ferramentas/resumo.py` sobre `resultados.jsonl` (cópias em `resulta
 **204 execuções** (E1a 60, E2 60, E3 60, E1b 24). Nenhuma foi invalidada (o servidor sempre subiu; o banco sempre ficou com 33 tabelas e 0 linhas),
 nenhuma foi repetida e nenhuma falha foi descartada.
 
-### E1a — o script novo é mais estável? (`original` × `novo`, os dois na `main`, máquina quieta, 30 pares)
+### E1a — o script novo é mais estável? (`original` × `novo`, os dois na `main`, sem carga forçada, máquina não isolada: carga mediana 1,36 e máxima 3,06; ver seção 6; 30 pares)
 
 | | passou inteira | "carta sem imagem" | "online 1×1" |
 |---|---|---|---|
@@ -62,7 +64,7 @@ Quem rodou primeiro não explica: novo 15/15 em 1º e 15/15 em 2º; original 7/1
 | integrado | 29/30 (96,7%; IC 83–99%) | 30/30 | 30/30 | 29/30 |
 
 Pares: 29 ambos passaram, **1 só a main passou**, 0 só o integrado passou; **p = 1,000**. A única falha é a do par 17 (`integrado`, 2º lugar), no "online 1×1":
-`1v1 p2: vaza 2 sem a etiqueta certa logo após o resultado: tags ['1ª vaza: tua']`. A causa está lida no registro de voo (seção 4): **não é perda de informação e não passa pela Home**.
+`1v1 p2: vaza 2 sem a etiqueta certa logo após o resultado: {'n': 2, …, 'hand': 'p2', 'reloads': 0, 'tags': ['1ª vaza: tua']}` (as reticências marcam o corte). A causa está lida no registro de voo (seção 4): **não é perda de informação**; o código que a produz (servidor e `game-runtime.js`) é byte a byte igual nos dois builds, e esta amostra não separa um build do outro.
 
 ### E3 — regressão com o script original (o teste que o parecer citava; `main` × `integrado`, 30 pares)
 
@@ -73,7 +75,7 @@ Pares: 29 ambos passaram, **1 só a main passou**, 0 só o integrado passou; **p
 
 Pares (execução inteira): 12 ambos passaram, 7 só o integrado passou, 7 só a main passou, 4 ambos falharam; **p = 1,000**. "Carta sem imagem" falhou 10 vezes em cada lado (a oscilação conhecida
 do script original). "Online 1×1": falhou 1 vez na `main` (par 14) e 2 no `integrado` (pares 14 e 23); os três com `antes da queda, a 1ª vaza deveria estar no histórico: []`. O par 14 falhou **nos dois lados**.
-Quem roda em 2º lugar falha mais com o script original, nos dois lados (passou 14/30 em 2º contra 24/30 em 1º), e é por isso que a ordem foi alternada.
+No E3, quem rodou em 2º lugar passou menos com o script original: 14/30 contra 24/30 em 1º (`main` 8/15 contra 11/15; `integrado` 6/15 contra 13/15; Fisher exato bilateral p = 0,015, análise feita **depois** dos dados, fora do protocolo e sem correção para comparações múltiplas). No E1a, com o mesmo script, não apareceu (7/15 em 1º e 8/15 em 2º), então não se generaliza, e a causa do efeito é desconhecida (a carga do minuto não difere por posição). O protocolo alterna a ordem dos pares, e por isso o efeito cai igualmente nos dois lados.
 
 ### E1b — o mesmo, sob carga (`original` × `novo`, ambos na `main`, 12 pares, 4 processos ocupando a CPU; exploratório)
 
@@ -88,28 +90,29 @@ Quem roda em 2º lugar falha mais com o script original, nos dois lados (passou 
 
 | Falha | Onde | Quantas | Causa | Classe | Como se sabe |
 |---|---|---|---|---|---|
-| "carta sem imagem" (tempo limite ou `imagem:` vazia) | script original: E1a 15, E3 20 (10 + 10), E1b 8 | 43 | a primeira distribuição (adiada pelo `dealWrapper` até a lista de patrocinadores responder) sobrescreve a mão que o teste injetou | **script** | com a espera pela primeira mão, **0 falhas em 102 execuções** do script novo (E1a 30, E2 60, E1b 12) contra 43 de 102 do original (E1a 30, E3 60, E1b 12); só no E1a, pareado, 15 × 0, p = 0,00006. O mesmo nas duas versões do app: E3, 20/30 nos dois |
-| `antes da queda, a 1ª vaza deveria estar no histórico: []` | script original, E3: `main` 1, `integrado` 2 | 3 | o teste lê o histórico antes do estado oficial chegar à página | **script, provável** | o script novo espera o estado e a etiqueta e tem **0 falhas desse tipo em 102 execuções**; o original não grava registro de voo, então não há prova direta |
+| "carta sem imagem" (tempo limite de 15 s em 40 das 43; em 3 das 43 a asserção `imagem:` achou o 7 de Espadas **com** a arte, `failed False, caption False, art True`) | script original: E1a 15, E3 20 (10 + 10), E1b 8 | 43 | a primeira distribuição (adiada pelo `dealWrapper` até a lista de patrocinadores responder) sobrescreve a mão que o teste injetou | **script** | com a espera pela primeira mão, **0 falhas em 102 execuções** do script novo (E1a 30, E2 60, E1b 12) contra 43 de 102 do original (E1a 30, E3 60, E1b 12); só no E1a, pareado, 15 × 0, p = 0,00006. O mesmo nas duas versões do app: E3, 20/30 nos dois |
+| `antes da queda, a 1ª vaza deveria estar no histórico: []` | script original, E3: `main` 1, `integrado` 2 | 3 | o teste lê o histórico antes do estado oficial chegar à página | **script, provável** | o script novo espera o estado e a etiqueta e tem **0 falhas desse tipo em 102 execuções**; o original não grava registro de voo, então não há prova direta. O par 14 do E3 falhou nesse passo **nos dois lados** (`main` e `integrado`, em instantes diferentes e fora das janelas anotadas), o que combina com uma causa comum ao par, e não com o build |
 | `1v1-espera-esgotada` (tempo limite de 15 s) | script original, E1b | 1 | não determinada | **não determinada** | sem registro de voo |
 | `vaza 2 sem a etiqueta certa logo após o resultado` | script novo, E2, `integrado` | 1 | um `game_state` **antigo** (1 vaza) chega 0,9 ms depois do `round_result` (2 vazas) e o histórico desenhado volta a mostrar só a 1ª vaza por 48 ms, até chegar o estado certo | **aplicação, já existente (servidor/jogo)** | registro de voo `resultados-resumo/E2/diagnostico-par17-integrado.txt`; o estado guardado nunca encolheu (`guardado n=[1, 2]` o tempo todo); o servidor e o jogo (`dist/index.js`, `game-runtime.js`) são **byte a byte iguais** nos dois lados |
 
 O que o registro do par 17 mostra, em milissegundos a partir do `round_result` (página p2, sem recarga): −5,5 a página pede o estado (`sync_game_state`); −1,1 chega o estado novo
 (2 vazas); 0,0 chega o `round_result`; **+0,9 chega um estado com 1 vaza** (provavelmente a resposta ao pedido de −5,5 ms, com o estado de antes da vaza fechar; o registro não diz de qual pedido veio); +1,1 o histórico é redesenhado só com a 1ª vaza;
 +49,2 chega o estado certo e o histórico volta. O teste lê o DOM no instante seguinte ao resultado (a mesma checagem "logo após o resultado" do script original, mantida) e pega o desenho errado.
-Esse defeito de ordem no estado do jogo online **não é da Home**; fica registrado para quem cuidar do servidor/jogo (não corrigido aqui). Taxa observada com o script novo: 1 caso em 30 execuções no `integrado`; 0 em 72 na `main` (E1a 30, E2 30, E1b 12). Com cerca de 90 resultados de vaza por execução, é uma ocorrência em ~2 700 no `integrado` contra 0 em ~6 500 na `main`: não dá para separar um build do outro (o código é o mesmo).
+Esse defeito de ordem no estado do jogo online está em código que é **idêntico** na `main` e no `integrado` (servidor e `game-runtime.js`); nenhum arquivo da Home participa dele no código lido, mas isto é inferência de código, e não algo que a amostra mostre. Fica registrado para quem cuidar do servidor/jogo (não corrigido aqui). Taxa observada com o script novo: 1 caso em 30 execuções no `integrado` (E2); 0 em 72 na `main` (E1a 30, E2 30, E1b 12). A rodada de portão (seção 9) acrescentou 1 falha em 10 no `integrado` e 0 em 10 na `main`, de outra forma, na mesma família. Com cerca de 90 resultados de vaza por execução, é uma ocorrência em ~2 700 no `integrado` contra 0 em ~6 500 na `main`: não dá para separar um build do outro.
 
 ## 5. O que se pode e o que não se pode afirmar
 
 **Pode** (e é o que os dados sustentam):
 
-1. O script novo é mais estável que o original, **medido** (E1a, p = 0,00006; E1b, p = 0,008) e com causa conhecida (a corrida entre a injeção da mão e a primeira distribuição). A oscilação de 40 a 70% do passo "carta sem imagem" do script original some, na `main` e no `integrado`.
-2. Com o **mesmo teste e as mesmas condições**, o `integrado` não falha mais que a `main` de forma detectável: E2 29/30 × 30/30 (p = 1,0) e E3 19/30 × 19/30 (p = 1,0). A única falha do `integrado` com o script novo tem causa lida e está em código que é idêntico nos dois lados.
-3. **Argumento causal** (a parte que não depende de amostra): o que o PR #20 muda em relação à `main` está em `diffs/`; o servidor (`dist/index.js`), o jogo (`game-runtime.js`) e tudo que o online 1×1 usa (sala, mão, vazas, histórico, reconexão) são **byte a byte iguais** nos dois builds (`resultados-resumo/IDENTIDADE.txt`: só `index.html`, `GameApp-*`, `index-*` e as imagens `arte/home/*` diferem). Os módulos novos da Home só leem `truco_P5` e `truco_hist` e escrevem texto em nós `hm-*` da própria Home; observam 5 nós (`pb-wins`, `pb-lv`, `hcl-name`, `home-auth-logged`, `home-auth-cta`), e não a mesa.
+1. O script novo é mais estável que o original, **medido** (E1a, p = 0,00006; E1b, p = 0,008) e com causa conhecida (a corrida entre a injeção da mão e a primeira distribuição). A falha do passo "carta sem imagem" do script original (33% a 67% conforme o experimento: E3 33%, E1a 50%, E1b 67% sob carga; 43 de 102 = 42% no total) some com o script novo: 0 falhas em 102 execuções, na `main` (72) e no `integrado` (30).
+2. Com o **mesmo teste e as mesmas condições**, o `integrado` não falha mais que a `main` de forma detectável: E2 29/30 × 30/30 (p = 1,0) e E3 19/30 × 19/30 (p = 1,0). A única falha do `integrado` no E2 tem causa lida e está em código que é idêntico nos dois lados. **A rodada de portão da seção 9 trouxe uma segunda falha do `integrado` (1 em 10; `main` 10/10), também lida no registro de voo e também em código idêntico**; somando os 40 pares com o script novo, 2 contra 0 (p = 0,5), o que enfraquece, e não reforça, a leitura de que não há efeito.
+3. **Argumento causal** (a parte que não depende de amostra, mas é argumento de código, não igualdade de bytes do navegador inteiro): o que o PR #20 muda em relação à `main` está em `auditorias/pr-20/rodada-3/diffs/` **no PR #20** (gerado por `gerar-diffs.sh`). O servidor (`dist/index.js`) e o jogo (`game-runtime.js`), onde ficam sala, mão, vazas, histórico e reconexão do online 1×1, são **byte a byte iguais** nos dois builds (`resultados-resumo/IDENTIDADE.txt`). No navegador, o que muda são os arquivos que montam a Home (`index.html`, `GameApp-*`, `index-*`, a marcação da Home, `homeLive`, `homeFocusOrder`, `home.css` com todo seletor sob `#home`) e as imagens `arte/home/*`. Os módulos novos da Home só leem `truco_P5` e `truco_hist` e escrevem texto, largura da barra, `hidden` e `data-res` em nós `hm-*` da própria Home (o `homeFocusOrder` só reposiciona `.hm-nav` e `.hm-col-d` dentro dela); observam 5 nós (`pb-wins`, `pb-lv`, `hcl-name`, `home-auth-logged`, `home-auth-cta`), e não a mesa.
 
 **Não pode:**
 
 - **Não** se declara "sem regressão" porque a `main` também falha: em E2 a `main` não falhou nenhuma vez.
 - **Não** se pode afirmar que a taxa de falha do `integrado` é igual à da `main`. Com 30 pares o poder é baixo (tabela abaixo): uma queda de 95% para 85% só seria acusada 10% das vezes. Em "online 1×1", somando E2 e E3 (60 pares; script diferente em cada, só como referência): `integrado` falhou 3/60 (5%; IC 1,7–13,7%), `main` 1/60 (1,7%; IC 0,3–8,9%), diferença +3,3 p.p. (IC 95% pareado aproximado de −3 a +11 p.p.; McNemar p = 0,5). **Isto não exclui um aumento pequeno ou moderado**; a conclusão se apoia no item 3 (causal), não no p.
+- **Não** se pode afirmar que o `integrado` não tem efeito de temporização sobre uma corrida que existe no servidor (seção 9: 2 falhas em 40 pares contra 0, p = 0,5; o argumento causal não prova a ausência de efeito).
 - **Não** foi medido em Firefox nem em Safari real; uma máquina, Chromium, rede local.
 
 ```
@@ -125,15 +128,16 @@ Poder com 30 pares (McNemar exato bilateral, alfa 0,05)
 ## 6. Desvios do protocolo e limites da medição (todos ditos)
 
 1. **A máquina NÃO esteve quieta o tempo todo.** O protocolo pedia "nada pesado rodando em paralelo". Durante o E1a, o E2 e o E3 o autor rodou, no mesmo computador,
-   rodadas de teste e de verificação de desvios de código numa cópia do repositório (e, no começo, agentes de revisão), sempre fixados no 4º núcleo e com `nice 19`,
-   mas rodaram. **Só as janelas a partir de 09:49 UTC (parte do E3) foram anotadas com horário** (`resultados-resumo/sobreposicoes.json`; `ferramentas/sobreposicao.py`
+   rodadas de teste e de verificação de desvios de código numa cópia do repositório (e, no começo, agentes de revisão), que, **segundo o autor** (não há registro guardado do `taskset`/`nice`), ficaram fixados no 4º núcleo e com `nice 19`;
+   o aumento da carga do minuto mostra que rodaram. **Só as janelas a partir de 09:49 UTC (parte do E3) foram anotadas com horário** (`resultados-resumo/sobreposicoes.json`; `ferramentas/sobreposicao.py`
    marca as execuções afetadas: 14 de 60 no E3, passaram 9/14 (64%) contra 29/46 (63%) sem sobreposição). As janelas do E1a e do E2 **não foram anotadas** e não dá para reconstruí-las com precisão
    (só se sabe, pelo horário dos arquivos de saída, que houve verificações de desvios às 08:00, 08:01, 08:02, 08:48 e das 09:36 às 09:43). O E1b e o fim do E3 (a partir de 10:04) só tiveram comandos de segundos.
-   O que se tem é a carga do minuto no início de cada execução: E1a mediana 1,37 e máxima 3,06; E2 1,45 e 4,24; E3 1,38 e 4,09; E1b 5,8 e 7,3 (de propósito).
-   Como cada par roda os dois lados em sequência e a ordem alterna, um trabalho paralelo cai sobre os dois lados do mesmo jeito em média; só enviesaria a comparação se coincidisse com um lado, e a alternância evita isso. Mesmo assim, **a condição "máquina quieta" não foi garantida** e fica dito.
-1b. **Instrumentos.** `comparar.py`, `resumo.py`, `potencia.py` e os dois scripts de teste ficaram congelados no commit `f6748d6` (os hashes de `IDENTIDADE.txt` batem com os arquivos de hoje). `executar-lote.sh` (só encadeia E2, E3 e E1b na ordem do protocolo), `diag_ordem.py` e `sobreposicao.py` (leitura do que já foi medido) foram acrescentados depois e não mudam nenhuma medição.
+   O que se tem é a carga do minuto no início de cada execução (mediana e máxima): E1a 1,36 e 3,06; E2 1,44 e 4,24; E3 1,38 e 4,09; E1b 5,8 e 7,3 (de propósito).
+   Como cada par roda os dois lados em sequência e a ordem alterna, a **exposição** ao trabalho paralelo fica equilibrada (no E3, as 14 execuções sobrepostas são 7 de cada lado, nos pares 1 a 7). **Efeito igual não está demonstrado**: nelas a `main` passou 6/7 e o `integrado` 3/7 (as 4 falhas do `integrado` foram em 2º lugar, todas "carta sem imagem", o ponto frágil do script original), e as execuções sobrepostas do `integrado` duraram em média 74 s contra 58 s sem sobreposição (`main`: 63 s contra 63 s). Com 7 por lado isto não separa acaso de efeito. **A condição "máquina quieta" não foi garantida** e fica dito.
+   Erro conhecido de legenda: a linha "Ordem (quem rodou primeiro no par)" dos `resumo.md` está com os nomes trocados, porque `resumo.py` ordena os lados em ordem alfabética. O certo: nos pares **ímpares** roda primeiro o lado A (`original` no E1a e no E1b, `main` no E2 e no E3), e nos pares o lado B. Os números de 1º e 2º lugar saem do campo `posicao` e estão certos. O instrumento ficou congelado (hash em `IDENTIDADE.txt`), por isso a legenda não foi consertada nos arquivos.
+1b. **Instrumentos.** `comparar.py`, `resumo.py`, `potencia.py` e os dois scripts de teste ficaram congelados no commit `f6748d6` (os hashes de `IDENTIDADE.txt` batem com os arquivos de hoje). `executar-lote.sh` (só encadeia E2, E3 e E1b na ordem do protocolo), `diag_ordem.py` e `sobreposicao.py` (leitura do que já foi medido) e `repro_corrida_gravacao.py` (seção 9, reprodução de um mecanismo, não medição) foram acrescentados depois e não mudam nenhuma medição.
 2. **O `integrado` é um build de medição.** `main` `78f16dc` + só o trecho da Home do `legacyMarkup.ts` + o código final do PR #20; os arquivos que importam foram conferidos iguais ao ramo (`homeLive.ts`, `home.css`, `homeFocusOrder.ts`, `GameApp.tsx`, as 10 imagens). Isto **não** é a integração da missão 3 (que depende de autorização) e não será publicado. O commit local `0eadb97…` e os hashes estão em `IDENTIDADE.txt`.
-3. **Uma máquina, 4 núcleos.** A carga do minuto no início de cada execução está no `resultados.jsonl` (mediana 1,4; máxima 4,2 em E2 e E3; E1b de propósito com 5,8).
+3. **Uma máquina, 4 núcleos.** A carga do minuto no início de cada execução está no `resultados.jsonl` (mediana de 1,4 em E1a, E2 e E3; máxima de 4,2 em E2 e 4,1 em E3; E1b de propósito com 5,8). Em `resultados.jsonl` cada linha traz o nome do lado, o script e a porta, mas não a pasta do build; a ligação lado → build está em `executar-lote.sh` (E2, E3 e E1b). No E1a os dois lados são a `main`, e o comando de lançamento não foi guardado, só os nomes dos lados.
 4. **Registro de voo só no script novo.** As falhas do script original (E1a, E3, E1b) só têm a saída do teste e o log do servidor, então a causa delas é lida do mecanismo (a espera elimina) e não de um registro. Isso está dito na tabela.
 5. **Dois lados, uma vez cada.** Cada experimento tem o número de pares fixado antes; não foi aumentado e nenhum lote foi escolhido.
 6. **O poder é baixo.** Ver seção 5.
@@ -146,6 +150,8 @@ bash auditorias/e2e-acesso-1v1/ferramentas/executar-lote.sh <pasta da main com d
 python3 auditorias/e2e-acesso-1v1/ferramentas/resumo.py resultados/E2          # tabelas
 python3 auditorias/e2e-acesso-1v1/ferramentas/diag_ordem.py <falha-1v1-....json>  # ordem dos eventos em volta de uma falha
 python3 auditorias/e2e-acesso-1v1/ferramentas/sobreposicao.py <janelas.json> resultados/E3/resultados.jsonl
+python3 auditorias/e2e-acesso-1v1/ferramentas/repro_corrida_gravacao.py <pasta com dist/> <saida.json> --rodadas 5   # reprodução da seção 9
+# o portão da seção 9 foi: python3 …/comparar.py --saida resultados/G1 --pares 10 --script scripts/e2e-acesso-1v1.py --lado main=<main> --lado integrado=<integrado>
 ```
 
 Precisa de MySQL (`truco-mysql`, root/root), `NODE_EXTRA_CA_CERTS` com o `ca.pem` do contêiner e `pip install playwright` (Chromium em `/opt/pw-browsers`).
@@ -153,5 +159,43 @@ O registro completo de cada execução (`registros/`: saída do teste, log do se
 
 ## 8. Defeito que a medição achou e que fica fora deste PR
 
-Resposta do servidor ao pedido de estado (`sync_game_state`) chegando **depois** do `round_result` que já traz a vaza fechada: o jogo online redesenha o histórico das vazas para trás por ~50 ms (o estado guardado não se perde). É do servidor/jogo online, vale para a `main` e para qualquer ramo, e a correção (descartar um estado com menos vazas que o já recebido na mesma mão) é de PR separado, com o OK do Will.
+Resposta do servidor ao pedido de estado (`sync_game_state`) chegando **depois** do `round_result` que já traz a vaza fechada: o jogo online redesenha o histórico das vazas para trás por ~50 ms (o estado guardado não se perde). O código que causa isso (servidor e `game-runtime.js`) é idêntico na `main` e no `integrado`, então o defeito existe nos dois builds; foi observado uma vez no `integrado` (1 em 30) e nenhuma na `main` (0 em 72 com o script novo). A correção proposta (descartar um estado com menos vazas que o já recebido na mesma mão) é só uma proposta, sem código nem teste, e fica para um PR separado, se o Will quiser.
 
+Um **segundo** defeito, na mesma família (estado antigo entregue depois de um novo, aqui com a jogada perdida de verdade), apareceu na rodada de portão e está na seção 9: corrida entre duas gravações da mesma sala em `persistRoomState`.
+
+## 9. Rodada de portão no código final do PR #20 (fora do desenho; relatada à parte)
+
+Depois de fechar o E2, E3, E1a e E1b, o portão "e2e completo" do PR #20 foi rodado uma vez no código final da Home. A definição (10 pares, o que vale como
+sucesso, o que se faz se falhar) foi escrita **antes** de rodar (`auditorias/pr-20/rodada-3/e2e-portao/DEFINICAO-ANTES-DE-RODAR.md`, no PR #20). Mesmo script novo, mesmo `comparar.py`,
+`main` × `integrado`, banco novo e servidor novo em cada execução, ordem alternada; 20 execuções, 11:38 a 11:58 UTC (`resultados-resumo/G1/`). A falha não foi repetida, a amostra não foi aumentada, e o resultado **não** foi somado ao E2.
+
+| | passou inteira | acesso e Gauchão | carta sem imagem | online 1×1 |
+|---|---|---|---|---|
+| main | 10/10 | 10/10 | 10/10 | 10/10 |
+| integrado | **9/10** | 10/10 | 10/10 | 9/10 |
+
+Pares: 9 ambos passaram, 1 só a `main` passou; p = 1,0. Carga mediana ao iniciar 1,56 (máxima 2,4); nada do autor rodava em paralelo (os agentes de conferência de texto só liam arquivos).
+A falha: **par 5, `integrado`, 2º lugar, "online 1×1"**, `1v1-espera-esgotada` (a espera de 15 s por mudança na mesa depois de uma jogada de p1), **com registro de voo**
+(`resultados-resumo/G1/voo-05-integrado/`; linha do tempo em `diagnostico-par05-integrado.txt`).
+
+**O que o registro mostra** (ms a partir da jogada de p1, `play_card 3-Copas`):
+- p2 jogou `5-Espadas` a −174 ms e só recebeu estado do servidor a **+107,8 ms** (cerca de 280 ms de espera). Nesta partida, a volta de uma jogada (da saída de `play_card` até o `game_state` seguinte) levou de 6 a 26 ms em 9 jogadas e de 98 a 303 ms nas 7 últimas: a gravação no banco ficou lenta no meio da execução (causa não determinada; a carga do minuto ao iniciar era 2,18).
+- p1 não esperou a resposta ao `5-Espadas` por broadcast: a página de p1 viu a carta na mesa por uma resposta ao seu próprio `sync_game_state` (−25,5 ms) e jogou a +8,9 ms.
+- A +106,5 (p1) e +107,8 (p2) chega o estado **novo** (vazas `[p2, p1]`, mesa vazia, placar 2×1). A **+111,0 (p1) e +115,1 (p2) chega um estado antigo** (vazas `[p2]`, `5-Espadas` na mesa, p1 com 2 cartas e a vez), e **todas as respostas seguintes a `sync_game_state`, de p1 e de p2, repetem o estado antigo** até o teste desistir, 15 s depois. A jogada de p1 foi desfeita (a mão de p1 voltou a ter 2 cartas e a mesa a ter só o `5-Espadas`), e a partida ficou parada na vez de p1 até o teste desistir. O registro de voo não guarda a resposta (`ack`) do servidor à jogada; a reprodução abaixo mostra qual é.
+
+**O que o código diz** (`server/socketServer.ts`, `play_card` na linha 1391 e `persistRoomState` na 483): cada jogada altera `room.state` na memória e só depois grava com `updateActiveOnlineGame(room.code, room.snapshotVersion, …)`, uma gravação otimista por versão.
+Se a jogada de p2 ainda está gravando quando a de p1 chega, as duas gravações partem da mesma versão `V`; a de p2 termina antes e leva o banco a `V+1`, a de p1 perde a versão, e o caminho de perda (`persistRoomState`, linhas 508 a 514) **troca `room.state` pelo estado gravado, que é o de antes da jogada de p1**, e `persistAndEmitGameState` o emite para os dois. É exatamente o que o registro mostra: o estado novo a +106 ms (emitido ao fim da gravação de p2, que lê `room.state` ao vivo), e o antigo 4 ms depois.
+O servidor não registra a perda de versão, então o caso do portão ficou como leitura do código e do registro. **Para tirar a dúvida, reproduzi o mecanismo sob demanda** (`ferramentas/repro_corrida_gravacao.py`, resultados em `resultados-resumo/repro-corrida/`): duas contas numa sala nova, banco novo, servidor novo; uma sessão MySQL **segura a linha da sala** (`SELECT … FOR UPDATE`, 800 ms), de modo que a gravação da 1ª jogada fica em voo; 150 ms depois, a outra conta joga. Nada do servidor é alterado; o controle é a mesma sequência sem segurar a linha.
+
+| build | controle (sem segurar), 5 rodadas | segurando a linha, 5 rodadas |
+|---|---|---|
+| `main` | as duas jogadas aceitas (`ok`) em 5/5; a vaza fecha | a 1ª aceita (`ok`, ~400 ms); **a 2ª recusada em 5/5 com `Estado atualizado por outra instância. Tente novamente.`**; o servidor devolve a `sync_game_state` o estado só com a 1ª carta na mesa, e o 2º jogador volta a ter 3 cartas; a linha gravada fica na versão 2 |
+| `integrado` | as duas aceitas em 5/5 | a 2ª recusada em 5/5, igual |
+
+Isto prova o **mecanismo** (uma jogada legítima é recusada e desfeita quando a gravação anterior da mesma sala ainda está em voo), na `main` e no `integrado` por igual, sem a Home no caminho. **Não prova a frequência** com que isso acontece sem eu segurar a linha: no portão aconteceu 1 vez em 20 execuções, com a gravação do banco lenta no meio da partida. O efeito para o jogador é uma jogada recusada com a mensagem de "tente novamente"; a sala fica consistente (não há estado corrompido, só a jogada desfeita), e o teste automático não tenta de novo.
+
+**O que isto muda na conclusão**
+- Com o script novo, o `integrado` falhou **2 de 40** execuções pareadas (E2 1/30, G1 1/10) e a `main` **0 de 40** (0 de 82 contando E1a e E1b, que não são pareadas com o `integrado`). Wilson 95%: `integrado` 5% (1,4 a 16,5%), `main` 0% (0 a 8,8%). McNemar nos 40 pares: 2 pares discordantes, os dois a favor da `main`; **p = 0,5**.
+- As duas falhas têm registro de voo e **a mesma família**: o servidor entrega à página um estado mais velho que um já entregue (par 17 do E2: resposta antiga a um `sync_game_state`, 0,9 ms depois do `round_result`; par 5 do G1: o caminho de versão perdida de `persistRoomState`). Não afirmo que a causa seja a mesma; afirmo que as duas estão em código que é idêntico nos dois builds.
+- **O que não se pode dizer:** que o `integrado` falha o mesmo que a `main`, nem o contrário. 2 contra 0 em 40 pares não separa acaso de um efeito pequeno (por exemplo, a Home mudar de milissegundos a hora em que a página pede e joga). O argumento causal continua sendo o que sustenta a conclusão, e ele não demonstra a ausência de efeito de temporização.
+- **O que se pode dizer, reproduzido:** existe, na `main`, uma corrida entre duas gravações da mesma sala que recusa e desfaz uma jogada legítima quando a gravação de uma jogada demora mais que o intervalo até a seguinte (reprodução acima, 5/5 na `main` e 5/5 no `integrado`). Aqui a gravação passou a demorar de 100 a 300 ms por jogada no meio da partida (banco em contêiner numa máquina de 4 núcleos); em produção a latência é outra e o jogador humano é mais lento, mas isto não foi medido. Fica para PR separado (seção 8).
