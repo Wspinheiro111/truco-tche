@@ -151,10 +151,16 @@ export function winRate(wins: number, games: number): number | null {
  * A opção "Truco a 15" do jogo (nos Ajustes, aberto pela Home). Cada partida
  * tem UMA meta: 12, ou 15 com a opção ligada. O jogo lê a opção de novo a cada
  * mão (`deal()`), então desligar ou ligar a opção no meio de uma partida, se um
- * dia a tela deixar, mudaria a meta dali em diante; esse caso não é coberto e o
- * placar que sair dele é escondido (ver `isPossibleFinalScore`). A entrada
- * guardada não diz qual era a meta, e entre uma partida e outra ela pode ter
- * mudado.
+ * dia a tela deixar, mudaria a meta dali em diante. Esse caso não é coberto: o
+ * placar que sair dele é julgado como o de qualquer partida, e some se não couber
+ * em nenhuma das duas metas ou aparece se couber numa delas (15×13, por exemplo,
+ * cabe na meta 15). A entrada guardada não diz qual era a meta, e entre uma
+ * partida e outra ela pode ter mudado.
+ *
+ * Retomar uma partida salva também ficaria fora da conta, porque `Object.assign`
+ * devolveria ao jogo um placar vindo de fora. Hoje isso não acontece: a função
+ * que salva usa um nome que não existe e o erro é engolido, então nada é salvo.
+ * Os testes de homeLive.test.ts travam esses pontos do texto do jogo.
  */
 const TARGET_VARIANT_15 = 15;
 
@@ -163,8 +169,9 @@ const TARGET_VARIANT_15 = 15;
  * gaudérios: Contra-Flor aceita (6) e Contra-Flor e o Resto recusada (6). O
  * envido soma no máximo 5 e o truco 4. A falta e o resto são a exceção que não
  * cabe nesta conta: valem "meta menos o maior placar", então deixam quem
- * ganha, no máximo, exatamente na meta. Um teste lê o jogo e confere cada
- * ponto onde ele soma placar.
+ * ganha, no máximo, exatamente na meta. Testes leem o texto do jogo e travam
+ * cada ponto onde ele soma placar e quanto soma; não provam o jogo, e quebram
+ * de propósito quando ele muda, para esta constante ser revista.
  */
 const MAX_AWARD = 6;
 

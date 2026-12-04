@@ -1,8 +1,8 @@
 """Mutação: cada linha troca um trecho do código/CSS por uma versão errada, roda a suíte de client/src/game e confere que algum teste falha.
-O arquivo é restaurado depois de cada tentativa. Rodada 3: a lista da rodada 2 (49), os mutantes do placar possível (prefixo "placar:" e "formato:"),
-os da ponte jogo/servidor ("ponte:") e os do texto do jogo em que a conta do placar se apoia ("motor:"). Os "motor:" rodam numa CÓPIA do repositório
-(/tmp/arena/mut-engine): o arquivo real do jogo nunca é editado. Os "equivalente:" mudam só formatação ou comentário: devem SOBREVIVER (os testes leem o
-código sem comentário e sem espaço sobrando).
+Rodada 3: a lista da rodada 2 (49), os mutantes do placar possível (prefixo "placar:" e "formato:"), os da ponte jogo/servidor ("ponte:") e os do texto
+do jogo em que a conta do placar se apoia ("motor:", incluindo as formas de esconder uma gravação que a revisão independente apontou). TODOS rodam numa
+CÓPIA do repositório (/tmp/arena/mut-engine): nenhum arquivo real é editado, nem o do jogo, nem os da Home. Os "equivalente:" mudam só formatação ou
+comentário: devem SOBREVIVER (os testes leem o código sem comentário e sem espaço sobrando).
 Uso: REPO=<repositório> python3 mutacoes.py [filtro de nome]"""
 import subprocess, shutil, json, sys, os, re
 R=os.environ.get('REPO', os.getcwd())
@@ -196,11 +196,39 @@ MUT=[
  E('motor: jogador canta duas vezes seguidas', "function humanEnvido(action){\n  if(TT_G.lastEnvChal==='hu')return;", "function humanEnvido(action){\n  if(false)return;"),
  E('motor: um decimo ponto de fim de partida', "renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}", "renderScores();if(TT_G.score.hu>=TT_G.target-1){endGame('hu');return;}"),
  E('motor: segunda gravacao do historico', "function saveMatchHistory(entry){", "function saveMatchHistory(entry){saveMatchHistory(entry);"),
+ # Formas de esconder uma gravação do placar (apontadas pela revisão independente): o leitor tem de enxergá-las ou recusá-las
+ E('motor: escrita escondida atrás de texto com /* e */', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"const q9='/*';TT_G.score.hu+=9;const r9='*/';"),
+ E('motor: escrita escondida atrás de texto de aspas duplas com /*', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'const q9="/*";TT_G.score.hu+=9;const r9="*/";'),
+ E('motor: escrita escondida atrás de regex com barras', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'const r9=/\\//g;TT_G.score.hu+=9;'),
+ E('motor: escrita por colchetes aninhados', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"TT_G.score[['hu'][0]]+=9;"),
+ E('motor: escrita por ++ antes, com chave montada', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"++TT_G.score[hw];"),
+ E('motor: escrita escondida atrás de texto com //', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"const u9='http://x';TT_G.score.hu+=9;"),
+ E('motor: escrita por nome montado TT_G[...]', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"TT_G['sc'+'ore'].hu+=9;"),
+ E('motor: escrita pelo apelido do jogo inteiro', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'const g9=TT_G;g9.score.hu+=9;'),
+ E('motor: escrita por desestruturação do jogo', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'const {score:s9}=TT_G;s9.hu+=9;'),
+ E('motor: escrita por desestruturação de array', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'[TT_G.score.hu]=[99];'),
+ E('motor: escrita por desestruturação de objeto', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'({x:TT_G.score.hu}={x:99});'),
+ E('motor: escrita por laço for-of', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'for(TT_G.score.hu of [99]){}'),
+ E('motor: escrita por Object.assign no placar', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'Object.assign(TT_G.score,{hu:99});'),
+ E('motor: escrita por Object.assign no jogo com placar novo', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+'Object.assign(TT_G,{score:{ai:0,hu:99}});'),
+ E('motor: escrita pelo nome do jogo guardado em texto', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"window['TT_G'].score.hu+=9;"),
+ E('motor: escrita por eval', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"eval('TT_G.score.hu+=9');"),
+ E('motor: escrita por new Function', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"new Function('TT_G.score.hu+=9')();"),
+ E('motor: fim de partida chamado por apelido', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"const e9=endGame;e9('hu');"),
+ E('motor: fim de partida chamado por .call', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"endGame.call(null,'hu');"),
+ E('motor: segunda gravação de truco_hist', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"localStorage.setItem('truco_hist','[]');"),
+ E('motor: placar de partida resgatada sem passar pela regra', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;"+"Object.assign(TT_G,JSON.parse(localStorage.getItem('x')));"),
+ E('motor: nova mão com placar', "  Object.assign(TT_G,{\n    target,pHand:ph,", "  Object.assign(TT_G,{\n    target,score:{ai:0,hu:0},pHand:ph,"),
+ E('motor: nova mão com campo a mais', "  Object.assign(TT_G,{\n    target,pHand:ph,", "  Object.assign(TT_G,{\n    target,bonus:5,pHand:ph,"),
+ E('motor: abertura com placar 1x0', "char:ch,target:TARGET_1v1,\n    score:{ai:0,hu:0},", "char:ch,target:TARGET_1v1,\n    score:{ai:1,hu:0},"),
  # equivalentes: o jogo reformatado ou comentado NAO deve derrubar os testes (eles leem o texto sem comentario e sem espaco sobrando)
  E('equivalente: espacos em volta do +=', "TT_G.score[winner]+=pts;TT_G.envRes=true;\n    addHist('Envido não-querido.", "TT_G.score[winner] += pts ; TT_G.envRes=true;\n    addHist('Envido não-querido.", survive=True),
  E('equivalente: quebra de linha dentro da conta da falta', "const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;", "const falta=Math.max(\n    1,\n    target-maxSc\n  ), prev=TT_G.envBet;", survive=True),
  E('equivalente: comentario com placar impossivel', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts; // TT_G.score.hu+=99;", survive=True),
  E('equivalente: comentario de bloco com placar impossivel', "function envRefusePts(){", "/* TT_G.score.ai+=50; */\nfunction envRefusePts(){", survive=True),
+ E('equivalente: comentário com aspa e código', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts; // it's TT_G.score.hu+=99; 'x /* y\n", survive=True),
+ E('equivalente: espaços e quebras dentro do nome do campo', "TT_G.score[winner]+=pts;TT_G.envRes=true;\n    addHist('Envido não-querido.", "TT_G.score [ winner ]\n    +=\n    pts ; TT_G.envRes=true;\n    addHist('Envido não-querido.", survive=True),
+ E('equivalente: regex de uso comum no jogo (divisão e regex lado a lado)', "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;", "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;const d9=(pts/2)/1,r9=/'/g;", survive=True),
 ]
 only=sys.argv[1:]
 res=[]
@@ -208,16 +236,22 @@ def prepare_scratch():
     if os.path.exists(SCR): shutil.rmtree(SCR)
     shutil.copytree(R,SCR,symlinks=True,ignore=shutil.ignore_patterns('node_modules','.git','dist','auditorias'))
     os.symlink(R+'/node_modules',SCR+'/node_modules')
-selected=[m for m in MUT if not only or any(o in m[0] for o in only)]
-if any(len(m)>4 and 'cwd' in m[4] for m in selected):
-    prepare_scratch()
-    failed,names,out=vitest(SCR,['client/src/game/homeLive.test.ts'])
-    print('base na cópia:',failed,'falhas',flush=True)
-    assert failed==0, out[-2000:]
-for m in selected:
+def place(m):
+    """Todo mutante roda na cópia: o caminho real vira o caminho da cópia."""
     name,path,old,new=m[:4]
-    opt=m[4] if len(m)>4 else {}
-    cwd=opt.get('cwd',R)
+    opt=dict(m[4]) if len(m)>4 else {}
+    if path.startswith(R+'/'):
+        path=SCR+path[len(R):]
+        opt.setdefault('cwd',SCR)
+    return (name,path,old,new,opt)
+selected=[place(m) for m in MUT if not only or any(o in m[0] for o in only)]
+prepare_scratch()
+failed,names,out=vitest(SCR,['client/src/game'])
+print('base na cópia:',failed,'falhas',flush=True)
+assert failed==0, out[-2000:]
+for m in selected:
+    name,path,old,new,opt=m
+    cwd=opt.get('cwd',SCR)
     files=opt.get('files',['client/src/game'])
     try:
         orig,t=mutate(path,old,new)
