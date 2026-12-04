@@ -1,0 +1,23 @@
+2026-12-04T11:22:18Z
+4ca2d5f2ae45e25aa13cb6ebfe372cdf34a9843d
+ RUN  v2.1.9 /home/claude/truco-tche
+stdout | server/tournamentRound.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+stderr | server/tournamentRound.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+(node:4802) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > dois envios simultâneos da final: uma partida, um avanço, um prêmio
+[Database] Pool conectado com sucesso
+ ✓ server/tournamentRound.mysql.test.ts (16 tests) 235ms
+(node:4886) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/ranking.mysql.test.ts > getRanking (MySQL real) > filtra por estado
+[Database] Pool conectado com sucesso
+ ✓ server/ranking.mysql.test.ts (4 tests) 56ms
+ Test Files  2 passed (2)
+      Tests  20 passed (20)
+   Start at  11:22:18
+   Duration  1.75s (transform 373ms, setup 0ms, collect 1.19s, tests 291ms, environment 0ms, prepare 68ms)
+exit=0
+2026-12-04T11:22:20Z
