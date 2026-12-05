@@ -2187,6 +2187,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const knownCode = userToRoom.get(userId);
       const lockCode = knownCode && rooms.get(knownCode)?.state ? knownCode : (await snapshotForUser(userId))?.roomCode ?? knownCode;
       return withRoomLock(lockCode, async () => {
+        // Identidade da sala: a trava é a da mesa lida ao chegar. Se o jogador foi para outra mesa
+        // enquanto esperava, a reconexão não age sobre a mesa nova com a trava da antiga.
+        const currentCode = userToRoom.get(userId);
+        if (currentCode !== undefined && currentCode !== lockCode) return cb?.({ error: "A sua mesa mudou; tente reconectar de novo." });
 
         let roomCode = userToRoom.get(userId);
         let room = roomCode ? rooms.get(roomCode) : undefined;
@@ -2342,12 +2346,17 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // jogadas, e nunca devolve a sala a uma versão mais antiga que a da memória (a leitura
       // do banco acima pode ter ficado velha enquanto uma jogada gravava).
       return withRoomLock(snapshot.roomCode, async () => {
-      const cue = voiceCue(snapshot.roomCode, snapshot.version, snapshot.lastEventId, JSON.parse(snapshot.stateJson).trucoLevel);
-      if (cue) socket.emit("negotiation_voice", cue);
-
+      // O anúncio de negociação só sai para a versão que a sala adotou de fato, e depois da adoção:
+      // uma leitura feita antes da trava, ou uma versão mais nova na memória, não produz voz antiga.
+      const emitVoiceFor = (version: number | null, trucoLevel: number) => {
+        if (version !== snapshot.version) return;
+        const cue = voiceCue(snapshot.roomCode, snapshot.version, snapshot.lastEventId, trucoLevel);
+        if (cue) socket.emit("negotiation_voice", cue);
+      };
 
       if (JSON.parse(snapshot.stateJson).kind === "team") {
         const seat = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
+        if (seat) emitVoiceFor(seat.version, JSON.parse(snapshot.stateJson).trucoLevel);
         return cb?.(seat ? { ok: true, version: seat.version } : { error: "Partida por equipes indisponível" });
       }
 
@@ -2370,6 +2379,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       socketToRoom.set(socket.id, snapshot.roomCode);
       userToRoom.set(user.userId, snapshot.roomCode);
       socket.join(snapshot.roomCode);
+      emitVoiceFor(room.snapshotVersion, room.state.trucoLevel);
 
       const opponentRole: Player = role === "p1" ? "p2" : "p1";
       const view = getPlayerView(room.state, role);
