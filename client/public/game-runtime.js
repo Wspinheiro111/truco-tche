@@ -6157,6 +6157,7 @@ function resetSocketSession() {
   sioRoom = null;
   sioRole = null;
   sessionStorage.removeItem('truco_active_room');
+  forgetOnlineEnvidoReveal();
 }
 
 function ensureSocket() {
@@ -6390,6 +6391,7 @@ function ensureSocket() {
     if (window.__sessionRotationUntil && Date.now() < window.__sessionRotationUntil) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Sua sessão foi encerrada. Entre de novo para continuar.';
     toast(message, 'warn', 6000);
+    forgetOnlineEnvidoReveal();
     if (typeof window.saveLocalUser === 'function') window.saveLocalUser(null);
   });
   sio.on('game_error', (data) => {
@@ -8999,10 +9001,14 @@ function showOnlineEnvidoModal(data, state = sioGameState) {
   showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) });
 }
 
-// O que o painel do Envido do 1×1 mostra (pedido, valor e teus pontos), para a volta da
-// negociação saber se o painel aberto ainda é o atual.
+// A negociação que o painel do Envido do 1×1 mostra (sala, quem pediu e o nome exibido,
+// pedido, valor e teus pontos), para a volta da negociação saber se o painel aberto ainda é
+// o atual. Vai num atributo do painel, escapado na escrita (o navegador devolve o texto cru).
 function onlineEnvidoSignature(data, state) {
-  return `${data.action}|${Number(data.bet)}|${onlineMyEnvidoPoints(state)}`;
+  return JSON.stringify([
+    state?.roomCode ?? null, state?.envidoCaller ?? null, String(data.callerName ?? ''),
+    data.action, Number(data.bet), onlineMyEnvidoPoints(state),
+  ]);
 }
 
 // O painel do Envido e o resultado ficam sobre o pano, com a mesa visível em volta
@@ -9024,7 +9030,16 @@ function onlineMyEnvidoPoints(state) {
 
 // Envido aceito que fechou a partida no 1×1: a sala, o vencedor e o placar do fim, como o
 // servidor mandou. A tela de fim só mostra os pontos se o fim que chegar for esse.
-let lastOnlineEnvidoReveal = null;
+// `var`: a saída da conta pode chamar forgetOnlineEnvidoReveal antes desta linha rodar.
+var lastOnlineEnvidoReveal = null;
+
+// Sair da conta, entrar com outra, sessão encerrada em outro aparelho: o aviso do resultado e
+// o fim guardado do Envido eram da sessão anterior. O fim normal da partida não passa aqui
+// (lá o fim guardado ainda serve para a tela de fim).
+function forgetOnlineEnvidoReveal() {
+  lastOnlineEnvidoReveal = null;
+  closeOnlineModal('m-online-envido-result');
+}
 
 function showOnlineEnvidoResult(data) {
   const me = sioGameState?.myRole || sioRole || 'p1';
