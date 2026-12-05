@@ -1,0 +1,14 @@
+lado=main pasta=/tmp/arena/side-main porta=3331 banco=e2e_rot_main_3331 tabelas=33 servidorSubiu=sim início=2026-12-05T03:31:58Z carga1min=0.51
+comando: python3 /home/claude/truco-tche/scripts/e2e-conta-email.py
+Traceback (most recent call last):
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 336, in <module>
+    main()
+    ~~~~^^
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 135, in main
+    run(browser, contexts, errors)
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 154, in run
+    assert "noreply" not in mail["from"] and mail["from"].endswith("<nao-responda@trucotche.com.br>"), mail["from"]
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: nao-responda@trucotche.com.br
+saída=1 fim=2026-12-05T03:32:01Z

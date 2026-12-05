@@ -1,0 +1,12 @@
+
+ RUN  v2.1.9 /tmp/arena/side-int23
+
+ ✓ client/src/game/homeLiveSoft.test.ts (109 tests) 1456ms
+   ✓ nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 305ms
+
+ Test Files  1 passed (1)
+      Tests  109 passed (109)
+   Start at  03:37:57
+   Duration  2.49s (transform 198ms, setup 0ms, collect 858ms, tests 1.46s, environment 0ms, prepare 36ms)
+
+saída 0

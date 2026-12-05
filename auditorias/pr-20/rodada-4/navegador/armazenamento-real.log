@@ -1,0 +1,26 @@
+armazenamento-real.cjs — 2026-12-05T02:26:16Z
+normal (perfil e histórico coerentes)
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: visível "Última contra os gaudérios · hoje" 12 × 8 Vitória | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+aparelho novo (nada guardado)
+   logado=true | perfil: xp=visível números=visível (0; —; 0) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":0,"losses":0,"games":0,"xp":0,"coins": | erros de página: 0
+getItem lança erro (armazenamento bloqueado)
+   logado=true | perfil: xp=escondido números=escondido (0; —; 0) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: ilegível | erros de página: 0
+window.localStorage lança SecurityError
+   logado=false | perfil: xp=escondido números=escondido (0; —; 0) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: ilegível | erros de página: 1 bloqueado
+JSON do perfil quebrado
+   logado=true | perfil: xp=visível números=visível (0; —; 0) | última: visível "Última contra os gaudérios · hoje" 12 × 8 Vitória | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":0,"losses":0,"games":0,"xp":0,"coins": | erros de página: 0
+perfil incoerente (vitórias 5 > partidas 3)
+   logado=true | perfil: xp=escondido números=escondido (0; —; 0) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":5,"losses":0,"games":3,"xp":2150,"coin | erros de página: 0
+perfil incoerente (seguidas 9 > vitórias 4)
+   logado=true | perfil: xp=escondido números=escondido (0; —; 0) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":4,"losses":6,"games":10,"xp":2150,"coi | erros de página: 0
+placar e resultado discordam (5×12 mas "win")
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+placar sem vencedor no alvo (7×3)
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+data da última partida no futuro (amanhã)
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: visível "Última contra os gaudérios" 12 × 8 Vitória | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+data da última partida 40 dias atrás
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: visível "Última contra os gaudérios" 12 × 8 Vitória | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+histórico com lixo (array de números)
+   logado=true | perfil: xp=visível números=visível (23; 62%; 4) | última: escondido "Última contra os gaudérios"   | perfil guardado depois do jogo iniciar: {"name":"Peão","wins":23,"losses":14,"games":37,"xp":2150,"c | erros de página: 0
+saída 0

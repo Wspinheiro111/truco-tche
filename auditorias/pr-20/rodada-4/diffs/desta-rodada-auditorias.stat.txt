@@ -1,0 +1,14 @@
+ auditorias/pr-20/rodada-4/PROTOCOLO-DE-ACEITE.md   |  49 ++
+ .../pr-20/rodada-4/ferramentas/atalhos-da-home.py  | 104 +++++
+ .../pr-20/rodada-4/ferramentas/compara-atalhos.py  |  34 ++
+ auditorias/pr-20/rodada-4/gates/build.log          |  24 +
+ auditorias/pr-20/rodada-4/gates/check.log          |   6 +
+ .../gates/test-com-mysql-main-linha-de-base.log    | 485 ++++++++++++++++++++
+ .../gates/test-com-mysql-main-sequencial.log       | 443 ++++++++++++++++++
+ .../rodada-4/gates/test-com-mysql-sequencial.log   | 445 +++++++++++++++++++
+ auditorias/pr-20/rodada-4/gates/test-com-mysql.log | 446 +++++++++++++++++++
+ auditorias/pr-20/rodada-4/gates/test-sem-mysql.log | 333 ++++++++++++++
+ .../rodada-4/mutacoes/candidatos-integrado.json    | 493 +++++++++++++++++++++
+ .../pr-20/rodada-4/mutacoes/saida-candidatos.log   |  57 +++
+ .../pr-20/rodada-4/mutacoes/saida-mutacoes.log     | 235 ++++++++++
+ 13 files changed, 3154 insertions(+)

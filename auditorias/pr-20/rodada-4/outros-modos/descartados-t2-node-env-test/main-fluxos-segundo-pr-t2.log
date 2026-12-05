@@ -1,0 +1,26 @@
+lado=main pasta=/tmp/arena/side-main porta=3332 banco=e2e_rot_main_3332 tabelas=33 servidorSubiu=sim início=2026-12-05T03:31:39Z carga1min=0.30
+comando: /tmp/arena/r4/com-reset.sh e2e_rot_main_3332 node /home/claude/truco-tche/scripts/e2e-fluxos-segundo-pr.cjs
+PASSOU  tutorial: botão encontrado
+PASSOU  tutorial sem conta: abre o login
+PASSOU  tutorial sem conta: não abre a mesa vazia — tela da mesa fechada
+PASSOU  chave: criada e salva no servidor —  Chave de Teste 4 participantes · ☁️ salvo 
+PASSOU  chave: continua na tela depois de recarregar — id antes 130, depois 130; tela block
+PASSOU  chave: mesmos nomes e confrontos
+PASSOU  chave: conta sem chave ativa fica na montagem — tela none
+FALHOU  saidaDaMesa: erro no teste — page.reload: Target page, context or browser has been closed
+FALHOU  historicoSemConta: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  escapeDoNome: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  chaveTrocaDeConta: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  chaveTextoLiteral: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  historicoOutraAba: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  saidaConcorrente: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  saidaSemAviso: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  rotuloPerfil: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  socketOutraAba: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  chaveRespostaAtrasada: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  rascunhoLogout: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  saidaMesaSeguinte: erro no teste — browser.newContext: Target page, context or browser has been closed
+FALHOU  saidaMesaSeguinteTerminada: erro no teste — browser.newContext: Target page, context or browser has been closed
+PASSOU  sem erros de JavaScript
+
+8 de 22 verificações passaram.

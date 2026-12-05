@@ -1,0 +1,12 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] Resend configurado: e-mails de confirmação, boas-vindas e recuperação ativos.
+[Cleanup] Error during stale room cleanup: Error: Database not available
+    at db (file:///tmp/arena/side-main/dist/index.js:5403:17)
+    at async cleanupStaleRooms (file:///tmp/arena/side-main/dist/index.js:5694:17)
+Server running on http://localhost:3331/
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie

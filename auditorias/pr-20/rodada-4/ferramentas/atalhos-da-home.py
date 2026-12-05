@@ -5,7 +5,8 @@ Serve para comparar a Home da `main` com a Home do PR #20 função por função:
 cada função não pode ser.
 
 Uso: BASE_URL=http://localhost:3000 python3 atalhos-da-home.py SAIDA.json   (servidor local com banco descartável)
-CHROMIUM_PATH opcional. Não clica no que sai do site (links externos) nem no que pede confirmação nativa."""
+CHROMIUM_PATH opcional. BROWSER=chromium (padrão) | firefox | webkit: o mesmo roteiro nos três motores, para comparar
+o destino de cada função entre navegadores (Firefox e WebKit vêm da imagem oficial do Playwright; ver ../navegadores). Não clica no que sai do site (links externos) nem no que pede confirmação nativa."""
 import json
 import os
 import re
@@ -16,6 +17,16 @@ from playwright.sync_api import sync_playwright
 
 BASE = os.environ.get("BASE_URL", "http://localhost:3000").rstrip("/")
 TIMEOUT = 15_000
+BROWSER = os.environ.get("BROWSER", "chromium")
+_ips = iter(range(1, 1 << 24))
+
+
+def next_ip():
+    """Um endereço de cliente novo a cada página: o servidor limita cadastros por IP (30 por hora, `registerPerIp`) e
+    este roteiro cadastra uma conta por ação clicada. O servidor confia no X-Forwarded-For como um proxy de produção
+    (TRUSTED_PROXY_HOPS=1); o código do produto é o mesmo, só o endereço de origem varia."""
+    n = next(_ips)
+    return f"10.{(n >> 16) & 255}.{(n >> 8) & 255}.{n & 255}"
 VIEWPORTS = {"celular": {"width": 393, "height": 852}, "computador": {"width": 1280, "height": 800}}
 
 LIST_ACTIONS = """() => [...document.querySelectorAll('#home [onclick]')].map((el, i) => ({
@@ -26,12 +37,24 @@ LIST_ACTIONS = """() => [...document.querySelectorAll('#home [onclick]')].map((e
 DESTINATION = """() => ({
     tela: [...document.querySelectorAll('.scr.on')].map(s => s.id),
     modais: [...document.querySelectorAll('[id^="m-"]')].filter(m => !m.classList.contains('hidden') && (m.offsetWidth || m.offsetHeight || m.getClientRects().length)).map(m => m.id).sort(),
+    paineis: [...document.querySelectorAll('[id$="-overlay"]')].filter(m => !m.classList.contains('hidden') && (m.offsetWidth || m.offsetHeight || m.getClientRects().length)).map(m => m.id).sort(),
+    prefs: Object.fromEntries(Object.keys(localStorage).filter(k => /dark|lang|theme/i.test(k)).sort().map(k => [k, localStorage.getItem(k)])),
+    lang: document.documentElement.lang,
     ativo: document.activeElement && (document.activeElement.id || document.activeElement.tagName)})"""
 
 
 def fresh_page(browser, viewport, user):
-    context = browser.new_context(viewport=viewport, is_mobile=viewport["width"] < 600, has_touch=viewport["width"] < 600,
-                                  extra_http_headers={"X-Forwarded-Proto": "https"})
+    mobile = viewport["width"] < 600
+    headers = {"X-Forwarded-For": next_ip()}
+    if BROWSER != "webkit":
+        # Com este cabeçalho o servidor marca o cookie de sessão como Secure/SameSite=None (como atrás do proxy de
+        # produção). Chromium e Firefox aceitam Secure em http://localhost; o WebKit do Playwright recusa, o cadastro
+        # "funciona" e o socket volta com "missing JWT cookie". No WebKit o cookie sai sem Secure (SameSite=Lax).
+        headers["X-Forwarded-Proto"] = "https"
+    options = {"viewport": viewport, "has_touch": mobile, "extra_http_headers": headers}
+    if BROWSER != "firefox":  # o Playwright não aceita is_mobile no Firefox
+        options["is_mobile"] = mobile
+    context = browser.new_context(**options)
     page = context.new_page()
     page.set_default_timeout(TIMEOUT)
     page.route("https://fonts.**", lambda route: route.abort())
@@ -54,9 +77,10 @@ def fresh_page(browser, viewport, user):
 
 def main():
     out_path = sys.argv[1]
-    result = {"base": BASE, "execucoes": {}}
+    result = {"base": BASE, "navegador": BROWSER, "execucoes": {}}
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        launch = {"executable_path": os.getenv("CHROMIUM_PATH")} if BROWSER == "chromium" and os.getenv("CHROMIUM_PATH") else {}
+        browser = getattr(playwright, BROWSER).launch(**launch)
         for who in ("visitante", "jogador"):
             for vp_name, viewport in VIEWPORTS.items():
                 context, page = fresh_page(browser, viewport, who == "jogador")

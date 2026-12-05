@@ -1,0 +1,276 @@
+{
+ "navegador": "firefox",
+ "larguras": [
+  {
+   "largura": 320,
+   "altura": 640,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 26,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on",
+     "texto": "Truco Tchê O Desafio do Pago V",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "mc feat ai-entry",
+     "texto": "🤠 vs Personagens 8 gaudérios ",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 390,
+   "altura": 844,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 26,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on",
+     "texto": "Truco Tchê O Desafio do Pago V",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "mc feat ai-entry",
+     "texto": "🤠 vs Personagens 8 gaudérios ",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 768,
+   "altura": 1024,
+   "home": {
+    "overflowY": "auto",
+    "rola": false,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 0,
+   "paradas": 25,
+   "primeiras": [
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "mc feat ai-entry",
+     "texto": "🤠 vs Personagens 8 gaudérios ",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": null,
+     "texto": "Ver todas",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 1024,
+   "altura": 768,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 26,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on",
+     "texto": "Truco Tchê O Desafio do Pago V",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "mc feat ai-entry",
+     "texto": "🤠 vs Personagens 8 gaudérios ",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 1366,
+   "altura": 768,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 26,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on",
+     "texto": "Truco Tchê O Desafio do Pago V",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "home-cta-register",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "mc feat ai-entry",
+     "texto": "🤠 vs Personagens 8 gaudérios ",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  }
+ ],
+ "versao": "159.0"
+}
