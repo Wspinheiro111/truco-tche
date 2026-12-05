@@ -1,0 +1,63 @@
+# Alterações do código entre a base 48706f1 e d6f409a (git diff --name-status)
+M	README.md
+A	client/public/arte/home/av-gauchao.webp
+A	client/public/arte/home/av-negra.webp
+A	client/public/arte/home/av-negro.webp
+A	client/public/arte/home/av-oculos-h.webp
+A	client/public/arte/home/av-peao.webp
+A	client/public/arte/home/av-prenda.webp
+A	client/public/arte/home/galpao.webp
+A	client/public/arte/home/ic-ferradura.webp
+A	client/public/arte/home/ic-pilas.webp
+A	client/public/arte/home/trofeu.webp
+M	client/src/game/GameApp.tsx
+A	client/src/game/home.css
+A	client/src/game/homeFocusOrder.test.ts
+A	client/src/game/homeFocusOrder.ts
+A	client/src/game/homeLive.test.ts
+A	client/src/game/homeLive.ts
+A	client/src/game/homeMarkup.test.ts
+M	client/src/game/legacyMarkup.ts
+
+# Alterações desde o último head auditado (0359831) até d6f409a
+M	client/src/game/GameApp.tsx
+M	client/src/game/home.css
+A	client/src/game/homeFocusOrder.test.ts
+A	client/src/game/homeFocusOrder.ts
+M	client/src/game/homeLive.test.ts
+M	client/src/game/homeLive.ts
+M	client/src/game/homeMarkup.test.ts
+M	client/src/game/legacyMarkup.ts
+
+# Contagem de linhas (--stat), base 48706f1 -> d6f409a
+ README.md                                 |    2 +-
+ client/public/arte/home/av-gauchao.webp   |  Bin 0 -> 2636 bytes
+ client/public/arte/home/av-negra.webp     |  Bin 0 -> 2576 bytes
+ client/public/arte/home/av-negro.webp     |  Bin 0 -> 2440 bytes
+ client/public/arte/home/av-oculos-h.webp  |  Bin 0 -> 2650 bytes
+ client/public/arte/home/av-peao.webp      |  Bin 0 -> 2454 bytes
+ client/public/arte/home/av-prenda.webp    |  Bin 0 -> 2248 bytes
+ client/public/arte/home/galpao.webp       |  Bin 0 -> 93684 bytes
+ client/public/arte/home/ic-ferradura.webp |  Bin 0 -> 2822 bytes
+ client/public/arte/home/ic-pilas.webp     |  Bin 0 -> 2634 bytes
+ client/public/arte/home/trofeu.webp       |  Bin 0 -> 9140 bytes
+ client/src/game/GameApp.tsx               |   11 +-
+ client/src/game/home.css                  |  329 ++++++++
+ client/src/game/homeFocusOrder.test.ts    |  413 ++++++++++
+ client/src/game/homeFocusOrder.ts         |  148 ++++
+ client/src/game/homeLive.test.ts          | 1169 +++++++++++++++++++++++++++++
+ client/src/game/homeLive.ts               |  475 ++++++++++++
+ client/src/game/homeMarkup.test.ts        |  695 +++++++++++++++++
+ client/src/game/legacyMarkup.ts           |    2 +-
+ 19 files changed, 3241 insertions(+), 3 deletions(-)
+
+# Contagem de linhas (--stat), 0359831 -> d6f409a
+ client/src/game/GameApp.tsx            |   3 +
+ client/src/game/home.css               |  80 +++--
+ client/src/game/homeFocusOrder.test.ts | 413 ++++++++++++++++++++++++
+ client/src/game/homeFocusOrder.ts      | 148 +++++++++
+ client/src/game/homeLive.test.ts       | 555 ++++++++++++++++++++++++++++++++-
+ client/src/game/homeLive.ts            | 119 +++++--
+ client/src/game/homeMarkup.test.ts     | 328 ++++++++++++++++++-
+ client/src/game/legacyMarkup.ts        |   2 +-
+ 8 files changed, 1571 insertions(+), 77 deletions(-)

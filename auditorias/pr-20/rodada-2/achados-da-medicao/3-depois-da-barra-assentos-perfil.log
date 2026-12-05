@@ -1,0 +1,26 @@
+visitante-sem-historico | dark(corpo:dark) | normal | 100% | ok
+visitante-sem-historico | dark(corpo:dark) | normal | 125% | ok
+visitante-sem-historico | dark(corpo:dark) | normal | 150% | ok
+visitante-sem-historico | dark(corpo:dark) | normal | 200% | ok
+visitante-com-historico | dark(corpo:dark) | normal | 100% | ok
+visitante-com-historico | dark(corpo:dark) | normal | 125% | ok
+visitante-com-historico | dark(corpo:dark) | normal | 150% | ok
+visitante-com-historico | dark(corpo:dark) | normal | 200% | ok
+jogador | dark(corpo:dark) | normal | 100% | ok
+jogador | dark(corpo:dark) | normal | 125% | ok
+jogador | dark(corpo:dark) | normal | 150% | ok
+jogador | dark(corpo:dark) | normal | 200% | PROBLEMAS 320px: palavra quebrada: span.:Guilherme,span.:Região,span.:Desafio,span.:Amistoso || 360px: palavra quebrada: span.:Guilherme
+jogador-novo | dark(corpo:dark) | normal | 100% | ok
+jogador-novo | dark(corpo:dark) | normal | 125% | ok
+jogador-novo | dark(corpo:dark) | normal | 150% | ok
+jogador-novo | dark(corpo:dark) | normal | 200% | PROBLEMAS 320px: palavra quebrada: span.:Guilherme,span.:Região,span.:Desafio,span.:Amistoso || 360px: palavra quebrada: span.:Guilherme
+admin | dark(corpo:dark) | normal | 100% | ok
+admin | dark(corpo:dark) | normal | 125% | ok
+admin | dark(corpo:dark) | normal | 150% | ok
+admin | dark(corpo:dark) | normal | 200% | PROBLEMAS 320px: palavra quebrada: span.:Guilherme,span.:Região,span.:Desafio,span.:Amistoso || 360px: palavra quebrada: span.:Guilherme
+extenso | dark(corpo:dark) | normal | 100% | PROBLEMAS 320px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 360px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 390px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 430px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1024px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1366px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1480px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1920px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 2560px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos
+extenso | dark(corpo:dark) | normal | 125% | PROBLEMAS 320px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 360px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 390px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 430px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 600px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 768px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1024px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1366px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1480px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1920px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 2560px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos
+extenso | dark(corpo:dark) | normal | 150% | PROBLEMAS 320px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 360px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 390px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 430px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 600px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 768px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1024px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 1366px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 1480px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 1920px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 2560px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234
+extenso | dark(corpo:dark) | normal | 200% | PROBLEMAS 320px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,span.:Guilherme,span.:Região,span.:Desafio || 360px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,span.:Guilherme || 390px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 430px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos,#hm-streak:1.234 || 600px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 768px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1024px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1366px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1480px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 1920px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos || 2560px: palavra quebrada: #hcl-name:Albuquerque-Vasconcelos
+
+RESUMO: 24 combinações, 264 medições, 48 com problema

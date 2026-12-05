@@ -1,0 +1,14 @@
+=== registro: início 2026-12-05T16:18:16Z
+pasta:            .
+HEAD:             91e990a3d79fc0e8520b5dcda4f5ce0480691090  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          pnpm check 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 4.05 1.71 0.77
+=== saída
+
+> truco-tche-manus@1.0.0 check /tmp/arena/r5/integ
+> tsc --noEmit
+
+=== fim 2026-12-05T16:18:28Z   duração: 12 s   código de saída: 0   resultado: PASSOU

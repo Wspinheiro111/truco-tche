@@ -1,0 +1,17 @@
+=== registro: início 2026-12-05T16:15:23Z
+pasta:            .
+HEAD:             c8b7d538d57359af0fbfbec30f03e8e5e5849cdd  (Rodada 5 (PR #20): protocolo de encerramento e registrador de logs, gravados antes de rodar)
+árvore suja:      1 arquivo(s) rastreado(s) modificado(s)
+                   M client/src/game/homeLive.test.ts
+comando:          bash -c $'echo "leituras de arquivo e men\303\247\303\265es ao motor em homeLive.test.ts (esperado: nenhuma linha)"; grep -nE "readFileSync|readdirSync|node:fs|from \\"fs\\"|game-runtime|client/public|typescript" client/src/game/homeLive.test.ts; echo "grep saiu com $? (1 = nada encontrado)"; echo "imports:"; grep -nE "^import" client/src/game/homeLive.test.ts' 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.32 0.20 0.20
+=== saída
+leituras de arquivo e menções ao motor em homeLive.test.ts (esperado: nenhuma linha)
+grep saiu com 1 (1 = nada encontrado)
+imports:
+7:import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+8:import { CHARS } from "./characters";
+9:import {
+=== fim 2026-12-05T16:15:23Z   duração: 0 s   código de saída: 0   resultado: PASSOU

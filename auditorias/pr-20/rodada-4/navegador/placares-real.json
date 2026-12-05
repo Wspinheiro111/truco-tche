@@ -1,0 +1,362 @@
+[
+ {
+  "placar": "12 × 0",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "12 × 8",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "12 × 11",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "13 × 11",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "17 × 11",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "0 × 12",
+  "resultado": "Derrota",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "11 × 12",
+  "resultado": "Derrota",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "11 × 17",
+  "resultado": "Derrota",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "15 × 0",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "15 × 14",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "18 × 11",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "20 × 14",
+  "resultado": "Vitória",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "14 × 15",
+  "resultado": "Derrota",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "14 × 20",
+  "resultado": "Derrota",
+  "esperado": true,
+  "logado": true,
+  "ultima": true,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ },
+ {
+  "placar": "",
+  "resultado": "",
+  "esperado": false,
+  "logado": true,
+  "ultima": false,
+  "vitorias": "23",
+  "ok": true,
+  "errosNaPagina": 0
+ }
+]

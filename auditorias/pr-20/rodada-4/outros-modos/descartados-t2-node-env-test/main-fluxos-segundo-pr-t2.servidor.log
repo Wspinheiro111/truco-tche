@@ -1,0 +1,45 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3332/
+(node:13844) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3332"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: oq7ZFOcqIhhsY5jbAAAB
+[Socket] Disconnected: oq7ZFOcqIhhsY5jbAAAB from room none
+[Socket] Connected: PLfA9ge8rD5tsShqAAAD
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: PLfA9ge8rD5tsShqAAAD from room none
+[Socket] Connected: y0MNxnRBhTmxn48CAAAF
+[Socket] Disconnected: y0MNxnRBhTmxn48CAAAF from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: 2kUVQ0eMhDXMjNRjAAAH
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: 2kUVQ0eMhDXMjNRjAAAH from room none
+[Socket] Connected: AM5zoRpI42tm4bxYAAAJ
+[Socket] Connected: qXO3iPNERr4yYpJTAAAL
+[Socket] Disconnected: AM5zoRpI42tm4bxYAAAJ from room none
+[Socket] Connected: at47vnxelSuonPTdAAAN
+[Socket] Disconnected: qXO3iPNERr4yYpJTAAAL from room none
+[Socket] Disconnected: at47vnxelSuonPTdAAAN from room none

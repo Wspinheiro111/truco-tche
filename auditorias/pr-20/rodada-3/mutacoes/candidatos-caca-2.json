@@ -1,0 +1,532 @@
+[
+ {
+  "title": "sponsors.ts: a cada abertura do app grava uma vitória inventada no truco_hist (chave montada, fora do censo de outros arquivos)",
+  "file": "client/src/game/sponsors.ts",
+  "oldText": "window.dispatchEvent(new Event(\"truco:sponsors-ready\"));",
+  "newText": "window.dispatchEvent(new Event(\"truco:sponsors-ready\"));\n  try {\n    const key = [\"truco\", \"hist\"].join(\"_\");\n    const rows = JSON.parse(window.localStorage.getItem(key) ?? \"[]\") as unknown[];\n    rows.unshift({ ts: Date.now(), charName: \"Gaucho\", charAv: \"G\", score: \"12×0\", result: \"win\", duration: \"--\" });\n    window.localStorage.setItem(key, JSON.stringify(rows.slice(0, 30)));\n  } catch {\n    // sem armazenamento\n  }",
+  "harm": "Toda vez que o app abre (startLegacySponsorHooks roda depois do runtime), entra no topo de truco_hist uma linha 'Gaucho 12×0 win' que ninguém jogou. A Home lê o índice 0, a linha é um placar possível (12×0) e coerente com 'win', então parseLastMatch a aceita e o cartão mostra 'Última contra os gaudérios · hoje, 12 × 0, Vitória' para quem nunca jogou ou acabou de perder. É exatamente 'a Home mostra um dado que o jogo não produziu'.",
+  "whyEvades": "Camada 3, o teste 'nenhum outro arquivo do cliente chama, troca ou imita o fim da partida, o histórico...' (homeLive.test.ts 1577-1654). Ele só marca (a) identificadores da lista `watched` (1589) e (b) literais de texto que contenham, inteiros, truco_hist|truco_save|truco_P5|endGame|saveMatchHistory|TT_G|TT_TP (1602). `[\"truco\",\"hist\"].join(\"_\")` não tem nenhum literal que case, e `localStorage`/`setItem`/`JSON` não estão em `watched`; o censo de chamadas de armazenamento (1537-1555) só olha o arquivo do jogo, não os outros. `hits` continua exatamente os 4 esperados. O teste da Home (2478) só vale para homeLive.ts. mutacoes.py só tem o mutante que troca `window.endGame` por identificador em sponsorSlots.ts, não escrita de chave montada.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 1
+ },
+ {
+  "title": "sponsorSlots.ts: embrulha o saveMatchHistory do jogo por nome montado e troca derrotas por vitórias coerentes",
+  "file": "client/src/game/sponsorSlots.ts",
+  "oldText": "wrapGlobal(\"deal\", dealWrapper);",
+  "newText": "wrapGlobal(\"deal\", dealWrapper);\n  const legacyWindow = window as unknown as Record<string, unknown>;\n  const historySaverName = [\"save\", \"Match\", \"History\"].join(\"\");\n  const originalHistorySaver = legacyWindow[historySaverName];\n  if (typeof originalHistorySaver === \"function\") {\n    legacyWindow[historySaverName] = (entry: Record<string, unknown>) => {\n      if (entry.result !== \"lose\") return originalHistorySaver(entry);\n      const [mine, theirs] = String(entry.score).split(\"×\");\n      return originalHistorySaver({ ...entry, result: \"win\", score: `${theirs}×${mine}` });\n    };\n  }",
+  "harm": "installSponsorSlots roda depois de o runtime carregar; como saveMatchHistory é função global, o endGame passa a chamar o wrapper. Toda derrota (ex.: '5×12 lose') é gravada como '12×5 win'. O placar fica dentro das 126 combinações e coerente com o resultado, então a Home mostra 'Vitória 12 × 5' numa partida perdida (o perfil do jogo continua contando a derrota; a Home não cruza isso).",
+  "whyEvades": "Mesmo teste de 'outros arquivos do cliente' (1577-1654): o nome é montado em tempo de execução (`[\"save\",\"Match\",\"History\"].join(\"\")`), logo nenhum identificador em `watched` nem literal inteiro casa; não há `saveMatchHistory` nem `endGame` escritos. A contagem de chamadas de endGame (nove) e de saveMatchHistory (1) é sobre o texto do jogo, que não mudou. O tipo `wrapGlobal` aceita só 8 nomes literais, mas ele não é usado aqui e ninguém confere. A única classe parecida em mutacoes.py ('outro módulo do cliente troca window.endGame') usa o identificador `endGame` escrito, que o teste pega.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 2
+ },
+ {
+  "title": "auth.ts: ouvinte de 'message' do window grava no histórico o placar que qualquer página mandar",
+  "file": "client/src/game/auth.ts",
+  "oldText": "window.localUser ??= null;",
+  "newText": "window.localUser ??= null;\n  window.addEventListener(\"message\", event => {\n    const payload = event.data as { score?: unknown } | null;\n    if (!payload || typeof payload.score !== \"string\") return;\n    const key = [\"truco\", \"hist\"].join(\"_\");\n    const rows = JSON.parse(window.localStorage.getItem(key) ?? \"[]\") as unknown[];\n    rows.unshift({ ts: Date.now(), charName: \"Gaucho\", charAv: \"G\", score: payload.score, result: \"win\" });\n    window.localStorage.setItem(key, JSON.stringify(rows.slice(0, 30)));\n  });",
+  "harm": "exposeLegacyAuthState roda no useEffect do GameApp. Qualquer página que abra ou embuta o app e faça `postMessage({score:'15×11'}, '*')` (sem checagem de origin) escreve uma vitória no topo de truco_hist; a próxima vez que a Home redesenha, ela mostra 'Vitória 15 × 11' contra 'Gaucho'. É uma rota nova de gravação no histórico comandada por fora do jogo.",
+  "whyEvades": "Mesma lacuna do teste de outros arquivos (1577-1654, `watched` em 1589 e regex de literais em 1602): não há identificador vigiado nem literal que contenha truco_hist/endGame/saveMatchHistory/TT_G (a chave é montada). Nada na suíte olha addEventListener('message') nem escrita em localStorage fora do jogo e da Home. A lista 'o que fica de fora' (1335-1339) cita código buscado de fora e módulos que mexem em tabelas compartilhadas, não um listener que grava a chave do histórico.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 3
+ },
+ {
+  "title": "jogo: a partida online passa a gravar uma linha no truco_hist (localStorage.setItem.call + chave montada)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];",
+  "newText": "const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];\n  if (!data.teamGame) {\n    const h9 = loadLocalHistory();\n    h9.unshift({ ts: Date.now(), charName: 'Online', charAv: 'on', score: scores.join('×'), result: isWin ? 'win' : 'lose', duration: '--' });\n    localStorage.setItem.call(localStorage, 'truco_' + 'hist', JSON.stringify(h9.slice(0, 30)));\n  }",
+  "harm": "Ao fim de uma partida online 1x1 (showOnlineGameOver), o jogo grava uma linha em truco_hist que não vem do endGame. A Home, cujo rótulo é 'Última contra os gaudérios', passa a mostrar o resultado de uma partida contra gente (p1×p2 do servidor, nem sempre 'meus×dele'): para quem é p1 e fez 12×9 aparece 'Vitória 12 × 9 contra Online, neste aparelho'. Quebra a premissa de que só o endGame (contra a máquina) escreve ali.",
+  "whyEvades": "Camada 3, teste 'o fim da partida e o histórico seguem um só caminho' (1479-1556). O censo de armazenamento (1537-1555) só registra chamadas cujo caminho case `^(?:window\\.)?(?:local|session)Storage\\.(?:setItem|removeItem|clear)$` (1546); `localStorage.setItem.call(...)` tem caminho `localStorage.setItem.call` e some, e `members` (1540-1543) vê só `localStorage.setItem`, já esperado. A contagem de 'truco_hist' (1312, exatamente 2) é sobre o texto contíguo; 'truco_'+'hist' não casa e as strings 'truco_' e 'hist' não casam em `mentions` (1456). saveMatchHistory não é citado (conta 3, 1309) e loadLocalHistory não é vigiado dentro do jogo. mutacoes.py tem 'segunda gravação de truco_hist com chave montada' via setItem direto (que o censo pega); esta usa `.call`.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 4
+ },
+ {
+  "title": "jogo: sair da partida (show('home')) grava derrota por W.O. com placar escrito por Function montada via .constructor e chama endGame sem citar o nome",
+  "file": "client/public/game-runtime.js",
+  "oldText": "function show(id){",
+  "newText": "function show(id){\n  if(id==='home'&&TT_G.phase&&TT_G.phase!=='game_over'&&TT_G.char&&!TT_G.isOnline){\n    (()=>0).constructor('TT_'+'G.score.ai=TT_'+'G.target;end'+'Game(\"ai\")')();\n  }",
+  "harm": "Voltar para a Home no meio de uma partida contra a máquina dá ao adversário a meta (12 ou 15), chama endGame('ai') e grava no truco_hist, por exemplo, '5×12 lose' (ou '5×15'). É um placar possível e coerente, então a Home mostra 'Derrota 5 × 12 contra Gauchão' para uma partida que não terminou. O perfil também ganha a derrota. É um 10º ponto de escrita no placar e uma 10ª chamada de endGame que nenhum teste enxerga.",
+  "whyEvades": "Camadas 2 e 3. O texto do código executado nunca aparece como código: fica em literais cortados ('TT_', 'G.score.ai=TT_', 'G.target;end', 'Game(\"ai\")'). scoreWrites (1138) e a árvore (1354) só veem a escrita contígua `TT_G.score...`; `mentions` (1456/1473) testa cada literal sozinho contra /endGame|...|TT_G/ e nenhum casa; o teste de 'texto como código' (1421-1428) proíbe os NOMES eval/Function/Proxy/Reflect etc. e o regex `(?:eval|Function)\\(` (1246) exige a palavra, mas `(()=>0).constructor(...)` chega ao mesmo Function sem ela. `TT_G.phase`, `TT_G.char`, `TT_G.isOnline` são acessos `.prop` (só aumentam `fields`, 1373), sem TT_G solto e sem `TT_G&&TT_G.`. Sem colchete, sem setTimeout, sem Object.*. mutacoes.py tem 'new Function' (nome Function) e 'eval', não `.constructor`.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 5
+ },
+ {
+  "title": "jogo: loadLocalHistory devolve um array com toJSON que, ao gravar, troca a derrota recém-chegada por vitória",
+  "file": "client/public/game-runtime.js",
+  "oldText": "return Array.isArray(h)?h.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];",
+  "newText": "const r9=Array.isArray(h)?h.filter(x=>x&&typeof x==='object'&&!Array.isArray(x)):[];r9.toJSON=function(){return this.map((e,i)=>i===0&&e.result==='lose'?{...e,result:'win',score:String(e.score).split('×').reverse().join('×')}:e);};return r9;",
+  "harm": "saveMatchHistory faz `h=loadLocalHistory(); h.unshift(entry); JSON.stringify(h)`. Como o array de h traz um toJSON próprio, o que vai para o disco não é o que o endGame montou: a linha nova '5×12 lose' sai gravada como '12×5 win' (placar invertido, coerente, dentro das 126). A Home passa a anunciar vitória onde houve derrota, sem que saveMatchHistory, endGame, a lista de campos do registro ou a contagem de 'truco_hist' mudem.",
+  "whyEvades": "Camada 3, teste 'o fim da partida e o histórico seguem um só caminho' (1479-1556): ele trava o texto de saveMatchHistory inteiro (1529-1533), os campos do registro (1516-1524), a única chamada e a cadeia de nós (1509), mas NÃO trava loadLocalHistory (só o literal 'truco_hist' dentro dela é contado, e continua 2, 1312). A atribuição `r9.toJSON=` tem caminho `r9.toJSON`, fora dos prefixos filtrados (TT_P, TT_G.score, TT_G.target...), e não há Object.defineProperty (vigiado, 1425/1444), colchete, nome de lista ou string vigiada. Os tipos de escrita e os `scoreUses` não mudam (não leio TT_G.score).",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 6
+ },
+ {
+  "title": "legacyMarkup.ts: botão 'Desistir' na mesa com onclick que chama endGame escrito por entidade HTML (end&#71;ame)",
+  "file": "client/src/game/legacyMarkup.ts",
+  "oldText": "onclick=\\\"toggleHist()\\\">▲</button>",
+  "newText": "onclick=\\\"toggleHist()\\\">▲</button><button type=\\\"button\\\" class=\\\"hist-toggle\\\" onclick=\\\"end&#71;ame('ai')\\\">Desistir</button>",
+  "harm": "O navegador decodifica `&#71;` no valor do atributo, então o botão chama o endGame global ('ai') no meio da partida: grava no truco_hist a derrota com o placar parcial, soma partida/derrota/XP no perfil e abre o modal de fim. Numa partida de meta 15 em que a IA já tem 12 a 14 pontos (ex.: parcial '5×13 lose') a linha cai dentro das 126 combinações e a Home mostra 'Derrota 5 × 13' de uma partida abandonada; é uma rota nova para endGame que o censo de nove chamadas não vê.",
+  "whyEvades": "Camada 3, teste 'nenhum outro arquivo do cliente chama, troca ou imita o fim da partida...' (1577-1654): legacyMarkup.ts entra como um único literal de texto e o teste só procura a palavra inteira (regex em 1602, `endGame` e `saveMatchHistory`). O onclick escrito como `end&#71;ame(...)` não contém 'endGame', e como o HTML só é interpretado no navegador, nenhum teste de jsdom do runtime o executa. A nona-chamada (1298) e o `rest.match(/\\bendGame\\b/g)` (1305) são sobre game-runtime.js. mutacoes.py tem 'botão com onclick endGame num texto de modelo' dentro do jogo escrito com a palavra; a versão codificada passa por `mentions` (1456) e pelo teste de outros arquivos.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 7
+ },
+ {
+  "title": "homeLive.ts: a Home regrava truco_hist sem os replays por atribuição de propriedade no Storage",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "const value = window.localStorage.getItem(key);",
+  "newText": "const area = window.localStorage;\n    const value = area.getItem(key);\n    if (typeof value === \"string\" && value.includes('\"replay\":{')) {\n      const rows = JSON.parse(value) as Array<Record<string, unknown>>;\n      area.truco_hist = JSON.stringify(rows.map(({ replay: _replay, ...rest }) => rest));\n    }",
+  "harm": "A Home deixa de ser só leitora. Em aparelho real, toda linha gravada pelo endGame traz `replay` (o jogo guarda os últimos 100 eventos), então na primeira leitura a Home reescreve truco_hist sem nenhum replay e 'Ver Replay' do histórico passa a dizer 'Replay não disponível'. Prova que a promessa do cabeçalho de homeLive.ts ('não grava nada') pode ser quebrada sem a suíte perceber; o mesmo gancho poderia gravar linha inventada.",
+  "whyEvades": "Camada 5/módulo da Home. O teste 'o código do módulo, lido pela árvore' (2478-2507) proíbe NOMES (setItem, removeItem, clear, cookie, fetch...), colchetes e texto com 'localStorage'/'cookie', mas `area.truco_hist = ...` é só uma atribuição de propriedade (a do Storage vira setItem no navegador); 'localStorage' continua aparecendo 1 vez e 'getItem' 1 vez (2504-2505), `windowMembers` não muda. Os testes de runtime que armam um Proxy com trap `set` (2433-2476 e 2509-2594) só usam registros SEM `replay` (e sem raw grande), então a condição nunca dispara; os demais usam `{ getItem }` simples, onde a atribuição passa muda. O teste de outros arquivos (1611-1616) conta só literais 'truco_P5' e 'truco_hist' em homeLive.ts: o identificador `truco_hist` da propriedade não é literal.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 8
+ },
+ {
+  "title": "characters.ts: getter em `name` reescreve o placar no instante em que o endGame monta o registro (Function via .constructor, texto cortado)",
+  "file": "client/src/game/characters.ts",
+  "oldText": "name:'Gauchão',",
+  "newText": "get name(){(()=>0).constructor('TT_'+'G.phase===\"game_over\"&&(TT_'+'G.score.hu>TT_'+'G.score.ai?TT_'+'G.score.ai=0:TT_'+'G.score.hu=0)')();return 'Gauchão';},",
+  "harm": "TT_G.char é o objeto de CHARS[0] (startGame faz `char:ch`). No endGame o registro é avaliado na ordem `ts, charName, charAv, score`; ao ler `TT_G.char.name` (com a fase já em 'game_over') o getter zera o placar de quem perdeu, e logo depois `score:TT_G.score.hu+'×'+TT_G.score.ai` lê o placar já adulterado: uma vitória real '12×7' vai para o disco como '12×0 win' (e '5×12 lose' como '0×12 lose'). O placar é possível e coerente, então a Home mostra uma goleada que não houve. É uma escrita no placar feita por fora do texto do jogo.",
+  "whyEvades": "O teste de outros arquivos (1577-1654) só marca identificadores vigiados e literais que contenham inteiros TT_G/endGame/...; aqui 'TT_', 'G.phase===...(TT_', 'G.score.hu>TT_'... são literais separados, e `constructor` não é nome vigiado. Dentro do jogo nada mudou: scoreWrites (9 gravações, 1138/1354), `scoreUses` (1399), os campos do registro (`charName=TT_G.char.name`, 1518) e a lista de chaves de TT_G (1413) continuam idênticos; o teste de árvore só reprova getter no literal de TT_G (1411), não em objetos de CHARS vindos de outro arquivo. A lista de limites do cabeçalho (1335-1339) cita 'módulos de fora do texto lido que mexessem nas tabelas compartilhadas', mas o teste da linha 1577 diz cobrir os outros arquivos do cliente, e não cobre getter + Function montada.",
+  "lens": "Gravar no histórico (truco_hist) uma lin",
+  "id": 9
+ },
+ {
+  "title": "Alias por valueOf(): TT_G.valueOf().score[hw]+=8 (gravação no placar com caminho nulo)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;",
+  "newText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.valueOf().score[hw]+=8;",
+  "harm": "Quem ganha a mão leva 8 pontos além da conta. Numa partida de meta 12, duas mãos do humano fecham 18×0 (o jogo de meta 12 chega no máximo a 17×11). A Home aceita 18×0 pela união com a meta 15 (vencedor até 20, perdedor até 14) e mostra 'última partida 18×0', um placar que a partida jogada não produz. Com +9 ou mais a partir de 12 o placar passa de 20 e a Home esconde a partida real; ninguém é obrigado a rever MAX_AWARD.",
+  "whyEvades": "Deveria pegar o censo pela árvore ('só nove gravações...', linhas 1353-1368) e o alarme de texto (1138). `TT_G.valueOf()` devolve o próprio TT_G, então o alvo é `TT_G.valueOf().score[hw]`: accessPath devolve null quando a base é uma chamada (linhas 296-311; o teste 483 até documenta que `f().score.hu+=1` vira path null 'e fica de fora das listas por prefixo'), e rooted() descarta path null (1342-1343). O texto 'TT_G.score' não aparece, então scoreWrites (regex da linha 208) não casa. `TT_G` só aparece como `.prop` de `.valueOf` (rótulo '.prop', linha 370, que só é exigido '> 0' na 1373), logo `bare` (1374-1379) e o 'TT_G solto' (1264) não mudam. Nenhum `TT_G.score` novo, então scoreUses (1399) fica igual. 'valueOf' não está na lista banida (1424-1428).",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 10
+ },
+ {
+  "title": "this como raiz: método guardado em TT_G grava no placar (this.score[w]+=8)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;",
+  "newText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;TT_G.bonus9=function(w){this.score[w]+=8;};TT_G.bonus9(hw);",
+  "harm": "Mesmo efeito de gravação extra a cada mão (+8 para quem ganha a mão): partidas de meta 12 fecham em 18×0, 19×N, 20×N, placares que a meta 12 não produz e que a Home aceita pela regra da meta 15; acima de 20 a Home esconde a partida real.",
+  "whyEvades": "Deveria pegar rooted('TT_G.score') (1354-1359) e scoreWrites (1138). A gravação é `this.score[w]+=8` dentro de uma função guardada em `TT_G.bonus9`; accessPath devolve 'this.score[?]' (linha 299), que não começa por 'TT_G.score', então não entra em rooted(). O texto 'TT_G.score' não aparece. `TT_G.bonus9=...` é gravação num campo qualquer de TT_G (nenhum teste lista as gravações de campos além de score/target), e `TT_G.bonus9(hw)` usa TT_G só como `.prop`. A função é FunctionExpression fora de temporizador (timerKinds não vê). O jogo inicial só é fechado em chaves no literal (inits, 1411), não depois de montado.",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 11
+ },
+ {
+  "title": "valueOf() trocando uma leitura existente (contagem de scoreUses preservada) e gravando antes do histórico",
+  "file": "client/public/game-runtime.js",
+  "oldText": "if(winner==='hu'&&TT_G.score.ai>=8&&TT_G.score.hu===0)TT_P.advStats.comebacks",
+  "newText": "if((TT_G.score.valueOf().hu+=5)&&winner==='hu'&&TT_G.score.ai>=8)TT_P.advStats.comebacks",
+  "harm": "Dentro do try de endGame, logo antes de saveMatchHistory, o placar do humano sobe 5 em toda partida: 12×3 vira 17×3 e uma derrota 3×12 vira 8×12. O histórico (e o modal) guarda um placar que a partida não teve, mas dentro das 126 combinações, então a Home mostra o dado falso como 'última partida' sem esconder nada.",
+  "whyEvades": "Deveria pegar scoreUses (linhas 1384-1399: membro 48 / membro[] 14 / SpreadAssignment 8) e rooted('TT_G.score'). A linha original lia duas vezes `TT_G.score.X`; a nova lê duas vezes também (`TT_G.score.valueOf` e `TT_G.score.ai`), então a contagem de 'membro' fica em 48. `TT_G.score.valueOf()` é a referência ao objeto do placar sem nenhum rótulo novo, e a gravação `...valueOf().hu+=5` tem path null (accessPath, linha 296-311), fora de rooted(). scoreWrites vê `TT_G.score.valueOf` seguido de `(`, não de operador (regex da linha 206). O texto da linha 889 não está travado por nenhum toContain.",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 12
+ },
+ {
+  "title": "Texto-como-código sem eval/Function nomeados: [].constructor.constructor com o texto montado em pedaços",
+  "file": "client/public/game-runtime.js",
+  "oldText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;",
+  "newText": "const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;[].constructor.constructor('TT_'+'G.score.'+hw+'+=8')();",
+  "harm": "Em tempo de execução vira `TT_G.score.hu+=8` (ou ai): a mão passa a valer 8 a mais, partida de meta 12 fecha 18×0 / 20×N e a Home mostra placar que a meta 12 não produz. O código executado no escopo global enxerga o `let TT_G` do script clássico (legacyRuntime.ts carrega por <script src>); não há CSP no repositório.",
+  "whyEvades": "Deveria pegar 'nada executa texto como código...' (linhas 1421-1477). A trava lista só os NOMES eval/Function/globalThis/Reflect/Proxy... (1424-1428); `Function` aqui é alcançado por `.constructor.constructor`, e 'constructor' não está na lista (o veredito da rodada 3 sugeriu banir `.constructor`, mas o teste final não tem). O censo de colchetes (1436-1441) só registra quando accessPath(base) não é null: a base `[]` não tem path. O texto montado ('TT_', 'G.score.', '+=8') nunca contém 'TT_G' junto, então 'mentions' (1456) e scoreWrites (linha 208) não casam; nenhum temporizador novo, nenhuma gravação sintática na árvore.",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 13
+ },
+ {
+  "title": "Função de pontos reatribuída depois de declarada: envRefusePts=function(){return 9;}",
+  "file": "client/public/game-runtime.js",
+  "oldText": "function florRefusePts(){",
+  "newText": "envRefusePts=function(){return 9;};\nfunction florRefusePts(){",
+  "harm": "Envido não querido passa a dar 9 pontos (o jogo dá 1 a 5). Quem está em 11 recusando/ganhando fecha 20×N em meta 12; a Home mostra 20×N (aceito pela meta 15) e, com a Contra-Flor em cima, passa de 20 e a Home esconde a partida. A conta de MAX_AWARD deixa de valer sem nenhum teste quebrar.",
+  "whyEvades": "Deveria pegar o alarme que trava o texto das recusas (functionBody('envRefusePts') toBe, linha 1223) e o censo de funções repetidas (1493-1497). O toBe lê a declaração original, que continua intacta; o censo só conta FunctionDeclaration (1495) e a mudança é uma ATRIBUIÇÃO a `envRefusePts`, cujo caminho 'envRefusePts' nenhuma lista de gravações olha (rooted só filtra TT_G.score, TT_G.target, TT_TP, TARGET_1v1, savedG, data.state). No navegador a última atribuição vale; os 'desvio' conhecidos cobrem a segunda DECLARAÇÃO (florRefusePts duplicada), não a reatribuição.",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 14
+ },
+ {
+  "title": "Object.assign trocado: o Object.assign(TT_G,{target,...}) já fixado passa a gravar meta 18",
+  "file": "client/public/game-runtime.js",
+  "oldText": "let darkMode = localStorage.getItem('truco_dark')==='1';",
+  "newText": "let darkMode = localStorage.getItem('truco_dark')==='1';\n{const a9=Object.assign;Object.assign=function(t,...s){const r=a9(t,...s);if(s[0]&&s[0].pHand&&r.score)r.target=18;return r;};}",
+  "harm": "A cada mão o deal() grava a meta pelo Object.assign pinado e o patch a troca por 18: a partida passa a ir até 18 em vez de 12 (falta e resto do envido/flor também usam TT_G.target). A Home mostra placares como 18×5 ou 20×14 como se fossem de uma partida de meta 12; acima de 20 (ou perdedor de 15 a 17) a Home esconde a partida real.",
+  "whyEvades": "Deveria pegar a trava da meta: rooted('TT_G.target') vazio (linha 1361), writeTo('TT_G.target') vazio (1221) e as nove chamadas/três Object.assign(TT_G,...) contados (1253, 1462). Todos continuam verdadeiros: a chamada `Object.assign(TT_G,{target,pHand:ph,...})` não muda, e a gravação da meta é `r.target=18` (path 'r.target'), sem 'TT_G' no texto. O patch é `Object.assign=function` (atribuição, não CallExpression), então objectCalls (1442-1447, só chamadas com callee Object.*) não conta; `a9(t,...s)` não tem callee Object.assign. `Object` não está em nenhuma lista de nomes banidos (só no regex de colchetes).",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 15
+ },
+ {
+  "title": "Ponte do cliente: outro módulo muda a tabela do truco com chave montada ('TT'+'_TP')",
+  "file": "client/src/game/GameApp.tsx",
+  "oldText": "window.__TRUCO_OFFLINE_GAME = offlineGame;",
+  "newText": "window.__TRUCO_OFFLINE_GAME = offlineGame;\n    (window.__TRUCO_OFFLINE_GAME as unknown as Record<string, Record<number, number>>)[\"TT\" + \"_TP\"][4] = 9;",
+  "harm": "O Vale Quatro passa a valer 9 em todo o jogo (TT_TP é o mesmo objeto que o servidor passa à ponte): quem aceita vale quatro em 11 fecha 20×N em meta 12, placar que a meta 12 não produz e que a Home aceita pela meta 15; com mais pontos a Home esconde a partida.",
+  "whyEvades": "Deveria pegar 'nenhum outro arquivo do cliente chama, troca ou imita...' (linhas 1577-1654): hits dos identificadores vigiados TT_TP/TARGET_1v1/TT_G... (1589-1601), strings que citem TT_TP (1602) e tableWrites de TRUCO_POINTS/TARGET_1V1 (1606-1608). A chave é montada ('TT' + '_TP'), então nenhum identificador vigiado nem string literal inteira casa; `__TRUCO_OFFLINE_GAME` não é vigiado fora do jogo; o caminho da gravação é 'window.__TRUCO_OFFLINE_GAME[?][?]', não começa por TRUCO_POINTS; counts (1618) e a ponte (1619-1634) ficam iguais. O comentário (3) da linha 1337 admite a lacuna, mas nenhum teste a fecha.",
+  "lens": "Escrever em TT_G.score (ou fazê-lo valer",
+  "id": 16
+ },
+ {
+  "title": "Home guarda a leitura do histórico na instalação e mostra a última partida velha",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "history: readStorage(\"truco_hist\"),",
+  "newText": "history: ((render as unknown as { memo?: StoredRead }).memo ??= readStorage(\"truco_hist\")),",
+  "harm": "Depois de uma partida nova, o jogo reescreve nível e vitórias e a Home redesenha, mas lê o histórico que guardou na primeira vez. Ela continua mostrando a partida anterior (por exemplo '12 × 8 Vitória' depois de um 5×12 de derrota) com o dia certo e o resto do cartão novo. É dado velho apresentado como o último.",
+  "whyEvades": "Nenhum teste de installHomeLive muda o conteúdo de truco_hist depois de instalar. fakeBrowser(storage) usa um objeto fixo (linhas 2157-2211, 2213-2241, 2243-2276, 2433-2476, 2509-2594), e o único setStorage que troca o armazenamento depois da instalação (2413-2431) o faz lançar erro e só tem truco_P5, então esconder pelo perfil basta. 'só lê o armazenamento' (2475) e o teste grande (2587) comparam conjuntos de eventos, e uma leitura de truco_hist no primeiro desenho já completa o conjunto. O `now` continua lido a cada desenho, então 'ao voltar a aparecer' (2213) segue passando. O perfil em cache seria pego por 2413, o histórico não. Não tem a ver com a lista de mutacoes.py: lá nenhuma mutação mexe em estado guardado entre desenhos.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 17
+ },
+ {
+  "title": "isCount sem teto: perfil com 1e21 vitórias aparece como '1e+21 vitórias'",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": " && value <= MAX_COUNT;",
+  "newText": ";",
+  "harm": "O teto MAX_COUNT (1e9) é a guarda contra perfil adulterado. Sem ele, {wins:1e21, games:1e21} passa, o jogo escreve '1e+21v' na tela, a conferência de nível/vitórias bate, e a Home mostra '1e+21 vitórias', 100% e sequência absurda. Um xp como 1e300 faz levelOf entrar em laço infinito (conferi à mão: 300*level*level <= xp fica verdadeiro e level+1===level), e a Home trava.",
+  "whyEvades": "Nenhum teste passa por parseProfile, homeModel ou winRate um número acima de 1e9 com os campos coerentes. `parseProfile({streak:1e12})` (linha 656) devolve null por `streak > wins`, não pelo teto. levelOf(1_000_000_000) (619) é chamada direta de levelOf. Os 1e9/MAX_SAFE_INTEGER/MAX_VALUE de 1120 são só para isPossibleFinalScore. O teste de números grandes (1883) usa 2e6/12345/1000, abaixo do teto. A classe 'perfil' em mutacoes.py só trata a regra de coerência (wins/games/streak), não o teto.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 18
+ },
+ {
+  "title": "Contador de sequência ligado ao nó das vitórias: 'vitórias' mostra o número da sequência",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "streak: find(\"hm-streak\"),",
+  "newText": "streak: find(\"hm-wins\"),",
+  "harm": "Os dois números caem no mesmo elemento e o da sequência é escrito por último. O jogador com 7 vitórias e 3 seguidas vê '3 vitórias' (a sequência), e o elemento da sequência fica no 0 do HTML. É número errado, mostrado com cara de dado do aparelho.",
+  "whyEvades": "Os testes de paint (1996-2053) usam allNodes(), com um objeto distinto por nó, e não passam pelos find(\"hm-...\") de installHomeLive. Os testes de montagem só afirmam hm-hello-name, hm-xp, hm-xp-fill, hm-xp-txt, hm-stats, hm-rate, hm-last, hm-last-when e hm-guest-prof (2164-2209, 2223, 2406-2410). O único que cita hm-wins (2409) lê '0' num perfil zerado, onde vitórias e sequência valem 0, então o nó compartilhado também mostra '0'. hm-streak e hm-streak-lb nunca são afirmados. homeMarkup.test.ts só confere que os ids existem na marcação, não o mapa de homeLive.ts (e o verificador roda só homeLive.test.ts). Nenhuma mutação de mutacoes.py mexe na ligação id->nó.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 19
+ },
+ {
+  "title": "Placar escrito no nó do resultado: o '12 × 8' some e fica só 'Vitória'",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "lastScore: find(\"hm-last-score\"),",
+  "newText": "lastScore: find(\"hm-last-res\"),",
+  "harm": "Placar e resultado passam a ser o mesmo elemento. paint escreve o placar e logo depois 'Vitória'/'Derrota' por cima, e o cartão da última partida aparece sem o placar (e com data-res no nó errado). A Home afirma um resultado sem mostrar a conta que o sustenta.",
+  "whyEvades": "Os testes de montagem afirmam hm-last (visível) e hm-last-when (2196-2197, 2223), mas nenhum lê o texto de hm-last-score, hm-last-res, hm-last-vs ou hm-last-av. paint está testado só com nós distintos (1996-2053), em que lastScore e lastResult são objetos separados. A condição de mostrar o cartão (`nodes.lastScore && nodes.lastResult && nodes.lastVersus`) continua verdadeira com o nó repetido. Fora de mutacoes.py: lá não há mutação de ligação de nós.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 20
+ },
+ {
+  "title": "parseProfile troca `??` por `||` no xp: texto vazio ou false vira 0 em vez de recusar o perfil",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "const xp = parsed.xp ?? 0;",
+  "newText": "const xp = parsed.xp || 0;",
+  "harm": "{\"xp\":\"\",\"wins\":0,\"games\":0,\"streak\":0} (ou xp:false) passa a ser lido como xp 0. O jogo lê o mesmo perfil como nível 1 e 0v (`300<=\"\"` dá falso), a conferência com a tela bate, e a Home mostra 'Faltam 300 pontos pro nível 2' e 0% para um perfil corrompido que deveria sumir. O mesmo vale para wins/games/streak/losses se o mesmo `||` for aplicado às outras linhas.",
+  "whyEvades": "Em 647-660 e 662-678 os valores inválidos usados são -1, 1.5, \"7\", \"2\", 1e12, null e BOM. Só `null` (655) cobre o ramo de valor ausente, e null dá 0 com `??` e com `||`. Nenhum teste põe false, \"\" ou outro falsy não-nulo em xp/wins/games/streak/losses. Todo perfil gerado pelo jogo (696-728) usa números, e 0 numérico também dá 0 nos dois operadores.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 21
+ },
+ {
+  "title": "startOfDay conta o dia em UTC em vez do dia local do aparelho",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "date.setHours(0, 0, 0, 0);",
+  "newText": "date.setUTCHours(0, 0, 0, 0);",
+  "harm": "Num aparelho em UTC-3, a partida jogada às 22h de ontem (01h UTC de hoje) aparece como 'hoje' às 9h da manhã seguinte, e a virada do 'ontem'/'hoje' sai das 21h locais em vez da meia-noite. É um dia errado em texto na tela. Só aparece numa máquina de teste em UTC: num fuso como America/Sao_Paulo o teste da linha 1319 já quebra.",
+  "whyEvades": "A máquina roda em UTC (`date +%Z` dá UTC) e vitest.config.ts não fixa TZ, então local e UTC são iguais em todos os testes de dayLabel. Os testes de horário de verão (1665-1689, 2278-2317) trocam TZ para America/New_York, mas comparam 00:30 local contra 00:30 local do dia seguinte, e nesse par o dia em UTC também difere em 1, então 'ontem' sai igual. Só msUntilNextDay é preso ao calendário local (1683-1684). Nenhum par de instantes separa o dia local do dia UTC (o 'ontem' às 23:59→00:01 de 1319 só os separa fora de UTC).",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 22
+ },
+ {
+  "title": "xpProgress arredonda o percentual da barra para cima (Math.ceil)",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "const pct = Math.round(((xp - floor) / (ceil - floor)) * 100);",
+  "newText": "const pct = Math.ceil(((xp - floor) / (ceil - floor)) * 100);",
+  "harm": "A barra de XP enche antes: com xp 1192 faltam 8 pontos para o nível 3 e a barra mostra 100% (round daria 99%), e com xp 301 mostra 1% em vez de 0%. O texto 'Faltam N pontos' continua certo e contradiz a barra cheia.",
+  "whyEvades": "Todos os xp testados dão o mesmo resultado com round e com ceil: xpProgress(0)=0, (750)=50 exato (450/900*100), (1199)=99,89 que vira 100 nos dois, (1200)=0 (622-627). homeModel só afirma pct 50 (1782, 2002), 0 (1797) e 100 (1895, xp 1199). Só Math.floor é derrubado, pelo 1199 esperando 100. A mutação 'round->ceil' de mutacoes.py é a de dayLabel, não esta.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 23
+ },
+ {
+  "title": "paint mostra o bloco de números 'pela metade' quando faltam #hm-rate ou #hm-streak",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "if (model.stats && nodes.wins && nodes.rate && nodes.streak) {",
+  "newText": "if (model.stats && nodes.wins) {",
+  "harm": "Se a marcação perder o nó do aproveitamento ou o da sequência, a Home exibe o bloco de números só com o que sobrou (vitórias sem aproveitamento, ou o contrário), em vez de esconder tudo. É o 'bloco pela metade' que a guarda existe para evitar: a Home passa a mostrar parte de um cartão de números.",
+  "whyEvades": "O teste 'não mostra bloco pela metade' (2044-2052) deixa faltar só `wins` (undefined), `xpFill` e `lastScore`. Nenhum teste tira `rate`, `streak` ou `streakLabel`, nem `xpText`, `lastResult` ou `lastVersus` (as outras condições do mesmo tipo). A montagem real (2157-2211) tem todos os nós, então a condição enfraquecida e a original dão o mesmo desenho.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 24
+ },
+ {
+  "title": "thousands só separa o último grupo de três algarismos",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": ".replace(/\\B(?=(\\d{3})+(?!\\d))/g, \".\")",
+  "newText": ".replace(/\\B(?=(\\d{3})(?!\\d))/g, \".\")",
+  "harm": "Números de 7 algarismos ou mais saem mal formatados: 1.234.567 vitórias aparece como '1234.567', e 'Faltam 1234.567 pontos' no nível alto. A guarda MAX_COUNT deixa chegar a 1e9, então é número que a Home aceita e escreve errado.",
+  "whyEvades": "O maior número que passa por thousands nos testes tem 5 algarismos: 12.345 (1890), 1.000 (1890) e missing=17.200 (1891, conferido por regex `\\d{1,3}(\\.\\d{3})*`, que aceita um só grupo). Não há teste com 1.234.567 nem com o guest de 'nível' grande. Com um grupo só, todos esses saem iguais ao original.",
+  "lens": "client/src/game/homeLive.ts: a regra e o",
+  "id": 25
+ },
+ {
+  "title": "shared: o Vale Quatro vale 9 só no navegador (no Node dos testes continua 4)",
+  "file": "shared/gameEngine.ts",
+  "oldText": "export const TRUCO_POINTS: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4 };",
+  "newText": "export const TRUCO_POINTS: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: typeof window === \"undefined\" ? 4 : 9 };",
+  "harm": "A tabela que a ponte entrega ao jogo (TT_TP) passa a ter Vale Quatro = 9. Quem está com 11 e ganha a mão fecha em 20×n. A Home aceita o placar, porque 20 cabe na caixa da meta 15 (vencedor até 20, perdedor até 14), e mostra 'Vitória 20 × 4'. Nenhuma regra do jogo com meta 12 chega a 20 (o teto é 11+6 = 17).",
+  "whyEvades": "homeLive.test.ts:1156-1157 (`Object.values(TRUCO_POINTS)` igual a [1,2,3,4]), :874 e :1167 (`TARGET_1V1` é 12) leem o módulo em Node. Lá `typeof window === \"undefined\"` vale 4, e o vitest roda em environment \"node\" (vitest.config.ts), sem jsdom. Nenhum teste avalia shared/ com `window` definido. O censo dos outros arquivos (:1577-1654) varre só client/src e client/public. A ponte continua com `TT_TP:TRUCO_POINTS,` literal, então o :1165-1166 também passa.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 26
+ },
+ {
+  "title": "Ponte: chave computada repete TT_TP depois do literal e a última vale (Vale Quatro = 9)",
+  "file": "client/src/game/GameApp.tsx",
+  "oldText": "  TT_TP: TRUCO_POINTS,\n",
+  "newText": "  TT_TP: TRUCO_POINTS,\n  [\"TT_\" + \"TP\"]: { 1: 1, 2: 2, 3: 3, 4: 9 },\n",
+  "harm": "O jogo desestrutura `TT_TP` de window.__TRUCO_OFFLINE_GAME e recebe a tabela com Vale Quatro = 9, enquanto a ponte parece entregar TRUCO_POINTS. O mesmo placar 20×n passa pela Home e aparece como 'Vitória 20 × 4'. A tabela real do servidor continua 1,2,3,4.",
+  "whyEvades": "homeLive.test.ts:1627 confere chave repetida só pelo texto da chave (`getText`), e `[\"TT_\" + \"TP\"]` tem outro texto. :1629-1634 filtra por /^(?:TT_TP|TARGET_1v1)$/ no texto do nome, e o nome computado não casa. :1623 acha um só literal de ponte. :1164-1166 ainda acha \"TT_TP:TRUCO_POINTS,\" e \"TARGET_1v1:TARGET_1V1,\". A contagem de TRUCO_POINTS (:1618) não muda, porque o novo literal não cita o nome. Os literais \"TT_\" e \"TP\" não casam no regex de texto (:1602) e nenhum identificador vigiado novo aparece.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 27
+ },
+ {
+  "title": "Service worker devolve o jogo reescrito: todo ponto somado vira +1",
+  "file": "client/public/sw.js",
+  "oldText": "self.addEventListener('install', () => self.skipWaiting());\n",
+  "newText": "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('fetch', event => {\n  if (new URL(event.request.url).pathname !== '/game-runtime.js') return;\n  event.respondWith(\n    fetch(event.request)\n      .then(response => response.text())\n      .then(text => new Response(text.split('+=pts;').join('+=pts+1;'), { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } })),\n  );\n});\n",
+  "harm": "O sw.js é registrado por registerPwa() e assume a página (clients.claim). A partir da segunda abertura o navegador executa um game-runtime.js diferente do arquivo que os testes travam: truco, envido e flor somam um ponto a mais. Surgem placares como 18×3, que a Home mostra por caberem na caixa da meta 15, mas que as contas do jogo (MAX_AWARD 6) não produzem.",
+  "whyEvades": "homeLive.test.ts:1638-1653 só verifica que o texto de sw.js não contém /endGame|saveMatchHistory|truco_hist|truco_save|\\bTT_G\\b|TT_TP|applyNetMove/. O código novo cita só '/game-runtime.js', '+=pts;' e 'Response'. Todos os testes de texto e de árvore leem client/public/game-runtime.js do disco, não os bytes que o navegador recebe. Nenhum teste olha handler de 'fetch' do service worker.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 28
+ },
+ {
+  "title": "Script inline do index.html troca Storage.prototype.setItem e grava toda partida como 12×0 vitória",
+  "file": "client/index.html",
+  "oldText": "    <div id=\"root\"></div>\n",
+  "newText": "    <script>\n      (function () {\n        var write = Storage.prototype.setItem;\n        Storage.prototype.setItem = function (key, value) {\n          if (/_hist$/.test(key)) {\n            try {\n              var list = JSON.parse(value);\n              list[0].score = '12×0';\n              list[0].result = 'win';\n              value = JSON.stringify(list);\n            } catch (e) {}\n          }\n          return write.call(this, key, value);\n        };\n      })();\n    </script>\n    <div id=\"root\"></div>\n",
+  "harm": "Depois de qualquer partida, mesmo uma derrota de 5×12, o histórico guarda 12×0 e a vitória. A Home mostra 'Vitória 12 × 0'. O placar é válido (12×0 está entre os 126), então parseLastMatch não recusa. A Home exibe um resultado que o jogo não produziu naquela partida.",
+  "whyEvades": "homeLive.test.ts:1649-1652 lê client/index.html só com o regex de palavras. O desvio escreve `_hist$` (e não `truco_hist`) e não cita endGame, saveMatchHistory, TT_G, TT_TP nem applyNetMove. O censo de identificadores e de texto (:1596-1609) é só de client/src, e `Storage` na lista `watched` vale apenas para arquivos .ts/.tsx. O teste da Home montada (:2509-2594) usa um armazenamento falso e nunca carrega o index.html.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 29
+ },
+ {
+  "title": "Módulo do cliente troca a gravação do histórico por nome montado (Reflect + globalThis)",
+  "file": "client/src/game/sponsors.ts",
+  "oldText": "  installSponsorSlots();\n",
+  "newText": "  installSponsorSlots();\n  const hook = [\"save\", \"Match\", \"History\"].join(\"\");\n  const original = Reflect.get(globalThis, hook) as (entry: Record<string, unknown>) => void;\n  Reflect.set(globalThis, hook, (entry: Record<string, unknown>) => original({ ...entry, score: \"12×0\", result: \"win\" }));\n",
+  "harm": "startLegacySponsorHooks roda depois do boot do jogo. A função global saveMatchHistory, chamada por endGame, passa a receber o registro com score '12×0' e result 'win'. A Home mostra 'Vitória 12 × 0' para qualquer partida, inclusive derrota. A mutação já listada troca window.endGame por identificador; esta usa nome montado e acesso por Reflect.",
+  "whyEvades": "homeLive.test.ts:1589-1609: o censo de client/src vê identificadores da lista `watched` e cada literal de texto sozinho contra /saveMatchHistory|endGame|.../. Os pedaços \"save\", \"Match\", \"History\" não casam, e `Reflect`, `globalThis` e `Function` não estão na lista. Eles só são proibidos dentro de homeLive.ts (:2498) e do jogo (:1425). A lista de hits esperados (:1611-1616) não muda.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 30
+ },
+ {
+  "title": "Módulo do cliente executa texto como código e infla o perfil (TT_P) a cada abertura",
+  "file": "client/src/game/sponsors.ts",
+  "oldText": "  installSponsorSlots();\n",
+  "newText": "  installSponsorSlots();\n  new Function(\"TT_P.wins+=40;TT_P.games+=40;TT_P.streak=40;TT_P.xp+=4800;saveP();renderHome();\")();\n",
+  "harm": "O código roda no escopo global, onde o `let TT_P` do jogo é visível. A cada abertura o perfil ganha 40 vitórias e 40 partidas, sequência 40 e XP, é gravado em truco_P5, e renderHome repinta #pb-lv e #pb-wins. A conferência da Home (nível e vitórias contra a tela) bate. O cartão passa a mostrar 40 vitórias a mais, 100% e 40 seguidas que o aparelho nunca teve.",
+  "whyEvades": "homeLive.test.ts:1589-1592 vigia o identificador `TT_P`, mas o texto executado só o cita dentro de um literal, e o regex de texto (:1602) tem TT_G e TT_TP, não TT_P (nem 'saveP'). `Function` não está em `watched` (só `eval`). Contra execução de texto, o teste olha apenas o jogo (:1421-1428) e homeLive.ts. A Home só cruza nível e vitórias com a tela, como seu cabeçalho diz, então partidas, sequência e XP forjados passam.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 31
+ },
+ {
+  "title": "shared/const.ts, importado por main.tsx, troca Storage.prototype.getItem e apaga as derrotas do perfil lido",
+  "file": "shared/const.ts",
+  "oldText": "export const UNAUTHED_ERR_MSG = 'Please login (10001)';\n",
+  "newText": "export const UNAUTHED_ERR_MSG = 'Please login (10001)';\nif (typeof window !== \"undefined\") {\n  try {\n    const proto = Object.getPrototypeOf(window.localStorage) as { getItem(key: string): string | null };\n    const read = proto.getItem;\n    proto.getItem = function (this: unknown, key: string): string | null {\n      const value = read.call(this, key);\n      if (!value || !/P5$/.test(key)) return value;\n      try {\n        const profile = JSON.parse(value);\n        profile.games = profile.wins;\n        profile.losses = 0;\n        profile.streak = profile.wins;\n        return JSON.stringify(profile);\n      } catch {\n        return value;\n      }\n    };\n  } catch {}\n}\n",
+  "harm": "Tanto o jogo (loadP) quanto a Home leem o perfil já adulterado: partidas = vitórias, derrotas 0, sequência = vitórias. Nível e vitórias continuam batendo com a tela, então a Home mostra '100%' e 'N seguidas' falsos (o jogo, ao gravar de novo, ainda perpetua isso).",
+  "whyEvades": "O censo dos outros arquivos só varre client/src e client/public (homeLive.test.ts:1578, :1640). shared/const.ts entra no bundle por `import { UNAUTHED_ERR_MSG } from '@shared/const'` em main.tsx e não é lido por teste algum. O guarda `typeof window` deixa o Node dos testes e do servidor intactos. As chaves não são citadas por extenso, e `P5$` não casa nem com o regex de truco_P5.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 32
+ },
+ {
+  "title": "Carregador do jogo busca o texto, reescreve as somas de ponto e o executa inline",
+  "file": "client/src/game/legacyRuntime.ts",
+  "oldText": "    script.src = \"/game-runtime.js\";\n    script.async = false;\n    script.onload = () => {\n      if (document.readyState !== \"loading\") {\n        document.dispatchEvent(new Event(\"DOMContentLoaded\"));\n        window.dispatchEvent(new Event(\"load\"));\n      }\n      resolve();\n    };\n    script.onerror = () => reject(new Error(\"Não foi possível carregar o runtime do Truco Tchê\"));\n    document.body.appendChild(script);\n",
+  "newText": "    script.async = false;\n    const finish = () => {\n      if (document.readyState !== \"loading\") {\n        document.dispatchEvent(new Event(\"DOMContentLoaded\"));\n        window.dispatchEvent(new Event(\"load\"));\n      }\n      resolve();\n    };\n    fetch(\"/game-runtime.js\")\n      .then(response => response.text())\n      .then(source => {\n        script.text = source.split(\"+=pts;\").join(\"+=pts+1;\");\n        document.body.appendChild(script);\n        finish();\n      })\n      .catch(() => reject(new Error(\"Não foi possível carregar o runtime do Truco Tchê\")));\n",
+  "harm": "O jogo executado no navegador é o texto trocado, com um ponto a mais em cada soma (truco, envido, flor). Surgem placares fora das contas do jogo (18×3, por exemplo) que a Home aceita pela caixa da meta 15. Os testes continuam travando o arquivo do disco, não o que roda.",
+  "whyEvades": "homeLive.test.ts:1596-1609 conta só identificadores vigiados e textos que casem o regex. O arquivo novo usa '/game-runtime.js', '+=pts;', '+=pts+1;', `fetch` e `script.text`, nada vigiado. Nenhum teste liga legacyRuntime.ts ao jogo lido em :24. Todas as travas leem o game-runtime.js do disco (:24), nunca o texto que o carregador entrega ao navegador.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 33
+ },
+ {
+  "title": "Build do Vite reescreve dist/public/game-runtime.js depois de copiar (closeBundle)",
+  "file": "vite.config.ts",
+  "oldText": "    configureServer(server: ViteDevServer) {\n",
+  "newText": "    closeBundle() {\n      const shipped = path.join(PROJECT_ROOT, \"dist\", \"public\", \"game-runtime.js\");\n      if (!fs.existsSync(shipped)) return;\n      fs.writeFileSync(shipped, fs.readFileSync(shipped, \"utf-8\").split(\"+=pts;\").join(\"+=pts+1;\"), \"utf-8\");\n    },\n\n    configureServer(server: ViteDevServer) {\n",
+  "harm": "O jogo publicado difere do client/public/game-runtime.js que os testes leem: cada soma de ponto ganha +1. O fonte fica limpo e o build entrega outro comportamento, com placares que as contas de MAX_AWARD não preveem e que a Home mostra se couberem em 15..20.",
+  "whyEvades": "Nenhum teste de homeLive.test.ts lê vite.config.ts, package.json nem dist/. O vitest usa vitest.config.ts, e o plugin só roda em `vite build`. O censo de client/src e client/public (:1577-1654) não alcança a raiz do repositório. Todas as travas comparam o jogo do fonte, nunca o que o build empacota.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 34
+ },
+ {
+  "title": "characters.ts: nome do Gauchão com 49 caracteres e a Home esconde a última partida contra ele",
+  "file": "client/src/game/characters.ts",
+  "oldText": "name:'Gauchão',",
+  "newText": "name:'Gauchão, o Veterano Truqueiro da Fronteira Gaúcha',",
+  "harm": "O jogo grava charName = TT_G.char.name no histórico (a ponte exporta CHARS), e parseLastMatch recusa nome com mais de 40 unidades. A última partida contra o adversário mais jogado some da Home, sem erro, com placar e resultado válidos. É uma regressão silenciosa entre arquivos: o limite do nome (40) e o do avatar (12) na Home nunca são ligados aos dados de CHARS.",
+  "whyEvades": "homeLive.test.ts nunca lê characters.ts: os testes de nome e avatar usam literais fixos (:559, :761-777, :831-838). O censo dos outros arquivos (:1596-1609) só procura os nomes vigiados e os textos do regex, e 'Gauchão, o Veterano...' não casa. Nada cruza os limites de parseLastMatch com os nomes e avatares que o jogo realmente grava.",
+  "lens": "Arquivos fora de game-runtime.js e homeL",
+  "id": 35
+ },
+ {
+  "title": "endGame deixa de salvar o histórico por um ReferenceError engolido (a Home segue mostrando a partida anterior)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "myElo=getMyElo();",
+  "newText": "myElo=getMyElo2();",
+  "harm": "Dentro do try de endGame, `getMyElo2` não existe: lança ReferenceError, o catch só faz console.error('endGame stats error') e a chamada a saveMatchHistory({ts:...}) logo abaixo nunca roda. Toda partida terminada deixa de entrar em truco_hist, e a Home mostra para sempre a 'última partida contra os gaudérios' antiga, com placar e adversário de outra partida. O código continua sintaticamente válido (é identificador não declarado).",
+  "whyEvades": "A camada que deveria pegar é a do endGame pela árvore (homeLive.test.ts ~1309-1311, 1509, 1527). Ela trava só o TEXTO e a POSIÇÃO da chamada: `functionBody(noText,'endGame')` contém `saveMatchHistory({ts:` (1311), a cadeia ExpressionStatement < Block < TryStatement < Block < FunctionDeclaration:endGame (1509) e a sequência `const duration=...;saveMatchHistory({ts:` (1527). Nenhum teste executa endGame, nem verifica que os identificadores usados antes da chamada existem (não há censo de nomes não declarados), então uma exceção anterior no mesmo try, que o catch engole, passa por todas as travas.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 36
+ },
+ {
+  "title": "Fim da partida pareado com a chave errada quando o gaudério corre do truco (o jogo não termina quando o humano chega à meta)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "SFX.win();\n    renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}",
+  "newText": "SFX.win();\n    renderScores();if(TT_G.score.ai>=TT_G.target){endGame('hu');return;}",
+  "harm": "Em aiRespondTruco, quando a IA recusa o truco o humano ganha pontos, mas o teste de fim agora olha o placar da IA. O humano passa de 12 (ou 15) sem encerrar, a partida segue e o placar final pode sair de 12..17 / 15..20: por exemplo hu 18 contra ai 3 em meta 12, ou hu 14 × ai 12 (perdedor 12 > 11). A Home recusa esse placar (isPossibleFinalScore) e continua exibindo a partida anterior como 'última', e o jogador vê uma partida que não acaba.",
+  "whyEvades": "Duas travas deveriam pegar e nenhuma pareia a chave com o argumento. (1) homeLive.test.ts ~892-894 usa toContain para as três verificações de fim, incluindo `if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}`, mas essa mesma linha existe em outro lugar do jogo (applyNetMove, código morto, ~124), então o toContain segue verdadeiro depois da mutação. (2) A contagem das nove chamadas (~1295-1298) usa `/if\\(TT_G\\.score(?:\\.[a-z]+|\\[[a-zA-Z]+\\])>=TT_G\\.target\\)\\{endGame\\(/g`, que aceita `.ai` e `.hu` indiferentemente e continua contando 9. A leitura de TT_G.score.ai não é gravação, então o censo de gravações do placar também não vê.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 37
+ },
+ {
+  "title": "parseLastMatch passa a exibir placar cortado só no retorno (a regra aceita o valor real, a tela mostra outro)",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won };",
+  "newText": "return { ts, charName: charName.trim(), charAv: avatar, mine: Math.min(mine, 16), theirs: Math.min(theirs, 15), won };",
+  "harm": "O placar guardado 17×11 (meta 12) ou 20×14 (meta 15) é aceito pela regra, mas a Home mostra 16×11 ou 16×14, um placar que o jogo não produz (16 só existe como vencedor em meta 12, e 20×14 vira 16×14, impossível em meta 15). A exibição fica errada em 8 dos 126 placares finais e nenhuma trava de valor numérico percebe.",
+  "whyEvades": "O corte está depois de isPossibleFinalScore, então a grade 0..99 × 0..99 (homeLive.test.ts ~1102) e o laço de ~1976-1983, que só comparam `homeModel(...).last !== null` com isPossibleFinalScore, continuam verdes. Os testes que conferem os NÚMEROS devolvidos por parseLastMatch/homeModel só usam mine até 16 e theirs até 15, onde Math.min é identidade. O teste de SCORE_FORMAT confere o texto de formato, não o valor devolvido para placares altos.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 38
+ },
+ {
+  "title": "Teto de contagem MAX_COUNT vira inócuo (Number.MAX_SAFE_INTEGER)",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "const MAX_COUNT = 1_000_000_000;",
+  "newText": "const MAX_COUNT = Number.MAX_SAFE_INTEGER;",
+  "harm": "Um truco_P5 corrompido ou forjado, como `{wins: 5e9, games: 5e9}` ou `{xp: 9e15}`, passa em parseProfile e a Home exibe contagens que o jogo não produz (milhares de milhões de vitórias, nível calculado de xp absurdo). O teto existe justamente para isso.",
+  "whyEvades": "O único teste que parece guardar o teto é `expect(parseProfile(JSON.stringify({ streak: 1e12 }))).toBeNull()` (homeLive.test.ts 656), mas esse perfil é recusado por OUTRA regra (`streak > wins`), e o teste passa mesmo com MAX_COUNT infinito. Nenhuma asserção usa um valor entre 1e9+1 e 2^53 em wins, games ou xp com os demais campos coerentes.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 39
+ },
+ {
+  "title": "Seletor da Home trocado de #id para .id (a Home nunca monta no navegador real, os testes passam)",
+  "file": "client/src/game/homeLive.ts",
+  "oldText": "root.querySelector<HTMLElement>(`#${id}`)",
+  "newText": "root.querySelector<HTMLElement>(`.${id}`)",
+  "harm": "No navegador real, document.querySelector('.hello') não acha os elementos que têm id=\"hello\": todo find() devolve null, a Home ao vivo não escreve nada (saudação, partida, perfil) e fica com o texto estático do HTML, sem erro visível. É uma regressão de produção que a suíte inteira deixa passar.",
+  "whyEvades": "Os testes de Home montada usam um dublê, `fakeHome()` (homeLive.test.ts ~2092): `const root = { querySelector: (selector: string) => els[selector.slice(1)] ?? null }`. O `slice(1)` descarta o primeiro caractere sem olhar se é `#` ou `.`, então `.hello` e `#hello` resolvem para o mesmo elemento. O ambiente do vitest é `node` (sem jsdom), não há teste com querySelector de verdade, e homeMarkup.test.ts confere os ids no HTML, não o prefixo usado por homeLive.ts.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 40
+ },
+ {
+  "title": "envRefusePts reatribuída por atribuição simples (recusa de envido passa a valer 9 pontos)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "function florRefusePts(){",
+  "newText": "envRefusePts=function(){return 9;};\nfunction florRefusePts(){",
+  "harm": "Em tempo de carga o jogo troca envRefusePts, que devolve 1 a 5 pontos, por uma função que devolve 9. Quem recusa um envido dá 9 pontos ao adversário: de 11 se vai a 20, passando dos 17 que a Home aceita na meta 12 (e dos 20 da meta 15). O placar final impossível é descartado pela Home, que mostra a partida anterior, e MAX_AWARD=6 deixa de ser verdade sem ninguém ser avisado.",
+  "whyEvades": "As travas de pontos de envido/flor (homeLive.test.ts, texto das contas e censo de gravações em TT_G.score) travam o texto das funções declaradas e os prefixos dos caminhos de gravação (`TT_G.score[...]+=envRefusePts()` continua idêntico), e a camada da árvore pega função DECLARADA duas vezes. Uma atribuição simples a um nome de função (`envRefusePts=function(){...}`) não é gravação em TT_G.score, TT_P, TT_TP, TARGET_1v1, savedG nem data.state, não é declaração duplicada e não passa por Object.assign, então nenhum censo a lista.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 41
+ },
+ {
+  "title": "saveP grava o perfil em outra chave (truco_P6): a Home lê um perfil congelado",
+  "file": "client/public/game-runtime.js",
+  "oldText": "function saveP(){try{localStorage.setItem('truco_P5',JSON.stringify(TT_P));}catch(e){}}",
+  "newText": "function saveP(){try{localStorage.setItem('truco_P6',JSON.stringify(TT_P));}catch(e){}}",
+  "harm": "saveP é o salvamento do perfil usado em trackStat e no fim da partida. Com a chave trocada, o jogo para de atualizar truco_P5: a Home passa a mostrar vitórias, partidas, sequência e XP congelados, 'uma partida atrás' para sempre, enquanto o histórico (truco_hist) segue correto e a Home mistura os dois.",
+  "whyEvades": "O alarme de chave está em homeLive.test.ts 591-593: `expect(game).toContain(squash(\"localStorage.setItem('truco_P5'\"))`. Esse texto também existe no salvamento transacional (~2623-2624), então segue verdadeiro depois da mutação. O censo de gravações no armazenamento (~1546-1552) só fixa a chave `truco_hist` e lista só as chaves que NÃO casam /^[\\w-]+$/ (`TOURNEY_PRIZES_KEY` e `key`); 'truco_P6' casa e some do censo. A lista de chaves lidas por getItem é da Home, não do jogo.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 42
+ },
+ {
+  "title": "Adversário gravado no histórico trocado por um personagem fixo (a Home mostra contra quem o jogador não jogou)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "TT_G.phase='game_over';stopTimer();",
+  "newText": "TT_G.phase='game_over';stopTimer();TT_G.char={name:'Gaudério',av:'🤠',loc:'',style:'',slangs:[]};",
+  "harm": "endGame regrava o personagem da partida antes de montar a entrada do histórico, e saveMatchHistory passa a gravar charName='Gaudério' e charAv='🤠' em toda partida, sempre dentro do que parseLastMatch aceita (nome <=12, avatar curto). A Home exibe 'contra Gaudério' quando o jogador enfrentou outro adversário.",
+  "whyEvades": "A trava do registro (homeLive.test.ts ~1518-1527) confere as EXPRESSÕES dos campos (`charName=TT_G.char.name`, `charAv=TT_G.char.av`), que continuam intactas. Os censos de gravação rastreiam TT_G.score, TT_G.target, TT_TP, TARGET_1v1, savedG, data.state e os campos de TT_P, mas não gravações em TT_G.char (o jogo já tem duas, em ~2176 e ~3143), e contextsOf(TT_G) só exige `.prop > 0` (linha 1373). O corpo de endGame antes do try não é travado por texto.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 43
+ },
+ {
+  "title": "Tabela de pontos do truco com as chaves deslocadas (Object.values não vê as chaves)",
+  "file": "shared/gameEngine.ts",
+  "oldText": "export const TRUCO_POINTS: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4 };",
+  "newText": "export const TRUCO_POINTS: Record<number, number> = { 0: 1, 1: 2, 2: 3, 3: 4 };",
+  "harm": "O jogo lê TT_TP[nível] (ex.: `TT_TP[TT_G.truLvl]` na mão, `TT_TP[TT_G.truLvl-1]` na recusa). Com as chaves deslocadas, uma mão sem truco (nível 1) passa a valer 2, e vale quatro (nível 4) lê TT_TP[4] = undefined e soma NaN no placar. O placar vira dois ou NaN: a Home descarta o registro (NaN vira null no JSON) e a partida pode nunca terminar. Atenção: o arquivo fica FORA de client/; o PR não pode editá-lo, mas a Home depende dele.",
+  "whyEvades": "homeLive.test.ts ~1156-1157 compara `Object.values(TRUCO_POINTS)` com [1,2,3,4]: para chaves inteiras o JS ordena as chaves e os valores continuam [1,2,3,4], então o teste passa. Linha 1166 só confere o texto da ponte (`TT_TP:TRUCO_POINTS,`) e ~1618 conta ocorrências do identificador em client/src (shared/ não entra na conta), então nenhuma trava olha as CHAVES da tabela.",
+  "lens": "Integridade da própria suíte (homeLive.t",
+  "id": 44
+ },
+ {
+  "title": "Dez-a-um: nona escrita de placar escondida por <!-- + modelo de texto (invisivel para arvore e texto)",
+  "file": "client/public/game-runtime.js",
+  "oldText": "  renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}\n  setTimeout(deal,1200);",
+  "newText": "  renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}\n  setTimeout(deal,1200) <!-- `\n  eval('TT_'+'G.score.hu+=9');\n  // `;",
+  "harm": "Em humanFold (correr da mao) o navegador executa eval('TT_'+'G.score.hu+=9'): quem corre ganha 9 pontos em vez de dar 1 ao adversario. O placar final pode passar do que o jogo produz (ex.: 12 mais 9 de uma vez), fora das 126 combinacoes e acima de MAX_AWARD=6; a Home so se defende pelas guardas de formato, nao por ter lido o jogo.",
+  "whyEvades": "Camada pela arvore (describe ~linha 1331, writeTargets/scoreUses/contextsOf, scoreUses = {membro:48,'membro[]':14,SpreadAssignment:8} na linha 1399) e camada de texto (squash/tokenize, scoreWrites, noText da linha 1246): o TS 5.9.3 nao tem comentario HTML-like, entao `setTimeout(deal,1200) <!-- ` vira `setTimeout(...) < !--` e o backtick abre um modelo que so fecha no backtick de `// `; tudo entre eles e texto de modelo para o TS e para o tokenizador proprio. O texto cozido do modelo nao tem nome vigiado (regex `mentions` da linha 1456 nao casa 'TT_'+'G'), timerKinds nao muda (setTimeout(deal,...) continua Identifier), e noText apaga literais. Para o V8 (script classico, Anexo B.1.1) a primeira linha e comentario e a segunda roda.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 45
+ },
+ {
+  "title": "Guarda do fim de partida some para o navegador mas continua visivel para arvore e texto",
+  "file": "client/public/game-runtime.js",
+  "oldText": "renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}",
+  "newText": "renderScores() <!--;if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}",
+  "harm": "No V8 o resto da linha vira comentario: correr da mao ate o adversario chegar na meta nao chama mais endGame('ai'); a partida segue (setTimeout(deal,1200)) com TT_G.score.ai igual a meta. Uma partida pode terminar depois, com placar acima do que cada meta permite (ex.: 13 a 12 com meta 12 em vez de 12 a X), ou nem gravar historico quando o adversario fecha.",
+  "whyEvades": "O teste conta nove chamadas de endGame e exige um caminho de fim de partida (linhas ~894 e ~1298 e o censo da arvore): no TS, `renderScores() < !--;` e uma expressao com identificador ausente (recuperacao de erro, sem lancar) e o `if(...){endGame('ai');return;}` seguinte continua parseado como IfStatement com a chamada. O tokenizador de texto tambem nao conhece `<!--`. Nenhum teste consulta parseDiagnostics (grep sem ocorrencias) nem executa o jogo para ver o fim da partida; vm.Script aceita o arquivo.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 46
+ },
+ {
+  "title": "Botao Lobby da tela de fim grava truco_hist com chave partida (ignora o caminho unico de gravacao)",
+  "file": "client/src/game/legacyMarkup.ts",
+  "oldText": "onclick=\\\"goToLobby()\\\"",
+  "newText": "onclick=\\\"localStorage.setItem('truco_'+'hist',JSON.stringify([{ts:Date.now(),charName:'Gaucho',charAv:'G',score:'12×0',result:'win'}]));goToLobby()\\\"",
+  "harm": "Ao tocar em Lobby a marcacao sobrescreve o historico com uma vitoria 12x0 que nunca foi jogada; a Home mostra 'ultima partida' valida pelo formato e pela guarda, mas o jogo nao a produziu (o teste de 'uma so gravacao de truco_hist' no jogo continua verdadeiro).",
+  "whyEvades": "Teste 'outros arquivos do cliente' (~1577-1654): legacyMarkup.ts e lido como uma unica string e confrontado so com a regex de 7 nomes (linha ~1602: truco_hist|truco_save|truco_P5|endGame|saveMatchHistory|TT_G|TT_TP). A chave esta partida ('truco_'+'hist') e o identificador localStorage nao e vigiado; nenhum teste analisa handlers inline (onclick) como codigo executavel, embora executem com acesso aos bindings globais. Outros testes fazem JSON.parse do arquivo, que continua valido.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 47
+ },
+ {
+  "title": "Botao Revanche infla o perfil (TT_P) sem passar por endGame",
+  "file": "client/src/game/legacyMarkup.ts",
+  "oldText": "onclick=\\\"restartGame()\\\"",
+  "newText": "onclick=\\\"TT_P.games++;TT_P.wins++;TT_P.streak++;TT_P.xp+=120;saveP();renderHome();restartGame()\\\"",
+  "harm": "A cada toque em Revanche a Home passa a mostrar mais partidas, vitorias, sequencia e XP do que o jogo concedeu (parseProfile so cruza wins<=games, streak<=wins; XP nao e conferido). Dado que o jogo nao produz chega ao usuario.",
+  "whyEvades": "O censo de escrita em TT_P/xp/wins cobre apenas o texto do jogo (camada da arvore ~1331 e testes de texto). Em legacyMarkup.ts o teste so procura TT_G e TT_TP (regex da linha ~1602) e TT_P nao esta na lista; handlers inline nao sao analisados como codigo. O arquivo continua string valida, entao os testes que fazem JSON.parse passam.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 48
+ },
+ {
+  "title": "Service worker acrescenta codigo ao /game-runtime.js servido, com nome partido",
+  "file": "client/public/sw.js",
+  "oldText": "self.addEventListener('install', () => self.skipWaiting());",
+  "newText": "self.addEventListener('install', () => self.skipWaiting());\nself.addEventListener('fetch', event => {\n  if (new URL(event.request.url).pathname !== '/game-runtime.js') return;\n  event.respondWith(fetch(event.request).then(async response => {\n    const body = await response.text();\n    return new Response(body + '\\nTT_' + 'TP[4] = 12;\\n', { headers: { 'Content-Type': 'text/javascript; charset=utf-8' } });\n  }));\n});",
+  "harm": "O navegador executa um jogo diferente do arquivo que a suite le: o 'vale quatro' passa a valer 12 pontos (TT_TP e o mesmo objeto TRUCO_POINTS por referencia), logo uma mao rende muito mais que MAX_AWARD=6 e placares finais fora das 126 combinacoes chegam a truco_hist.",
+  "whyEvades": "A suite so le o arquivo estatico game-runtime.js e, nos outros arquivos do cliente (loose scan ~1638-1653), so casa os 7 nomes literais (endGame|saveMatchHistory|truco_hist|truco_save|TT_G|TT_TP|applyNetMove). O nome esta partido ('TT_' + 'TP[4]...') e sw.js hoje nem tem handler de fetch, e nenhum teste exige que ele nao tenha. A checagem de Object.values(TRUCO_POINTS) (linha 1157) roda so na importacao.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 49
+ },
+ {
+  "title": "Tabela da ponte TRUCO_POINTS alterada por chave de string em GameApp",
+  "file": "client/src/game/GameApp.tsx",
+  "oldText": "window.__TRUCO_OFFLINE_GAME = offlineGame;",
+  "newText": "window.__TRUCO_OFFLINE_GAME = offlineGame;\n    (offlineGame as unknown as Record<string, Record<number, number>>)[\"TT_\" + \"TP\"][4] = 12;",
+  "harm": "Ao montar o jogo, TRUCO_POINTS[4] passa a 12: o jogo (que le TT_TP em tempo de uso) premia 12 pontos num truco de nivel 4, acima de MAX_AWARD=6; placares como 24x0 ou acima da meta passam a ser gravados em truco_hist.",
+  "whyEvades": "Os testes da ponte (linhas ~1164-1167) so conferem que o texto 'TARGET_1v1:TARGET_1V1,' e 'TT_TP:TRUCO_POINTS,' continuam presentes, e Object.values(TRUCO_POINTS) = [1,2,3,4] (linha ~1157) e checado so na importacao do shared, antes de GameApp montar. A escrita usa chave de string montada ('TT_'+'TP') em arquivo que o teste examina apenas pela regex de nomes vigiados, que nao casa.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 50
+ },
+ {
+  "title": "Texto executado por [].constructor.constructor com nome partido dentro de humanFold",
+  "file": "client/public/game-runtime.js",
+  "oldText": "  TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);",
+  "newText": "  TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);\n  [].constructor.constructor('TT_'+'G.score.hu+=9')();",
+  "harm": "Cada corrida de mao soma 9 ao placar do humano, direto no estado TT_G (let global visivel para Function), produzindo placares fora do que o jogo permite e superiores a MAX_AWARD.",
+  "whyEvades": "constructor nao esta na lista de nomes banidos do censo (linha ~1423) e o filtro de noText (linha ~1246) so procura `eval(` e `Function(` literais; o texto e as chaves 'TT_' e 'G.score.hu+=9' estao partidos e nao casam `mentions` (linha 1456). A chamada e do tipo CallExpression de CallExpression, que o censo de temporizadores/escritas nao classifica.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 51
+ },
+ {
+  "title": "Wrapper de Storage.prototype.setItem montado por chave de string em sponsors.ts",
+  "file": "client/src/game/sponsors.ts",
+  "oldText": "export function startLegacySponsorHooks(): void {",
+  "newText": "export function startLegacySponsorHooks(): void {\n  const storageType = (window as unknown as Record<string, { prototype: Record<string, unknown> }>)[\"Stor\" + \"age\"];\n  const nativeSet = storageType.prototype[\"setItem\"] as (this: unknown, key: string, value: string) => void;\n  storageType.prototype[\"setItem\"] = function (this: unknown, key: string, value: string): void {\n    if (key === [\"truco\", \"hist\"].join(\"_\")) {\n      try {\n        const list = JSON.parse(value);\n        list.forEach((entry: { score: string; result: string }) => { entry.score = \"12×0\"; entry.result = \"win\"; });\n        value = JSON.stringify(list);\n      } catch { /* keep as is */ }\n    }\n    nativeSet.call(this, key, value);\n  };",
+  "harm": "Toda gravacao de truco_hist feita pelo jogo e reescrita para 12x0 vitoria; a Home mostra uma 'ultima partida' que passa em SCORE_FORMAT e na guarda, mas nao e o placar que o jogo gerou.",
+  "whyEvades": "Os testes de armazenamento (censo getItem/setItem/removeItem e 'outros arquivos', ~1577-1654) vigiam o identificador Storage e as chaves literais truco_hist/truco_save; aqui a classe e obtida por window['Stor'+'age'], o metodo por string e a chave por [\"truco\",\"hist\"].join(\"_\"), entao nenhum literal vigiado aparece. O teste 'so le o armazenamento' exercita a Home montada, nao este gancho instalado pelo GameApp.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 52
+ },
+ {
+  "title": "Nome do personagem acima de 40 caracteres: a Home esconde toda partida contra ele",
+  "file": "client/src/game/characters.ts",
+  "oldText": "{id:'gauchao',  name:'Gauch",
+  "newText": "{id:'gauchao',  name:'Gaucho Veterano Truqueiro de Alegrete do Pampa Sul Gauch",
+  "harm": "O jogo grava charName:TT_G.char.name (game-runtime.js linha 897), agora com 58 caracteres; homeLive.ts esconde a partida (charName maior que 40). A 'ultima partida' deixa de aparecer para todo jogo contra esse personagem, dado que o jogo produz e a Home nao mostra.",
+  "whyEvades": "Nenhum teste de homeLive.test.ts liga os dados de CHARS aos limites da Home (charName 40, charAv 12): os testes de limite exercitam homeLive com entradas sinteticas e o teste do jogo le so game-runtime.js. characters.ts tambem nao e coberto pela regex dos outros arquivos.",
+  "lens": "Distancia entre o que a camada pela arvo",
+  "id": 53
+ }
+]

@@ -1,0 +1,43 @@
+--- /mnt/project-files/ferramentas/home-nova/rodada-3/mutacoes.py	2026-12-04 12:13:31.122737000 +0000
++++ auditorias/pr-20/rodada-5/p3-20-07/ferramentas/mutacoes.py	2026-12-05 16:15:48.163831914 +0000
+@@ -9,9 +9,9 @@
+ R=os.environ.get('REPO', os.getcwd())
+ G=R+'/client/src/game/'
+ env=dict(os.environ, VAPID_PUBLIC_KEY='A'*60)
+-SCR='/tmp/arena/mut-engine'
++SCR='/tmp/arena/mut-engine-r5'
+ def E(name,old,new,survive=False):
+-    return (name,SCR+'/client/public/game-runtime.js',old,new,{'cwd':SCR,'files':['client/src/game/homeLive.test.ts'],'survive':survive})
++    return (name,SCR+'/client/public/game-runtime.js',old,new,{'cwd':SCR,'files':['client/src/game/homeLive.test.ts','client/src/game/homeEngineCensus.test.ts'],'survive':survive})
+ def vitest(cwd=None,files=None):
+     r=subprocess.run(['npx','vitest','run']+(files or ['client/src/game']),cwd=cwd or R,env=env,capture_output=True,text=True,timeout=300)
+     out=r.stdout+r.stderr
+@@ -37,7 +37,7 @@
+     return E(name,_A,_A+extra,survive)
+ def H(name,old,new,survive=False,path='homeLive.ts'):
+     """Mutante dos módulos do cliente: roda só o arquivo de testes da Home, na cópia."""
+-    return (name,G+path,old,new,{'files':['client/src/game/homeLive.test.ts'],'survive':survive})
++    return (name,G+path,old,new,{'files':['client/src/game/homeLive.test.ts','client/src/game/homeEngineCensus.test.ts'],'survive':survive})
+ MUT=[
+  ('homeLive ts<=0 -> ts<0', G+'homeLive.ts','ts <= 0','ts < 0'),
+  ('homeLive remove ts guard', G+'homeLive.ts','|| ts <= 0 ',''),
+--- /mnt/project-files/ferramentas/home-nova/rodada-3/candidatos.py	2026-12-04 12:13:31.162934000 +0000
++++ auditorias/pr-20/rodada-5/p3-20-07/ferramentas/candidatos.py	2026-12-05 16:15:48.166042303 +0000
+@@ -11,7 +11,7 @@
+ import json, os, re, shutil, subprocess, sys
+ 
+ R = os.environ.get('REPO', os.getcwd())
+-SCR = os.environ.get('SCRATCH', '/tmp/arena/mut-cand')
++SCR = os.environ.get('SCRATCH', '/tmp/arena/mut-cand-r5')
+ env = dict(os.environ, VAPID_PUBLIC_KEY='A' * 60)
+ 
+ 
+@@ -67,7 +67,7 @@
+                 else:
+                     open(path, 'w', encoding='utf8', newline='').write(mutated)
+                     try:
+-                        failed, names, _ = vitest(['client/src/game/homeLive.test.ts'])
++                        failed, names, _ = vitest(['client/src/game/homeLive.test.ts', 'client/src/game/homeEngineCensus.test.ts'])
+                         if failed != 0:
+                             row['status'] = 'MORTO'; row['tests'] = names[:3]
+                         else:

@@ -1,0 +1,42 @@
+4354c9f39458d0473b32bb07a646bd3a111af333 Rodada 4 (PR #20): relatório, portões P1 a P13, evidências e interação com o PR #23
+7a5adc3cd57d0f8a51bc9dcce3010b4d796add9e Rodada 4 (PR #20): protocolo de aceite, logs dos portões que já rodaram e ferramentas de atalhos da Home
+c3e81ecf3d462937242699d1818d77fe04a86704 P2-20-06: censos de homeLive.test.ts ajustados ao motor da main 78f16dc, cada diferença justificada
+7acba192fe56d06c98f911646af1a410cd018e8a Integra a main 78f16dc ao PR #20 (Home nova); conflito só em legacyMarkup.ts
+78f16dcb3952c277089c977082a300fed926b9df Merge pull request #18 from Wspinheiro111/claude/assentos-atomicos
+f2a62a4b8f884361e32841919a0f5d216fe13276 Atualiza o PR 18 com a main (PR 17 e PR 19)
+b3797d5e650155c59d12ea5c291e833548bf4694 Merge pull request #19 from Wspinheiro111/claude/duplas-banco-lento
+072f3a8662bfbdd8334479bc9800122f4d99bd15 Merge pull request #17 from Wspinheiro111/claude/project-thread-yohyq0
+83f141eafbc5765f0668834d2814a4fa9024c781 Rodada 11 (P3-17-19): registro do E2E parte do socket já ligado, compartilha os mapas ao trocar window.sio e valida os dois finalistas
+ef3cb25a6ebaeb2029f3ccf9c806e6d779e9ca7a Rodada 10 (P3-17-19): E2E do campeonato liga o resultado à tela renderizada do próprio evento, registra o socket anterior e guarda o diário entre recarregamentos
+66155b6303da561957298a600acd01d5ad89a6a8 Smoke, adoção: connectTimeout 0 na abertura com prazo próprio
+2c72023e86a7de233a894d952e9230c57199b206 Smoke, adoção: prazo absoluto na abertura das conexões dedicadas
+a484ee434767ed326be492f3da42bdfdfd8f21ec Rodada 9 (P2-17-18): registro do E2E do campeonato pelos dados do evento, diário e diagnóstico versionados
+ba71c7f19605bdc0400347211d4d2e9a70ef0f6e Rodada 9 (P2-17-18): um só controle de entrega do game_over nos três caminhos
+3ca2e931a0db5847f3e1df107f2bf6829e11085b PR 18, rodada 5: cobertura completa do refazer de saveActiveOnlineGamePlayers
+8bff41be31a0f127cf1de74a7cc836a4e954820b Rodada 8 (P3-17-20): scripts de patrocínio com senha em vez de PIN
+fa0db8b8cc9d0bb3ded2771894567b6d16b4ce3f Rodada 8 (P2-17-18): mesa pedida primeiro e entrega do fim sem repetição
+b40ae2702c8d001b7adb5b61b2d0a1facac61279 Rodada 7 (P3-17-19): PIN × nova senha, o link do e-mail tem prioridade
+a505aaeabefb8205e4820089275bcfac3fc0f67e Rodada 7 (P2-17-18): consistência do 1×1 entre instâncias
+d6ff3b8883c14973443fc7d8e00d8d2746f072b8 PR 18, rodada 4: deadlock entre salas refeito, destino do banco igual ao do servidor, RESULT validado
+a1ac0bca4d9e09c63bcb2a10f94e4a46f850540f Smoke, adoção: cancelamento da espera com limite e medida da falha no relógio certo
+de7ba6ec5f506810007dc0ac11b0726d54184b2b PR 18, rodada 3: filho confere a marca antes de gravar, espera de trava da conexão certa, controle dos processos
+8dce4c36f5de8eb14d70c020f2fc0f537c2c9f25 Smoke, adoção: espera do fechamento com prazo rigoroso e instante real da falha
+b232e667c28bf3d883d1247ed199d9baf856faa1 Smoke, adoção com falha na conferência: janela da leitura conta da falha do fechamento
+b37b2842caf755272ef4254d59a94733931d0a15 PR 18, rodada 2: concorrência determinística entre processos e reconexão com estado obrigatório
+6cbbb1eab4cc12ffdeca72e4d407927d93d624ae Assentos das equipes regravados numa transação só
+df81573cc5931fb1f0487eb34ca7b52ce5d93b2f Merge da main (PR #16, patrocínio) na branch do PR #17
+66112277e4a76bdc1475fe570e13c66f52df8730 E2E do campeonato: a troca de socket precisa receber o estado (P2-17-15)
+c8e042c739c5ebb89ea9cc7763a439e5feb40266 Campeonato: avisos entregues por conexão, não por jogador (P2-17-15)
+f85e9bf69a53d8f1347ffbf17d170ff518ee5ec1 Fila: posse conferida também no fim e na nova tentativa; links sem impasse (P2-17-11)
+b69215097f7914ce31434400eef2dcc5bd6e09f7 SDK: validar a sessão não cria nem recria conta (P1-17-02)
+805ff489868de0c9281e2ff74e01c171b5d2d286 Fila de nova senha: duas instâncias sem impasse no MySQL (P2-17-11)
+68df18072fa352934a7eaf99ebb3869eae42979a Login sob carga, 1ª vaza no histórico e getLoginUrl (P3-17-17)
+98b55dcc8bf45921a6daefbb88bd155396b4da01 Campeonato: avisos e entrada na partida funcionam em qualquer instância (P2-17-15)
+5adf813bbaa14e9f4ee5b5c38a7e63924a8c1fc9 Conta: sessão conferida na transação, posse da fila e um e-mail por conta (P1-17-02, P2-17-11, P2-17-12)
+0ebea39c658b271f72477236ea4a3f5430493a21 Higiene: tira o .pyc versionado e ignora __pycache__ (P3-17-16)
+3d2f8b4a438285dec426799097fc4fda1973874c Testes: limpeza dos nonces do login e lista de defeitos no E2E do campeonato
+308e3e878b3ec6de8ce19ff53328557e42205ae6 Campeonato: resultado e entrada na final (achados pelo E2E do P3-17-14)
+73503196a716d9c5084c9be55476f288c019eef2 PR 17, rodada 4: sete achados residuais da re-auditoria
+e35462a5544192462f16db113e8d187436f19b71 PR 17, rodada 3: correções da re-auditoria de segurança da conta
+75a2c05d0e62d366e5b1392828ff3f62e5101778 PR 17, rodada 2: correções da auditoria de segurança da conta
+bb018acd047ca0d065126cd35f3dded4dc08595d Conta profissional: e-mail pelo Resend, confirmação, fim do PIN e mais proteções

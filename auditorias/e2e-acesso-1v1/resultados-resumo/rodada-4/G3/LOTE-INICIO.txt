@@ -1,0 +1,37 @@
+LOTE-INICIO gravado em 2026-12-05T05:03:58Z — antes do primeiro par
+carga 1/5/15 min: 0.33 0.91 1.09   CPUs: 4
+
+script de navegador: scripts/e2e-acesso-1v1.py no ramo do PR #22 (056a0961bb353782d1620e8eba3fb2a92e041dac)
+  sha256 do script:     aeeb8893faa5cf0d08866cefd1031579929b0b488509ae5d5899f1bd490f4c58
+  mudou desde ed6888a?  não
+  git status do script: 0 arquivo(s) modificado(s)
+harness: auditorias/e2e-acesso-1v1/ferramentas/comparar.py sha256 3606599252bdf3ea…  resumo.py 731ab59cd1e975f3…
+
+[main] /tmp/arena/side-main
+  HEAD:                78f16dcb3952c277089c977082a300fed926b9df  (Merge pull request #18 from Wspinheiro111/claude/assentos-atomicos)
+  árvore suja?         0 arquivo(s) rastreado(s) modificado(s)
+  dist/index.js sha256 f62e3696e8b0e790a31696504ca20344fbf8e2af8c5fb3ef0d87ca8cc5b808a5
+  dist/public (árvore) a4b6f390eb538f40722f9d9314992c7e39f5c11c76117c42eed7eb7a6e6a922d
+[integrado] /tmp/arena/side-int
+  HEAD:                c3e81ecf3d462937242699d1818d77fe04a86704  (P2-20-06: censos de homeLive.test.ts ajustados ao motor da main 78f16dc, cada di)
+  árvore suja?         0 arquivo(s) rastreado(s) modificado(s)
+  dist/index.js sha256 f62e3696e8b0e790a31696504ca20344fbf8e2af8c5fb3ef0d87ca8cc5b808a5
+  dist/public (árvore) 85d6db3bce5772277939f0cff1991f1db2bbec109c92c44efdb28ed28cf3eaac
+[main23] /tmp/arena/side-main23
+  HEAD:                aa494d6e12c162e48c1be7b2ac81c8e5e43ffc45  (Rodada 2 da auditoria do PR #23: equipes, Flor idempotente, temporizadores da IA)
+  árvore suja?         0 arquivo(s) rastreado(s) modificado(s)
+  dist/index.js sha256 8294230aeb5bec05792d3646593ead238e693570ddb90726ec0f2b85c14ab5b3
+  dist/public (árvore) c3c0bc0371da737e8a530dcd95ee4c77b2b175a778a5fc48c0ddcfdc45f0eb0e
+[int23] /tmp/arena/side-int23
+  HEAD:                99f2d51f05b275da5b06752388c7fa6354dd3eda  (Merge commit 'aa494d6' into HEAD)
+  árvore suja?         1 arquivo(s) rastreado(s) modificado(s)
+  dist/index.js sha256 8294230aeb5bec05792d3646593ead238e693570ddb90726ec0f2b85c14ab5b3
+  dist/public (árvore) a7518d6ddcd72f87264ce1ca8912db28c7573d0ef587c3be24f9266fe36c81b3
+
+PR #23 (origem) agora: aa494d6e12c162e48c1be7b2ac81c8e5e43ffc45
+PR #20 (origem) agora: 674822b829b31d5201f68e6bbda1e4a7bc9ff1a2
+main (origem) agora:   78f16dcb3952c277089c977082a300fed926b9df
+
+navegador: Google Chrome for Testing 158.0.8127.36 
+banco: MySQL 8.4.13   modelo e2e_modelo_main: 33 tabelas
+processos pesados fora do lote: 0 com mais de 5% de CPU agora

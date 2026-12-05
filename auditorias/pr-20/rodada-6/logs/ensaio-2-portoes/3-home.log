@@ -1,0 +1,189 @@
+=== registro: início 2026-12-05T17:27:58Z
+pasta:            /tmp/arena/r6/pr20-novo
+HEAD:             296210380ca708955b2b9fb2fcbd7d462bc79adb  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          npx vitest run --reporter=verbose client/src/game/homeLive.test.ts client/src/game/homeEngineCensus.test.ts client/src/game/homeMarkup.test.ts client/src/game/homeFocusOrder.test.ts 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.57 0.63 0.33
+=== saída
+
+ RUN  v2.1.9 /tmp/arena/r6/pr20-novo
+
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o arquivo continua sendo uma linha só, gerada por JSON.stringify
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a Home abre o documento, ligada e com o visual novo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > cada id que o jogo usa existe uma vez só
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > toda tag da Home é escrita do jeito que estes testes enxergam: nome minúsculo e valor entre aspas duplas
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum id se repete dentro da Home
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os nós em que o jogo escreve texto não têm filhos para ele apagar
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > não promete gente online antes de o servidor dizer
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o que o jogo liga e desliga nasce desligado, do jeito que ele espera
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o que o jogo escreve e a Home nova não mostra fica guardado num nó escondido
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os cliques são exatamente os de antes, sem caminho novo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum outro gatilho embutido nem link: só clique, troca de filtro e a tecla da pílula
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > na marcação os atalhos ficam na ordem do computador: logo, atalhos, Pilas e moedas, saudação, corpo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum tabindex positivo, e só a pílula dos Pilas entra no Tab por conta própria
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a barra de atalhos e o corpo são o que o reading-flow reordena, e a barra de baixo reserva espaço para o foco
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > toda tela aberta pela Home existe
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a pílula dos Pilas continua sendo o primeiro elemento com 'pilas' no clique
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > visitante vê um botão 'Criar conta' e um 'Entrar', nessa ordem
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os atalhos que os testes de ponta a ponta procuram continuam únicos
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os filtros de sala chegam como o jogo espera para preencher
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > só usa classes novas, fora as duas que o jogo procura
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > não traz imagem solta, dado de exemplo nem texto do mock
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > todo botão declara o tipo e toda arte é decorativa
+ ✓ client/src/game/homeMarkup.test.ts > quem é filho de quem na Home > os blocos que o Tab reordena são filhos diretos de .hm-app e .hm-body, como os seletores de homeFocusOrder esperam
+ ✓ client/src/game/homeMarkup.test.ts > quem é filho de quem na Home > a ordem dos filhos de .hm-app e de .hm-body é a que o módulo e o CSS supõem
+ ✓ client/src/game/homeMarkup.test.ts > ligação das telas do jogo > as duas ajudas da Home entram depois que a marcação existe e saem antes de ela ser apagada
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > o CSS não tem chave dentro de texto ou url(), que enganaria o leitor de regras deste arquivo
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > todo seletor começa por #home.hm, então nada alcança outra tela
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > não declara display na própria tela (quem mostra e esconde é .scr)
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > só usa !important onde o jogo traz estilo embutido
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > não usa regra global nem importa nada de fora
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > tem foco visível e respeita quem pediu menos movimento
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > a seta do perfil só ocupa a linha da foto quando o texto desceu: o corte do @container é a conta do cartão
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > a linha de cada sala quebra em vez de esconder a aposta e a região
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > com letra grande, o que não cabe desce de linha em vez de vazar, cortar ou partir palavra
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > os cortes que mexem no topo seguem o tamanho da letra (em), não só a largura em pixels
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe
+ ✓ client/src/game/homeMarkup.test.ts > arte do Início > toda imagem do estilo é um arquivo .webp de verdade em /arte/home
+ ✓ client/src/game/homeMarkup.test.ts > arte do Início > a pasta não guarda arquivo sem uso e continua leve
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > onde reading-flow funciona, não mexe em nada nem escuta nada
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no celular, a barra vai para depois do corpo, como se vê na tela
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no computador, a barra fica antes do Pilas, como se vê na tela
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > acompanha a largura da tela, sem copiar nem perder nada
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > ao desligar, tira o ouvinte e devolve a barra ao lugar do HTML
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > quem estava com o foco na barra continua com ele depois da mudança de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > navegadores antigos, que só têm addListener, também funcionam
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > não lança erro sem raiz, sem matchMedia, sem a Home ou com a Home pela metade
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > detecta reading-flow pelo CSS.supports e trata falha como sem suporte
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > a largura de corte é a mesma do CSS do computador
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > a ordem esperada pelos testes é a das áreas do CSS, no celular, no celular estreito, no computador e na tela larga
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o "Mais do Pago" sobe para baixo do perfil no computador e volta ao fim no celular
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no celular o corpo fica como no HTML e a barra vai para o fim
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > cruzar 1024px várias vezes não copia nem perde nenhum nó
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > onde reading-flow funciona o corpo também fica como está
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > ao desligar, o corpo volta à ordem do HTML e a barra ao lugar do computador
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > quem estava com o foco no "Mais do Pago" continua com ele depois da mudança de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > sem o "Mais do Pago" na Home, só a barra de atalhos muda de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > um bloco que falha não impede o outro de ser reposicionado
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o CSS do computador lê o corpo por colunas, como o módulo reposiciona
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o módulo não usa tabindex nem cria elemento
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo nos limites
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo em toda a faixa de XP plausível
+ ✓ client/src/game/homeLive.test.ts > nível e XP > não trava nem inventa nível com XP absurdo
+ ✓ client/src/game/homeLive.test.ts > nível e XP > calcula quanto do nível já foi andado
+ ✓ client/src/game/homeLive.test.ts > nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 344ms
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > sem nada guardado, vale o perfil inicial do jogo
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > lê os números que o jogo grava
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa qualquer coisa fora do esperado
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > campo que existe e não é número é recusado, mesmo quando 'vale falso' (texto vazio, false)
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > o teto de 1 bilhão vale em cada campo: no limite passa, um acima não
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa perfil que se contradiz: o jogo nunca grava assim
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aceita todo perfil que o jogo grava, inclusive nos limites
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aproveitamento só existe quando a conta fecha
+ ✓ client/src/game/homeLive.test.ts > última partida > lê a entrada mais nova do histórico
+ ✓ client/src/game/homeLive.test.ts > última partida > usa o avatar padrão quando o guardado não serve
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa histórico vazio, quebrado ou adulterado
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa placar e resultado que se contradizem
+ ✓ client/src/game/homeLive.test.ts > última partida > nome, avatar e horário: cada limite, de um lado e do outro
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo
+ ✓ client/src/game/homeLive.test.ts > última partida > nome só com espaços não vale, e os espaços das pontas saem do nome
+ ✓ client/src/game/homeLive.test.ts > última partida > devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações
+ ✓ client/src/game/homeLive.test.ts > última partida > os personagens do jogo cabem na regra: nome de 1 a 40 unidades e avatar de 1 a 12 unidades chegam à tela sem troca
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que o parecer apontou, nos dois sentidos
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > aceita o que o jogo grava de verdade, com excesso sobre a meta, em cada ponta de cada meta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que cai logo fora de cada ponta, e o que mistura as duas metas
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que não é número inteiro
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > lê só o formato que o jogo grava: dois inteiros sem zero à esquerda, ligados por ×, sem nada em volta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > só aceita o resultado que o jogo grava ('win' ou 'lose'), qualquer que seja o placar
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > devolve só o que a Home usa: nenhum outro campo guardado vaza (duração, replay, extras)
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > confere com o modelo de todas as partidas possíveis (meta fixa de 12 ou de 15), placar por placar
+ ✓ client/src/game/homeLive.test.ts > última partida > diz há quantos dias foi, pelo calendário
+ ✓ client/src/game/homeLive.test.ts > data da última partida > até 30 dias atrás ainda conta; com 31 a data some
+ ✓ client/src/game/homeLive.test.ts > data da última partida > conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão
+ ✓ client/src/game/homeLive.test.ts > data da última partida > o dia é o do calendário local do aparelho, não o de Greenwich (fusos a oeste e a leste)
+ ✓ client/src/game/homeLive.test.ts > data da última partida > diz quanto falta para a virada do dia, nunca menos de um segundo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'
+ ✓ client/src/game/homeLive.test.ts > data da última partida > a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro
+ ✓ client/src/game/homeLive.test.ts > data da última partida > partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante vê só o resumo do aparelho, sem cartão de perfil nem partida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante em aparelho sem partida, ou com perfil que não bate, não vê resumo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou não vê o resumo de visitante
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou vê os números reais do aparelho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > conta nova mostra zeros, sem partida inventada
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o guardado não bate com o que o jogo escreveu na tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > espaço em volta do que o jogo escreveu na tela não muda nada, e texto diferente esconde
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > escreve os números grandes com ponto e o singular certo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > o ponto de milhar entra de três em três, em todos os grupos (999, 1.000, 12.345, 1.234.567)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > concorda no singular: 1 vitória e 1 seguida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > cumprimenta pelo primeiro nome e não quebra com nome estranho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > não corta um emoji pela metade ao encurtar o nome
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida antiga aparece sem a data
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > uma última partida que o jogo não consegue produzir não aparece, e o resto do resumo continua (pelo modelo inteiro)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida com data impossível não aparece
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > mostra os blocos de quem entrou
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > esconde de novo quando a pessoa sai da conta
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > marca a derrota
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > não mostra bloco pela metade nem quebra quando falta nó
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > falta qualquer nó que o bloco precisa: o bloco inteiro some e nada dele é escrito pela metade
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não lança erro sem raiz, sem navegador ou sem a Home
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > começa como visitante e mostra os números quando o jogo marca que alguém entrou
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > cada número vai para o seu próprio elemento, com valores todos diferentes
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > lê o aparelho de novo a cada desenho: a última partida e o perfil de agora, não os da instalação
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > ao voltar a aparecer, redesenha para o dia da última partida não ficar velho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > depois de desligado não desenha mais nada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > segue de pé e não mostra número quando o navegador bloqueia o armazenamento
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > nada guardado, com o navegador deixando ler, mostra o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > leitura que passa a falhar depois esconde de novo o que estava na tela
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não grava, não fala com a rede e não mexe no navegador em caminho nenhum, nem quando a última partida é escondida
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > tira os comentários, de linha e de bloco, e o que parecia código dentro deles
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > não confunde `//` ou `/*` dentro de texto, de modelo ou de regex com comentário (o que vem depois continua valendo)
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > divisão não abre regex, e o texto dentro de aspas fica como está
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > enxerga a gravação do placar escrita de qualquer forma, e não confunde leitura com gravação
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > o comentário de linha acaba em qualquer quebra de linha do JavaScript (\n, \r, U+2028, U+2029), não só no \n
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > o analisador acha o alvo de uma gravação escrita de qualquer forma (nome com \u, parênteses, colchetes, desestruturação, laço, texto de modelo)
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > concorda com o analisador do TypeScript sobre onde estão os textos e as expressões regulares do jogo
+ ✓ client/src/game/homeEngineCensus.test.ts > nível e XP > o jogo continua usando a conta de nível que este módulo espelha
+ ✓ client/src/game/homeEngineCensus.test.ts > nível e XP > o jogo continua escrevendo e guardando do jeito que este módulo lê
+ ✓ client/src/game/homeEngineCensus.test.ts > perfil guardado no aparelho > o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: o texto do jogo em que o modelo do placar se apoia (onde se soma, quanto cada jogada soma, a meta)
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > só nove gravações chegam ao placar, e ninguém grava a meta, a tabela de pontos ou o jogo inteiro (de qualquer forma)
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o fim da partida e o histórico seguem um só caminho: nove chamadas, uma gravação, sempre com o mesmo registro
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nenhum outro arquivo do cliente chama, troca ou imita o fim da partida, o histórico, o jogo ou a tabela de pontos
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o armazenamento do aparelho só é tocado por estes arquivos, cada um com a mesma quantidade de menções de hoje
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > nenhum arquivo do cliente usa reflexão, código como texto ou troca de protótipo; os poucos usos legítimos estão listados
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > nenhum arquivo do cliente monta um nome em tempo de execução para chegar a outro objeto, campo ou função
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o Vale Quatro, a meta e o carregador do jogo: nada muda o que o motor compartilhado calcula, só de acordo com o navegador
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > a Home só lê o aparelho e só escreve na tela: toda gravação do módulo, listada
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o service worker só cuida de notificações: não intercepta nem reescreve nenhuma resposta, o jogo chega como está
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > a página e a marcação do jogo não têm script de fora nem botão que chame o jogo por baixo: o texto dos onclick, já decodificado
+ ✓ client/src/game/homeEngineCensus.test.ts > ligar na Home montada > o código do módulo, lido pela árvore, só importa as constantes do jogo e só lê o armazenamento
+
+ Test Files  4 passed (4)
+      Tests  170 passed (170)
+   Start at  17:27:58
+   Duration  2.39s (transform 489ms, setup 0ms, collect 1.38s, tests 2.15s, environment 1ms, prepare 204ms)
+
+=== fim 2026-12-05T17:28:01Z   duração: 3 s   código de saída: 0   resultado: PASSOU

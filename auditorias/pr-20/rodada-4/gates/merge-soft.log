@@ -1,0 +1,198 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ❯ client/src/game/homeLive.soft.test.ts (109 tests | 3 failed) 1465ms
+   ✓ nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 307ms
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função 63ms
+     → expected { 'Object.assign(TT_G)': 3, …(1) } to deeply equal { 'Object.assign(TT_G)': 3 }
+     → expected { ArrowFunction: 59, …(3) } to deeply equal { ArrowFunction: 54, …(3) }
+     → expected [ …(25) ] to deeply equal [ …(24) ]
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o fim da partida e o histórico seguem um só caminho: nove chamadas, uma gravação, sempre com o mesmo registro 74ms
+     → expected [ …(3) ] to deeply equal [ …(2) ]
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas 26ms
+     → expected { …(22) } to deeply equal { …(21) }
+     → expected { …(3) } to deeply equal { …(2) }
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected { 'Object.assign(TT_G)': 3, …(1) } to deeply equal { 'Object.assign(TT_G)': 3 }
+
+- Expected
++ Received
+
+  Object {
+    "Object.assign(TT_G)": 3,
++   "Object.assign(tournamentEntry)": 1,
+  }
+
+ ❯ client/src/game/homeLive.soft.test.ts:1554:30
+    1552|     expect.soft(brackets).toEqual([]);
+    1553|     // Só o jogo (`TT_G`) recebe `Object.assign`, e nenhum outro `Obje…
+    1554|     expect.soft(objectCalls).toEqual({ "Object.assign(TT_G)": 3 });
+       |                              ^
+    1555|     // Temporizador com texto (`setTimeout("endGame('hu')", 0)`) execu…
+    1556|     expect.soft(timerKinds).toEqual({ ArrowFunction: 54, ConditionalEx…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/6]⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected { ArrowFunction: 59, …(3) } to deeply equal { ArrowFunction: 54, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "ArrowFunction": 54,
++   "ArrowFunction": 59,
+    "ConditionalExpression": 2,
+    "FunctionExpression": 2,
+-   "Identifier": 43,
++   "Identifier": 44,
+  }
+
+ ❯ client/src/game/homeLive.soft.test.ts:1556:29
+    1554|     expect.soft(objectCalls).toEqual({ "Object.assign(TT_G)": 3 });
+    1555|     // Temporizador com texto (`setTimeout("endGame('hu')", 0)`) execu…
+    1556|     expect.soft(timerKinds).toEqual({ ArrowFunction: 54, ConditionalEx…
+       |                             ^
+    1557|     expect.soft([...timerFunctions].sort()).toEqual([
+    1558|       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFl…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/6]⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected [ …(25) ] to deeply equal [ …(24) ]
+
+- Expected
++ Received
+
+  Array [
+    "TT_G.isOnline?dealOnline:deal",
+    "aiRespondEnvido",
+    "aiRespondFlor",
+    "aiRespondTruco",
+    "aiTurn",
+    "analyzeAndCoach",
+    "bird",
+    "checkAchievements",
+    "checkAdminAccess",
+    "deal",
+    "dealNext",
+    "ensureSocket",
+    "loadAdminMonitoring",
+    "monitorTournamentMatch",
+    "openPublicTournamentFromUrl",
+    "pollRulesTestFailures",
++   "proceed",
+    "r",
+    "refreshActiveRooms",
+    "refreshHomeActiveRooms",
+    "saveGameState",
+    "showOnlineLayoutPreview",
+    "startOnboarding",
+    "sync",
+    "tick",
+  ]
+
+ ❯ client/src/game/homeLive.soft.test.ts:1557:45
+    1555|     // Temporizador com texto (`setTimeout("endGame('hu')", 0)`) execu…
+    1556|     expect.soft(timerKinds).toEqual({ ArrowFunction: 54, ConditionalEx…
+    1557|     expect.soft([...timerFunctions].sort()).toEqual([
+       |                                             ^
+    1558|       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFl…
+    1559|       "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNe…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/6]⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o fim da partida e o histórico seguem um só caminho: nove chamadas, uma gravação, sempre com o mesmo registro
+AssertionError: expected [ …(3) ] to deeply equal [ …(2) ]
+
+- Expected
++ Received
+
+  Array [
++   "(Identifier) TOURNAMENT_NOTICE_KEY",
+    "(Identifier) TOURNEY_PRIZES_KEY",
+    "(Identifier) key",
+  ]
+
+ ❯ client/src/game/homeLive.soft.test.ts:1644:98
+    1642|     });
+    1643|     expect.soft(storage.filter(call => call.key === "truco_hist")).toE…
+    1644|     expect.soft(storage.filter(call => !/^[\w-]+$/.test(call.key)).map…
+       |                                                                                                  ^
+    1645|     expect.soft([...members].sort()).toEqual([
+    1646|       "localStorage.getItem", "localStorage.removeItem", "localStorage…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/6]⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas
+AssertionError: expected { …(22) } to deeply equal { …(21) }
+
+- Expected
++ Received
+
+  Object {
+    "localStorage.removeItem truco_local_user": 2,
+    "localStorage.removeItem truco_save": 1,
+    "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": 1,
+    "localStorage.setItem (Identifier) key": 1,
+    "localStorage.setItem sb_key": 1,
+    "localStorage.setItem sb_url": 1,
+    "localStorage.setItem truco_P5": 2,
+    "localStorage.setItem truco_auth": 1,
+    "localStorage.setItem truco_cfg": 1,
+    "localStorage.setItem truco_dark": 1,
+    "localStorage.setItem truco_elo": 1,
+    "localStorage.setItem truco_hist": 1,
+    "localStorage.setItem truco_lang": 1,
+    "localStorage.setItem truco_leaderboard": 1,
+    "localStorage.setItem truco_local_user": 2,
+    "localStorage.setItem truco_ob_done": 1,
+    "localStorage.setItem truco_region": 1,
+    "localStorage.setItem truco_save": 1,
+    "localStorage.setItem truco_tips_done": 2,
+    "sessionStorage.removeItem truco_active_room": 2,
+-   "sessionStorage.setItem truco_active_room": 3,
++   "sessionStorage.setItem (Identifier) TOURNAMENT_NOTICE_KEY": 1,
++   "sessionStorage.setItem truco_active_room": 4,
+  }
+
+ ❯ client/src/game/homeLive.soft.test.ts:1901:98
+    1899|     expect.soft(notCalled).toEqual([]);
+    1900|     // Uma chave nova (ou trocada, como `truco_P6` no lugar de `truco_…
+    1901|     expect.soft(Object.fromEntries(Object.entries(used).sort(([a], [b]…
+       |                                                                                                  ^
+    1902|       "localStorage.removeItem truco_local_user": 2,
+    1903|       "localStorage.removeItem truco_save": 1,
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/6]⎯
+
+ FAIL  client/src/game/homeLive.soft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas
+AssertionError: expected { …(3) } to deeply equal { …(2) }
+
+- Expected
++ Received
+
+  Object {
+    "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": "writeTourneyPrizes",
+    "localStorage.setItem (Identifier) key": "markRulesFailureSeen",
++   "sessionStorage.setItem (Identifier) TOURNAMENT_NOTICE_KEY": "ensureSocket",
+  }
+
+ ❯ client/src/game/homeLive.soft.test.ts:1925:25
+    1923|     });
+    1924|     // As duas gravações com chave em variável vêm de funções conhecid…
+    1925|     expect.soft(owners).toEqual({
+       |                         ^
+    1926|       "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": "writeTo…
+    1927|       "localStorage.setItem (Identifier) key": "markRulesFailureSeen",…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/6]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 106 passed (109)
+   Start at  02:03:04
+   Duration  2.49s (transform 199ms, setup 0ms, collect 846ms, tests 1.46s, environment 0ms, prepare 33ms)
+

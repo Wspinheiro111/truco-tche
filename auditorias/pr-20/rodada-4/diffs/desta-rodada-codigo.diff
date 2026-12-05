@@ -1,0 +1,75 @@
+diff --git a/client/src/game/homeLive.test.ts b/client/src/game/homeLive.test.ts
+index 28271e5..330eeb7 100644
+--- a/client/src/game/homeLive.test.ts
++++ b/client/src/game/homeLive.test.ts
+@@ -1550,14 +1550,20 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+       }
+     });
+     expect(brackets).toEqual([]);
+-    // Só o jogo (`TT_G`) recebe `Object.assign`, e nenhum outro `Object.*` muda a forma de um objeto.
+-    expect(objectCalls).toEqual({ "Object.assign(TT_G)": 3 });
++    // Só o jogo (`TT_G`) recebe `Object.assign`, e nenhum outro `Object.*` muda a forma de um objeto, com uma exceção conferida
++    // abaixo: `tournamentEntry`, o estado local da entrada no confronto do campeonato (vem da main, PR #17: 98b55dc e a505aae, P2-17-15 e
++    // P2-17-18; não é o jogo, o placar, o histórico nem o perfil). A exceção é exata (1 chamada) e o objeto é fixado pelo texto de sua declaração.
++    expect(objectCalls).toEqual({ "Object.assign(TT_G)": 3, "Object.assign(tournamentEntry)": 1 });
++    expect(game).toContain(squash("const tournamentEntry = { room: null, step: null, busy: false, warned: false };"));
+     // Temporizador com texto (`setTimeout("endGame('hu')", 0)`) executaria código: aqui todos recebem função ou o nome de uma.
+-    expect(timerKinds).toEqual({ ArrowFunction: 54, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 43 });
++    // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
++    // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
++    // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
++    expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 44 });
+     expect([...timerFunctions].sort()).toEqual([
+       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
+       "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "ensureSocket", "loadAdminMonitoring",
+-      "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "r", "refreshActiveRooms",
++      "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
+       "refreshHomeActiveRooms", "saveGameState", "showOnlineLayoutPreview", "startOnboarding", "sync", "tick",
+     ]);
+     // Os únicos textos do jogo que citam o fim da partida, o histórico ou o jogo salvo: mensagens de erro e as chaves do
+@@ -1641,7 +1647,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+       storage.push({ callee, key: first && ts.isStringLiteralLike(first) ? first.text : first ? `(${ts.SyntaxKind[first.kind]}) ${first.getText(engine)}` : "", owner });
+     });
+     expect(storage.filter(call => call.key === "truco_hist")).toEqual([{ callee: "localStorage.setItem", key: "truco_hist", owner: "saveMatchHistory" }]);
+-    expect(storage.filter(call => !/^[\w-]+$/.test(call.key)).map(call => call.key).sort()).toEqual(["(Identifier) TOURNEY_PRIZES_KEY", "(Identifier) key"]);
++    // Chaves em variável: os prêmios do torneio, a falha de regras já vista e, vinda da main (P2-17-15), a lista de avisos de
++    // campeonato que esta aba já mostrou (c8e042c, P2-17-15; `const TOURNAMENT_NOTICE_KEY = 'tt_tournament_notices'`, fixada no teste das chaves).
++    expect(storage.filter(call => !/^[\w-]+$/.test(call.key)).map(call => call.key).sort()).toEqual([
++      "(Identifier) TOURNAMENT_NOTICE_KEY", "(Identifier) TOURNEY_PRIZES_KEY", "(Identifier) key",
++    ]);
+     expect([...members].sort()).toEqual([
+       "localStorage.getItem", "localStorage.removeItem", "localStorage.setItem", "sessionStorage.getItem", "sessionStorage.removeItem", "sessionStorage.setItem",
+     ]);
+@@ -1919,15 +1929,30 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+       "localStorage.setItem truco_save": 1,
+       "localStorage.setItem truco_tips_done": 2,
+       "sessionStorage.removeItem truco_active_room": 2,
+-      "sessionStorage.setItem truco_active_room": 3,
++      "sessionStorage.setItem (Identifier) TOURNAMENT_NOTICE_KEY": 1,
++      "sessionStorage.setItem truco_active_room": 4,
+     });
+-    // As duas gravações com chave em variável vêm de funções conhecidas, que não têm como chegar a "truco_hist" ou "truco_P5".
++    // As três gravações com chave em variável vêm de funções conhecidas, que não têm como chegar a "truco_hist" ou "truco_P5".
+     expect(owners).toEqual({
+       "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": "writeTourneyPrizes", // `const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes'`
+       "localStorage.setItem (Identifier) key": "markRulesFailureSeen", // marca a falha de regras já vista (o painel do administrador)
++      "sessionStorage.setItem (Identifier) TOURNAMENT_NOTICE_KEY": "ensureSocket", // avisos de campeonato já mostrados nesta aba (c8e042c, P2-17-15, da main)
+     });
+     expect(game).toContain(squash("const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes';"));
++    expect(game).toContain(squash("const TOURNAMENT_NOTICE_KEY = 'tt_tournament_notices';"));
+     expect(game).toContain(squash("return user && user.id ? 'truco_rules_failure_seen_' + user.id : null;")); // a chave de `markRulesFailureSeen`
++    // A sala ativa da aba (`truco_active_room`) é gravada em quatro lugares, e todos fazem a mesma coisa: depois de sentar numa mesa,
++    // guardar o código dela para a recarga reconectar. Três já existiam na base do PR (recuperar sala em espera, entrar numa sala,
++    // criar uma sala); o quarto vem da main (308e3e8, PR #17): sentar na mesa do confronto do campeonato, em `enterTournamentMatch`. Nenhum
++    // toca no jogo, no placar, no histórico nem no perfil. A conta por função fixa quem grava, e não só quantos.
++    const activeRoomWriters: string[] = [];
++    walk(engine, node => {
++      if (!ts.isCallExpression(node) || accessPath(node.expression) !== "sessionStorage.setItem") return;
++      const first = node.arguments[0] ? unwrap(node.arguments[0]) : undefined;
++      if (!(first && ts.isStringLiteralLike(first) && first.text === "truco_active_room")) return;
++      activeRoomWriters.push((inside(node, candidate => ts.isFunctionDeclaration(candidate)) as ts.FunctionDeclaration | undefined)?.name?.text ?? "");
++    });
++    expect(activeRoomWriters.sort()).toEqual(["enterTournamentMatch", "finishRoomJoin", "recoverWaitingRoom", "socketCreateRoom"]);
+   });
+ });
+ 

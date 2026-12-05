@@ -1,0 +1,20 @@
+ README.md                                 |    2 +-
+ client/public/arte/home/av-gauchao.webp   |  Bin 0 -> 2636 bytes
+ client/public/arte/home/av-negra.webp     |  Bin 0 -> 2576 bytes
+ client/public/arte/home/av-negro.webp     |  Bin 0 -> 2440 bytes
+ client/public/arte/home/av-oculos-h.webp  |  Bin 0 -> 2650 bytes
+ client/public/arte/home/av-peao.webp      |  Bin 0 -> 2454 bytes
+ client/public/arte/home/av-prenda.webp    |  Bin 0 -> 2248 bytes
+ client/public/arte/home/galpao.webp       |  Bin 0 -> 93684 bytes
+ client/public/arte/home/ic-ferradura.webp |  Bin 0 -> 2822 bytes
+ client/public/arte/home/ic-pilas.webp     |  Bin 0 -> 2634 bytes
+ client/public/arte/home/trofeu.webp       |  Bin 0 -> 9140 bytes
+ client/src/game/GameApp.tsx               |   11 +-
+ client/src/game/home.css                  |  329 +++
+ client/src/game/homeFocusOrder.test.ts    |  413 ++++
+ client/src/game/homeFocusOrder.ts         |  148 ++
+ client/src/game/homeLive.test.ts          | 3284 +++++++++++++++++++++++++++++
+ client/src/game/homeLive.ts               |  548 +++++
+ client/src/game/homeMarkup.test.ts        |  695 ++++++
+ client/src/game/legacyMarkup.ts           |    2 +-
+ 19 files changed, 5429 insertions(+), 3 deletions(-)

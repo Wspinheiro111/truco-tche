@@ -1,0 +1,37 @@
+=== registro: início 2026-12-05T16:18:02Z
+pasta:            .
+HEAD:             91e990a3d79fc0e8520b5dcda4f5ce0480691090  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          /home/claude/truco-tche/auditorias/pr-20/rodada-5/ferramentas/c7-confere-integracao.sh 78f16dcb3952c277089c977082a300fed926b9df 24ead0433c49bc1cf19d98c05cd4c532db81613e 8e1f3cff74a559d8edbae6cc9b54d279ff969d8a 517e1f228820a1df98825a9ebdc528974f7a4263 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 3.81 1.54 0.70
+=== saída
+HEAD integrado: 91e990a3d79fc0e8520b5dcda4f5ce0480691090
+
+== pais dos merges (git log --format='%h %p %s')
+91e990a3d79fc0e8520b5dcda4f5ce0480691090 a1e30793a3fee9b790e32fa1edd5ecf8677b5931 Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do motor
+a1e30793a3fee9b790e32fa1edd5ecf8677b5931 cea48ee7c5026cc60dcb6df67962679336416333 517e1f228820a1df98825a9ebdc528974f7a4263 Integração: merge do PR #20 (517e1f2)
+cea48ee7c5026cc60dcb6df67962679336416333 e429da39c237a7b43cdda292c71568d86aaea5d6 8e1f3cff74a559d8edbae6cc9b54d279ff969d8a Integração: merge do PR #22 (8e1f3cf)
+e429da39c237a7b43cdda292c71568d86aaea5d6 78f16dcb3952c277089c977082a300fed926b9df 24ead0433c49bc1cf19d98c05cd4c532db81613e Integração: merge do PR #23 (24ead04) sobre a main 78f16dc
+
+== arquivos tocados pelo commit de ajuste (HEAD)
+ client/src/game/homeEngineCensus.test.ts | 34 +++++++++++++++++++++++++-------
+ 1 file changed, 27 insertions(+), 7 deletions(-)
+quantidade: 1
+C7a OK: só o arquivo de testes do motor
+
+== diff de [client/public/game-runtime.js server shared drizzle package.json pnpm-lock.yaml] contra a main
+integrado: sha256 a4338b232e97afa8ebfd44dc27eb656f67cae3a4f0205f9594f9cddea8c494a9  ( 6 files changed, 698 insertions(+), 202 deletions(-))
+PR #23:    sha256 a4338b232e97afa8ebfd44dc27eb656f67cae3a4f0205f9594f9cddea8c494a9  ( 6 files changed, 698 insertions(+), 202 deletions(-))
+C7b OK: iguais byte a byte
+
+== todo arquivo que difere da main, com o PR de onde veio
+    499  #20
+      1  #20 +ajuste
+     72  #22
+      8  #23
+
+== arquivo tocado por mais de um PR
+(fim da lista)
+=== fim 2026-12-05T16:18:10Z   duração: 8 s   código de saída: 0   resultado: PASSOU

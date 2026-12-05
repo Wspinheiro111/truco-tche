@@ -1,0 +1,242 @@
+[
+ {
+  "lado": "main",
+  "n": 1,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 11.6,
+  "motivo": "1v1: antes da queda, a 1ª vaza deveria estar no histórico: []"
+ },
+ {
+  "lado": "ramo",
+  "n": 1,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 49.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 2,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 49.7,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 2,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 48.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 3,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 51.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 3,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 45.3,
+  "motivo": "1v1 p1: faltam vazas da mão no histórico: {'n': 3, 'room': 'J953', 'hand': 'p2', 'reloads': 0, 'tags': ['3ª vaza: tua']}"
+ },
+ {
+  "lado": "ramo",
+  "n": 4,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 40.6,
+  "motivo": "1v1 p1: faltam vazas da mão no histórico: {'n': 2, 'room': 'H8RU', 'hand': 'p1', 'reloads': 1, 'tags': ['2ª vaza: tua']}"
+ },
+ {
+  "lado": "main",
+  "n": 4,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 47.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 5,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 46.8,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 5,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 50.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 6,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 39.9,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 6,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 52.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 7,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 48.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 7,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 11.7,
+  "motivo": "1v1: antes da queda, a 1ª vaza deveria estar no histórico: []"
+ },
+ {
+  "lado": "ramo",
+  "n": 8,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 45.8,
+  "motivo": "1v1 p2: faltam vazas da mão no histórico: {'n': 3, 'room': 'Y6YN', 'hand': 'p1', 'reloads': 1, 'tags': ['3ª vaza: tua']}"
+ },
+ {
+  "lado": "main",
+  "n": 8,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 36.1,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 9,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 46.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 9,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 15.8,
+  "motivo": "1v1: antes da queda, a 1ª vaza deveria estar no histórico: []"
+ },
+ {
+  "lado": "ramo",
+  "n": 10,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 50.8,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 10,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 42.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 11,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 51.7,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 11,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 11.8,
+  "motivo": "1v1: antes da queda, a 1ª vaza deveria estar no histórico: []"
+ },
+ {
+  "lado": "ramo",
+  "n": 12,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 45.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 12,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 51.9,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 13,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 40.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 13,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 39.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 14,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 45.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 14,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 52.8,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 15,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 48.9,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 15,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 48.2,
+  "motivo": ""
+ }
+]

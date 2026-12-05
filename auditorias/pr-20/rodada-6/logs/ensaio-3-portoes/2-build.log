@@ -1,0 +1,32 @@
+=== registro: início 2026-12-05T17:29:46Z
+pasta:            /tmp/arena/r6/pr20-novo
+HEAD:             296210380ca708955b2b9fb2fcbd7d462bc79adb  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          pnpm build 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.63 0.69 0.38
+=== saída
+
+> truco-tche-manus@1.0.0 build /tmp/arena/r6/pr20-novo
+> vite build && esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist
+
+vite v7.1.9 building for production...
+transforming...
+✓ 1680 modules transformed.
+rendering chunks...
+computing gzip size...
+../dist/public/index.html                   368.53 kB │ gzip: 105.73 kB
+../dist/public/assets/index-Cbb7iK2l.css    118.05 kB │ gzip:  18.31 kB
+../dist/public/assets/GameApp-D6lqyIr1.css  141.42 kB │ gzip:  28.04 kB
+../dist/public/assets/ui-DI0-AMNm.js          2.25 kB │ gzip:   0.84 kB
+../dist/public/assets/index-D4Iu5pJg.js      29.85 kB │ gzip:  10.07 kB
+../dist/public/assets/trpc-D0tW6WxH.js       98.89 kB │ gzip:  27.56 kB
+../dist/public/assets/GameApp-Djh17NQj.js   137.50 kB │ gzip:  35.48 kB
+../dist/public/assets/react-DDaUdv_m.js     193.01 kB │ gzip:  60.34 kB
+✓ built in 2.04s
+
+  dist/index.js  487.7kb
+
+⚡ Done in 20ms
+=== fim 2026-12-05T17:29:50Z   duração: 4 s   código de saída: 0   resultado: PASSOU

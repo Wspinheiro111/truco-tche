@@ -1,0 +1,13 @@
+lado=main pasta=/tmp/arena/side-main porta=3306 banco=e2e_rot_main_3306 tabelas=33 servidorSubiu=nao início=2026-12-05T03:12:31Z carga1min=0.12
+comando: env SAIDA=/tmp/arena/r4/p8/contraste-base-main.json node /home/claude/truco-tche/scripts/e2e-contraste-mensagens.cjs
+page.goto: net::ERR_INVALID_HTTP_RESPONSE at http://localhost:3306/
+Call log:
+[2m  - navigating to "http://localhost:3306/", waiting until "domcontentloaded"[22m
+
+    at /home/claude/truco-tche/scripts/e2e-contraste-mensagens.cjs:454:16 {
+  log: [
+    '  - navigating to "http://localhost:3306/", waiting until "domcontentloaded"'
+  ],
+  name: 'Error'
+}
+saída=1 fim=2026-12-05T03:12:31Z

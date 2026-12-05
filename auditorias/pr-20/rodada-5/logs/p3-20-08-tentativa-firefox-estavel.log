@@ -1,0 +1,35 @@
+=== registro: início 2026-12-05T16:26:39Z
+pasta:            .
+HEAD:             517e1f228820a1df98825a9ebdc528974f7a4263  (Rodada 5 (PR #20): separa o censo do motor do comportamento da Home e resolve nomes por escopo (P3-2)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          auditorias/pr-20/rodada-5/ferramentas/tentativa-firefox-estavel.sh 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 6.12 4.03 2.25
+=== saída
+== sistema
+Ubuntu 24.04.5 LTS
+== já instalado?
+nenhum firefox no PATH
+== apt (pacotes conhecidos)
+firefox:
+  Installed: (none)
+  Candidate: 1:1snap1-0ubuntu5
+  Version table:
+     1:1snap1-0ubuntu5 500
+        500 https://archive.ubuntu.com/ubuntu noble/main amd64 Packages
+firefox-esr:
+  Installed: (none)
+  Candidate: (none)
+  Version table:
+== snap
+snap ausente (o pacote firefox do Ubuntu é só uma ponte para o snap)
+== download direto da Mozilla (tarball oficial)
+curl: (56) CONNECT tunnel failed, response 403
+HTTP 000
+curl: (56) CONNECT tunnel failed, response 403
+HTTP 000
+== PPA da Mozilla (packages.mozilla.org)
+curl: (56) CONNECT tunnel failed, response 403
+HTTP 000
+=== fim 2026-12-05T16:26:42Z   duração: 3 s   código de saída: 0   resultado: PASSOU

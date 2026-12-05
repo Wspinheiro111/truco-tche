@@ -1,0 +1,50 @@
+=== registro: início 2026-12-05T17:29:14Z
+pasta:            /tmp/arena/r6/pr20-novo
+HEAD:             296210380ca708955b2b9fb2fcbd7d462bc79adb  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          env E2E_SO_AUTOTESTE=1 python3 scripts/e2e-acesso-1v1.py 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.98 0.76 0.39
+=== saída
+Traceback (most recent call last):
+  File "/tmp/arena/r6/pr20-novo/scripts/e2e-acesso-1v1.py", line 1050, in <module>
+    browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+  File "/usr/local/lib/python3.13/site-packages/playwright/sync_api/_generated.py", line 4113, in launch
+    self._sync(
+    ~~~~~~~~~~^
+        self._impl_obj.launch(
+        ^^^^^^^^^^^^^^^^^^^^^^
+    ...<17 lines>...
+        )
+        ^
+    )
+    ^
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/_sync_base.py", line 124, in _sync
+    return task.result()
+           ~~~~~~~~~~~^^
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/channel_owner.py", line 387, in finish
+    raise e from None
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/channel_owner.py", line 352, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/utils/zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/browser_type.py", line 176, in launch
+    await self._channel.launch(
+    ...<2 lines>...
+    )
+  File "/usr/local/lib/python3.13/site-packages/playwright/_impl/channel_owner.py", line 398, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+playwright._impl._errors.Error: BrowserType.launch: Executable doesn't exist at /opt/pw-browsers/chromium_headless_shell-1255/chrome-headless-shell-linux64/chrome-headless-shell
+╔════════════════════════════════════════════════════════════╗
+║ Looks like Playwright was just installed or updated.       ║
+║ Please run the following command to download new browsers: ║
+║                                                            ║
+║     playwright install                                     ║
+║                                                            ║
+║ <3 Playwright Team                                         ║
+╚════════════════════════════════════════════════════════════╝
+=== fim 2026-12-05T17:29:15Z   duração: 1 s   código de saída: 1   resultado: FALHOU

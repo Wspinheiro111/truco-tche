@@ -1,0 +1,4977 @@
+{
+  "base": "http://localhost:3334",
+  "themes": [
+    "claro",
+    "escuro"
+  ],
+  "widths": [
+    1280,
+    320,
+    390,
+    430
+  ],
+  "results": [
+    {
+      "id": "tema aplicado",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "body.dark=false",
+      "problems": []
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "erro de cadastro legível",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "\"Confira o e-mail: ele precisa ter o formato nome@provedor.com.\"",
+      "problems": []
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 3.410747729981135,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 3.4975794381124254,
+          "min": 4.5,
+          "text": "Prenda",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:1"
+        },
+        {
+          "ratio": 1.7910096371598387,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 3.410747729981135,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 3.4975794381124254,
+          "min": 4.5,
+          "text": "Prenda",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:1"
+        },
+        {
+          "ratio": 1.7910096371598387,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 3.410747729981135,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 3.4975794381124254,
+          "min": 4.5,
+          "text": "Prenda",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:1"
+        },
+        {
+          "ratio": 1.7910096371598387,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 3.410747729981135,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 3.4975794381124254,
+          "min": 4.5,
+          "text": "Prenda",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:1"
+        },
+        {
+          "ratio": 1.7910096371598387,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "confirmação de correr usa o nome do personagem",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Correr da mão? Prenda leva 1 ponto.\"",
+      "problems": []
+    },
+    {
+      "id": "Flor: recusa usa o nome do personagem",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"3pts em jogo · Recusar = 3pts para Prenda\"",
+      "problems": []
+    },
+    {
+      "id": "Flor: nome escapado no HTML",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"3pts em jogo · Recusar = 3pts para Teste <i>&</i>\"",
+      "problems": []
+    },
+    {
+      "id": "sem personagem, o nome é \"Adversário\"",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Adversário",
+      "problems": []
+    },
+    {
+      "id": "nenhuma mensagem da mesa com \"bagual\"",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "9 mensagens",
+      "problems": []
+    },
+    {
+      "id": "mensagens com o nome da Prenda",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "⏳ Prenda pensa... | Prenda ganhou a rodada. | 🏆 Prenda ganhou a vaza.",
+      "problems": []
+    },
+    {
+      "id": "histórico da partida sem \"bagual\" e com \"Prenda\"",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Você correu. Prenda +1pt.Prenda ganhou a rodada.\"",
+      "problems": []
+    },
+    {
+      "id": "rodada vencida pela máquina: nome literal no histórico, sem criar HTML",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "rodadas=[\"ai\"]; histórico=\"Teste <i>&</i> ganhou a rodada.\"",
+      "problems": []
+    },
+    {
+      "id": "replay: nome literal no rótulo da jogada, sem criar HTML",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Evento 1/1: Teste <i>&</i> jogou · Placar: 0×0\"",
+      "problems": []
+    },
+    {
+      "id": "fase da mesa recebe o nome puro (textContent)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"⏳ Teste <i>&</i> pensa...\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 358px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 517px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 198px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 337px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 402px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 561px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 2.9182535317605494,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 490px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 649px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 1.147198709208038,
+          "min": 3,
+          "text": "🏆",
+          "kind": "texto",
+          "el": "r0>span:2"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "faixa 636px, mesa 940px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "bottom=747.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "claro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 542px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 1.147198709208038,
+          "min": 3,
+          "text": "🏆",
+          "kind": "texto",
+          "el": "r0>span:2"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "faixa 264px, mesa 302px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "bottom=587.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 382px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 1.147198709208038,
+          "min": 3,
+          "text": "🏆",
+          "kind": "texto",
+          "el": "r0>span:2"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "faixa 334px, mesa 372px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "bottom=791.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "claro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 586px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 1.147198709208038,
+          "min": 3,
+          "text": "🏆",
+          "kind": "texto",
+          "el": "r0>span:2"
+        },
+        {
+          "ratio": 3.6853596943744953,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 4.457674829776664,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.1000454251035374,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "faixa 374px, mesa 412px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "bottom=879.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "claro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 674px",
+      "problems": []
+    },
+    {
+      "id": "replay usa o nome do personagem",
+      "theme": "claro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Evento 2/5: Prenda jogou · Placar: 0×0\"",
+      "problems": []
+    },
+    {
+      "id": "tema aplicado",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "body.dark=true",
+      "problems": []
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.0212164277876283,
+          "min": 4.5,
+          "text": "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador; o clique abre o link numa aba nova. O plano define quantas vezes aparece: ouro 3x, prata 2x, bronze 1x. Valor, CNPJ/CPF, contato, pagamento e observações ficam só no painel.",
+          "kind": "texto",
+          "el": "r0>p:2"
+        },
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Cancelar",
+          "kind": "texto",
+          "el": "r0>div:4>button:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Excluir",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.0212164277876283,
+          "min": 4.5,
+          "text": "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador; o clique abre o link numa aba nova. O plano define quantas vezes aparece: ouro 3x, prata 2x, bronze 1x. Valor, CNPJ/CPF, contato, pagamento e observações ficam só no painel.",
+          "kind": "texto",
+          "el": "r0>p:2"
+        },
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Cancelar",
+          "kind": "texto",
+          "el": "r0>div:4>button:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Excluir",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.0212164277876283,
+          "min": 4.5,
+          "text": "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador; o clique abre o link numa aba nova. O plano define quantas vezes aparece: ouro 3x, prata 2x, bronze 1x. Valor, CNPJ/CPF, contato, pagamento e observações ficam só no painel.",
+          "kind": "texto",
+          "el": "r0>p:2"
+        },
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Cancelar",
+          "kind": "texto",
+          "el": "r0>div:4>button:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Excluir",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "há modais estáticos para medir",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "m-create-tournament, m-auth, m-history, m-sponsor-form, m-delete-user",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-auth / la-login",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 14 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Use o e-mail e a senha da sua conta",
+          "kind": "texto",
+          "el": "r0>div:2>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-register",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 29 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Bem-vindo ao Pago, gaudério!",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-forgot",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 8 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Receba um link no e-mail para criar uma nova senha",
+          "kind": "texto",
+          "el": "r0>div:4>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-verify",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.4830047481113153,
+          "min": 4.5,
+          "text": "Só um instante.",
+          "kind": "texto",
+          "el": "r0>div:5>div:1>div:3"
+        }
+      ]
+    },
+    {
+      "id": "contraste do modal m-auth / la-logged",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 10 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-history",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 12 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-sponsor-form",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 39 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.0212164277876283,
+          "min": 4.5,
+          "text": "Basta a imagem e o link. Todo patrocinador ativo aparece na contagem do início da partida (\"Partida patrocinada por…\") e no carrossel lateral do computador; o clique abre o link numa aba nova. O plano define quantas vezes aparece: ouro 3x, prata 2x, bronze 1x. Valor, CNPJ/CPF, contato, pagamento e observações ficam só no painel.",
+          "kind": "texto",
+          "el": "r0>p:2"
+        },
+        {
+          "ratio": 3.2886796803751475,
+          "min": 4.5,
+          "text": "A prévia aparece depois de escolher o arquivo",
+          "kind": "texto",
+          "el": "r0>div:3>div:7>div:2"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Cancelar",
+          "kind": "texto",
+          "el": "r0>div:4>button:2"
+        }
+      ]
+    },
+    {
+      "id": "borda de foco dourada no formulário de patrocinador",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "14 campos, dourado=rgb(200, 150, 10)",
+      "problems": []
+    },
+    {
+      "id": "contraste do modal m-delete-user",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Excluir",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "erro de cadastro legível",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "\"Confira o e-mail: ele precisa ter o formato nome@provedor.com.\"",
+      "problems": []
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 2.846255765312028,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 1.671094313262389,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 2.846255765312028,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 1.671094313262389,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 2.846255765312028,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 1.671094313262389,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da trilha dos Piquetes",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🤠 Piquetes",
+          "kind": "texto",
+          "el": "r0>div:2>button:1"
+        },
+        {
+          "ratio": 2.846255765312028,
+          "min": 4.5,
+          "text": "Torneio dos Piquetes",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:1>div:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Alegrete · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:2>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:2>div:3>button:1"
+        },
+        {
+          "ratio": 1.671094313262389,
+          "min": 4.5,
+          "text": "Porto Alegre · ★",
+          "kind": "texto",
+          "el": "r0>div:3>div:1>div:3>div:2>div:2"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da chave de torneio",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "2 área(s), 12 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r0>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r0>div:4>button:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "vs",
+          "kind": "texto",
+          "el": "r1>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "Jogar",
+          "kind": "texto",
+          "el": "r1>div:4>button:1"
+        }
+      ]
+    },
+    {
+      "id": "confirmação de correr usa o nome do personagem",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Correr da mão? Prenda leva 1 ponto.\"",
+      "problems": []
+    },
+    {
+      "id": "Flor: recusa usa o nome do personagem",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"3pts em jogo · Recusar = 3pts para Prenda\"",
+      "problems": []
+    },
+    {
+      "id": "Flor: nome escapado no HTML",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"3pts em jogo · Recusar = 3pts para Teste <i>&</i>\"",
+      "problems": []
+    },
+    {
+      "id": "sem personagem, o nome é \"Adversário\"",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Adversário",
+      "problems": []
+    },
+    {
+      "id": "nenhuma mensagem da mesa com \"bagual\"",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "14 mensagens",
+      "problems": []
+    },
+    {
+      "id": "mensagens com o nome da Prenda",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "⏳ Prenda pensa... | ⏳ Prenda pensa... | Prenda ganhou a rodada.",
+      "problems": []
+    },
+    {
+      "id": "histórico da partida sem \"bagual\" e com \"Prenda\"",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Você correu. Prenda +1pt.Prenda ganhou a rodada.Você ganhou a rodada!\"",
+      "problems": []
+    },
+    {
+      "id": "rodada vencida pela máquina: nome literal no histórico, sem criar HTML",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "rodadas=[\"ai\"]; histórico=\"Teste <i>&</i> ganhou a rodada.\"",
+      "problems": []
+    },
+    {
+      "id": "replay: nome literal no rótulo da jogada, sem criar HTML",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Evento 1/1: Teste <i>&</i> jogou · Placar: 0×0\"",
+      "problems": []
+    },
+    {
+      "id": "fase da mesa recebe o nome puro (textContent)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"⏳ Teste <i>&</i> pensa...\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "Seus pontos de envido:",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "27",
+          "kind": "texto",
+          "el": "r0>div:4>strong:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:1"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Real Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:2"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Falta Envido (12pts)",
+          "kind": "texto",
+          "el": "r0>div:5>button:3"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 358px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Não quero (−3pts)",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>button:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 517px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "Seus pontos de envido:",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "27",
+          "kind": "texto",
+          "el": "r0>div:4>strong:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:1"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Real Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:2"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Falta Envido (12pts)",
+          "kind": "texto",
+          "el": "r0>div:5>button:3"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 198px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Não quero (−3pts)",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>button:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 337px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "Seus pontos de envido:",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "27",
+          "kind": "texto",
+          "el": "r0>div:4>strong:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:1"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Real Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:2"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Falta Envido (12pts)",
+          "kind": "texto",
+          "el": "r0>div:5>button:3"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 402px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Não quero (−3pts)",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>button:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 561px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1; faixa: \"👩‍🦰Prenda cantou Truco! Vale 2\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 3 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2; faixa: \"👩‍🦰Prenda cantou Retruco! Vale 3\"",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco (offline), nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3; faixa: \"👩‍🦰Prenda cantou Vale Quatro! Vale 4\"",
+      "problems": []
+    },
+    {
+      "id": "contraste do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 11 itens medidos",
+      "problems": [
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "Seus pontos de envido:",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 1.7285916926990168,
+          "min": 4.5,
+          "text": "27",
+          "kind": "texto",
+          "el": "r0>div:4>strong:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:1"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 2pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:1>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Real Envido",
+          "kind": "texto",
+          "el": "r0>div:5>button:2"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 3pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:2>span:1"
+        },
+        {
+          "ratio": 3.077489750593389,
+          "min": 4.5,
+          "text": "Falta Envido (12pts)",
+          "kind": "texto",
+          "el": "r0>div:5>button:3"
+        },
+        {
+          "ratio": 2.229541691235649,
+          "min": 4.5,
+          "text": "Aceito: 12pts · Recusado: 1pt para você",
+          "kind": "texto",
+          "el": "r0>div:5>button:3>span:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões do Cantar Envido (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "4 botões (EnvidoAceito: 2pts · Recusado:, Real EnvidoAceito: 3pts · Recu, Falta Envido (12pts)Aceito: 12, Cancelar); aviso termina em 53px, folha começa em 490px",
+      "problems": []
+    },
+    {
+      "id": "contraste do Envido (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você cantou — Prenda decide...",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "2pts",
+          "kind": "texto",
+          "el": "r0>div:6>strong:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "🤔",
+          "kind": "texto",
+          "el": "r0>div:7>div:1>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda está pensando",
+          "kind": "texto",
+          "el": "r0>div:7>div:1"
+        }
+      ]
+    },
+    {
+      "id": "contraste da Flor (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 7 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Prenda cantou Flor!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "3pts",
+          "kind": "texto",
+          "el": "r0>div:5>strong:1"
+        },
+        {
+          "ratio": 2.595553585296272,
+          "min": 4.5,
+          "text": "Não quero (−3pts)",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>button:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da Flor (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "2 botões (Quero!, Não quero (−3pts)); aviso termina em 53px, folha começa em 649px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "faixa 636px, mesa 940px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "bottom=747.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.648955074188416,
+          "min": 3,
+          "text": "Derrota",
+          "kind": "texto",
+          "el": "r0>div:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "escuro",
+      "width": 1280,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 542px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "faixa 264px, mesa 302px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "bottom=587.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "escuro",
+      "width": 320,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.648955074188416,
+          "min": 3,
+          "text": "Derrota",
+          "kind": "texto",
+          "el": "r0>div:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 382px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "faixa 334px, mesa 372px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "bottom=791.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "escuro",
+      "width": 390,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.648955074188416,
+          "min": 3,
+          "text": "Derrota",
+          "kind": "texto",
+          "el": "r0>div:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "escuro",
+      "width": 390,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 586px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 18 itens medidos",
+      "problems": [
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "🎆 VITÓRIA!",
+          "kind": "texto",
+          "el": "r0>span:1"
+        },
+        {
+          "ratio": 2.973015451798517,
+          "min": 4.5,
+          "text": "Você dominou Prenda e levou a partida!",
+          "kind": "texto",
+          "el": "r0>div:4"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Placar final",
+          "kind": "texto",
+          "el": "r0>div:5>span:1"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "+120",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "XP",
+          "kind": "texto",
+          "el": "r0>div:6>div:1>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "🪙+50",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Moedas",
+          "kind": "texto",
+          "el": "r0>div:6>div:2>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1v",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "Sequência",
+          "kind": "texto",
+          "el": "r0>div:6>div:3>div:2"
+        },
+        {
+          "ratio": 3.4172163741245227,
+          "min": 4.5,
+          "text": "1016",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:1"
+        },
+        {
+          "ratio": 3.160456279113588,
+          "min": 4.5,
+          "text": "ELO +16",
+          "kind": "texto",
+          "el": "r0>div:6>div:4>div:2"
+        },
+        {
+          "ratio": 3.2543302251255595,
+          "min": 4.5,
+          "text": "⚔️ Revanche!",
+          "kind": "texto",
+          "el": "r0>div:7>button:1"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre os botões da tela final (offline)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "4 botões (⚔️ Revanche!, 🏠 Lobby, 📤 Compartilhar resultado, 🎬 Ver Replay); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 2: Aceitar vale 2, Retruco vale 3, Correr perde 1",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 2 | Retruco vale 3 | Correr perde 1",
+      "problems": []
+    },
+    {
+      "id": "contraste do Truco online",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 2 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "contraste dos botões do Truco online",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 área(s), 6 itens medidos",
+      "problems": []
+    },
+    {
+      "id": "aviso não cobre os botões do Truco (online)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "3 botões (Aceitarvale 2, Retrucovale 3, Correrperde 1); aviso termina em 53px, folha começa em 0px",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 3: Aceitar vale 3, Vale Quatro vale 4, Correr perde 2",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 3 | Vale Quatro vale 4 | Correr perde 2",
+      "problems": []
+    },
+    {
+      "id": "barra do Truco online, nível 4: Aceitar vale 4, Correr perde 3",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "Aceitar vale 4 | Correr perde 3",
+      "problems": []
+    },
+    {
+      "id": "faixa do Truco online com nome comprido cabe na mesa",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "faixa 374px, mesa 412px",
+      "problems": []
+    },
+    {
+      "id": "guia escondido com modal aberto e de volta ao fechar",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "com modal: none; depois: block",
+      "problems": []
+    },
+    {
+      "id": "aviso volta para baixo sem modal aberto",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "bottom=879.297px",
+      "problems": []
+    },
+    {
+      "id": "contraste da tela final online",
+      "theme": "escuro",
+      "width": 430,
+      "ok": false,
+      "detail": "1 área(s), 4 itens medidos",
+      "problems": [
+        {
+          "ratio": 2.648955074188416,
+          "min": 3,
+          "text": "Derrota",
+          "kind": "texto",
+          "el": "r0>div:2"
+        }
+      ]
+    },
+    {
+      "id": "aviso não cobre \"Voltar ao Lobby\" (tela final online)",
+      "theme": "escuro",
+      "width": 430,
+      "ok": true,
+      "detail": "1 botões (Voltar ao Lobby); aviso termina em 53px, folha começa em 674px",
+      "problems": []
+    },
+    {
+      "id": "replay usa o nome do personagem",
+      "theme": "escuro",
+      "width": 320,
+      "ok": true,
+      "detail": "\"Evento 2/8: Prenda jogou · Placar: 0×0\"",
+      "problems": []
+    },
+    {
+      "id": "sem erro de JavaScript",
+      "theme": "todos",
+      "width": 0,
+      "ok": true,
+      "detail": "",
+      "problems": []
+    }
+  ],
+  "notMeasured": [
+    {
+      "id": "m-create-tournament",
+      "theme": "claro",
+      "width": 1280,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "claro",
+      "width": 320,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "claro",
+      "width": 390,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "claro",
+      "width": 430,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "escuro",
+      "width": 1280,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "escuro",
+      "width": 320,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "escuro",
+      "width": 390,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    },
+    {
+      "id": "m-create-tournament",
+      "theme": "escuro",
+      "width": 430,
+      "reason": "fica dentro do lobby online conectado; o PR não altera esse modal"
+    }
+  ]
+}

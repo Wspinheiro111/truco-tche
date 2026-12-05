@@ -1,0 +1,70 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] Resend configurado: e-mails de confirmação, boas-vindas e recuperação ativos.
+Server running on http://localhost:3341/
+(node:4962) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: ZifWcR64lphyECwPAAAB
+[Socket] Disconnected: ZifWcR64lphyECwPAAAB from room none
+[Socket] Connected: F38muSPFbJ92qWKDAAAD
+[Socket] Disconnected: F38muSPFbJ92qWKDAAAD from room none
+[Socket] Connected: AK_bi-s2Vha65hvyAAAF
+[Socket] Disconnected: AK_bi-s2Vha65hvyAAAF from room none
+[Socket] Connected: 40uz-gUt_pkXPbtbAAAH
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: PIE1Ic869-Udm9ScAAAJ
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Disconnected: 40uz-gUt_pkXPbtbAAAH from room none
+[Socket] Disconnected: PIE1Ic869-Udm9ScAAAJ from room none
+[Socket] Connected: GMzfzlmHqTCuUQb7AAAL
+[Socket] Connected: DoYjl0EyTGLPIH92AAAN
+[Socket] Disconnected: DoYjl0EyTGLPIH92AAAN from room none
+[Socket] Connected: T4hL2iGW7x3E_Fa5AAAQ
+Sat, 05 Dec 2026 03:51:22 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/tmp/arena/side-main/dist/index.js:9316:13
+[Socket] Disconnected: T4hL2iGW7x3E_Fa5AAAQ from room none
+[Socket] Disconnected: GMzfzlmHqTCuUQb7AAAL from room none
+[Socket] Connected: -L09yiAa36P-urL6AAAS
+[Socket] Disconnected: -L09yiAa36P-urL6AAAS from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: cIrrsB-83bM3XA8fAAAU
+[Socket] Disconnected: cIrrsB-83bM3XA8fAAAU from room none

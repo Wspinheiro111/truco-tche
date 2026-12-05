@@ -1,0 +1,68 @@
+lado=main pasta=/tmp/arena/side-main porta=3304 banco=e2e_rot_main_3304 tabelas=33 servidorSubiu=sim início=2026-12-05T03:03:58Z carga1min=3.41
+comando: node /home/claude/truco-tche/scripts/e2e-fluxos-segundo-pr.cjs
+PASSOU  tutorial: botão encontrado
+PASSOU  tutorial sem conta: abre o login
+PASSOU  tutorial sem conta: não abre a mesa vazia — tela da mesa fechada
+PASSOU  chave: criada e salva no servidor —  Chave de Teste 4 participantes · ☁️ salvo 
+PASSOU  chave: continua na tela depois de recarregar — id antes 130, depois 130; tela block
+PASSOU  chave: mesmos nomes e confrontos
+PASSOU  chave: conta sem chave ativa fica na montagem — tela none
+PASSOU  saída: partida online começou — sala 3KCT
+PASSOU  saída: quem sai vê o resultado — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saída: quem sai fica no lobby atrás do resultado
+PASSOU  saída: adversário vê a vitória — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  histórico: partida online de quem saiu aparece — 🌐 Fica zp28 05/12, 03:04 · Online · 1V1 0×0 Derrota
+PASSOU  histórico: partidas contra a máquina na mesma lista — 🤠 Partida local de teste 05/12, 02:04 · 3min · Contra a máquina 12×5 Vitória
+PASSOU  histórico: mais recente primeiro — online,ai
+PASSOU  histórico: resposta de outra conta é descartada — 0 partidas online na tela
+PASSOU  histórico: ao sair da conta, as partidas online somem — 0 online
+PASSOU  histórico sem conta: convida a entrar para ver as online — Entre na sua conta para ver também as partidas online. Nenhuma partida jogada ainda.
+PASSOU  escape: aiCallTruco mostra o nome literal — Teste <i>&</i> cantou Truco!
+PASSOU  escape: aiCallEnvido mostra o nome literal — Teste <i>&</i> cantou envido! (2pts)
+PASSOU  troca de conta: chave de A criada
+PASSOU  troca de conta: a chave de A sai ao entrar B (sem recarregar) — tela none, rodadas 0
+PASSOU  troca de conta: ao voltar para A, a chave de A volta —  Chave de A 4 participantes · ☁️ salvo 
+PASSOU  troca de conta com busca pendente: aparece a chave de B, não a de A — tela block;  Chave de B 4 participantes · ☁️ salvo 
+PASSOU  chave criada: nomes como texto literal — 0 elementos criados pelos nomes
+PASSOU  chave restaurada: nomes como texto literal — 0 elementos criados pelos nomes
+PASSOU  histórico: partida da conta aparece
+PASSOU  histórico: partida de que a conta não participou não aparece — 🌐 Adversário de A 05/12, 03:04 · 5min · Online · 1V1 12×4 Vitória
+PASSOU  histórico: login em outra aba troca a conta desta aba — conta 2004, esperada 2004
+PASSOU  histórico: login em outra aba tira as partidas da conta anterior — Nenhuma partida jogada ainda.
+PASSOU  outra aba: a conexão em tempo real desta aba passa para a conta nova — conexão como "AbaB 90wa", esperado "AbaB 90wa"
+PASSOU  histórico: saída em outra aba deixa esta aba sem conta
+PASSOU  saídas (simultânea): os dois pedidos de saída foram enviados — A 1, B 1
+PASSOU  saídas (simultânea): um vê vitória e o outro derrota — A: 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby | B: 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (simultânea): quem venceu não lê "Você saiu" — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (simultânea): quem perdeu lê que saiu — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (simultânea): nenhum aviso de falha na saída depois do fim
+PASSOU  saídas (lenta): os dois pedidos de saída foram enviados — A 1, B 1
+PASSOU  saídas (lenta): um vê vitória e o outro derrota — A: 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby | B: 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (lenta): quem venceu não lê "Você saiu" — 🏆 Vitória! 0 × 0 A partida terminou por saída da mesa. Voltar ao Lobby
+PASSOU  saídas (lenta): quem perdeu lê que saiu — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saídas (lenta): nenhum aviso de falha na saída depois do fim
+PASSOU  saída com resultado que atrasa: mesa liberada logo após a confirmação — {"active":false,"room":null,"saved":null,"lobby":true}
+PASSOU  saída com resultado que atrasa: o resultado aparece quando chega — 😔 Derrota 0 × 0 Você saiu da mesa. A vitória ficou com o adversário. A partida fica no seu Histórico. Voltar ao Lobby
+PASSOU  saída com resultado que não chega: mesa liberada logo após a confirmação — {"active":false,"room":null,"saved":null,"lobby":true}
+PASSOU  saída sem resultado: aviso de que saiu — 
+  🏆
+  Conquista!
+  
+ | 🏆 | Conquista! |  | Você saiu da mesa. A vitória ficou com o adversário.
+PASSOU  perfil: botão do Histórico diz "Histórico", não "Hist. vs IA" — Histórico / 📋 Histórico / 🌐 Hist. Online / ← Voltar
+PASSOU  outra aba (login real): a sala criada na aba 1 fica em nome da conta nova — sala YKAB, dono no servidor "SockB 3ri8", esperado "SockB 3ri8"
+PASSOU  outra aba (logout real): a aba 1 fica sem conta e sem conexão autenticada — {"user":null,"auth":false,"sock":false,"room":null}
+PASSOU  outra aba (logout real): a aba 1 não cria sala em nome de ninguém — {"room":null,"auth":false}
+PASSOU  resposta atrasada de A: o servidor gravou a rodada de A e devolveu a chave de A — {"result":{"data":{"json":{"status":"active","bracketData":{"players":[{"id":0,"name":"Alfa0","avatar":"🤠","seed":0},{"id":1,"name":"Alfa1","avatar":"🌄","seed
+PASSOU  resposta atrasada de A: a chave continua sendo a de B (id, dona e confrontos) — {"id":135,"owner":2018,"names":"Beta0,Beta3,Beta1,Beta2","header":" Chave de B 4 participantes · ☁️ salvo ","tourneyOn":false,"homeOn":true}
+PASSOU  resposta atrasada de A: o timer de A não muda a tela de B — início true, chave false
+PASSOU  troca de conta: a montagem não guarda o título e os nomes da conta anterior — {"title":"","p1":""}
+PASSOU  logout com rascunho da chave: título e nomes digitados somem, ainda sem conta — {"before":{"owner":null,"rounds":0},"user":null,"title":"","p1":""}
+PASSOU  resultado atrasado de A com a mesa B em sala de espera: B continua (sala, estado) — {"room":"3WLV","active":false,"saved":"3WLV","toasts":0,"resultOver":false,"syncCalls":0,"codeB":"3WLV"}
+PASSOU  resultado atrasado de A com a mesa B em sala de espera: nenhum aviso nem resultado de A por cima de B — 0 avisos, resultado aberto: false
+FALHOU  saidaMesaSeguinte: erro no teste — page.evaluate: Error: Muitos cadastros saíram desta rede em pouco tempo. Tente de novo em 58 minutos.
+FALHOU  saidaMesaSeguinteTerminada: erro no teste — page.evaluate: Error: Muitos cadastros saíram desta rede em pouco tempo. Tente de novo em 58 minutos.
+PASSOU  sem erros de JavaScript
+
+57 de 59 verificações passaram.
+saída=1 fim=2026-12-05T03:06:16Z

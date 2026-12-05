@@ -1,0 +1,22 @@
+# Identidade das versões medidas (gravado antes do primeiro par do E1a)
+data: 2026-12-04T07:41:07Z
+main (commit): 78f16dcb3952c277089c977082a300fed926b9df
+main dist (hash dos arquivos): 410a9b996c8a7e3a342f08155dd5e18cd0df9335861e27fab370fb202a28425f
+script novo (commit f6748d69e58a401dbe327a3116bf2296dbf915e9): ddcb5b6e0ae83ca09fbb0ce02a05a8be5b5ef4021d47cd9bb1de68040e60cec0
+script original: 8b440e97ae55cabf52689213aa87ca92185af043a279f3dd8681e36fd8c8f732
+comparar.py: 9f96373e977d1bd968d5a3cd1fe876608f13ba666ecdd26c10012641bbb3883f
+resumo.py: 6786cbf2f530130b4c8813ee549b5f50c8c10eb14d5a71bc315e752ac3b36711
+potencia.py: bd276e6d692b97660546fa4a3a970ca566213d431979095ada76369f97804c63
+chromium: Google Chrome for Testing 158.0.8127.36 
+node: v22.23.5
+cpus: 4
+loadavg: 0.00 0.14 0.26 1/330 19367
+
+# Acrescentado antes do primeiro par do E2 (as versões do E1a acima não mudaram)
+data: 2026-12-04T08:46:43Z
+integrado = main 78f16dc + só o trecho da Home do legacyMarkup.ts + o código final do PR #20 (build de medição, NÃO é a integração da missão 3)
+integrado (commit local do worktree de medição): 0eadb9757073c4c8c36aaed70f0e55b1fd597f7e
+código do PR #20 usado: 21ac810259171db6df4b01ed7f7bae0908bd6e31 (ramo claude/project-thread-376uaj)
+integrado dist (hash dos arquivos): c134b340701518946aeb789d6ff79a22638f7dbe0259706dae72a41bacb12c98
+main dist (hash dos arquivos), reconferido: 410a9b996c8a7e3a342f08155dd5e18cd0df9335861e27fab370fb202a28425f
+arquivos de dist que diferem entre main e integrado: index.html, assets/GameApp-*.js e .css, assets/index-*.js e .css, arte/home/* (novos). dist/index.js (servidor) e game-runtime.js: idênticos.

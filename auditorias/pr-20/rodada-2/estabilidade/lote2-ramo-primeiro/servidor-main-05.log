@@ -1,0 +1,64 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+Server running on http://localhost:3201/
+(node:14305) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: jIgAHxfdzuyGO8lkAAAB
+[Socket] Disconnected: jIgAHxfdzuyGO8lkAAAB from room none
+[Socket] Connected: 77i1NokKEYxs99xEAAAD
+Thu, 03 Dec 2026 20:54:40 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/home/claude/base-48706f1/dist/index.js:8971:15
+[Socket] Disconnected: 77i1NokKEYxs99xEAAAD from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: 5E0du_KqtttMOCKOAAAF
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: RUPPEeWcf3Kfi3OPAAAH
+[Socket] Disconnected: 5E0du_KqtttMOCKOAAAF from room none
+[Socket] Disconnected: RUPPEeWcf3Kfi3OPAAAH from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: B6W7FtwoXMmRmL_hAAAJ
+[Socket] Disconnected: B6W7FtwoXMmRmL_hAAAJ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: xC4aJS_53c--vaqIAAAL
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: OFBAxoem8dEdWWEzAAAN
+[Socket] Room 2RJM created by Online 1
+[Socket] Online 2 joined room 2RJM
+[Socket] Room 2RJM now has 2 players - starting game...
+[startGame] code=2RJM, room exists=true, guestSocket=OFBAxoem8dEdWWEzAAAN
+[startGame] Starting game in room 2RJM
+[Socket] Disconnected: xC4aJS_53c--vaqIAAAL from room 2RJM
+[Socket] Connected: nxeU9LQXN8yqF9XLAAAP
+[Socket] Online 1 reconnected to room 2RJM as p1
+[Socket] Disconnected: nxeU9LQXN8yqF9XLAAAP from room 2RJM
+[Socket] Connected: F2uEr2C3L4xa0_A7AAAR
+[Socket] Online 1 reconnected to room 2RJM as p1
+[Socket] Disconnected: OFBAxoem8dEdWWEzAAAN from room 2RJM
+[Socket] Connected: x--HNpKZhg9ul-MnAAAT
+[Socket] Online 2 reconnected to room 2RJM as p2
+[Socket] Disconnected: F2uEr2C3L4xa0_A7AAAR from room 2RJM
+[Socket] Connected: GYylZ8KAdVxLeDAXAAAV
+[Socket] Online 1 reconnected to room 2RJM as p1
+[Socket] Disconnected: GYylZ8KAdVxLeDAXAAAV from room 2RJM
+[Socket] Disconnected: x--HNpKZhg9ul-MnAAAT from room 2RJM

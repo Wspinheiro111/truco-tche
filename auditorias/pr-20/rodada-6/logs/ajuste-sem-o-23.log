@@ -1,0 +1,198 @@
+=== registro: início 2026-12-05T17:31:45Z
+pasta:            /tmp/arena/r6/pr20-so-ajuste
+HEAD:             077cbe640bb5cbe1f6a266d13b3be5080daa9579  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          npx vitest run client/src/game/homeEngineCensus.test.ts client/src/game/homeLive.test.ts 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.70 0.81 0.47
+=== saída
+
+ RUN  v2.1.9 /tmp/arena/r6/pr20-so-ajuste
+
+ ✓ client/src/game/homeLive.test.ts (78 tests) 640ms
+   ✓ nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 308ms
+ ❯ client/src/game/homeEngineCensus.test.ts (32 tests | 5 failed) 1119ms
+   × última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar) 31ms
+     → const G=TT_G,hand=G.handNo,gen=G._gen;: expected +0 to be 1 // Object.is equality
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome 19ms
+     → expected { BinaryExpression: 5, …(3) } to deeply equal { BinaryExpression: 6, …(3) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função 56ms
+     → expected +0 to be 1 // Object.is equality
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar 14ms
+     → expected { Object (ShorthandPropertyAssignment, BindingElement, ...) } to deeply equal { '.prop': 2, BindingElement: 1, …(4) }
+   ✓ o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos 302ms
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido) 232ms
+     → expected [ 'Array', 'Blob', 'Boolean', …(57) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(58) ]
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/homeEngineCensus.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+AssertionError: const G=TT_G,hand=G.handNo,gen=G._gen;: expected +0 to be 1 // Object.is equality
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ client/src/game/homeEngineCensus.test.ts:851:55
+    849|       let rest = game;
+    850|       for (const [needle, times] of known) {
+    851|         expect(rest.split(needle).length - 1, needle).toBe(times);
+       |                                                       ^
+    852|         rest = rest.replaceAll(needle, "§");
+    853|       }
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome
+AssertionError: expected { BinaryExpression: 5, …(3) } to deeply equal { BinaryExpression: 6, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "BinaryExpression": 6,
++   "BinaryExpression": 5,
+    "PrefixUnaryExpression": 2,
+-   "VariableDeclaration": 3,
++   "VariableDeclaration": 2,
+    "argumento de Object.assign": 3,
+  }
+
+ ❯ client/src/game/homeEngineCensus.test.ts:955:18
+    953|     const { ".prop": fields, ...bare } = contexts.TT_G;
+    954|     expect(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gravar u…
+    955|     expect(bare).toEqual({
+       |                  ^
+    956|       BinaryExpression: 6, // `TT_G = {...}` na abertura, três `TT_G &…
+    957|       PrefixUnaryExpression: 2, // `!TT_G`
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected +0 to be 1 // Object.is equality
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ client/src/game/homeEngineCensus.test.ts:1058:32
+    1056|     expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpress…
+    1057|     // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporiz…
+    1058|     expect(guardWrapperTimers).toBe(1);
+       |                                ^
+    1059|     expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_…
+    1060|     expect([...timerFunctions].sort()).toEqual([
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar
+AssertionError: expected { Object (ShorthandPropertyAssignment, BindingElement, ...) } to deeply equal { '.prop': 2, BindingElement: 1, …(4) }
+
+- Expected
++ Received
+
+  Object {
+-   ".prop": 2,
+-   "BinaryExpression": 1,
+    "BindingElement": 1,
+    "ShorthandPropertyAssignment": 1,
+    "SpreadAssignment": 1,
+-   "VariableDeclaration": 1,
+  }
+
+ ❯ client/src/game/homeEngineCensus.test.ts:1168:29
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)
+AssertionError: expected [ 'Array', 'Blob', 'Boolean', …(57) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(58) ]
+
+- Expected
++ Received
+
+  Array [
+    "Array",
+    "Blob",
+    "Boolean",
+    "Chart",
+    "Date",
+    "Error",
+    "FileReader",
+    "G",
+    "Html5Qrcode",
+    "JSON",
+    "Map",
+    "Math",
+    "Notification",
+    "Number",
+    "Object",
+    "Promise",
+    "QRCode",
+    "Set",
+    "SpeechSynthesisUtterance",
+    "String",
+-   "Symbol",
+    "SyntaxError",
+    "TextEncoder",
+    "TypeError",
+    "URL",
+    "URLSearchParams",
+    "Uint8Array",
+    "alert",
+    "btoa",
+    "clearInterval",
+    "clearTimeout",
+    "confirm",
+    "conn",
+    "console",
+    "crypto",
+    "dealOnline",
+    "document",
+    "encodeURIComponent",
+    "fetch",
+    "history",
+    "innerHeight",
+    "innerWidth",
+    "io",
+    "laShowScreen",
+    "loadHistory",
+    "loadRulesTestReport",
+    "localStorage",
+    "location",
+    "navigator",
+    "parseInt",
+    "peer",
+    "prompt",
+    "queueMicrotask",
+    "renderTournamentBracketFromSocket",
+    "requestAnimationFrame",
+    "saveMatchToServer",
+    "sessionStorage",
+    "setInterval",
+    "setTimeout",
+    "undefined",
+    "window",
+  ]
+
+ ❯ client/src/game/homeEngineCensus.test.ts:1364:36
+    1362|     const undeclared = new Set(free.keys());
+    1363|     expect(flatFreeNames(engine).filter(name => !undeclared.has(name))…
+    1364|     expect([...undeclared].sort()).toEqual([
+       |                                    ^
+    1365|       // do navegador e da linguagem
+    1366|       "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  5 failed | 105 passed (110)
+   Start at  17:31:46
+   Duration  2.27s (transform 262ms, setup 0ms, collect 1.08s, tests 1.76s, environment 0ms, prepare 381ms)
+
+=== fim 2026-12-05T17:31:48Z   duração: 3 s   código de saída: 1   resultado: FALHOU

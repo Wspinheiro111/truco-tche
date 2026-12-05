@@ -1,0 +1,8 @@
+2026-12-04T11:22:25Z
+4ca2d5f2ae45e25aa13cb6ebfe372cdf34a9843d
+ ✓ server/pilas.test.ts (11 tests | 1 skipped) 6ms
+ Test Files  52 passed (52)
+      Tests  611 passed | 1 skipped (612)
+exit=0
+2026-12-04T11:22:51Z
+banco descartável apagado

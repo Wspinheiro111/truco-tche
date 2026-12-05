@@ -1,0 +1,24 @@
+# A main andou depois do PR #20 abrir (conferido em 2026-12-03, ~22:35 UTC)
+main atual: 78f16dcb3952c277089c977082a300fed926b9df — Merge pull request #18 from Wspinheiro111/claude/assentos-atomicos
+base do PR #20: 48706f10245f96779968d466cb0d7483f0f17086
+
+## git merge-tree (simulação, nada foi mesclado)
+9dc71bee25695d266a46e2e053109fe1a06bda76
+../../../client/src/game/legacyMarkup.ts
+
+Auto-merging README.md
+Auto-merging client/src/game/legacyMarkup.ts
+CONFLICT (content): Merge conflict in client/src/game/legacyMarkup.ts
+
+## trecho da Home (de <!-- ══ HOME ══ --> até <section class="scr" id="ai-selection"): base x main atual
+{"trechoHomeIgualBaseEMainAtual":true,"trechoHomeIgualBaseEMain072f3a8":true,"foraDoTrechoIgualBaseEMainAtual":false,"bytesForaBase":86532,"bytesForaMainAtual":88863}
+
+## commits da main que mexem em legacyMarkup.ts desde a base
+bb018ac Conta profissional: e-mail pelo Resend, confirmação, fim do PIN e mais proteções
+
+## PRs mesclados na main desde a base
+78f16dc Merge pull request #18 from Wspinheiro111/claude/assentos-atomicos
+f2a62a4 Atualiza o PR 18 com a main (PR 17 e PR 19)
+b3797d5 Merge pull request #19 from Wspinheiro111/claude/duplas-banco-lento
+072f3a8 Merge pull request #17 from Wspinheiro111/claude/project-thread-yohyq0
+df81573 Merge da main (PR #16, patrocínio) na branch do PR #17

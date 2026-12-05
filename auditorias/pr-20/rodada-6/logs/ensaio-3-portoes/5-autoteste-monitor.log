@@ -1,0 +1,12 @@
+=== registro: início 2026-12-05T17:31:07Z
+pasta:            /tmp/arena/r6/pr20-novo
+HEAD:             296210380ca708955b2b9fb2fcbd7d462bc79adb  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          env E2E_SO_AUTOTESTE=1 CHROMIUM_PATH=/opt/pw-browsers/chromium-1243/chrome-linux64/chrome python3 scripts/e2e-acesso-1v1.py 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 1.15 0.90 0.49
+=== saída
+detector (página em branco) — entrou antes dos scripts da página; vê T1, T2, T3 e T4 nos casos que as provocam, #og-won criado depois e trocado, e não dispara com avanço normal, empate nem mão nova; limite mostrado: encolher e voltar na mesma tarefa não é visto: {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domSomeEVolta': ['T2'], 'domSomeEJogoSegue': ['T2'], 'domSomeEResultado': ['T2'], 'domSomeTrocaDeMao': [], 'domSomeFimDePartida': [], 'domSomeVazio': [], 'domNasceDepois': ['T2'], 'domTrocado': ['T2'], 'domTextoTrocado': ['T4'], 'limiteMesmaTarefa': []}
+conferência do instrumento (C17 e rodada 6) — acusa os 12 defeitos montados à mão (entrou tarde, sem gravador, não ligou socket, ligou depois do estado, ligou socket conectado, perdeu game_state, perdeu round_result, entrou com script já carregado, não ligou socket sem game_state, nenhum registro, registro a menos, registro a mais) e não acusa o carregamento sadio; controle positivo exige T1 em cada jogador (5 casos: os dois viram T1, só um viu T1, nenhum viu T1, injetado numa página só, nada injetado)
+=== fim 2026-12-05T17:31:09Z   duração: 2 s   código de saída: 0   resultado: PASSOU
