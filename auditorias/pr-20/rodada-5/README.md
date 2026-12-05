@@ -40,7 +40,7 @@ auditor concorda. **Depende do Will** quer dizer que eu não posso fechar sozinh
 | **P3-20-08** compatibilidade | **parcial, declarado** | n/a | nada a corrigir no código | Firefox estável: tentativa registrada, **não obtido** (o `firefox` do Ubuntu 24.04 é só ponte para o snap, que não existe aqui; downloads da Mozilla recusados pelo proxy, 403) | `logs/p3-20-08-tentativa-firefox-estavel.log` (o "PASSOU" do rodapé quer dizer que a tentativa rodou até o fim, não que o Firefox foi obtido); larguras: `../rodada-4/navegadores/` | **não validados**: Safari de verdade, iPhone, Firefox estável, online 1×1 em Firefox e em WebKit. Larguras de 320 e 390: medidas na rodada 4 no Firefox 159 e no WebKit 27.2 do Playwright (9 larguras de 320 a 1920, 18 combinações cada, 0 problemas) no `c3e81ec`; de lá até `517e1f2` só mudaram os dois arquivos de teste (`git diff --stat c3e81ec 517e1f2 -- client/ server/ shared/`). WebKit não é Safari |
 | **P3-20-09** monitor (PR #22) | fechado tecnicamente, com limite declarado | `scripts/e2e-acesso-1v1.py` no PR #22 (`177480b`, `53ac054`) | observador único no documento, instalado antes de qualquer script, sem a janela de 200 ms; regras novas T3 (vazas que não continuam as já vistas) e T4 (etiqueta já mostrada trocada); registro de cada carregamento comparado com o gravador (C17) | C16 autoteste em página em branco: 11 de 11; adendo C17: 7 defeitos de instrumento montados à mão acusados, carregamento sadio não; C18: 1 par sem falso alarme (0 falhas) e 1 par de controle positivo (o monitor viu T1 e T2 nos dois lados); 1 par de adendo com os números do instrumento | PR #22, `auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/` e README, seção 11 | **limite**: encolher e voltar na mesma tarefa síncrona não é visto (o autoteste mostra o caso); o instrumento mudou, então nada disto se compara com G2/G3; 2 a 3 pares são checagem, não medição |
 | **P3-20-11** padrão de evidência | fechado tecnicamente | `ferramentas/registrar.sh` (e a cópia no PR #22) | todo log novo com SHA completo, se a árvore estava suja, hora UTC, comando, versões, carga, código de saída, resultado e hashes; log nunca sobrescrito (`.2.log`) | n/a | todos os logs de `logs/` e de `rodada-5/` do PR #22 | ver seção 4 (logs com árvore suja e o que foi feito para confirmar o conteúdo) |
-| **P3-20-12** rótulos e atalhos | matriz pronta; **depende do Will** | `p3-20-12/MATRIZ-ROTULOS-E-ATALHOS.md`, gerada por `p3-20-12/ferramentas/matriz.py` | nenhum rótulo mudado nesta rodada | 28 linhas, **nenhum destino mudou**, 15 rótulos mudaram; 2 já têm decisão do Will (Torneio → Salão, Tutorial → Treinar), **13 dependem dele** | `logs/p3-20-12-matriz.2.log` (o `.log` sem número é descarte, com a causa) | o conteúdo das telas de destino não é comparado; a visibilidade foi medida por função, não por elemento; o atalho de admin não foi clicado |
+| **P3-20-12** rótulos e atalhos | fechado: **aprovado pelo Will** (2026-12-05 17:06Z) | `p3-20-12/MATRIZ-ROTULOS-E-ATALHOS.md`, gerada por `p3-20-12/ferramentas/matriz.py` | nenhum rótulo mudado nesta rodada | 28 linhas, **nenhum destino mudou**, 15 rótulos mudaram; 2 já têm decisão do Will (Torneio → Salão, Tutorial → Treinar), as **outras 13 aprovadas pelo Will em 2026-12-05 às 17:06Z** ("Aprovo os 13 como estão") | `logs/p3-20-12-matriz.2.log` (o `.log` sem número é descarte, com a causa) | o conteúdo das telas de destino não é comparado; a visibilidade foi medida por função, não por elemento; o atalho de admin não foi clicado |
 
 ## 3. Adendo (declarado, não é critério novo)
 
@@ -65,13 +65,13 @@ resultados (o par sem números e o par com números) ficam guardados.
 
 ## 5. O que está fechado e o que depende do Will
 
-Fechado tecnicamente (critério do protocolo cumprido, com log): P2-20-04, P2-20-10, P3-20-07, P3-20-09, P3-20-11.
+Fechado tecnicamente (critério do protocolo cumprido, com log): P2-20-04, P2-20-10, P3-20-07, P3-20-09, P3-20-11. Fechado por aprovação do Will: P3-20-12 (2026-12-05 17:06Z).
 
 Declarado como não validado (não depende de mim, depende de ambiente): P3-20-08, Safari, iPhone, Firefox estável e online 1×1
 fora do Chromium.
 
 Depende do Will:
-1. Os 13 rótulos da matriz P3-20-12 (seção "As 15 mudanças de rótulo").
+1. ~~Os 13 rótulos da matriz P3-20-12~~: **aprovados pelo Will em 2026-12-05 às 17:06Z** (cartão de decisão, "Aprovo os 13 como estão"). Nenhum código mudou por isso.
 2. Levar a rodada ao GPT para nova auditoria.
 3. O merge, na ordem combinada (#23 → #22 → #20), só depois da auditoria e com a confirmação dele.
 
