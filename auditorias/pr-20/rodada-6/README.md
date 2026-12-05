@@ -80,3 +80,15 @@ Como os artefatos compilados são idênticos aos medidos no G3, a bateria do G3 
 - Monitor: não vê o encolhimento desfeito na mesma tarefa síncrona; gravador e monitor não são independentes; só Chromium.
 
 Merge e rollback: `MERGE-E-ROLLBACK.md`. Não se afirma "estável", "sem regressão" nem ausência de falha rara.
+
+## 8. Depois da reauditoria da rodada 6 (9,9/10): segurança operacional do banco
+
+A reauditoria pediu que os portões não pudessem tocar banco que não seja descartável. `ferramentas/banco-portoes.sh`
+(novo) cria o banco só no contêiner local de testes, com nome `portoes_<minúsculas, dígitos e _>`, **recusa banco que já
+existe** (não há mais `DROP` antes de criar), para se a criação ou a cópia do esquema falhar e apaga só o banco que ele
+mesmo criou. `portoes-pr20.sh` não recebe mais o nome do banco: gera `portoes_<data>_<pid>`, descarta `DATABASE_URL` e
+`MYSQL_IT_DATABASE_URL` de fora, para antes do portão 4 se o banco não ficar pronto e apaga o banco na saída, passe ou
+falhe. Os hashes esperados podem ser trocados por `ESPERADO_INDEX`/`ESPERADO_PUBLIC` (padrão: int23 do G3). Controle
+sintético: `ferramentas/controle-banco.sh`, log em `logs/controle-banco.log`. O ensaio da seção 4 rodou com a versão
+anterior, num banco descartável (`r6_ensaio3`), como a reauditoria registrou.
+

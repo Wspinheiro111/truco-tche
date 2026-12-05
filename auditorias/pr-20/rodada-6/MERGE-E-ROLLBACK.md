@@ -14,12 +14,16 @@ reauditoria da rodada 6. O ensaio desta sequência rodou numa `main` simulada, s
 
 ## Merge
 
+Antes de cada merge e de cada push: `git fetch` e conferir que os heads remotos são os auditados (#23 `24ead04`, #22
+`b801ade`, `main` sem commit novo fora da sequência). Antes do 1º merge: confirmar com o Will que a Manus não publica sozinha
+quando a `main` muda (no repositório não há GitHub Actions; webhooks e apps não são visíveis daqui).
+
 | Passo | Quem | O quê | Conferência |
 |---|---|---|---|
 | 1 | Will | PR #23: sair do rascunho e mesclar (merge commit) | a `main` nova contém `24ead04` |
 | 2 | Will | PR #22: sair do rascunho e mesclar (merge commit) | a `main` nova contém o head do #22 |
 | 3 e 4 | Claude | `atualizar-pr20.sh <pasta nova> origin/main 24ead04 <head do #22>`: merge da `main` no PR #20 e cherry-pick `-x` de `91e990a` | todas as linhas OK; nada difere da árvore integrada da rodada 5 fora de `auditorias/` e do script do #22 |
-| 5 | Claude | `portoes-pr20.sh <pasta> <logs> <banco>`: check, build, Home, suíte com MySQL descartável, autoteste do monitor, hashes contra o G3 | os seis passam; se os hashes do `dist/` forem os do G3 (`8294230a…`, `a7518d6d…`), a bateria do G3 **não** se repete; se um mudar, explicar a diferença antes de decidir testes novos |
+| 5 | Claude | `portoes-pr20.sh <pasta> <logs>`: check, build, Home, suíte com MySQL descartável (nome `portoes_*` gerado, só no contêiner local, recusa banco existente, apagado na saída), autoteste do monitor, hashes contra o G3 | os seis passam; se os hashes do `dist/` forem os do G3 (`8294230a…`, `a7518d6d…`), a bateria do G3 **não** se repete; se um mudar, explicar a diferença antes de decidir testes novos |
 | 6 | Claude | push do head novo no ramo do PR #20 | o head no GitHub é o que passou nos portões |
 | 7 | Will | PR #20: sair do rascunho e mesclar (merge commit) | a `main` final tem a mesma árvore do head do passo 6 |
 | 8 | Will | publicação (Manus), separada, só com a autorização dele | homologação manual (`HOMOLOGACAO-MANUAL.md`) |
