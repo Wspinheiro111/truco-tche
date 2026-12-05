@@ -25,6 +25,7 @@ import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
+import { withRoomLock } from "./roomLock";
 import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
@@ -120,6 +121,24 @@ export { rooms as __rooms };
 const teamRooms = new Map<string, TeamRoomData>();
 const matchmakingQueue: { socketId: string; userId: number; userName: string; mode: string }[] = [];
 const socketToRoom = new Map<string, string>(); // socketId -> roomCode
+
+/**
+ * Uma ação da sala por vez (ver roomLock.ts): a trava da sala do socket, tomada na entrada do
+ * manipulador e solta quando a ação terminou, com a gravação e a emissão. O código da sala é
+ * lido na chegada da ação; o estado da sala, só depois de a trava ser obtida.
+ */
+function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefined, operation: () => Promise<T>): Promise<T | undefined> {
+  // O vínculo da sala é lido na chegada (define a fila) e conferido de novo ao entrar na trava:
+  // se o socket mudou de mesa enquanto esperava, a ação de outra mesa não roda sob esta trava.
+  const code = socketToRoom.get(socketId);
+  return withRoomLock(code, async () => {
+    if (socketToRoom.get(socketId) !== code) {
+      cb?.({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
+      return undefined;
+    }
+    return operation();
+  });
+}
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
 /** Mesas 1×1 cujo fim gravado já foi entregue a cada conexão (socketId -> salas); some na desconexão. */
@@ -1322,14 +1341,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
     function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
       // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
-      teamRoomTasks(io, room).run("game_over", () => endTeamGame(room, winner, left), { durable: true });
+      teamRoomTasks(io, room).run("game_over", () => withRoomLock(room.code, () => endTeamGame(room, winner, left)), { durable: true });
     }
 
     function scheduleNextTeamHand(room: TeamRoomData, eventId: string) {
       scheduleNextTeamHandFor(io, room, eventId);
     }
 
-    socket.on("team_play_card", async (data: { cardId: string }, cb) => {
+    socket.on("team_play_card", (data: { cardId: string }, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const room = code ? teamRooms.get(code) : null;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
@@ -1348,31 +1367,36 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         cb?.({ ok: true });
       } catch (error) { throw asSocketError(error); }
-    });
+    }));
 
-    socket.on("team_action", async (data: { type: string; action?: string }, cb) => {
+    socket.on("team_action", (data: { type: string; action?: string }, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const room = code ? teamRooms.get(code) : null;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
       if (!room || !room.state || !player) return cb?.({ error: "No team game" });
       try {
         let result: { state: TeamGameState; handWinner?: Team; gameWinner?: Team; envidoWinner?: Team; florWinner?: Team; points?: number } | null = null;
+        // Os anúncios da negociação só saem depois que a transição foi gravada: se a gravação falhar
+        // (outra instância venceu a versão, ou o banco falhou), nenhum jogador vê um Truco ou resultado
+        // que não existe no estado persistido.
+        let announce: () => void = () => {};
         switch (data.type) {
           case "call_truco": room.state = callTeamTruco(room.state, player); break;
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
-          case "accept_truco": room.state = acceptTeamTruco(room.state, player); io.to(room.code).emit("truco_accepted", { level: room.state.trucoLevel }); break;
-          case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; io.to(room.code).emit("truco_refused", { winnerName: `Equipe ${result.handWinner}` }); break;
-          case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); emitTeamToPlayer(io, room, room.state.turn, "envido_called", { action: data.action, bet: room.state.envidoBet, callerName: room.participants.get(player)?.userName }); break;
-          case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; io.to(room.code).emit("envido_resolved", { accepted: true, winnerName: `Equipe ${result.envidoWinner}`, points: result.points, teamGame: true }); break;
-          case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; io.to(room.code).emit("envido_resolved", { accepted: false, points: result.points, teamGame: true }); break;
-          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); emitTeamToPlayer(io, room, room.state.turn, "flor_called", { action: data.action, bet: room.state.florBet, callerName: room.participants.get(player)?.userName }); break;
-          case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: true, winnerName: `Equipe ${result.florWinner}`, points: result.points, teamGame: true }); break;
-          case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: false, points: result.points, teamGame: true }); break;
+          case "accept_truco": room.state = acceptTeamTruco(room.state, player); { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_accepted", { level: st0.trucoLevel }); } break;
+          case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_refused", { winnerName: `Equipe ${r0!.handWinner}` }); } break;
+          case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, teamGame: true }); } break;
+          case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { accepted: false, points: r0!.points, teamGame: true }); } break;
+          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "flor_called", { action: data.action, bet: st0.florBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
+          case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { accepted: false, points: r0!.points, teamGame: true }); } break;
           default: throw new SocketRequestError("Ação de equipe inválida");
         }
         const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
         if (!await persistTeamRoomState(room, eventId)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         emitTeamGameState(io, room);
+        announce();
         if (data.type === "call_truco" || data.type === "raise_truco") {
           emitTeamToPlayer(io, room, room.state.turn, "truco_called", {
             level: room.state.trucoLevel,
@@ -1385,10 +1409,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
         else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`);
         cb?.({ ok: true });
       } catch (error) { throw asSocketError(error); }
-    });
+    }));
 
     // ── Game Actions ──
-    socket.on("play_card", async (data: { cardId: string }, cb) => {
+    socket.on("play_card", (data: { cardId: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1427,9 +1451,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) {
         throw asSocketError(e);
       }
-    });
+    }));
 
-    socket.on("call_truco", async (_data, cb) => {
+    socket.on("call_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1444,9 +1468,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("accept_truco", async (_data, cb) => {
+    socket.on("accept_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1457,9 +1481,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         io.to(room.code).emit("truco_accepted", { level: room.state.trucoLevel });
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("refuse_truco", async (_data, cb) => {
+    socket.on("refuse_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1478,9 +1502,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("raise_truco", async (_data, cb) => {
+    socket.on("raise_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1495,9 +1519,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("call_envido", async (data: { action: string }, cb) => {
+    socket.on("call_envido", (data: { action: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1512,9 +1536,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("accept_envido", async (_data, cb) => {
+    socket.on("accept_envido", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1532,9 +1556,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("refuse_envido", async (_data, cb) => {
+    socket.on("refuse_envido", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1549,9 +1573,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("call_flor", async (data: { action: string }, cb) => {
+    socket.on("call_flor", (data: { action: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1565,9 +1589,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("accept_flor", async (_data, cb) => {
+    socket.on("accept_flor", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1584,9 +1608,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("refuse_flor", async (_data, cb) => {
+    socket.on("refuse_flor", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1599,9 +1623,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("fold_hand", async (_data, cb) => {
+    socket.on("fold_hand", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1621,9 +1645,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
-    });
+    }));
 
-    socket.on("leave_match", async (_data, cb) => {
+    socket.on("leave_match", (_data, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const user = socketToUser.get(socket.id);
       if (!code || !user) return cb?.({ error: "Partida indisponível" });
@@ -1653,7 +1677,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         console.error("[Socket] Não foi possível sair da partida:", error);
         cb?.({ error: "Não foi possível sair. Tente novamente." });
       }
-    });
+    }));
 
     let lastChatAt = 0;
     socket.on("chat_msg", async (data, cb) => {
@@ -2158,121 +2182,129 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!authenticatedUser) return cb?.({ error: "Authentication required" });
       const { userId, userName } = authenticatedUser;
 
-      let roomCode = userToRoom.get(userId);
-      let room = roomCode ? rooms.get(roomCode) : undefined;
-      let restoredFromSnapshot = false;
+      // Uma ação da sala por vez (roomLock.ts). Em Autoscale a sala pode estar só no banco
+      // (outra instância): a trava é a da sala do snapshot ativo do jogador.
+      const knownCode = userToRoom.get(userId);
+      const lockCode = knownCode && rooms.get(knownCode)?.state ? knownCode : (await snapshotForUser(userId))?.roomCode ?? knownCode;
+      return withRoomLock(lockCode, async () => {
 
-      // Em Autoscale, a nova conexão pode chegar a outra instância. Nesse caso,
-      // a fonte de verdade é o snapshot ativo persistido, não o Map local.
-      if (!room || !room.state) {
-        const snapshot = await snapshotForUser(userId);
-        if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
-        if (JSON.parse(snapshot.stateJson).kind === "team") {
-          const role = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
-          if (!role) return cb?.({ error: "Partida por equipes indisponível" });
-          return cb?.({ success: true, roomCode: snapshot.roomCode, role, teamGame: true, reconnected: true });
+        let roomCode = userToRoom.get(userId);
+        let room = roomCode ? rooms.get(roomCode) : undefined;
+        let restoredFromSnapshot = false;
+
+        // Em Autoscale, a nova conexão pode chegar a outra instância. Nesse caso,
+        // a fonte de verdade é o snapshot ativo persistido, não o Map local.
+        if (!room || !room.state) {
+          const snapshot = await snapshotForUser(userId);
+          if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
+          if (JSON.parse(snapshot.stateJson).kind === "team") {
+            const seat = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
+            if (!seat) return cb?.({ error: "Partida por equipes indisponível" });
+            return cb?.({ success: true, roomCode: snapshot.roomCode, role: seat.role, teamGame: true, reconnected: true, version: seat.version });
+          }
+          roomCode = snapshot.roomCode;
+          const alreadyHydrated = rooms.get(roomCode);
+          if (alreadyHydrated) {
+            room = alreadyHydrated;
+            // Nunca volta a sala para uma versão mais antiga que a da memória.
+            adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
+            restoredFromSnapshot = true;
+          } else {
+            room = roomFromSnapshot(snapshot);
+            rooms.set(roomCode, room);
+            restoredFromSnapshot = true;
+          }
         }
-        roomCode = snapshot.roomCode;
-        const alreadyHydrated = rooms.get(roomCode);
-        if (alreadyHydrated) {
-          room = alreadyHydrated;
-          room.state = JSON.parse(snapshot.stateJson) as GameState;
-          room.snapshotVersion = snapshot.version;
-          restoredFromSnapshot = true;
-        } else {
-          room = roomFromSnapshot(snapshot);
-          rooms.set(roomCode, room);
-          restoredFromSnapshot = true;
+
+        // Validation 3: check game state is still active
+        if (!room.state || room.state.phase === "game_over") {
+          userToRoom.delete(userId);
+          return cb?.({ error: "Game no longer active" });
         }
-      }
 
-      // Validation 3: check game state is still active
-      if (!room.state || room.state.phase === "game_over") {
-        userToRoom.delete(userId);
-        return cb?.({ error: "Game no longer active" });
-      }
+        // Validation 4: check userId actually belongs to this room
+        const role: Player | null =
+          room.userMap.p1 === userId ? "p1" :
+          room.userMap.p2 === userId ? "p2" : null;
+        if (!role) return cb?.({ error: "Not a player in this game" });
 
-      // Validation 4: check userId actually belongs to this room
-      const role: Player | null =
-        room.userMap.p1 === userId ? "p1" :
-        room.userMap.p2 === userId ? "p2" : null;
-      if (!role) return cb?.({ error: "Not a player in this game" });
+        // Validation 5: check the grace period timer is still active
+        // If the player is in disconnectedPlayers, the timer hasn’t fired yet — OK.
+        // If the player is NOT in disconnectedPlayers and their socket is already
+        // mapped to this room, they are still connected — also OK (e.g. page refresh).
+        // If neither condition holds, the walkover already happened.
+        const pending = room.disconnectedPlayers.get(role);
+        const currentSocketForRole = room.playerMap[role];
+        const isStillConnected = currentSocketForRole && io.sockets.sockets.has(currentSocketForRole);
 
-      // Validation 5: check the grace period timer is still active
-      // If the player is in disconnectedPlayers, the timer hasn’t fired yet — OK.
-      // If the player is NOT in disconnectedPlayers and their socket is already
-      // mapped to this room, they are still connected — also OK (e.g. page refresh).
-      // If neither condition holds, the walkover already happened.
-      const pending = room.disconnectedPlayers.get(role);
-      const currentSocketForRole = room.playerMap[role];
-      const isStillConnected = currentSocketForRole && io.sockets.sockets.has(currentSocketForRole);
+        if (!pending && !isStillConnected && !restoredFromSnapshot) {
+          // Walkover timer already fired and the player was removed
+          userToRoom.delete(userId);
+          return cb?.({ error: "Reconnection grace period expired (W.O.)" });
+        }
 
-      if (!pending && !isStillConnected && !restoredFromSnapshot) {
-        // Walkover timer already fired and the player was removed
-        userToRoom.delete(userId);
-        return cb?.({ error: "Reconnection grace period expired (W.O.)" });
-      }
+        // Cancel pending walkover timer if it exists
+        if (pending) {
+          clearTimeout(pending.timer);
+          room.disconnectedPlayers.delete(role);
+        }
 
-      // Cancel pending walkover timer if it exists
-      if (pending) {
-        clearTimeout(pending.timer);
-        room.disconnectedPlayers.delete(role);
-      }
+        // Update socket mapping
+        const resolvedRoomCode = roomCode ?? room.code;
+        const oldSocket = room.playerMap[role];
+        socketToRoom.delete(oldSocket);
+        room.playerMap[role] = socket.id;
+        if (role === "p1") room.hostSocket = socket.id;
+        else room.guestSocket = socket.id;
+        socketToRoom.set(socket.id, resolvedRoomCode);
+        socketToUser.set(socket.id, { userId, userName });
+        userToRoom.set(userId, resolvedRoomCode);
+        socket.join(resolvedRoomCode);
 
-      // Update socket mapping
-      const resolvedRoomCode = roomCode ?? room.code;
-      const oldSocket = room.playerMap[role];
-      socketToRoom.delete(oldSocket);
-      room.playerMap[role] = socket.id;
-      if (role === "p1") room.hostSocket = socket.id;
-      else room.guestSocket = socket.id;
-      socketToRoom.set(socket.id, resolvedRoomCode);
-      socketToUser.set(socket.id, { userId, userName });
-      userToRoom.set(userId, resolvedRoomCode);
-      socket.join(resolvedRoomCode);
+        // Registra a reconexão na fonte de verdade. Uma instância que ainda
+        // mantém o timer de abandono conseguirá identificar essa retomada.
+        if (!await persistRoomState(room, `reconnect:${role}`)) {
+          console.warn(`[Socket] Could not persist reconnection marker for ${resolvedRoomCode}`);
+        }
+        // A marca perdeu a versão para o fim gravado por outra instância: entrega o fim.
+        if ((room.state?.phase as string | undefined) === "game_over") {
+          await deliverPersistedFinish(io, room);
+          return cb?.({ error: "Game no longer active" });
+        }
+        adoptStartedCopy(io, room);
 
-      // Registra a reconexão na fonte de verdade. Uma instância que ainda
-      // mantém o timer de abandono conseguirá identificar essa retomada.
-      if (!await persistRoomState(room, `reconnect:${role}`)) {
-        console.warn(`[Socket] Could not persist reconnection marker for ${resolvedRoomCode}`);
-      }
-      // A marca perdeu a versão para o fim gravado por outra instância: entrega o fim.
-      if ((room.state?.phase as string | undefined) === "game_over") {
-        await deliverPersistedFinish(io, room);
-        return cb?.({ error: "Game no longer active" });
-      }
-      adoptStartedCopy(io, room);
+        // Notify opponent
+        const opponentRole: Player = role === "p1" ? "p2" : "p1";
+        io.to(room.playerMap[opponentRole]).emit("opponent_reconnected", {
+          name: userName,
+        });
 
-      // Notify opponent
-      const opponentRole: Player = role === "p1" ? "p2" : "p1";
-      io.to(room.playerMap[opponentRole]).emit("opponent_reconnected", {
-        name: userName,
+        // Re-send the current private game state to the reconnected player.
+        // The opponent's cards remain hidden by getPlayerView().
+        const view = getPlayerView(room.state, role);
+        const turnTimeLeftMs = Math.max(
+          0,
+          (room.state.turnStartedAt + TURN_TIMEOUT_MS) - Date.now(),
+        );
+        socket.emit("game_state", {
+          ...view,
+          currentPlayer: view.turn,
+          myRole: role,
+          myName: room.nameMap[role],
+          opponentName: room.nameMap[opponentRole],
+          ...computeCanActions(room.state, role),
+          roomCode: resolvedRoomCode,
+          turnTimeoutMs: TURN_TIMEOUT_MS,
+          turnTimeLeftMs,
+          ...releaseInfo(room.state),
+          version: room.snapshotVersion,
+          reconnected: true,
+        });
+        startTurnTimer(io, room);
+
+        console.log(`[Socket] ${userName} reconnected to room ${roomCode} as ${role}`);
+        cb?.({ success: true, roomCode: resolvedRoomCode, role });
       });
-
-      // Re-send the current private game state to the reconnected player.
-      // The opponent's cards remain hidden by getPlayerView().
-      const view = getPlayerView(room.state, role);
-      const turnTimeLeftMs = Math.max(
-        0,
-        (room.state.turnStartedAt + TURN_TIMEOUT_MS) - Date.now(),
-      );
-      socket.emit("game_state", {
-        ...view,
-        currentPlayer: view.turn,
-        myRole: role,
-        myName: room.nameMap[role],
-        opponentName: room.nameMap[opponentRole],
-        ...computeCanActions(room.state, role),
-        roomCode: resolvedRoomCode,
-        turnTimeoutMs: TURN_TIMEOUT_MS,
-        turnTimeLeftMs,
-        ...releaseInfo(room.state),
-        reconnected: true,
-      });
-      startTurnTimer(io, room);
-
-      console.log(`[Socket] ${userName} reconnected to room ${roomCode} as ${role}`);
-      cb?.({ success: true, roomCode: resolvedRoomCode, role });
     });
 
     // ── Authoritative sync: refresh state from the persistent snapshot ──
@@ -2306,13 +2338,17 @@ export function initSocketServer(httpServer: HttpServer): Server {
         }
         return cb?.({ error: "No active game found" });
       }
+      // A partir daqui a sincronização mexe no estado da sala: entra na fila da sala, como as
+      // jogadas, e nunca devolve a sala a uma versão mais antiga que a da memória (a leitura
+      // do banco acima pode ter ficado velha enquanto uma jogada gravava).
+      return withRoomLock(snapshot.roomCode, async () => {
       const cue = voiceCue(snapshot.roomCode, snapshot.version, snapshot.lastEventId, JSON.parse(snapshot.stateJson).trucoLevel);
       if (cue) socket.emit("negotiation_voice", cue);
 
 
       if (JSON.parse(snapshot.stateJson).kind === "team") {
-        const role = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
-        return cb?.(role ? { ok: true, version: snapshot.version } : { error: "Partida por equipes indisponível" });
+        const seat = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
+        return cb?.(seat ? { ok: true, version: seat.version } : { error: "Partida por equipes indisponível" });
       }
 
       let room = rooms.get(snapshot.roomCode);
@@ -2320,9 +2356,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const alreadyHydrated = rooms.get(snapshot.roomCode);
         room = alreadyHydrated ?? roomFromSnapshot(snapshot);
         if (!alreadyHydrated) rooms.set(snapshot.roomCode, room);
-      } else if (room.snapshotVersion !== snapshot.version) {
-        room.state = JSON.parse(snapshot.stateJson) as GameState;
-        room.snapshotVersion = snapshot.version;
+      } else {
+        adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
       }
       adoptStartedCopy(io, room);
 
@@ -2349,10 +2384,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
         turnTimeoutMs: TURN_TIMEOUT_MS,
         turnTimeLeftMs: Math.max(0, (room.state.turnStartedAt + room.state.turnTimeoutMs) - Date.now()),
         ...releaseInfo(room.state),
+        version: room.snapshotVersion,
         synchronized: true,
       });
       startTurnTimer(io, room);
-      cb?.({ ok: true, version: snapshot.version });
+      cb?.({ ok: true, version: room.snapshotVersion ?? snapshot.version });
+      });
     });
 
     // ── Disconnect ──
@@ -2381,7 +2418,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
               // Schedule walkover after grace period
               const disconnectedAt = Date.now();
-              const timer = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, async () => {
+              const timer = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, () => withRoomLock(room.code, async () => {
                 const stillDisconnected = room.disconnectedPlayers.has(player);
                 if (stillDisconnected && room.state && room.state.phase !== "game_over") {
                   const persisted = await getActiveOnlineGameByRoom(roomCode);
@@ -2406,7 +2443,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
                   userToRoom.delete(userId);
                   socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
                 }
-              }), RECONNECT_GRACE_MS);
+              })), RECONNECT_GRACE_MS);
 
               room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt: Date.now(), timer });
               userToRoom.set(userId, roomCode); // keep mapping for reconnection
@@ -2726,7 +2763,7 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
   snapshot: NonNullable<Awaited<ReturnType<typeof getActiveOnlineGameByRoom>>>,
-  event: "reconnected" | "synchronized") {
+  event: "reconnected" | "synchronized"): Promise<{ role: TeamPlayer; version: number | null } | null> {
   let room = teamRooms.get(snapshot.roomCode);
   if (!room) {
     const restored = await teamRoomFromSnapshot(snapshot);
@@ -2734,11 +2771,8 @@ async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
     room = teamRooms.get(snapshot.roomCode) ?? restored;
     teamRooms.set(room.code, room);
   }
-  const persistedState = JSON.parse(snapshot.stateJson) as TeamGameState;
-  if (snapshot.version > (room.snapshotVersion ?? 0)) {
-    room.state = persistedState;
-    room.snapshotVersion = snapshot.version;
-  }
+  // Adoção monotônica: a memória só recebe o snapshot se ele for mais novo (nunca regride).
+  adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as TeamGameState, version: snapshot.version });
   const seat = Array.from(room.participants).find(([, participant]) => participant.userId === userId);
   if (!seat || !room.state || room.state.phase === "game_over" || !socket.connected) return null;
   const [role, participant] = seat;
@@ -2746,9 +2780,10 @@ async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
   socketToRoom.set(socket.id, room.code);
   userToRoom.set(userId, room.code);
   socket.join(room.code);
-  // O estado em memória pode conter uma jogada aguardando o commit do banco.
-  emitTeamGameState(io, { ...room, state: persistedState, snapshotVersion: snapshot.version }, { role, event });
-  return role;
+  // Emite o estado autoritativo da memória e a versão efetivamente enviada (nunca a do snapshot
+  // lido, que pode ser mais antiga que a da sala).
+  emitTeamGameState(io, room, { role, event });
+  return { role, version: room.snapshotVersion };
 }
 
 function emitTeamGameState(io: Server, room: TeamRoomData,
@@ -2887,7 +2922,7 @@ function startTurnTimer(io: Server, room: RoomData) {
   room.turnTimerPlayer = currentPlayer;
   const remainingMs = Math.max(1, (room.state.turnStartedAt + TURN_TIMEOUT_MS) - Date.now());
 
-  room.turnTimer = setTimeout(() => oneVsOneTasks(io, room).run("turn_timeout", async () => {
+  room.turnTimer = setTimeout(() => oneVsOneTasks(io, room).run("turn_timeout", () => withRoomLock(room.code, async () => {
     // Guard: game may have ended, entered a transition, or changed turn.
     if (!room.state
       || ['waiting', 'between_hands', 'game_over'].includes(room.state.phase)
@@ -2936,7 +2971,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     } else {
       scheduleNextHand(io, room, "next_hand:turn_timeout");
     }
-  }), remainingMs);
+  })), remainingMs);
 }
 
 async function persistAndEmitGameState(io: Server, room: RoomData, eventId: string): Promise<boolean> {
@@ -3085,7 +3120,7 @@ const ROOM_GAVE_UP = "Não foi possível retomar a partida agora. Ela continua s
 /** O controlador das tarefas de fundo da sala 1×1 (ver `roomTasks.ts`). */
 function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
   return roomTasks(room, `sala ${room.code}`, () => ({
-    recover: () => recoverRoomFromSnapshot(io, room),
+    recover: () => withRoomLock(room.code, () => recoverRoomFromSnapshot(io, room)),
     // Retoma o que a fase gravada pede: a vez em andamento ou a próxima mão. Uma
     // tentativa descartada (por exemplo, porque a reconexão gravou uma versão nova)
     // não pode deixar a sala parada entre duas mãos.
@@ -3111,7 +3146,7 @@ function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
 /** O controlador das tarefas de fundo da mesa por equipes. */
 function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
   return roomTasks(room, `mesa ${room.code}`, () => ({
-    recover: () => recoverTeamRoomFromSnapshot(io, room),
+    recover: () => withRoomLock(room.code, () => recoverTeamRoomFromSnapshot(io, room)),
     // Uma tentativa descartada não pode deixar a mesa parada entre duas mãos.
     resume: () => { if (room.state?.phase === "between_hands") scheduleNextTeamHandFor(io, room, "next_hand:resume"); },
     version: () => room.snapshotVersion,
@@ -3157,7 +3192,7 @@ async function dealNextTeamHand(io: Server, room: TeamRoomData, eventId: string)
 }
 
 function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string) {
-  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => dealNextTeamHand(io, room, eventId)), 1500);
+  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId))), 1500);
 }
 
 function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
@@ -3166,15 +3201,15 @@ function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
   if (room.nextHandTimer || room.gameEnded) return;
   room.nextHandTimer = setTimeout(() => {
     room.nextHandTimer = null;
-    oneVsOneTasks(io, room).run("next_hand", () => dealNextHand(io, room, eventId));
+    oneVsOneTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextHand(io, room, eventId)));
   }, 1500);
 }
 
 /** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */
 function finishOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false) {
-  oneVsOneTasks(io, room).run("game_over", async () => {
+  oneVsOneTasks(io, room).run("game_over", () => withRoomLock(room.code, async () => {
     await endOnlineGame(io, room, winner, isWalkover);
-  });
+  }));
 }
 
 function startGameTask(io: Server, code: string) {
@@ -3232,6 +3267,7 @@ function emitGameState(io: Server, room: RoomData) {
     turnTimeoutMs: TURN_TIMEOUT_MS,
     turnTimeLeftMs: turnTimeLeft,
     ...releaseInfo(room.state),
+    version: room.snapshotVersion,
   });
   io.to(room.playerMap.p2).emit("game_state", {
     ...p2View,
@@ -3244,6 +3280,7 @@ function emitGameState(io: Server, room: RoomData) {
     turnTimeoutMs: TURN_TIMEOUT_MS,
     turnTimeLeftMs: turnTimeLeft,
     ...releaseInfo(room.state),
+    version: room.snapshotVersion,
   });
 
   // Spectators get limited view

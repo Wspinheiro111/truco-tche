@@ -47,8 +47,8 @@ describe("multiplayer recovery client contract", () => {
     const reconnectHandler = server.slice(reconnectStart, reconnectEnd);
 
     expect(reconnectHandler).toContain("const alreadyHydrated = rooms.get(roomCode)");
-    expect(reconnectHandler).toContain("room.state = JSON.parse(snapshot.stateJson) as GameState");
-    expect(reconnectHandler).toContain("room.snapshotVersion = snapshot.version");
+    // Adota o snapshot persistido, mas só se for mais novo que o da memória (nunca regride a sala).
+    expect(reconnectHandler).toContain("adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version })");
     expect(reconnectHandler).toContain("persistRoomState(room, `reconnect:${role}`)");
 
     const disconnectStart = server.indexOf('socket.on("disconnect"');
