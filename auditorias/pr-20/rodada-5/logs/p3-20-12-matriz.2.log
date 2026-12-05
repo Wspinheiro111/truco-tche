@@ -1,0 +1,42 @@
+=== registro: início 2026-12-05T16:25:42Z
+pasta:            .
+HEAD:             517e1f228820a1df98825a9ebdc528974f7a4263  (Rodada 5 (PR #20): separa o censo do motor do comportamento da Home e resolve nomes por escopo (P3-2)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          python3 auditorias/pr-20/rodada-5/p3-20-12/ferramentas/matriz.py /tmp/arena/r5/legacy-main.ts client/src/game/legacyMarkup.ts auditorias/pr-20/rodada-4/atalhos/main.json auditorias/pr-20/rodada-4/atalhos/int.json 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 4.40 3.40 1.95
+=== saída
+| # | Função (onclick) | Rótulo na main | Rótulo no PR #20 | Destino na main | Destino no PR #20 | Estados em que aparece (PR #20) | Rótulo mudou |
+|---|---|---|---|---|---|---|---|
+| 1 | `show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))` | 💰0 | Pilas: 0 | tela shop-scr | tela shop-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 2 | `openModal('m-auth');laShowScreen('la-register')` | Criar conta | Criar conta | tela home + modal m-auth | tela home + modal m-auth | visitante/celular, visitante/computador | não |
+| 3 | `openModal('m-auth');laShowScreen('la-login')` | Entrar | Entrar | tela home + modal m-auth | tela home + modal m-auth | visitante/celular, visitante/computador | não |
+| 4 | `openModal('m-auth');laShowScreen('la-logged')` | 🤠 — Clique para ver perfil ▸ | Nível 1 —Clique para ver perfil ▸ | tela home + modal m-auth | tela home + modal m-auth | jogador/celular, jogador/computador | sim |
+| 5 | `openAISelection()` | 🤠 vs Personagens 8 gaudérios gaúchos | + vs Personagens8 gaudérios gaúchos Jogar | tela ai-selection / tela home + modal m-auth | tela ai-selection / tela home + modal m-auth | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 6 | `openAISelection()` (elemento 2) | — | Jogar de novo | tela ai-selection / tela home + modal m-auth | tela ai-selection / tela home + modal m-auth | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 7 | `openOnlineLobby()` | 🌐 Jogar Online 1v1 · Desafio · Campeonatos 0 online | Online | tela home + modal m-auth / tela online-lobby | tela home + modal m-auth / tela online-lobby | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 8 | `openOnlineLobby()` (elemento 2) | Ver todas | + Jogar Online1v1 · Desafio · Campeonatos0 online Jogar | tela home + modal m-auth / tela online-lobby | tela home + modal m-auth / tela online-lobby | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 9 | `openOnlineLobby()` (elemento 3) | — | Ver todas | tela home + modal m-auth / tela online-lobby | tela home + modal m-auth / tela online-lobby | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 10 | `startTournament()` | 🏆 Torneio dos Piquetes Enfrente todos os gaudérios · Prêmio especial | Prêmio especialTorneio dos PiquetesEnfrente todos os gaudérios Disputar | tela home + modal m-auth / tela tournament-scr | tela home + modal m-auth / tela tournament-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 11 | `openLegalScreen()` | Termos e privacidade | 📄Termos e privacidade | tela legal-scr | tela legal-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 12 | `show('tutorial-scr')` | Tutorial | Treinar | tela tutorial-scr | tela tutorial-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 13 | `show('rules-scr')` | Regras | Regras | tela rules-scr | tela rules-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 14 | `show('profile-scr')` | Perfil | Perfil | tela profile-scr | tela profile-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 15 | `show('ranking-scr');renderRanking()` | Ranking | Ranking | tela ranking-scr | tela ranking-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 16 | `show('regional-scr');renderRegional()` | Regional | Regional | tela regional-scr | tela regional-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 17 | `toast('Conquistas em breve, tchê! 🏆','info')` | Conquistas | Conquistas | tela home | tela home | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 18 | `show('shop-scr');loadServerPurchases();renderShop()` | Loja | Loja | tela shop-scr | tela shop-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 19 | `openFriendsScreen()` | Amigos | Amigos | tela friends-scr / tela home + modal m-auth | tela friends-scr / tela home + modal m-auth | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 20 | `openNotificationsCenter()` | 🔔 Avisos [aria-label: Abrir notificações] | 🔔Avisos [aria-label: Abrir notificações] | tela notifications-scr | tela notifications-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 21 | `openInPersonTableScreen()` | ▣ Mesa QR [aria-label: Abrir Mesa Presencial] | + Mesa PresencialMano a mano, duplas e trios · por QR Code Abrir [aria-label: Abrir Mesa Presencial] | tela in-person-scr | tela in-person-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 22 | `openModal('m-auth');renderAuthModal()` | Conta | Conta | tela home + modal m-auth | tela home + modal m-auth | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 23 | `show('history-scr');renderHistory()` | Histórico | Histórico | tela history-scr | tela history-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | não |
+| 24 | `show('tournament-scr');renderTournament()` | Torneio | Salão | tela tournament-scr | tela tournament-scr | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 25 | `openSettings()` | (sem texto) | Ajustes | tela home + painel settings-overlay | tela home + painel settings-overlay | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 26 | `cycleLang()` | (sem texto) | Idioma | tela home + grava truco_lang | tela home + grava truco_lang | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 27 | `toggleTheme()` | (sem texto) | Tema | tela home + grava truco_dark | tela home + grava truco_dark | jogador/celular, jogador/computador, visitante/celular, visitante/computador | sim |
+| 28 | `show('admin-scr');loadAdminSponsors()` | Admin | Admin | não clicado | não clicado | nenhum (invisível nos 4 estados medidos) | não |
+
+Elementos: main 26, PR #20 28; funções: 25; linhas com rótulo mudado, novo ou removido: 15.
+=== fim 2026-12-05T16:25:43Z   duração: 1 s   código de saída: 0   resultado: PASSOU
