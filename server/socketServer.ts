@@ -23,9 +23,9 @@ import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch
 import { createChampionCertificate } from "./tournamentCertificate";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
-import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
+import { asSocketError, currentSocketEvent, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
-import { withRoomLock } from "./roomLock";
+import { RoomBusyError, withRoomLock } from "./roomLock";
 import { SocketBindings } from "./socketBindings";
 import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
@@ -139,7 +139,8 @@ function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefin
   // se o socket mudou de mesa enquanto esperava, a ação de outra mesa não roda sob esta trava.
   const code = socketToRoom.get(socketId);
   const mark = socketToRoom.mark(socketId);
-  return withRoomLock(code, async () => {
+  const label = currentSocketEvent() ?? "ação do jogador";
+  return admitted(cb, withRoomLock(code, async () => {
     // Mesma mesa e mesmo vínculo: uma ida e volta (A→B→A) enquanto a ação esperava também cancela.
     if (socketToRoom.get(socketId) !== code || socketToRoom.mark(socketId) !== mark) {
       cb?.({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
@@ -152,6 +153,17 @@ function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefin
       return undefined;
     }
     return operation();
+  }, { label, essential: false }));
+}
+
+const ROOM_BUSY = "A mesa está com muitas ações na fila. Aguarde um instante e tente de novo.";
+
+/** Ação de jogador recusada na entrada porque a fila da mesa está cheia (P3-23-09): responde e não roda. */
+function admitted<T>(cb: ((response: unknown) => void) | undefined, queued: Promise<T>): Promise<T | undefined> {
+  return queued.catch(error => {
+    if (!(error instanceof RoomBusyError)) throw error;
+    cb?.({ error: ROOM_BUSY, code: "room_busy" });
+    return undefined;
   });
 }
 
@@ -789,7 +801,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
   function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
     // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
-    teamRoomTasks(io, room).run("game_over", () => withRoomLock(room.code, () => endTeamGame(room, winner, left)), { durable: true });
+    teamRoomTasks(io, room).run("game_over", () => withRoomLock(room.code, () => endTeamGame(room, winner, left), { label: "game_over" }), { durable: true });
   }
 
   // A releitura de uma sala por equipes que achou o fim gravado anuncia por aqui (P2-23-05).
@@ -2295,7 +2307,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // (outra instância): a trava é a da sala do snapshot ativo do jogador.
       const knownCode = userToRoom.get(userId);
       const lockCode = knownCode && rooms.get(knownCode)?.state ? knownCode : (await snapshotForUser(userId))?.roomCode ?? knownCode;
-      return withRoomLock(lockCode, async () => {
+      return admitted(cb, withRoomLock(lockCode, async () => {
         // Identidade da sala: a trava é a da mesa lida ao chegar. Se o jogador foi para outra mesa
         // enquanto esperava, a reconexão não age sobre a mesa nova com a trava da antiga.
         const currentCode = userToRoom.get(userId);
@@ -2422,7 +2434,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
         console.log(`[Socket] ${userName} reconnected to room ${roomCode} as ${role}`);
         cb?.({ success: true, roomCode: resolvedRoomCode, role });
-      });
+      }, { label: "reconnect_game", essential: false }));
     });
 
     // ── Authoritative sync: refresh state from the persistent snapshot ──
@@ -2460,7 +2472,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // jogadas, e nunca devolve a sala a uma versão mais antiga que a da memória (a leitura
       // do banco acima pode ter ficado velha enquanto uma jogada gravava).
       const lockedSnapshot = snapshot;
-      return withRoomLock(lockedSnapshot.roomCode, async () => {
+      return admitted(cb, withRoomLock(lockedSnapshot.roomCode, async () => {
       // Sincronização durante a recuperação de uma gravação sem confirmação: nada da memória sai.
       if (!await trustRoomMemory(lockedSnapshot.roomCode)) return cb?.({ error: ROOM_STORE_UNCONFIRMED });
       // P2-23-02/03: o estado usado é lido de novo com a trava, e tem de ser da mesma mesa da trava.
@@ -2523,7 +2535,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       });
       startTurnTimer(io, room);
       cb?.({ ok: true, version: room.snapshotVersion ?? snapshot.version });
-      });
+      }, { label: "sync_game_state", essential: false }));
     });
 
     // ── Disconnect ──
@@ -2577,7 +2589,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
                   userToRoom.delete(userId);
                   socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
                 }
-              })), RECONNECT_GRACE_MS);
+              }, { label: "reconnect_grace" })), RECONNECT_GRACE_MS);
 
               room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt: Date.now(), timer });
               userToRoom.set(userId, roomCode); // keep mapping for reconnection
@@ -3115,7 +3127,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     } else {
       scheduleNextHand(io, room, "next_hand:turn_timeout");
     }
-  })), remainingMs);
+  }, { label: "turn_timeout" })), remainingMs);
 }
 
 async function persistAndEmitGameState(io: Server, room: RoomData, eventId: string): Promise<boolean> {
@@ -3264,7 +3276,7 @@ const ROOM_GAVE_UP = "Não foi possível retomar a partida agora. Ela continua s
 /** O controlador das tarefas de fundo da sala 1×1 (ver `roomTasks.ts`). */
 function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
   return roomTasks(room, `sala ${room.code}`, () => ({
-    recover: () => withRoomLock(room.code, () => recoverRoomFromSnapshot(io, room)),
+    recover: () => withRoomLock(room.code, () => recoverRoomFromSnapshot(io, room), { label: "recover" }),
     // Retoma o que a fase gravada pede: a vez em andamento ou a próxima mão. Uma
     // tentativa descartada (por exemplo, porque a reconexão gravou uma versão nova)
     // não pode deixar a sala parada entre duas mãos.
@@ -3290,7 +3302,7 @@ function oneVsOneTasks(io: Server, room: RoomData): RoomTaskController {
 /** O controlador das tarefas de fundo da mesa por equipes. */
 function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
   return roomTasks(room, `mesa ${room.code}`, () => ({
-    recover: () => withRoomLock(room.code, () => recoverTeamRoomFromSnapshot(io, room)),
+    recover: () => withRoomLock(room.code, () => recoverTeamRoomFromSnapshot(io, room), { label: "recover" }),
     // Uma tentativa descartada não pode deixar a mesa parada entre duas mãos.
     resume: () => { if (room.state?.phase === "between_hands") scheduleNextTeamHandFor(io, room, "next_hand:resume"); },
     version: () => room.snapshotVersion,
@@ -3340,7 +3352,7 @@ async function dealNextTeamHand(io: Server, room: TeamRoomData, eventId: string)
 }
 
 function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string) {
-  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId))), 1500);
+  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId), { label: "next_hand" })), 1500);
 }
 
 function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
@@ -3349,7 +3361,7 @@ function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
   if (room.nextHandTimer || room.gameEnded) return;
   room.nextHandTimer = setTimeout(() => {
     room.nextHandTimer = null;
-    oneVsOneTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextHand(io, room, eventId)));
+    oneVsOneTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextHand(io, room, eventId), { label: "next_hand" }));
   }, 1500);
 }
 
@@ -3357,7 +3369,7 @@ function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
 function finishOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false) {
   oneVsOneTasks(io, room).run("game_over", () => withRoomLock(room.code, async () => {
     await endOnlineGame(io, room, winner, isWalkover);
-  }));
+  }, { label: "game_over" }));
 }
 
 function startGameTask(io: Server, code: string) {

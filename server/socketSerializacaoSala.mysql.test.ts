@@ -20,6 +20,7 @@ import * as db from "./db";
 import * as engine from "../shared/gameEngine";
 import { __rooms, __socketToRoom, __teamRooms, initSocketServer } from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
+import { configureRoomLockForTests, roomLockStats } from "./roomLock";
 
 const TAG = `ser-${Date.now()}`.slice(0, 20);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -553,6 +554,37 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(await firstAck).toEqual({ ok: true });
     expect(await queued).toEqual({ ok: true });
     expect((await snapshot(code)).version).toBe(3);
+  });
+
+  it("P3-23-09: com a fila da mesa cheia, a ação do jogador volta com aviso e não roda; a jogada que segurava a mesa termina", async () => {
+    const { code, first, second } = await openMatch();
+    const undo = configureRoomLockForTests({ maxQueue: 2, warn: () => {} });
+    try {
+      const gate = makeGate(id => id.startsWith("play_card:"));
+      const original = db.updateActiveOnlineGame;
+      const writes: string[] = [];
+      vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+        if (roomCode === code) writes.push(String(patch.lastEventId));
+        if (roomCode === code && gate.matches(String(patch.lastEventId)) && gate.claim()) await gate.wait();
+        return original(roomCode, expectedVersion, patch);
+      });
+      const firstAck = first.client.timeout(10000).emitWithAck("play_card", { cardId: first.last().myHand[0].id });
+      await gate.reached;
+      const queued = second.client.timeout(10000).emitWithAck("play_card", { cardId: second.last().myHand[0].id });
+      await sleep(100);
+      expect(roomLockStats(code)).toMatchObject({ depth: 2, waiting: 1, running: { label: "play_card" } });
+      const refused = await second.client.timeout(10000).emitWithAck("call_truco", {});
+      expect(refused).toEqual({ error: "A mesa está com muitas ações na fila. Aguarde um instante e tente de novo.", code: "room_busy" });
+      gate.open();
+      expect(await firstAck).toEqual({ ok: true });
+      expect(await queued).toEqual({ ok: true });
+      expect(writes.filter(id => id === "call_truco")).toHaveLength(0);
+      expect((await snapshot(code)).version).toBe(3);
+      await sleep(50);
+      expect(roomLockStats(code)).toBeNull();
+    } finally {
+      undo();
+    }
   });
 
   // ── P2-23-02: sincronização completa (equipes e trios, cliente novo, concorrência) ──
