@@ -320,3 +320,48 @@ bash auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/lote-inicio.sh <pasta>
 O encadeamento que rodou (G2 e depois G3, com a conferência de que o PR #23 não andou entre os dois) é `resultados-resumo/rodada-4/lote-g2-g3.sh`.
 O registro completo de cada execução (saída do teste, log do servidor, registro de voo) fica na pasta do projeto,
 `/mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-4/`.
+
+## 11. Rodada 5 (a reauditoria da rodada 4 do PR #20: P3-20-09)
+
+**Nada aqui é nota de aprovação**, e **nada aqui se compara com o G2 nem com o G3**: o instrumento mudou. O protocolo
+(critérios C14 a C18) está no PR #20, `auditorias/pr-20/rodada-5/PROTOCOLO-RODADA-5.md`, gravado antes de rodar. A
+rodada foi curta de propósito (pedido do Will: testes rápidos, sem bateria nova de partidas): 2 pares de checagem e 1 par
+de adendo, nenhuma medição.
+
+### 11.1 O que mudou no monitor (`177480b`, `scripts/e2e-acesso-1v1.py`, comentário nas linhas 70 a 85)
+
+| | v1 (rodada 4) | v2 (rodada 5) |
+|---|---|---|
+| Observador do histórico | `setInterval` de 200 ms procurando `#og-won`, depois um observador nele | **um** observador no documento, instalado pelo init script antes de qualquer script da página; reage só aos registros que tocam `#og-won` (`__monWatchDoc`, linha 139); vê `#og-won` criado depois e trocado |
+| Regras | T1 (estado com menos vazas), T2 (histórico com menos etiquetas) | T1, T2, mais **T3** (mesma quantidade de vazas ou mais, mas quem levou cada vaza mudou; vale para `game_state` e `round_result`) e **T4** (o texto de uma etiqueta já mostrada mudou) |
+| Prova de que estava lá desde o início | não havia | cada carregamento grava quando o monitor entrou (estado do documento, scripts já carregados) e como ligou cada socket (já conectado? a página já tinha estado?); no fim é comparado com o gravador de eventos do mesmo carregamento (C17, `instrument_problems`) |
+
+Nenhuma espera entrou nas verificações; nenhuma asserção saiu ou foi afrouxada; `TIMEOUT` continua 15 000 ms.
+
+**Limite que fica** (mostrado, não escondido): um encolhimento desfeito **na mesma tarefa síncrona** não é visto, porque o
+observador recebe o lote depois da tarefa. O autoteste tem esse caso (`limiteMesmaTarefa`, esperado `[]`). O navegador
+também não pinta esse meio-termo, então o jogador não o vê.
+
+### 11.2 Resultados (`resultados-resumo/rodada-5/`)
+
+| Critério | O quê | Resultado | Log |
+|---|---|---|---|
+| C16 | autoteste em página em branco (sem servidor, sem o jogo): cada regra dispara no caso que a provoca e não no avanço normal, no empate nem na mão nova; `#og-won` criado depois e trocado; o monitor entrou com o documento em `loading` e 0 scripts | **11 de 11** como esperado | `c16-autoteste-pagina-em-branco.log` |
+| C18a | 1 par `main` (`78f16dc`) × `integrado` (árvore `91e990a`, com o PR #23 em `24ead04`), monitor v2, conferência C17 ligada | **2 de 2 passaram, 0 falhas de qualquer tipo** (64,6 s e 66,6 s) | `c18-par-sem-falso-alarme.log` |
+| C18b | o mesmo par com `E2E_CONTROLE_POSITIVO=1` (injeta 1 vaza numa mão com 2) | **o monitor viu T1 e T2 nos dois lados** | `c18-par-controle-positivo.log`, linhas em `c17-adendo-numeros-extraidos.log` |
+| C17 (adendo `53ac054`) | controle da própria conferência: 7 defeitos de instrumento montados à mão | **os 7 acusados**, o carregamento sadio não | `c17-adendo-autoteste.log` |
+| C17 (adendo) | 1 par sem falso alarme, agora imprimindo os números comparados | **2 de 2 passaram**; em todo carregamento (5 na `main`, 5 no integrado) o monitor entrou com o documento em `loading` e 0 scripts, ligou 1 socket antes de ele conectar, e viu **exatamente** os mesmos `game_state` e `round_result` que o gravador (ex.: 227/227 e 56/56) | `c17-adendo-par-com-numeros.log`, `c17-adendo-numeros-extraidos.log` |
+
+Carga de 1 minuto ao iniciar: de 2,85 a 5,98 (máquina **não quieta**; parte da carga era a mutação do PR #20 rodando ao
+mesmo tempo). Nada falhou, mas não se afirma nada sobre temporização a partir disso.
+
+### 11.3 O que isto permite afirmar e o que não
+
+Permitido: o monitor v2 enxerga, nos casos montados, as quatro inconsistências que procura, sem a janela de 200 ms; nos 3
+pares rodados não deu falso alarme; e o instrumento estava ligado desde o primeiro evento de cada carregamento.
+
+Não permitido: "estável", "sem regressão" ou qualquer taxa (3 pares não medem nada); que o monitor vê toda inconsistência (vê
+as quatro que sabe procurar, e não vê o encolhimento desfeito na mesma tarefa); comparação com G1, E2, G2 ou G3 (o instrumento
+mudou). Navegador: só Chromium.
+
+Os registros completos ficam em `/mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-5/`.
