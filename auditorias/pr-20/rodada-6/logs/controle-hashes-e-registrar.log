@@ -1,0 +1,57 @@
+=== registro: início 2026-12-05T17:27:09Z
+pasta:            .
+HEAD:             a0cd83f9a577a66962761abaa840394b47d74b17  (Rodada 5 (PR #20): os 13 rótulos da matriz P3-20-12 aprovados pelo Will)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          bash auditorias/pr-20/rodada-6/ferramentas/controle-hashes.sh 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.50 0.65 0.32
+=== saída
+ok     sem pasta nenhuma: código 2
+         ERRO: nenhuma pasta dada
+ok     pasta que não existe: código 2
+         ERRO: a pasta não existe: /tmp/tmp.25QEhH1ImX/nao-existe
+ok     pasta sem git: código 2
+         ERRO: não é um repositório git: /tmp/tmp.25QEhH1ImX/sem-git
+ok     sem dist/index.js: código 2
+         ERRO: falta /tmp/tmp.25QEhH1ImX/sem-dist/dist/index.js (rodou o build?)
+ok     sem dist/public: código 2
+         ERRO: falta a pasta /tmp/tmp.25QEhH1ImX/sem-public/dist/public (rodou o build?)
+ok     dist/public vazia: código 2
+         ERRO: /tmp/tmp.25QEhH1ImX/public-vazia/dist/public está vazia
+ok     uma boa e outra sem dist (para na 2ª): código 2
+         [/tmp/tmp.25QEhH1ImX/completa] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+         (...) ERRO: falta /tmp/tmp.25QEhH1ImX/sem-dist/dist/index.js (rodou o build?)
+ok     completa, sem esperado: código 0
+         [/tmp/tmp.25QEhH1ImX/completa] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+         (...)   dist/public arquivos: 1
+ok     completa, esperados certos: código 0
+         [/tmp/tmp.25QEhH1ImX/completa] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+         (...)   dist/public IGUAL ao esperado
+ok     completa, index esperado errado: código 1
+         [/tmp/tmp.25QEhH1ImX/completa] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+         (...)   dist/index.js DIFERE do esperado 0000
+ok     completa, public esperado errado: código 1
+         [/tmp/tmp.25QEhH1ImX/completa] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+         (...)   dist/public DIFERE do esperado 0000
+ok     registrar: hash pedido de arquivo que falta: código 3
+         /tmp/tmp.25QEhH1ImX/logs/a.log: código 3
+ok     registrar: hash pedido de pasta que falta: código 3
+         /tmp/tmp.25QEhH1ImX/logs/b.log: código 3
+ok     registrar: todos os hashes existem: código 0
+         /tmp/tmp.25QEhH1ImX/logs/c.log: código 0
+ok     registrar: comando falha e falta hash (vale o código do comando): código 1
+         /tmp/tmp.25QEhH1ImX/logs/d.log: código 1
+ok     registrar: o log do caso 1 diz ERRO
+--- a cópia da rodada 5 no caso 'sem dist/public' (o defeito que a rodada 6 fecha):
+         [/tmp/tmp.25QEhH1ImX/sem-public] HEAD b98e888ce091491e37ec238b04145a99e0aa4c25  rastreados modificados: 0
+           dist/index.js sha256 73cb3858a687a8494ca3323053016282f3dad39d42cf62ca4e79dda2aac7d9ac
+         auditorias/pr-20/rodada-5/ferramentas/hashes-dist.sh: line 7: cd: /tmp/tmp.25QEhH1ImX/sem-public/dist/public: No such file or directory
+           dist/public (árvore) 
+         find: '/tmp/tmp.25QEhH1ImX/sem-public/dist/public': No such file or directory
+           dist/public arquivos: 0
+         código 0 (a cópia antiga não falha)
+casos errados: 0
+=== fim 2026-12-05T17:27:12Z   duração: 3 s   código de saída: 0   resultado: PASSOU
+sha256 auditorias/pr-20/rodada-6/ferramentas/hashes-dist.sh: 1c0945494f3a7433be7e52fa2bffcca856f17fc97c8133dca0b2217a69813cb9
+sha256 auditorias/pr-20/rodada-6/ferramentas/registrar.sh: 758b0ba5e17631f3268caae4c7cdd6d9da71800ce47f391e4ea788a1f71d7609

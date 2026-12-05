@@ -1,0 +1,22 @@
+=== registro: início 2026-12-05T16:15:10Z
+pasta:            .
+HEAD:             c8b7d538d57359af0fbfbec30f03e8e5e5849cdd  (Rodada 5 (PR #20): protocolo de encerramento e registrador de logs, gravados antes de rodar)
+árvore suja:      1 arquivo(s) rastreado(s) modificado(s)
+                   M client/src/game/homeLive.test.ts
+comando:          node auditorias/pr-20/rodada-5/p3-20-07/ferramentas/inventario.mjs /tmp/arena/r5/split/homeLive.test.6fe93a9.ts -- client/src/game/homeLive.test.ts client/src/game/homeEngineCensus.test.ts 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.22 0.18 0.20
+=== saída
+antes: 109 testes em 1 arquivo(s); depois: 110 em 2
+depois, por arquivo: {"homeLive.test.ts":78,"homeEngineCensus.test.ts":32}
+títulos+corpos repetidos: antes 0, depois 0
+iguais (mesmo caminho, título e corpo): 107
+sumiram ou mudaram: 2
+  - "o jogo lido pela árvore do analisador: as portas que o texto não enxerga" > "o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos"  [9205d63e6dec0176]
+  - "o jogo lido pela árvore do analisador: as portas que o texto não enxerga" > "as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)"  [56561ee30dd04c44]
+novos ou mudados: 3
+  + homeEngineCensus.test.ts: "o jogo lido pela árvore do analisador: as portas que o texto não enxerga" > "o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos"  [aaefe279aba47127]
+  + homeEngineCensus.test.ts: "o jogo lido pela árvore do analisador: as portas que o texto não enxerga" > "as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)"  [bc1d661c3157f97d]
+  + homeEngineCensus.test.ts: "o jogo lido pela árvore do analisador: as portas que o texto não enxerga" > "controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto"  [e40af88f62377607]
+=== fim 2026-12-05T16:15:11Z   duração: 1 s   código de saída: 0   resultado: PASSOU

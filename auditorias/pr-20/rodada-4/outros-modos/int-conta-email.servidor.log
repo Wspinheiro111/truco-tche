@@ -1,0 +1,17 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] Resend configurado: e-mails de confirmação, boas-vindas e recuperação ativos.
+Server running on http://localhost:3401/
+(node:9930) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3401"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] RESEND_API_URL é só para testes e foi ignorada em produção.
+[Email] Falha ao enviar "Confirme seu e-mail no Truco Tchê": fetch failed
+[Socket] Connected: OjHOGHVcZUFNevajAAAB
+[Socket] Disconnected: OjHOGHVcZUFNevajAAAB from room none

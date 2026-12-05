@@ -1,0 +1,7 @@
+inicio varredura 2026-12-04T11:27:47Z
+fim varredura 2026-12-04T11:34:10Z
+fim teclado 2026-12-04T11:37:31Z
+inicio paisagem 2026-12-04T12:04:38Z
+fim paisagem 2026-12-04T12:07:29Z
+inicio webkit 2026-12-04T12:08:28Z
+fim webkit 2026-12-04T12:09:03Z saida=0

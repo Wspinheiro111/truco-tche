@@ -1,0 +1,1427 @@
+=== registro: início 2026-12-05T16:18:49Z
+pasta:            .
+HEAD:             91e990a3d79fc0e8520b5dcda4f5ce0480691090  (Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do moto)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          /home/claude/truco-tche/auditorias/pr-20/rodada-5/ferramentas/suite-mysql.sh r5_integrado 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 4.64 2.12 0.94
+=== saída
+
+ RUN  v2.1.9 /tmp/arena/r5/integ
+
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > tira os comentários, de linha e de bloco, e o que parecia código dentro deles
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > não confunde `//` ou `/*` dentro de texto, de modelo ou de regex com comentário (o que vem depois continua valendo)
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > divisão não abre regex, e o texto dentro de aspas fica como está
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > enxerga a gravação do placar escrita de qualquer forma, e não confunde leitura com gravação
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > o comentário de linha acaba em qualquer quebra de linha do JavaScript (\n, \r, U+2028, U+2029), não só no \n
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > o analisador acha o alvo de uma gravação escrita de qualquer forma (nome com \u, parênteses, colchetes, desestruturação, laço, texto de modelo)
+ ✓ client/src/game/homeEngineCensus.test.ts > o leitor do código do jogo (squash), de que dependem as travas abaixo > concorda com o analisador do TypeScript sobre onde estão os textos e as expressões regulares do jogo
+ ✓ client/src/game/homeEngineCensus.test.ts > nível e XP > o jogo continua usando a conta de nível que este módulo espelha
+ ✓ client/src/game/homeEngineCensus.test.ts > nível e XP > o jogo continua escrevendo e guardando do jeito que este módulo lê
+ ✓ client/src/game/homeEngineCensus.test.ts > perfil guardado no aparelho > o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: o texto do jogo em que o modelo do placar se apoia (onde se soma, quanto cada jogada soma, a meta)
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+ ✓ client/src/game/homeEngineCensus.test.ts > última partida > o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > só nove gravações chegam ao placar, e ninguém grava a meta, a tabela de pontos ou o jogo inteiro (de qualquer forma)
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o fim da partida e o histórico seguem um só caminho: nove chamadas, uma gravação, sempre com o mesmo registro
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nenhum outro arquivo do cliente chama, troca ou imita o fim da partida, o histórico, o jogo ou a tabela de pontos
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos 383ms
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto
+ ✓ client/src/game/homeEngineCensus.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o armazenamento do aparelho só é tocado por estes arquivos, cada um com a mesma quantidade de menções de hoje
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > nenhum arquivo do cliente usa reflexão, código como texto ou troca de protótipo; os poucos usos legítimos estão listados
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > nenhum arquivo do cliente monta um nome em tempo de execução para chegar a outro objeto, campo ou função
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o Vale Quatro, a meta e o carregador do jogo: nada muda o que o motor compartilhado calcula, só de acordo com o navegador
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > a Home só lê o aparelho e só escreve na tela: toda gravação do módulo, listada
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > o service worker só cuida de notificações: não intercepta nem reescreve nenhuma resposta, o jogo chega como está
+ ✓ client/src/game/homeEngineCensus.test.ts > o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico > a página e a marcação do jogo não têm script de fora nem botão que chame o jogo por baixo: o texto dos onclick, já decodificado
+ ✓ client/src/game/homeEngineCensus.test.ts > ligar na Home montada > o código do módulo, lido pela árvore, só importa as constantes do jogo e só lê o armazenamento
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo nos limites
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo em toda a faixa de XP plausível
+ ✓ client/src/game/homeLive.test.ts > nível e XP > não trava nem inventa nível com XP absurdo
+ ✓ client/src/game/homeLive.test.ts > nível e XP > calcula quanto do nível já foi andado
+ ✓ client/src/game/homeLive.test.ts > nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 333ms
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > sem nada guardado, vale o perfil inicial do jogo
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > lê os números que o jogo grava
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa qualquer coisa fora do esperado
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > campo que existe e não é número é recusado, mesmo quando 'vale falso' (texto vazio, false)
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > o teto de 1 bilhão vale em cada campo: no limite passa, um acima não
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa perfil que se contradiz: o jogo nunca grava assim
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aceita todo perfil que o jogo grava, inclusive nos limites
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aproveitamento só existe quando a conta fecha
+ ✓ client/src/game/homeLive.test.ts > última partida > lê a entrada mais nova do histórico
+ ✓ client/src/game/homeLive.test.ts > última partida > usa o avatar padrão quando o guardado não serve
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa histórico vazio, quebrado ou adulterado
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa placar e resultado que se contradizem
+ ✓ client/src/game/homeLive.test.ts > última partida > nome, avatar e horário: cada limite, de um lado e do outro
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo
+ ✓ client/src/game/homeLive.test.ts > última partida > nome só com espaços não vale, e os espaços das pontas saem do nome
+ ✓ client/src/game/homeLive.test.ts > última partida > devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações
+ ✓ client/src/game/homeLive.test.ts > última partida > os personagens do jogo cabem na regra: nome de 1 a 40 unidades e avatar de 1 a 12 unidades chegam à tela sem troca
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que o parecer apontou, nos dois sentidos
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > aceita o que o jogo grava de verdade, com excesso sobre a meta, em cada ponta de cada meta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que cai logo fora de cada ponta, e o que mistura as duas metas
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que não é número inteiro
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > lê só o formato que o jogo grava: dois inteiros sem zero à esquerda, ligados por ×, sem nada em volta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > só aceita o resultado que o jogo grava ('win' ou 'lose'), qualquer que seja o placar
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > devolve só o que a Home usa: nenhum outro campo guardado vaza (duração, replay, extras)
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > confere com o modelo de todas as partidas possíveis (meta fixa de 12 ou de 15), placar por placar
+ ✓ client/src/game/homeLive.test.ts > última partida > diz há quantos dias foi, pelo calendário
+ ✓ client/src/game/homeLive.test.ts > data da última partida > até 30 dias atrás ainda conta; com 31 a data some
+ ✓ client/src/game/homeLive.test.ts > data da última partida > conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão
+ ✓ client/src/game/homeLive.test.ts > data da última partida > o dia é o do calendário local do aparelho, não o de Greenwich (fusos a oeste e a leste)
+ ✓ client/src/game/homeLive.test.ts > data da última partida > diz quanto falta para a virada do dia, nunca menos de um segundo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'
+ ✓ client/src/game/homeLive.test.ts > data da última partida > a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro
+ ✓ client/src/game/homeLive.test.ts > data da última partida > partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante vê só o resumo do aparelho, sem cartão de perfil nem partida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante em aparelho sem partida, ou com perfil que não bate, não vê resumo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou não vê o resumo de visitante
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou vê os números reais do aparelho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > conta nova mostra zeros, sem partida inventada
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o guardado não bate com o que o jogo escreveu na tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > espaço em volta do que o jogo escreveu na tela não muda nada, e texto diferente esconde
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > escreve os números grandes com ponto e o singular certo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > o ponto de milhar entra de três em três, em todos os grupos (999, 1.000, 12.345, 1.234.567)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > concorda no singular: 1 vitória e 1 seguida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > cumprimenta pelo primeiro nome e não quebra com nome estranho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > não corta um emoji pela metade ao encurtar o nome
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida antiga aparece sem a data
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > uma última partida que o jogo não consegue produzir não aparece, e o resto do resumo continua (pelo modelo inteiro)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida com data impossível não aparece
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > mostra os blocos de quem entrou
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > esconde de novo quando a pessoa sai da conta
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > marca a derrota
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > não mostra bloco pela metade nem quebra quando falta nó
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > falta qualquer nó que o bloco precisa: o bloco inteiro some e nada dele é escrito pela metade
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não lança erro sem raiz, sem navegador ou sem a Home
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > começa como visitante e mostra os números quando o jogo marca que alguém entrou
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > cada número vai para o seu próprio elemento, com valores todos diferentes
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > lê o aparelho de novo a cada desenho: a última partida e o perfil de agora, não os da instalação
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > ao voltar a aparecer, redesenha para o dia da última partida não ficar velho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > depois de desligado não desenha mais nada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > segue de pé e não mostra número quando o navegador bloqueia o armazenamento
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > nada guardado, com o navegador deixando ler, mostra o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > leitura que passa a falhar depois esconde de novo o que estava na tela
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não grava, não fala com a rede e não mexe no navegador em caminho nenhum, nem quando a última partida é escondida
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o arquivo continua sendo uma linha só, gerada por JSON.stringify
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a Home abre o documento, ligada e com o visual novo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > cada id que o jogo usa existe uma vez só
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > toda tag da Home é escrita do jeito que estes testes enxergam: nome minúsculo e valor entre aspas duplas
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum id se repete dentro da Home
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os nós em que o jogo escreve texto não têm filhos para ele apagar
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > não promete gente online antes de o servidor dizer
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o que o jogo liga e desliga nasce desligado, do jeito que ele espera
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > o que o jogo escreve e a Home nova não mostra fica guardado num nó escondido
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os cliques são exatamente os de antes, sem caminho novo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum outro gatilho embutido nem link: só clique, troca de filtro e a tecla da pílula
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > na marcação os atalhos ficam na ordem do computador: logo, atalhos, Pilas e moedas, saudação, corpo
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > nenhum tabindex positivo, e só a pílula dos Pilas entra no Tab por conta própria
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a barra de atalhos e o corpo são o que o reading-flow reordena, e a barra de baixo reserva espaço para o foco
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > toda tela aberta pela Home existe
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > a pílula dos Pilas continua sendo o primeiro elemento com 'pilas' no clique
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > visitante vê um botão 'Criar conta' e um 'Entrar', nessa ordem
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os atalhos que os testes de ponta a ponta procuram continuam únicos
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > os filtros de sala chegam como o jogo espera para preencher
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > só usa classes novas, fora as duas que o jogo procura
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > não traz imagem solta, dado de exemplo nem texto do mock
+ ✓ client/src/game/homeMarkup.test.ts > marcação do Início > todo botão declara o tipo e toda arte é decorativa
+ ✓ client/src/game/homeMarkup.test.ts > quem é filho de quem na Home > os blocos que o Tab reordena são filhos diretos de .hm-app e .hm-body, como os seletores de homeFocusOrder esperam
+ ✓ client/src/game/homeMarkup.test.ts > quem é filho de quem na Home > a ordem dos filhos de .hm-app e de .hm-body é a que o módulo e o CSS supõem
+ ✓ client/src/game/homeMarkup.test.ts > ligação das telas do jogo > as duas ajudas da Home entram depois que a marcação existe e saem antes de ela ser apagada
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > o CSS não tem chave dentro de texto ou url(), que enganaria o leitor de regras deste arquivo
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > todo seletor começa por #home.hm, então nada alcança outra tela
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > não declara display na própria tela (quem mostra e esconde é .scr)
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > só usa !important onde o jogo traz estilo embutido
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > não usa regra global nem importa nada de fora
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > tem foco visível e respeita quem pediu menos movimento
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > a seta do perfil só ocupa a linha da foto quando o texto desceu: o corte do @container é a conta do cartão
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > a linha de cada sala quebra em vez de esconder a aposta e a região
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > com letra grande, o que não cabe desce de linha em vez de vazar, cortar ou partir palavra
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > os cortes que mexem no topo seguem o tamanho da letra (em), não só a largura em pixels
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição
+ ✓ client/src/game/homeMarkup.test.ts > estilo do Início > toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe
+ ✓ client/src/game/homeMarkup.test.ts > arte do Início > toda imagem do estilo é um arquivo .webp de verdade em /arte/home
+ ✓ client/src/game/homeMarkup.test.ts > arte do Início > a pasta não guarda arquivo sem uso e continua leve
+stdout | server/authRodada5.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada5.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:26562) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo autorizado por uma sessão revogada antes da trava (sair de todos): recusado, nada muda, nenhum cookie
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo autorizado por uma sessão revogada antes da trava (sair de todos): recusado, nada muda, nenhum cookie
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo contra sair de todos, ao mesmo tempo: o cookie do desvínculo nunca sobrevive ao sair de todos
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo contra nova senha, ao mesmo tempo: só um dos dois acontece, e o cookie que sai tem a versão que a própria operação gravou 659ms
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > nova senha seguida de sair de todos antes do cookie: o cookie leva a versão da troca e já nasce vencido
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > duas novas senhas ao mesmo tempo (dois links, dois aparelhos): no máximo um cookie vale, e cada cookie tem a versão da sua troca 1330ms
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > login externo depois de um vínculo: se a conta mudou entre o vínculo e a sessão, nenhuma sessão sai
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > worker atrasado, prazo vencido e pedido retomado por outra instância: o atrasado não gera link, não envia e não fecha
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > prazo vencido sem ninguém retomar: o worker também não gera link (precisa pegar de novo)
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > perda da posse entre o link e o envio: quem perdeu não envia; quem retomou envia o mesmo link uma vez
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > perda da posse depois do envio: o fim não vale para quem perdeu
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > duas instâncias processando a fila ao mesmo tempo, com prazos vencendo no meio: cada pedido sai uma vez, com um link só
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-11: posse dos pedidos da fila > duas instâncias gerando links de contas diferentes ao mesmo tempo não dão impasse 441ms
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > duas contas com o mesmo e-mail: login e recuperação recusam, e nenhuma conta é alterada
+Sat, 05 Dec 2026 16:18:59 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 16:18:59 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > login externo com o e-mail de outra conta: não cria, não troca, não abre sessão
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > duas contas trocando para o mesmo e-mail ao mesmo tempo: só uma fica com ele
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > cadastro local e conta nova do login externo com o mesmo e-mail, ao mesmo tempo: só uma conta é criada
+stdout | server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > cadastro devolve a conta criada pela própria transação (versão 0), e o cookie vale
+
+[Email - desenvolvimento] Para: cadastro-r5-1796487535687@example.test
+Assunto: Confirme seu e-mail no Truco Tchê
+Olá, Novo!
+
+Confirme seu e-mail no Truco Tchê abrindo este link (vale por 24 horas):
+https://novotrucotche.manus.space/?verifyEmail=5330ed83ebad02181d4843e79614937165ca67547628c14d60ab5d2cdd073b68
+
+Se você não criou uma conta, ignore este e-mail.
+
+
+ ✓ server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > cadastro devolve a conta criada pela própria transação (versão 0), e o cookie vale
+stdout | server/authRodada3.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:27079) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > mesmo e-mail sem pedido de vínculo: recusa, não abre sessão e não muda a conta, mesmo com provedor 'google'
+[Database] Pool conectado com sucesso
+
+Sat, 05 Dec 2026 16:19:00 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 16:19:00 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > mesmo e-mail sem pedido de vínculo: recusa, não abre sessão e não muda a conta, mesmo com provedor 'google'
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido do dono logado, e-mail confirmado: liga e preserva id, senha, Pilas, partidas e histórico
+[OAuth] Conta Google ligada à conta local id=2109
+
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido do dono logado, e-mail confirmado: liga e preserva id, senha, Pilas, partidas e histórico
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido válido, mas conta local sem e-mail confirmado: recusa e volta para a conta
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido de uma conta com a sessão de outra conta no navegador: recusa
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido feito antes de 'sair de todos os aparelhos': a versão mudou e o vínculo é recusado
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > Google com outro e-mail depois do pedido: recusa e não abre sessão numa conta nova
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > duas voltas simultâneas com o mesmo pedido: só uma liga, sem erro 500
+[OAuth] Conta Google ligada à conta local id=2115
+
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > duas voltas simultâneas com o mesmo pedido: só uma liga, sem erro 500
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > revalida dentro da transação: conta que mudou entre a decisão e a gravação não é ligada
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-06: ordem das travas (conta, depois link) sob concorrência > emissão de link novo contra consumo do link antigo: sem impasse, e no fim só um link vale
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-06: ordem das travas (conta, depois link) sob concorrência > consumo do link contra vínculo Google: sem impasse, e só um dos dois acontece
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-06: ordem das travas (conta, depois link) sob concorrência > confirmação contra reenvio do link de confirmação: sem impasse, e no fim só um link vale ou o e-mail está confirmado
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-12: link de nova senha preso à identidade > guarda o e-mail e o openId da emissão; vincular o Google invalida o link
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-12: link de nova senha preso à identidade > troca de e-mail ou de openId depois da emissão: o link não vale mais
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-12: link de nova senha preso à identidade > desvincular o Google pelo router: volta ao openId local, invalida os links e mantém as Pilas
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-12: link de nova senha preso à identidade > conta que entrou só pelo Google não conta como e-mail confirmado
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-08: PIN antigo e senhas preservados > a migração 0027 não mexe na tabela users (nenhuma senha apagada, ninguém deslogado)
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-08: PIN antigo e senhas preservados > conta do tempo do PIN: o PIN entra uma vez, cria a senha nova sem e-mail e mantém id, Pilas e partidas
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-08: PIN antigo e senhas preservados > admin com PIN passa pela mesma troca e continua admin
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-08: PIN antigo e senhas preservados > senha forte existente continua entrando, com o mesmo hash; conta só do Google continua sem senha
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-11: fila persistente de nova senha > o pedido é gravado antes da resposta, com ou sem conta, e termina com o e-mail apagado
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-11: fila persistente de nova senha > pedido largado no meio (servidor caiu): volta quando o prazo acaba e sai uma vez, com o mesmo link
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-11: fila persistente de nova senha > Resend fora: o pedido volta para a fila com nova tentativa marcada, e o prazo antigo do dono não vale mais
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-11: fila persistente de nova senha > várias instâncias pegando ao mesmo tempo: cada pedido sai para uma só
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-03: devolução presa à janela, sem apagar reservas alheias > devolver uma reserva de janela vencida não desconta a janela nova
+ ✓ server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P2-17-03: devolução presa à janela, sem apagar reservas alheias > login certo no meio de senhas erradas de outros pedidos: as erradas continuam contando no banco
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > banco fora de vez: para depois do orçamento, avisa e só sonda devagar
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > cronômetro rearmado não renova o orçamento nem roda em paralelo à nova tentativa
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > o orçamento é um só para todas as tarefas da sala
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > falha passageira: tenta de novo, retoma e rearma os cronômetros uma vez
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > descarta a nova tentativa quando a sala mudou e rearma pelo estado novo
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > banco volta durante a indisponibilidade: a sondagem refaz a tarefa e a sala retoma
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > tarefa com desistência própria não entra em sondagem
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > nunca deixa promessa rejeitada sem tratamento
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > não refaz a tarefa sobre o estado em memória quando a restauração falhou
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > descarta na sondagem a tarefa antiga quando o estado gravado mudou
+ ✓ server/roomTasks.test.ts > controlador das tarefas da sala > um controlador por sala, e um novo depois da desistência
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > a mesma tarefa não roda de novo enquanto a volta ao estado gravado está pendente
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > a mesma tarefa não roda de novo durante a restauração feita pela nova tentativa
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > dispose invalida a restauração e a tarefa ainda em andamento
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > várias tarefas esgotando o orçamento juntas: uma indisponibilidade e um cronômetro de sondagem
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > uma sondagem por vez: enquanto a sondagem espera o banco, nenhuma outra é marcada
+ ✓ server/roomTasks.test.ts > controlador: exclusão mútua e concorrência (rodada 4) > a sala segue indisponível até a sondagem terminar; tarefa marcada no meio entra na fila
+ ✓ server/roomTasks.test.ts > controlador: tarefas duráveis (rodada 4) > o registro do resultado não é descartado quando a versão muda
+ ✓ server/roomTasks.test.ts > controlador: tarefas duráveis (rodada 4) > depois da desistência, a tarefa durável sai da memória e fica com a varredura persistente
+ ✓ server/roomTasks.test.ts > controlador: dono único da tarefa com falha (rodada 5) > nova tentativa esperando a restauração não refaz a tarefa que a sondagem já concluiu
+ ✓ server/roomTasks.test.ts > controlador: dono único da tarefa com falha (rodada 5) > a sondagem cancela a nova tentativa marcada ao assumir a tarefa
+ ✓ server/roomTasks.test.ts > controlador: dono único da tarefa com falha (rodada 5) > a sondagem não executa ao mesmo tempo uma tarefa que a nova tentativa já está executando
+ ✓ server/roomTasks.test.ts > controlador: tarefa de início com as opções de startGameTask (rodada 8) > a versão muda na espera da nova tentativa (reconexão gravada): a tarefa não é descartada
+ ✓ server/roomTasks.test.ts > controlador: tarefa de início com as opções de startGameTask (rodada 8) > sem a marca durável (como no afe6bfb), a mesma mudança de versão descarta o início
+ ✓ server/roomTasks.test.ts > controlador: tarefa de início com as opções de startGameTask (rodada 8) > falha permanente: o orçamento continua valendo, avisa uma vez e para (mesmo com a versão mudando)
+ ✓ server/roomTasks.test.ts > controlador: tarefa de início com as opções de startGameTask (rodada 8) > pedido repetido de início durante a espera não roda outra vez em paralelo
+stdout | server/authRodada4.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+Sat, 05 Dec 2026 16:19:03 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 16:19:03 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > sem o cookie do nonce (ida de outro navegador, login CSRF): recusa antes de trocar o código
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > state sem nonce (formato antigo) ou cookie vencido: recusa
+(node:27281) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > pedido de vínculo adulterado ou vencido: não liga e não abre sessão
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > pedido de vínculo adulterado ou vencido: não liga e não abre sessão
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > cada nonce vale uma vez, em qualquer instância (registro no banco)
+stdout | server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-02: versão das sessões nas mudanças de identidade > vínculo pelo callback: versão sobe, a sessão nova vale e a antiga não
+[OAuth] Conta Google ligada à conta local id=2144
+
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-02: versão das sessões nas mudanças de identidade > vínculo pelo callback: versão sobe, a sessão nova vale e a antiga não
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-02: versão das sessões nas mudanças de identidade > desvínculo pelo router: versão sobe, este aparelho recebe sessão nova; o cookie do Google e o local de antes não valem
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-08: troca do PIN presa à credencial conferida > emite só com o mesmo hash e a mesma versão; senha trocada ou sair de todos impedem
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-08: troca do PIN presa à credencial conferida > login com PIN e nova senha ao mesmo tempo: nunca sobra um link de troca para o PIN substituído 1361ms
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-11: estados do link da fila > ativo: reaproveita a mesma geração; vencido sem uso: geração nova; e o link antigo não vale
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-11: estados do link da fila > link a menos de 2 minutos de vencer: sai uma geração nova em vez de mandar um link quase vencido
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-11: estados do link da fila > substituído por um pedido mais novo, ou pela troca do PIN: a retomada não mexe no link mais novo
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-11: estados do link da fila > invalidado por mudança da conta (vínculo Google): termina sem envio
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-11: estados do link da fila > Resend fora até a última tentativa (depois de 15 minutos): sai um link válido em cada geração e, no fim, 'failed' sem e-mail na linha
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-12: e-mail como dado de segurança > login externo com e-mail novo: confirmação zerada, links e sessões antigas caem; o mesmo e-mail não muda nada
+ ✓ server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P2-17-12: e-mail como dado de segurança > o destinatário é o e-mail conferido com a conta travada, o mesmo gravado no link
+stdout | server/localAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/localAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/localAuth.test.ts > normalizeCityName > should trim whitespace
+ ✓ server/localAuth.test.ts > normalizeCityName > should convert to title case
+ ✓ server/localAuth.test.ts > normalizeCityName > should handle all-caps input
+ ✓ server/localAuth.test.ts > normalizeCityName > should handle multi-word cities
+ ✓ server/localAuth.test.ts > normalizeCityName > should handle single word
+ ✓ server/localAuth.test.ts > normalizeCityName > should handle mixed case with spaces
+ ✓ server/localAuth.test.ts > Score integer parsing (in insertMatch) > should parse "12×8" into scorePlayer=12, scoreOpponent=8
+ ✓ server/localAuth.test.ts > Score integer parsing (in insertMatch) > should parse "7×12" into scorePlayer=7, scoreOpponent=12
+ ✓ server/localAuth.test.ts > Score integer parsing (in insertMatch) > should handle "0×0" edge case
+ ✓ server/localAuth.test.ts > Score integer parsing (in insertMatch) > should return NaN for malformed score strings
+stderr | server/localAuth.test.ts > Cadastro, login e e-mails da conta > guarda um hash, cria a sessão e prepara o link de confirmação no cadastro
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > guarda um hash, cria a sessão e prepara o link de confirmação no cadastro
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > manda o link de confirmação pelo Resend e guarda só o hash do token
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > recusa o cadastro antigo com PIN
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > responde igual para senha errada e para e-mail sem conta, sem contar tentativas restantes
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > trava o e-mail na 6ª senha errada, com ou sem conta, com a mesma mensagem 362ms
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > pedidos de login simultâneos não passam juntos pelo limite do IP
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > pedidos simultâneos para o mesmo e-mail não passam de 5 conferências de senha
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > o login certo devolve só as próprias reservas: as senhas erradas anteriores continuam contando
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > em produção, sem o contador compartilhado, recusa o login em vez de usar a memória
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > bloqueia o IP depois de muitas senhas erradas, mesmo trocando de conta
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > não devolve o token de nova senha e explica quando o e-mail não está configurado
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > grava o pedido de nova senha antes de responder e não espera a busca da conta nem o Resend
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > o pedido gera o link só como SHA-256, e conta só do Google recebe o link da primeira senha
+stderr | server/localAuth.test.ts > Cadastro, login e e-mails da conta > confirma o e-mail pelo link e recusa link vencido
+[Email] Envio ignorado (Resend não configurado): "Bem-vindo ao Truco Tchê, tchê!".
+
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > nova senha pelo link: procura pelo hash e derruba os sockets
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > limita os pedidos de nova senha para o mesmo e-mail
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > confirma o e-mail pelo link e recusa link vencido
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > não reenvia a confirmação para quem já confirmou
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > sai de todos os aparelhos: sobe a versão das sessões e apaga o cookie deste
+ ✓ server/localAuth.test.ts > Cadastro, login e e-mails da conta > assina a nova sessão com a versão atual da conta
+ ✓ server/localAuth.test.ts > isEmailVerified > vale só para quem confirmou pelo link, com a mesma regra para conta local e do Google
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > carrossel troca a cada 25 segundos, a contagem é de 5 e a lista vale 30s
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > só aceita link e mídia https
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > descarta patrocinador sem imagem válida
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > conta 5, 4, 3, 2, 1 pelo relógio e só depois começa a partida
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > reconexão no meio mostra só o que falta
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > cancelar a contagem não começa a partida
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > online conta pelo horário do servidor, mesmo com relógio do aparelho errado
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógio do servidor: mede ida e volta e desconta metade
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > evento atrasado na rede conta só o que sobra, pelo relógio acertado
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > barra de tempo na liberação mostra o prazo real do servidor, não 30s inventados
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > primeira mão espera a lista até o limite; falha ou demora começa sem anúncio
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > carrossel percebe mudança em qualquer campo público
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > busca da lista pendurada falha no prazo; a que responde passa
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógio: resposta de conexão anterior é descartada e a conexão nova começa do zero
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > partida aberta antes da primeira medida: a contagem é acertada quando a medida chega
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógios locais diferentes: com a diferença medida, sobra o mesmo tempo para todos
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > sem medida do relógio, o que falta diminui desde a chegada do evento
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógio sem resposta nenhuma: 3 tentativas com prazo e nada fica esperando
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógio: tentativa sem resposta no prazo não trava as outras; resposta atrasada ainda conta se for a melhor
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > relógio: conexão nova no meio de uma tentativa pendente não deixa a antiga seguir
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > barra da liberação sem medida do relógio: redesenha uma vez, na hora, e não se remarca para sempre
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > barra da liberação: medida do relógio no meio acerta a hora; cancelada não redesenha
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > socket encerrado de vez sai do registro; queda com reconexão fica
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > aposentadoria do runtime (old.off() e depois old.disconnect()) solta o socket, mesa após mesa
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > sorteio da partida contra a máquina respeita o peso, sem vantagem pro primeiro da lista
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > carrossel lateral não cobre carta nem botão
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > valor do patrocínio em reais vira centavos
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > plano ouro aparece 3x, prata 2x e bronze 1x, intercalados
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > CNPJ e CPF aparecem formatados
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > data do aviso de vencimento é a de Brasília
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > métrica que falhou não vira zero clique
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > avisa patrocínio ativo que vence em até 7 dias
+ ✓ client/src/game/sponsorSlots.test.ts > espaços de patrocinador > lê os dados do patrocinador e recusa formato errado
+stdout | server/tournamentRound.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentRound.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:27698) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > dois envios simultâneos da final: uma partida, um avanço, um prêmio
+[Database] Pool conectado com sucesso
+
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > dois envios simultâneos da final: uma partida, um avanço, um prêmio
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > reenvio depois (resposta perdida) é reconhecido sem gravar de novo
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > reenvio com placar diferente é conflito e não grava
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > rodada fora de ordem é conflito e não grava
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > outro usuário não grava no torneio
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > torneio abandonado recusa rodada nova
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: reenvio com a mesma identidade devolve a mesma chave; outra identidade com o mesmo nome cria outra
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: o mesmo requestId em duas conexões ao mesmo tempo cria uma chave só, com um ID e um torneio ativo
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: X, depois Y, depois um reenvio atrasado de X devolve o ID original de X e mantém Y ativa
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: falha entre o abandono e a inserção desfaz tudo e o torneio anterior continua ativo
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: uma criação mais antiga do mesmo aparelho que chega depois da mais nova é recusada e não abandona a nova
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: reenvio de X com sequência nova registra a sequência; um Y intermediário atrasado é recusado e X continua ativa
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > atualização das rodadas da chave não sobrescreve a identidade nem a sequência registrada
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startAI e startBracket: uma criação de chave mais antiga que chega depois do Piquetes é recusada e não o abandona
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startAI: um Piquetes mais antigo que chega depois de uma chave mais nova do mesmo aparelho é recusado e não a abandona
+ ✓ server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > startBracket: a ordem vale por aparelho; outro aparelho da mesma conta não é recusado pela numeração do primeiro
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 1: Envido aceito somado mais de uma vez > Enter repetido durante a revelação soma o Envido uma vez só
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 1: Envido aceito somado mais de uma vez > a repetição também não duplica a contagem de estatísticas do envido
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 1: Envido aceito somado mais de uma vez > o Envido recusado repetido também vale uma vez só
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 1: Envido aceito somado mais de uma vez > a revelação que sobra de uma mão encerrada não soma pontos na mão seguinte
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 1: Envido aceito somado mais de uma vez > a revelação que sobra de uma partida anterior não soma pontos na partida nova
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > F depois do fim da partida não canta Flor
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > F no jogo, com Flor e a vez do jogador, continua cantando Flor
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > F fora da vez do jogador (a máquina negociando) não canta Flor
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > com a partida encerrada, a Flor não cria uma segunda partida nem soma de novo vitórias e XP
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > o fim da partida é idempotente mesmo que a fase seja mexida depois dele
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 2: a tecla F e a Flor depois do fim da partida > uma partida nova (estado novo) pode terminar normalmente depois de uma encerrada
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 3 (proteção): temporizadores de mãos e partidas anteriores > correr do Truco distribui a mão seguinte uma vez, no prazo
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 3 (proteção): temporizadores de mãos e partidas anteriores > a mão seguinte marcada por uma partida anterior não é distribuída sobre a partida nova
+ ✓ client/src/game/motorDefeitos.test.ts > defeito 3 (proteção): temporizadores de mãos e partidas anteriores > a mão seguinte marcada duas vezes na mesma mão é distribuída uma vez só
+ ✓ client/src/game/motorDefeitos.test.ts > auditoria rodada 2: Flor idempotente e temporizadores internos da IA > P2-23-04: a Flor aceita uma vez só, e nada muda a pontuação depois do fim da partida
+ ✓ client/src/game/motorDefeitos.test.ts > auditoria rodada 2: Flor idempotente e temporizadores internos da IA > P2-23-04: depois do fim, nem a Flor nem a resposta da IA mexem na pontuação
+ ✓ client/src/game/motorDefeitos.test.ts > auditoria rodada 2: Flor idempotente e temporizadores internos da IA > P2-23-04: a resposta da IA só vale na fase de Flor, com a vez da IA
+ ✓ client/src/game/motorDefeitos.test.ts > auditoria rodada 2: Flor idempotente e temporizadores internos da IA > P2-23-06: a jogada da IA agendada numa mão não age sobre a mão seguinte
+ ✓ client/src/game/motorDefeitos.test.ts > auditoria rodada 2: Flor idempotente e temporizadores internos da IA > P2-23-06: a jogada da IA agendada antes de restaurar a partida não age sobre a partida restaurada
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas no online > depois de recarregar na 1ª vaza, a vaza seguinte continua sendo a 2ª (P2-15-01)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas no online > numera as vazas guardadas pelo número de cada uma
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas no online > não leva vazas de uma sala ou de uma mão para outra (P3-15-01)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas no online > nas duplas, a vaza entra no histórico assim que o resultado chega, sem redesenhar a mesa (P2-15-02)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > mesma sala, mesmo jogador mão e mesma vira, mas mãos no meio que não foram vistas: descarta (com o aviso de reconexão)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > mesma sala, mesmo jogador mão e mesma vira, mas mãos no meio que não foram vistas: descarta (sem aviso, logo depois da queda)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > sincronização com placar diferente do último estado visto também descarta
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > sincronização adiantada com a mão recém-encerrada mantém as vazas da mão (P3-17-17)
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > mão encerrada com placar novo não passa sem conferência depois de uma queda
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > mão encerrada com placar novo não passa sem conferência na reconexão
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > mão encerrada com placar novo não passa sem conferência com duas vazas a mais
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > vaza guardada com resultado diferente do que o servidor diz: descarta
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > carta de uma vaza guardada que está na mão, na vira ou na mesa agora: é de outra mão e descarta
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > reconexão na mesma mão mantém as vazas que conferem e numera certo
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > ao vivo, a mão inteira fica no histórico até a próxima distribuição
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > troca de sala começa sem vazas
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > nas duplas, a última vaza guardada precisa conferir com a que o servidor manda
+ ✓ client/src/game/onlineTricks.test.ts > histórico das vazas numa retomada de estado (P3-15-01 residual) > o runtime sincroniza o histórico a cada estado, marca a queda e limpa ao começar partida
+ ✓ client/src/game/onlineTricks.test.ts > cartas, assentos, faixa e script das cartas > só esconde a legenda nas mesas novas, e ela volta se a imagem falhar (P2-15-04)
+ ✓ client/src/game/onlineTricks.test.ts > cartas, assentos, faixa e script das cartas > diz ao leitor de tela quem é mão e quem está na vez nas duplas (P3-15-03)
+ ✓ client/src/game/onlineTricks.test.ts > cartas, assentos, faixa e script das cartas > a faixa do Truco online quebra a linha com nome comprido (P3-15-02)
+ ✓ client/src/game/onlineTricks.test.ts > cartas, assentos, faixa e script das cartas > o script das cartas não envia nada nem reescreve o manifesto com o CloudFront (P3-15-04)
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > onde reading-flow funciona, não mexe em nada nem escuta nada
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no celular, a barra vai para depois do corpo, como se vê na tela
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no computador, a barra fica antes do Pilas, como se vê na tela
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > acompanha a largura da tela, sem copiar nem perder nada
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > ao desligar, tira o ouvinte e devolve a barra ao lugar do HTML
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > quem estava com o foco na barra continua com ele depois da mudança de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > navegadores antigos, que só têm addListener, também funcionam
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > não lança erro sem raiz, sem matchMedia, sem a Home ou com a Home pela metade
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > detecta reading-flow pelo CSS.supports e trata falha como sem suporte
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > a largura de corte é a mesma do CSS do computador
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > a ordem esperada pelos testes é a das áreas do CSS, no celular, no celular estreito, no computador e na tela larga
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o "Mais do Pago" sobe para baixo do perfil no computador e volta ao fim no celular
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > no celular o corpo fica como no HTML e a barra vai para o fim
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > cruzar 1024px várias vezes não copia nem perde nenhum nó
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > onde reading-flow funciona o corpo também fica como está
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > ao desligar, o corpo volta à ordem do HTML e a barra ao lugar do computador
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > quem estava com o foco no "Mais do Pago" continua com ele depois da mudança de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > sem o "Mais do Pago" na Home, só a barra de atalhos muda de lugar
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > um bloco que falha não impede o outro de ser reposicionado
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o CSS do computador lê o corpo por colunas, como o módulo reposiciona
+ ✓ client/src/game/homeFocusOrder.test.ts > ordem do Tab sem reading-flow > o módulo não usa tabindex nem cria elemento
+stdout | server/authRodada4.comportamento.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.comportamento.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+Sat, 05 Dec 2026 16:19:09 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 16:19:09 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+(node:27794) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: a mesma volta do Google repetida (mesmo state e cookies) não abre sessão de novo
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: a mesma volta do Google repetida (mesmo state e cookies) não abre sessão de novo
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: pedido de vínculo de outra ida (nonce do state diferente) não liga
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: provedor que não é o Google não liga, mesmo com pedido válido
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: endereço de retorno fora da configuração do servidor é recusado
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-02: local → Google → local: o cookie original não volta a valer, e o socket antigo cai no vínculo
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-08: senha trocada no meio do login com o PIN: o link de troca não sai
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-11: Resend fora por mais de 15 minutos: o link que finalmente sai ainda funciona
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-11: pedido antigo retomado depois de um pedido mais novo: não manda link morto nem marca como enviado
+[Auth] Pedido de nova senha #73 terminado sem envio (newer_request).
+
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-11: pedido antigo retomado depois de um pedido mais novo: não manda link morto nem marca como enviado
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-12: o Google informa outro e-mail na volta: a confirmação e os links anteriores deixam de valer
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-12: e-mail trocado enquanto a fila prepara o envio: nada vai para o endereço antigo
+[Auth] Pedido de nova senha #75 terminado sem envio (email_changed).
+
+ ✓ server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-12: e-mail trocado enquanto a fila prepara o envio: nada vai para o endereço antigo 322ms
+stdout | server/authRodada6.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada6.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:27997) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > sessão válida: autentica e grava o último acesso pelo id, sem criar linha
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > sessão válida: autentica e grava o último acesso pelo id, sem criar linha
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > vínculo entre a leitura da conta e o último acesso: o openId local antigo não é recriado e o cookie não passa
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > desvínculo entre a leitura da conta e o último acesso: o openId do Google não é recriado e o cookie não passa
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > cookie de uma identidade que não existe mais (Google depois do desvínculo): recusado, sem perguntar ao login externo e sem criar conta
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > pedidos HTTP com o cookie antigo ao mesmo tempo que o vínculo: nenhum openId antigo recriado, nenhum cookie revogado volta
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > pedidos HTTP com o cookie do Google ao mesmo tempo que o desvínculo: o Google não volta e o cookie dele não vale
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > sair de todos no meio da validação: o cookie que estava sendo validado não passa
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > prazo vencido antes do fim, sem ninguém retomar: o worker não fecha o pedido
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > prazo vencido antes da nova tentativa, sem ninguém retomar: o worker não remarca o pedido
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > prazo vence durante o envio: o worker não fecha, e quem retoma envia o mesmo link (mesma chave)
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > falha no envio com o prazo vencido: não remarca; o pedido volta a ficar disponível sem espera
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > muitas instâncias pegando ao mesmo tempo: cada tentativa concedida é única e é a gravada no banco
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > nova senha pedida na tela, contas diferentes ao mesmo tempo: sem impasse
+ ✓ server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P2-17-11: posse da fila em todas as etapas > troca do PIN, contas diferentes ao mesmo tempo: sem impasse
+stdout | server/authRodada7.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada7.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:28103) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > PIN antes da nova senha: o link do e-mail continua valendo e, usado, derruba o da troca do PIN
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > PIN antes da nova senha: o link do e-mail continua valendo e, usado, derruba o da troca do PIN 507ms
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > nova senha antes do PIN: o PIN não entra, não emite link e o link do e-mail não se repete
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > PIN conferido antes da nova senha e emitido depois dela: a emissão recusa a credencial substituída
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > troca do PIN usada primeiro: o link do e-mail deixa de valer e a retomada do pedido não reenvia
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > troca do PIN emitida depois do pedido do e-mail: a retomada do pedido reaproveita o mesmo link, que segue valendo
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > troca do PIN emitida antes do pedido do e-mail: o link do e-mail sai e derruba o da troca do PIN
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com o PIN entre o pedido do e-mail e a emissão do link: o e-mail sai mesmo assim
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com o PIN no meio da nova senha (link conferido, senha ainda não gravada): a nova senha vale mesmo assim
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > nova senha inteira no meio do login com o PIN (PIN conferido, link ainda não emitido): o login é recusado e não sobra link
+stdout | server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com PIN e nova senha ao mesmo tempo (40 vezes): a nova senha sempre vale e nenhum link sobra
+[P3-17-19] 40 rodadas: link do PIN emitido antes da troca em 19, PIN recusado em 21
+
+ ✓ server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com PIN e nova senha ao mesmo tempo (40 vezes): a nova senha sempre vale e nenhum link sobra 11345ms
+stdout | server/authEmailSessions.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authEmailSessions.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/authEmailSessions.test.ts > E-mail pelo Resend > sem chave não envia, avisa no log e devolve not_configured
+ ✓ server/authEmailSessions.test.ts > E-mail pelo Resend > envia com remetente e resposta configurados e a chave no cabeçalho
+ ✓ server/authEmailSessions.test.ts > E-mail pelo Resend > devolve send_failed quando o Resend recusa ou a rede cai
+ ✓ server/authEmailSessions.test.ts > E-mail pelo Resend > escapa o nome do jogador no HTML do e-mail
+ ✓ server/authEmailSessions.test.ts > Limite de tentativas > bloqueia ao atingir o limite e libera quando a janela vence
+ ✓ server/authEmailSessions.test.ts > Limite de tentativas > usa o endereço acrescentado pelo proxy, não o que o navegador inventa
+ ✓ server/authEmailSessions.test.ts > Limite por IP fora da produção > só dispensa a própria máquina, e só em desenvolvimento
+ ✓ server/authEmailSessions.test.ts > Versão das sessões > grava a versão no cookie e trata cookies antigos como versão 0
+ ✓ server/authEmailSessions.test.ts > Versão das sessões > só aceita a sessão da versão atual da conta
+ ✓ server/authEmailSessions.test.ts > Endereços usados nos e-mails > ignora o Resend falso em produção
+ ✓ server/authEmailSessions.test.ts > Endereços usados nos e-mails > aceita só https com a origem do site; http só para localhost fora da produção
+ ✓ server/authEmailSessions.test.ts > Endereços usados nos e-mails > o e-mail da primeira senha tem assunto e texto próprios
+ ✓ server/authEmailSessions.test.ts > Login pelo Google com o e-mail de uma conta local > o mesmo e-mail nunca basta: sem pedido de vínculo do dono logado, recusa, seja qual for o provedor
+ ✓ server/authEmailSessions.test.ts > Login pelo Google com o e-mail de uma conta local > liga só com pedido e sessão da mesma conta, na mesma versão, e e-mail confirmado no Truco Tchê
+ ✓ server/authEmailSessions.test.ts > Login pelo Google com o e-mail de uma conta local > sem conta local, ou conta já ligada, nada muda
+ ✓ server/authEmailSessions.test.ts > Limites guardados fora da memória > usa o contador compartilhado e guarda só o hash do IP ou do e-mail
+ ✓ server/authEmailSessions.test.ts > Limites guardados fora da memória > fora da produção, com o banco fora do ar, cai no contador em memória
+stderr | server/authEmailSessions.test.ts > Sockets com sessão encerrada > recusa o evento de um socket cuja sessão foi encerrada, com o código session_revoked
+[Socket] Requisição inválida em play_card: Sua sessão foi encerrada. Entre de novo para continuar.
+
+ ✓ server/authEmailSessions.test.ts > Sockets com sessão encerrada > recusa o evento de um socket cuja sessão foi encerrada, com o código session_revoked
+ ✓ server/authEmailSessions.test.ts > Sockets com sessão encerrada > os eventos do mesmo socket começam na ordem em que chegaram, mesmo com a checagem lenta
+ ✓ server/authEmailSessions.test.ts > Sockets com sessão encerrada > o próprio login do socket não passa pela checagem
+ ✓ server/authEmailSessions.test.ts > Sockets com sessão encerrada > confere a versão no banco: vale a atual, cai a antiga e cai conta apagada
+stdout | server/socketSerializacaoSala.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketSerializacaoSala.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade)
+[Socket.io] Multiplayer server initialized
+
+(node:29327) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Database] Pool conectado com sucesso
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Connected: wgeY17cwCIHabPA1AAAB
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Loopback development auth for socket wgeY17cwCIHabPA1AAAB, userId: 2322
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Connected: A8m4I4SE3zEsWeFOAAAD
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Loopback development auth for socket A8m4I4SE3zEsWeFOAAAD, userId: 2323
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Room FWA9 created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Jogador convidado joined room FWA9
+[Socket] Room FWA9 now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[startGame] code=FWA9, room exists=true, guestSocket=A8m4I4SE3zEsWeFOAAAD
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[startGame] Starting game in room FWA9
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Connected: _cX55MUt5RTu4LCiAAAF
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Loopback development auth for socket _cX55MUt5RTu4LCiAAAF, userId: 2324
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Connected: 3UqbJqvAfDOUHbTyAAAH
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem 1490ms
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Loopback development auth for socket 3UqbJqvAfDOUHbTyAAAH, userId: 2325
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Room 8MXP created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Jogador convidado joined room 8MXP
+[Socket] Room 8MXP now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[startGame] code=8MXP, room exists=true, guestSocket=3UqbJqvAfDOUHbTyAAAH
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[startGame] Starting game in room 8MXP
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Connected: otf43ZuT1JUBlt1AAAAJ
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Loopback development auth for socket otf43ZuT1JUBlt1AAAAJ, userId: 2326
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco 1431ms
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Connected: 5YCqR8PwGMDbGbSOAAAL
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Loopback development auth for socket 5YCqR8PwGMDbGbSOAAAL, userId: 2327
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Room SHCA created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Jogador convidado joined room SHCA
+[Socket] Room SHCA now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[startGame] code=SHCA, room exists=true, guestSocket=5YCqR8PwGMDbGbSOAAAL
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[startGame] Starting game in room SHCA
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Connected: de_U2zaijl4z_d2tAAAN
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Loopback development auth for socket de_U2zaijl4z_d2tAAAN, userId: 2328
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco 1392ms
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Connected: uyuTYUP0Z8etiX1lAAAP
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Loopback development auth for socket uyuTYUP0Z8etiX1lAAAP, userId: 2329
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Room 38XW created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Jogador convidado joined room 38XW
+[Socket] Room 38XW now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[startGame] code=38XW, room exists=true, guestSocket=uyuTYUP0Z8etiX1lAAAP
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[startGame] Starting game in room 38XW
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Connected: RLY54R2DiM6POFVWAAAR
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Loopback development auth for socket RLY54R2DiM6POFVWAAAR, userId: 2330
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido 1386ms
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Connected: rBnS4WzEqFuXaO7jAAAT
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Loopback development auth for socket rBnS4WzEqFuXaO7jAAAT, userId: 2331
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Room RREE created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Jogador convidado joined room RREE
+[Socket] Room RREE now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[startGame] code=RREE, room exists=true, guestSocket=rBnS4WzEqFuXaO7jAAAT
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[startGame] Starting game in room RREE
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Connected: mmIMSlEnvbThpmOpAAAV
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Loopback development auth for socket mmIMSlEnvbThpmOpAAAV, userId: 2332
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo 1187ms
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Connected: bySSp2xN4_F1epMOAAAX
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Loopback development auth for socket bySSp2xN4_F1epMOAAAX, userId: 2333
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Room 4KKX created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Jogador convidado joined room 4KKX
+[Socket] Room 4KKX now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[startGame] code=4KKX, room exists=true, guestSocket=bySSp2xN4_F1epMOAAAX
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[startGame] Starting game in room 4KKX
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Connected: NNW3vCUb-QXehracAAAZ
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Loopback development auth for socket NNW3vCUb-QXehracAAAZ, userId: 2334
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce 1183ms
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Connected: WWj8YOGiSyCikK1vAAAb
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Loopback development auth for socket WWj8YOGiSyCikK1vAAAb, userId: 2335
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Room A88B created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Jogador convidado joined room A88B
+[Socket] Room A88B now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[startGame] code=A88B, room exists=true, guestSocket=WWj8YOGiSyCikK1vAAAb
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[startGame] Starting game in room A88B
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade)
+[Socket] Disconnected: wgeY17cwCIHabPA1AAAB from room FWA9
+[Socket] Disconnected: A8m4I4SE3zEsWeFOAAAD from room FWA9
+[Socket] Disconnected: _cX55MUt5RTu4LCiAAAF from room 8MXP
+[Socket] Disconnected: 3UqbJqvAfDOUHbTyAAAH from room 8MXP
+[Socket] Disconnected: otf43ZuT1JUBlt1AAAAJ from room SHCA
+[Socket] Disconnected: 5YCqR8PwGMDbGbSOAAAL from room SHCA
+[Socket] Disconnected: de_U2zaijl4z_d2tAAAN from room 38XW
+[Socket] Disconnected: uyuTYUP0Z8etiX1lAAAP from room 38XW
+[Socket] Disconnected: RLY54R2DiM6POFVWAAAR from room RREE
+[Socket] Disconnected: rBnS4WzEqFuXaO7jAAAT from room RREE
+[Socket] Disconnected: mmIMSlEnvbThpmOpAAAV from room 4KKX
+[Socket] Disconnected: bySSp2xN4_F1epMOAAAX from room 4KKX
+[Socket] Disconnected: NNW3vCUb-QXehracAAAZ from room none
+[Socket] Disconnected: WWj8YOGiSyCikK1vAAAb from room A88B
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga 1188ms
+stderr | server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > recusa toda jogada antes da liberação, em 1x1 e duplas, e libera depois
+[Socket] Requisição inválida em play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em raise_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em fold_hand: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_action: A partida começa quando a contagem do patrocinador terminar.
+
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > marca a liberação no estado e empurra o relógio da primeira vez
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > recusa toda jogada antes da liberação, em 1x1 e duplas, e libera depois
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > game_started e game_state levam a hora de liberação só durante a contagem
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > sem patrocinador valendo, nada de contagem nem espera
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > escolhe quem aparece no servidor, com peso 3/2/1 e sem vantagem para o primeiro da lista
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > campanha que termina hoje no horário de Brasília ainda vale à noite (UTC já virou o dia)
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > marca a liberação depois da consulta ao banco: consulta lenta não come os 5s
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > gravação lenta empurra a liberação para frente, nunca para trás
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > holdUntil marca o prazo como provisório; sem patrocinador não marca
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > finalizeRelease tira a marca e empurra a liberação só se a gravação demorou
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > estado já fechado (ou sem patrocinador): não grava nada
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > fecha com uma gravação; o devolvido é igual ao banco (versão + 1)
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > outra instância fechou primeiro: adota o prazo dela, sem gravar por cima
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > partida encerrada no meio (alguém saiu): devolve o status encerrado, não reabre
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > número de tentativas é limitado; se continuar provisório, lança
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > prazo provisório: só é publicado depois de fechado no banco > falha ao gravar ou ao reler: o erro sobe
+ ✓ server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > responde a hora do servidor para o navegador acertar o relógio
+ ✓ shared/gameEngine.test.ts > Game Engine > creates a valid initial game state
+ ✓ shared/gameEngine.test.ts > Game Engine > deals 3 cards to each player (pure function returns new state)
+ ✓ shared/gameEngine.test.ts > Game Engine > cards have valid properties
+ ✓ shared/gameEngine.test.ts > Game Engine > devolve a vez a quem chamou Truco após o Retruco
+ ✓ shared/gameEngine.test.ts > Game Engine > allows playing a card when it is the player's turn
+ ✓ shared/gameEngine.test.ts > Game Engine > keeps both cards of a resolved trick available for the visual result
+ ✓ shared/gameEngine.test.ts > Game Engine > rejects playing a card when it is not the player's turn
+ ✓ shared/gameEngine.test.ts > Game Engine > handles truco call correctly (returns new state)
+ ✓ shared/gameEngine.test.ts > Game Engine > handles truco accept correctly
+ ✓ shared/gameEngine.test.ts > Game Engine > rejects retries of card, Truco call and Truco acceptance
+ ✓ shared/gameEngine.test.ts > Game Engine > handles truco refuse correctly
+ ✓ shared/gameEngine.test.ts > Game Engine > handles fold correctly
+ ✓ shared/gameEngine.test.ts > Game Engine > allows a player to fold their own hand outside the current turn
+ ✓ shared/gameEngine.test.ts > Game Engine > getPlayerView hides opponent cards
+ ✓ shared/gameEngine.test.ts > Game Engine > TRUCO_POINTS has correct values (1, 2, 3, 4)
+ ✓ shared/gameEngine.test.ts > Game Engine > plays a full hand (up to 3 rounds)
+ ✓ shared/gameEngine.test.ts > Game Engine > não deixa a semente da partida prever as cartas da mão
+ ✓ shared/gameEngine.test.ts > Game Engine > embaralha com uma chamada segura por troca, sem semente
+ ✓ shared/gameEngine.test.ts > Game Engine > descarta valores que dariam viés no resto da divisão
+ ✓ shared/gameEngine.test.ts > Game Engine > distribui as cartas de forma uniforme 1177ms
+ ✓ shared/gameEngine.test.ts > Game Engine > aceita uma distribuição controlada nos testes de regras
+ ✓ shared/gameEngine.test.ts > Game Engine > não mostra a Flor nem o Envido do adversário antes da hora
+ ✓ shared/gameEngine.test.ts > Game Engine > rejects an AFK turn after the configured timeout
+ ✓ shared/gameEngine.test.ts > Game Engine > blocks Envido after the first card is played
+ ✓ shared/gameEngine.test.ts > Game Engine > keeps Envido and Flor unavailable when the next trick starts
+ ✓ shared/gameEngine.test.ts > Game Engine > awards an Envido tie to the hand player
+ ✓ shared/gameEngine.test.ts > Game Engine > ends the game when accepted Envido reaches the target
+ ✓ shared/gameEngine.test.ts > Game Engine > allows and resolves a counter-flor sequence
+stdout | server/authRodada3.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/authRodada3.test.ts > P1-17-02: sessão dos sockets > lê a versão no banco a cada evento: a revogação vale já no evento seguinte, sem esperar cache
+ ✓ server/authRodada3.test.ts > P1-17-02: sessão dos sockets > banco sem resposta (null ou erro): "unverifiable", nunca passa como sessão válida
+ ✓ server/authRodada3.test.ts > P1-17-02: sessão dos sockets > o guard recusa o evento com session_unverifiable quando a sessão não pode ser conferida
+ ✓ server/authRodada3.test.ts > P2-17-03: limites em produção e devolução por janela > em produção, sem o contador compartilhado, recusa (não cai para a memória)
+ ✓ server/authRodada3.test.ts > P2-17-03: limites em produção e devolução por janela > a reserva leva a janela: a devolução vai para o banco com essa janela, e recusa não devolve nada
+ ✓ server/authRodada3.test.ts > P2-17-03: limites em produção e devolução por janela > na memória, devolver uma reserva de janela vencida não desconta tentativas da janela nova
+ ✓ server/authRodada3.test.ts > P2-17-11: fila de nova senha > o link e a chave de idempotência são os mesmos em todas as tentativas do mesmo pedido
+ ✓ server/authRodada3.test.ts > P2-17-11: fila de nova senha > Resend fora: devolve à fila com espera crescente e desiste na 5ª tentativa, apagando o e-mail
+ ✓ server/authRodada3.test.ts > P2-17-11: fila de nova senha > erro no meio (banco) também volta para a fila; e-mail sem conta termina sem enviar
+ ✓ server/authRodada3.test.ts > P3-17-14: timeout do Resend > um Resend que não responde é abandonado no prazo e vira send_failed
+ ✓ server/authRodada3.test.ts > P2-17-08: PIN antigo no login > a regra da senha atual nunca aceita o PIN de 6 dígitos
+ ✓ server/authRodada3.test.ts > P2-17-08: PIN antigo no login > PIN certo não abre sessão: devolve um link de troca de uso único, sem depender de e-mail
+ ✓ server/authRodada3.test.ts > P2-17-08: PIN antigo no login > PIN errado continua com a mesma resposta de senha errada
+stdout | server/authRodada3.comportamento.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.comportamento.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+Sat, 05 Dec 2026 16:19:40 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 16:19:40 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+(node:30440) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P1-17-01: volta do Google com o e-mail de uma conta local, sem pedido do dono logado, não liga nem entra
+[Database] Pool conectado com sucesso
+
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P1-17-01: volta do Google com o e-mail de uma conta local, sem pedido do dono logado, não liga nem entra
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P1-17-02: a revogação vale no evento seguinte, sem cache
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-03: o login certo não apaga as senhas erradas dos outros pedidos
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-06: emissão e consumo de links da mesma conta ao mesmo tempo não dão impasse 1378ms
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-08: a migração 0027 não apaga senhas nem derruba sessões; o PIN não abre sessão direto
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-11: o pedido de nova senha fica gravado no banco antes da resposta
+ ✓ server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-12: entrar pelo Google não conta como e-mail confirmado; trocar o e-mail invalida o link de nova senha
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_room sem dados como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_room com null como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_room com texto como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_room com número no código como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_room com código vazio como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa spectate sem dados como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa play_card sem carta como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa play_card com carta numérica como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_tournament com id em texto como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa join_tournament com id negativo como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa create_tournament sem nome como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa auth sem usuário como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa chat_msg sem texto como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa chat_msg com texto numérico como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa chat_msg com texto vazio como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa quick_chat com null como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa quick_chat sem frase como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa quick_chat com frase fora da lista como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa quick_chat com frase em texto como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > recusa chat_history com cursor negativo como erro de validação
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > dá a mensagem de cada evento
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > aceita eventos opcionais sem dados e entrega um objeto vazio
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > não mexe nos eventos sem regra
+ ✓ server/socketGuard.test.ts > dados dos eventos de socket > aceita os dados que o jogo envia
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > responde pelo callback com o motivo da validação, sem chamar o handler
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > emite request_error quando o evento inválido chega sem callback
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > separa erro interno de erro de validação e não expõe o erro interno
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > responde uma vez só, mesmo quando o handler responde e depois falha
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > não derruba o processo quando o callback do cliente lança
+ ✓ server/socketGuard.test.ts > resposta aos eventos de socket > entrega o objeto vazio ao handler de evento opcional
+ ✓ server/socketGuard.test.ts > erros dos handlers > leva a recusa por regra do jogo ao jogador, com o código game_rule
+ ✓ server/socketGuard.test.ts > erros dos handlers > emite request_error para a recusa por regra quando não há callback
+ ✓ server/socketGuard.test.ts > erros dos handlers > trata como interno o erro do banco relançado pelo handler, com e sem callback
+ ✓ server/socketGuard.test.ts > erros dos handlers > não confunde um Error comum com recusa de regra
+ ✓ server/socketGuard.test.ts > handlers do servidor de sockets > não devolvem mais a mensagem crua de uma exceção ao jogador
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > a recusa respondida pelo handler vira request_error quando o cliente não mandou callback
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > mantém o código mandado pelo handler e a mesma resposta pelo callback quando ele existe
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > sucesso sem callback não emite nada
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > nunca responde duas vezes: recusa seguida de exceção, ou duas recusas
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > handler que só recebe o callback, sem dados
+ ✓ server/socketGuard.test.ts > recusas funcionais sem callback (rodada 4) > não troca o primeiro argumento de eventos que não usam callback
+ ✓ server/pixWebhook.test.ts > localPixStatus > mapeia os status do Mercado Pago
+ ✓ server/pixWebhook.test.ts > pixMismatch > aceita o pagamento que confere
+ ✓ server/pixWebhook.test.ts > pixMismatch > recusa identificador, moeda e valor diferentes ou ausentes
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > consulta a API e grava o pagamento com assinatura válida
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 401 para assinatura inválida e não consulta a API
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 401 sem cabeçalho de assinatura
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 503 em produção sem o segredo do webhook
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 sem o token de acesso, para o Mercado Pago reenviar
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 quando a API falha
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 quando a API não responde a tempo e cancela a consulta
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > não cancela a consulta que responde dentro do prazo
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > usa o identificador da URL, que é o assinado, quando o corpo não traz outro
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > recusa URL e corpo com identificadores diferentes, sem consultar nem gravar
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > sem segredo fora de produção, ainda recusa identificadores divergentes ou inválidos
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 e não grava quando a API devolve outro pagamento
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 para resposta inválida da API
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > responde 500 quando o banco falha, para o aviso voltar
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > ignora avisos que não são de pagamento
+ ✓ server/pixWebhook.test.ts > webhook do Mercado Pago > repassa valor e moeda divergentes para a conferência, sem creditar aqui
+ ✓ server/pixWebhook.test.ts > canonicalPaymentId > aceita URL, corpo ou os dois iguais
+ ✓ server/pixWebhook.test.ts > canonicalPaymentId > recusa divergência, ausência, tipo e formato inválidos
+stdout | server/socketRodada7.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada7.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:30739) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > jogada gravada por X antes do tempo esgotado de Y: o tempo de Y perde a versão e a cópia de Y fica com a jogada
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > jogada gravada por X antes do tempo esgotado de Y: o tempo de Y perde a versão e a cópia de Y fica com a jogada
+ ✓ server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > fim gravado por X e tempo esgotado de Y com outro resultado: o banco não muda e Y fica com o fim gravado
+ ✓ server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > o mesmo fim em X e em Y: uma gravação só, e Y adota a obrigação gravada
+ ✓ server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > marca de retorno de Y entre duas mãos: X perde a versão ao distribuir, adota a mão encerrada e a próxima gravação segue sobre ela
+stdout | server/socketRodada9.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada9.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:30770) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > individual, depois coletiva: o outro jogador recebe uma vez e quem pediu não repete
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > individual, depois coletiva: o outro jogador recebe uma vez e quem pediu não repete
+ ✓ server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > coletiva, depois individual: a mesma conexão não repete, e uma conexão nova recebe de novo
+ ✓ server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > concorrência entre os caminhos: cada conexão recebe o fim exatamente uma vez
+ ✓ server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > quem não jogou a partida não recebe nada pelo caminho individual
+ ✓ server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > nada é gravado nem liquidado por esses caminhos
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > o tempo esgotado só é avisado depois de gravado sobre a versão lida
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > o tempo que a outra instância já gravou, igual e na versão seguinte, só é avisado; qualquer outro é descartado
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > a próxima mão readota a versão gravada e distribui de novo, em vez de parar entre as mãos
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > uma próxima mão marcada por sala nesta instância
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > o fim gravado por outra instância chega aos jogadores desta, uma vez, sem gravar resultado
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > a sala sem convidado só fecha se o banco ainda a tiver esperando
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: servidor > a cópia que recebe a partida gravada encerra a espera e retoma a próxima mão
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: cliente > pede a mesa que ocupa ao sincronizar, para receber o fim gravado por outra instância
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: cliente > lê o resultado com o papel da mesa que acabou, não o da mesa em que o jogador está agora
+ ✓ server/socketRodada7.test.ts > 1×1 entre instâncias: cliente > fecha a mesa anterior antes de sentar na próxima do campeonato
+stdout | server/authRodada4.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Socket.io] Multiplayer server initialized
+
+stderr | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Cleanup] Error during stale room cleanup: Error: Database not available
+    at db (/tmp/arena/r5/integ/server/socketServer.ts:35:17)
+    at cleanupStaleRooms (/tmp/arena/r5/integ/server/socketServer.ts:604:17)
+
+ ✓ server/authRodada4.test.ts > P1-17-01: state do login externo > o state continua sendo o endereço de retorno em Base64, com o nonce como fragmento tirado antes da troca
+ ✓ server/authRodada4.test.ts > P1-17-01: state do login externo > o cookie do nonce é assinado com chave própria e vence
+ ✓ server/authRodada4.test.ts > P1-17-01: state do login externo > origem de retorno: só a configuração do servidor (e localhost fora da produção)
+ ✓ server/authRodada4.test.ts > P1-17-01: state do login externo > provedor: só o Google conta para o vínculo
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > sessão encerrada: o socket sai das salas e da sala própria; nem transmissão nem mensagem privada chegam
+[Socket] Connected: iYaPAo3MJtzeI7fEAAAB
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > sessão encerrada: o socket sai das salas e da sala própria; nem transmissão nem mensagem privada chegam
+[Socket] Disconnected: iYaPAo3MJtzeI7fEAAAB from room none
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > banco fora: dentro do prazo nada muda; passado o prazo, os sockets são cortados como "unverifiable"
+[Socket] Connected: RdqHSwARkw1uj0rXAAAD
+
+ ✓ server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > sessão encerrada: o socket sai das salas e da sala própria; nem transmissão nem mensagem privada chegam
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > banco fora: dentro do prazo nada muda; passado o prazo, os sockets são cortados como "unverifiable"
+[Socket] Disconnected: RdqHSwARkw1uj0rXAAAD from room none
+
+ ✓ server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > banco fora: dentro do prazo nada muda; passado o prazo, os sockets são cortados como "unverifiable"
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > o banco volta antes do prazo: a contagem recomeça e ninguém cai
+[Socket] Connected: apQImAHRnX6fqExQAAAF
+
+stderr | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > o banco volta antes do prazo: a contagem recomeça e ninguém cai
+[Socket] Varredura de sessões sem banco: ECONNRESET
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Socket] Disconnected: apQImAHRnX6fqExQAAAF from room none
+
+ ✓ server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > o banco volta antes do prazo: a contagem recomeça e ninguém cai
+ ✓ server/googleLink.test.ts > OAuth callback account linking logic > should link Google to existing local account with same email
+ ✓ server/googleLink.test.ts > OAuth callback account linking logic > should NOT link if local account already has googleLinked=true
+ ✓ server/googleLink.test.ts > OAuth callback account linking logic > should NOT link if no local account exists with that email
+ ✓ server/googleLink.test.ts > OAuth callback account linking logic > should skip linking if userInfo has no email
+ ✓ server/googleLink.test.ts > unlinkGoogleAccount > should call db.unlinkGoogleAccount with the correct userId
+ ✓ server/googleLink.test.ts > unlinkGoogleAccount > should throw if db is not available
+ ✓ server/googleLink.test.ts > linkGoogleAccount > should call db.linkGoogleAccount with userId and googleOpenId
+ ✓ server/googleLink.test.ts > linkGoogleAccount > should preserve history by updating openId (not creating new user)
+ ✓ server/googleLink.test.ts > OAuth redirect URL with linked flag > should redirect to /?linked=google when account was linked
+ ✓ server/googleLink.test.ts > OAuth redirect URL with linked flag > should redirect to / when no linking occurred
+ ✓ server/onlineTournamentRules.test.ts > onlineTournamentRules > accepts only even 1×1 capacities from 2 through 64
+ ✓ server/onlineTournamentRules.test.ts > onlineTournamentRules > calculates enough rounds for non-power-of-two capacities
+ ✓ server/onlineTournamentRules.test.ts > onlineTournamentRules > draws every enrolled player exactly once in the opening matches
+ ✓ server/onlineTournamentRules.test.ts > findTournamentMatch: confronto de uma partida já jogada > acha pela sala, mesmo depois de a rodada ter avançado
+ ✓ server/onlineTournamentRules.test.ts > findTournamentMatch: confronto de uma partida já jogada > sem sala gravada, acha pelo par de jogadores, não só pelo vencedor
+ ✓ server/onlineTournamentRules.test.ts > findTournamentMatch: busca pelo par só em confrontos antigos (rodada 5) > não escolhe pelo par um confronto que tem outra sala
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > aplica o vencedor e só fecha a rodada quando todos os confrontos terminaram
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > nova tentativa legítima, com o mesmo vencedor: já aplicado, sem mudar nada
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > vencedor diferente do já gravado: inconsistente
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > chave ilegível ou malformada: inconsistente
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > sala que não existe na chave: inconsistente
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > jogadores que não são os do confronto da sala: inconsistente
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > confronto de outra rodada, ainda sem vencedor: inconsistente
+ ✓ server/onlineTournamentRules.test.ts > applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada 5) > folga ainda sem vencedor é avisada quando a rodada fecha
+ ✓ server/tournament.test.ts > getRoundName > returns 'Final' for 2 players
+ ✓ server/tournament.test.ts > getRoundName > returns 'Semifinal' for 4 players
+ ✓ server/tournament.test.ts > getRoundName > returns 'Quartas de Final' for 8 players
+ ✓ server/tournament.test.ts > getRoundName > returns 'Oitavas de Final' for 16 players
+ ✓ server/tournament.test.ts > getRoundName > returns a fallback for unusual sizes
+ ✓ server/tournament.test.ts > generateFirstRound > generates 2 matches for 4 players
+ ✓ server/tournament.test.ts > generateFirstRound > seeds top vs bottom: player[0] vs player[3], player[1] vs player[2]
+ ✓ server/tournament.test.ts > generateFirstRound > generates 4 matches for 8 players
+ ✓ server/tournament.test.ts > generateFirstRound > all matches start with no winner
+ ✓ server/tournament.test.ts > generateFirstRound > round name is Semifinal for 4 players
+ ✓ server/tournament.test.ts > isRoundComplete > returns false when no matches have winners
+ ✓ server/tournament.test.ts > isRoundComplete > returns false when only some matches have winners
+ ✓ server/tournament.test.ts > isRoundComplete > returns true when all matches have winners
+ ✓ server/tournament.test.ts > generateNextRound > returns null when fewer than 2 winners
+ ✓ server/tournament.test.ts > generateNextRound > generates a Final round from 2 semifinal winners
+ ✓ server/tournament.test.ts > generateNextRound > generates Semifinal from 4 quarterfinal winners
+ ✓ server/tournament.test.ts > getBracketChampion > returns the champion when the final is complete
+ ✓ server/tournament.test.ts > getBracketChampion > returns null when the final is not complete
+ ✓ server/tournament.test.ts > getBracketChampion > returns null when only the first round is complete
+stdout | server/socketRodada8.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada8.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:31188) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada8.mysql.test.ts > Rodada 8: entrega do fim gravado (MySQL real) > duas chamadas concorrentes entregam o fim gravado uma vez só
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada8.mysql.test.ts > Rodada 8: entrega do fim gravado (MySQL real) > duas chamadas concorrentes entregam o fim gravado uma vez só
+ ✓ server/socketRodada8.mysql.test.ts > Rodada 8: entrega do fim gravado (MySQL real) > uma chamada depois da entrega não repete o fim
+ ✓ server/socketRodada8.mysql.test.ts > Rodada 8: entrega do fim gravado (MySQL real) > sem fim gravado a entrega não marca nada e uma chamada seguinte ainda entrega
+stdout | server/authSecurity.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authSecurity.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:31207) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > limite no banco: 25 tentativas simultâneas, só 5 passam
+[Database] Pool conectado com sucesso
+
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > limite no banco: 25 tentativas simultâneas, só 5 passam
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > limite no banco: janela vencida recomeça a contagem; a devolução desconta da própria janela
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > 10 links de nova senha pedidos juntos: só o último fica valendo, e só como hash
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > 10 links de confirmação pedidos juntos: só o último fica valendo
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > o mesmo link de nova senha usado duas vezes ao mesmo tempo só vale uma
+ ✓ server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > conta só do Google cria a primeira senha pelo link do e-mail e continua ligada 366ms
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > keeps the full player hand responsive without clipping card containers
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > retains a resolved online trick with both cards and a visible winner result
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > deixa as cartas jogáveis acessíveis por Tab, Enter e Espaço e tira do foco as que não podem ser jogadas
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > mantém na mesa por assentos a última vaza concluída quando a mão termina no meio de outra vaza
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > tem a marcação das telas que o runtime abre
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > reconcilia rapidamente o estado persistido entre instâncias durante a espera e após ações
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > mantém a mesa com placar superior e controles laterais no desktop, preservando ações acessíveis no mobile
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > expõe uma auditoria objetiva para a mesa mobile com placar, ações, mão e vaza dentro do viewport
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > usa a coleção fornecida de avatares sem repetir os dois jogadores da mesma partida
+ ✓ server/gameplayVisualClient.test.ts > gameplay visual contract > mostra um indicador acessível de presença para o adversário
+stdout | server/socketRooms.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRooms.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > expõe apenas salas que aguardam um segundo jogador
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > filtra por modo, aposta virtual e região
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > conta jogadores autenticados únicos, não conexões duplicadas
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > expira uma sala somente após o prazo persistido de espera
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > preserva a reserva atômica da vaga de convidado
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > autoriza somente o amigo convidado em sala privada
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > usa invalidação em vez de transferir o Map local como lista global de salas
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > documenta o cenário de split-brain: uma instância sem a sala local não pode publicar uma lista global
+ ✓ server/socketRooms.test.ts > getWaitingRoomSummaries > reproduz a invisibilidade legada quando uma lista local vazia sobrescreve a visão do cliente
+stdout | server/admin.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/admin.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/admin.test.ts > sponsor.listActive (public) > returns an array of active sponsors without auth
+ ✓ server/admin.test.ts > sponsor admin procedures > rejects non-admin users from listAll
+ ✓ server/admin.test.ts > sponsor admin procedures > rejects unauthenticated users from listAll
+ ✓ server/admin.test.ts > sponsor admin procedures > allows admin to listAll sponsors
+ ✓ server/admin.test.ts > sponsor admin procedures > rejects create with invalid data
+ ✓ server/admin.test.ts > admin procedures > rejects non-admin users from matchStats
+ ✓ server/admin.test.ts > admin procedures > rejects unauthenticated users from matchStats
+ ✓ server/admin.test.ts > admin procedures > allows admin to get matchStats
+ ✓ server/admin.test.ts > admin procedures > allows admin to get topPlayers
+ ✓ server/admin.test.ts > admin procedures > allows admin to listUsers
+ ✓ server/admin.test.ts > admin procedures > allows admin to searchUsers
+ ✓ server/admin.test.ts > admin procedures > prevents admin from deleting themselves
+ ✓ server/admin.test.ts > admin procedures > rejects non-admin from deleteUser
+stdout | server/socketAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketAuth.test.ts > auth.loginUrl > returns a URL string when origin is provided
+ ✓ server/socketAuth.test.ts > auth.loginUrl > URL contains the origin as returnPath base
+ ✓ server/socketAuth.test.ts > auth.loginUrl > returns different URLs for different origins
+ ✓ server/socketAuth.test.ts > auth.loginUrl > recusa origem que não está na configuração do servidor
+ ✓ server/socketAuth.test.ts > auth.loginUrl > cada ida leva um nonce novo no state e o mesmo nonce no cookie httpOnly
+ ✓ server/socketAuth.test.ts > Socket JWT auth logic > cookie regex extracts session cookie correctly
+ ✓ server/socketAuth.test.ts > Socket JWT auth logic > cookie regex returns null when cookie is absent
+ ✓ server/socketAuth.test.ts > Socket JWT auth logic > cookie regex handles URL-encoded values
+ ✓ server/socketAuth.test.ts > Socket JWT auth logic > cookie regex handles cookie as first item (no leading semicolon)
+ ✓ server/socketAuth.test.ts > Socket JWT auth logic > cookie regex handles empty cookie header
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > exposes an online 1×1 creation panel with an even capacity input
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > validates a fair 1×1 capacity before creating a tournament
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > uses event delivery and persistent recovery for the drawn private match
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > downloads the champion certificate locally after a persisted lookup
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > shows prize and reference time while reserving the draw for manual creator confirmation
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > renders a no-login public bracket with periodic updates
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > shows champion titles and protected certificate links in the profile
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > uses an explicit accessible confirmation modal before cancellation
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > offers a new edition only for the organizer of a completed tournament
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > opens an editable preview before confirming the duplicated edition
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > offers device-level consent and revocation for tournament reminders
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > offers a notification center and a QR-based Mesa Presencial flow
+ ✓ server/onlineTournamentClient.test.ts > online tournament 1×1 client contract > allows host selection and QR entry for mano a mano, duplas and trios
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > a segunda operação da mesma sala só começa quando a primeira termina, do começo ao fim
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > executa na ordem de chegada, mesmo com muitas esperando
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > salas diferentes não se esperam
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > uma operação que falha libera a sala e o erro chega só a quem a pediu
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > uma operação síncrona também entra na fila e devolve o valor
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > sem código de sala não há fila: a operação só roda
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > limpa a fila da sala quando ela esvazia (sem vazar memória)
+ ✓ server/roomLock.test.ts > withRoomLock: uma operação por vez em cada sala > duas jogadas que partem da mesma versão não competem: a segunda lê o resultado da primeira
+stdout | server/pilas.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/pilas.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/pilas.test.ts > pilas > pilas.balance > returns balance for an authenticated user
+ ✓ server/pilas.test.ts > pilas > pilas.packages > returns an array of packages (public)
+ ✓ server/pilas.test.ts > pilas > pilas.transactions > returns transaction history for authenticated user
+ ✓ server/pilas.test.ts > pilas > pilas.createPixPayment > rejects unauthenticated users
+ ✓ server/pilas.test.ts > pilas > pilas.createPixPayment > rejects invalid package ID
+ ✓ server/pilas.test.ts > pilas > pilas.checkPaymentStatus > rejects unauthenticated users
+ ✓ server/pilas.test.ts > pilas > pilas.checkPaymentStatus > returns not found for non-existent payment
+ ✓ server/pilas.test.ts > pilas > pilas.adminListPackages > rejects non-admin users
+ ✓ server/pilas.test.ts > pilas > pilas.adminListPackages > returns packages for admin users
+ ✓ server/pilas.test.ts > pilas > pilas.adminCreatePackage > rejects non-admin users
+ ✓ server/rulesTestsClient.test.ts > rules test page loader > renders loading and a successful live self-check response
+ ✓ server/rulesTestsClient.test.ts > rules test page loader > alerts, focuses and recovers when a live check fails
+ ✓ server/rulesTestsClient.test.ts > rules test page loader > renders a recoverable error state when the protected report is unavailable
+ ✓ server/rulesTestsClient.test.ts > rules test page loader > keeps the administrative screen in the document
+stdout | server/tournamentBracket.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentBracket.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentBracket.test.ts > online.tournamentBracket > is a public procedure — accessible without auth
+ ✓ server/tournamentBracket.test.ts > online.tournamentBracket > also accessible when authenticated
+ ✓ server/tournamentBracket.test.ts > online.tournamentBracket > rejects invalid tournamentId (zero)
+ ✓ server/tournamentBracket.test.ts > online.tournamentBracket > rejects invalid tournamentId (negative)
+ ✓ server/tournamentBracket.test.ts > online.tournamentBracket > rejects non-integer tournamentId
+ ✓ server/tournamentBracket.test.ts > getTournamentBracket helper > returns null for non-existent tournament
+ ✓ server/tournamentBracket.test.ts > getTournamentBracket helper > returns null for tournament ID 0
+ ✓ server/tournamentBracket.test.ts > BracketData structure validation > valid bracket data has required fields when tournament exists
+(node:31836) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/ranking.mysql.test.ts > getRanking (MySQL real) > conta só partidas reais: sem partidas fica fora, 1 derrota = 1 jogo, 2V/1D = 3 jogos e 67%
+[Database] Pool conectado com sucesso
+
+ ✓ server/ranking.mysql.test.ts > getRanking (MySQL real) > conta só partidas reais: sem partidas fica fora, 1 derrota = 1 jogo, 2V/1D = 3 jogos e 67%
+ ✓ server/ranking.mysql.test.ts > getRanking (MySQL real) > filtra por estado
+ ✓ server/ranking.mysql.test.ts > getRanking (MySQL real) > filtra por cidade com aspas e & (sem diferenciar maiúsculas)
+ ✓ server/ranking.mysql.test.ts > getRanking (MySQL real) > filtro sem ninguém devolve lista vazia
+ ✓ shared/teamGameEngine.test.ts > team game engine > creates alternating team seats and deals three unique cards to each player
+ ✓ shared/teamGameEngine.test.ts > team game engine > requires every seat to play before resolving a trick in trios
+ ✓ shared/teamGameEngine.test.ts > team game engine > retoma a mesma vaza após Vale Quatro em 2v2
+ ✓ shared/teamGameEngine.test.ts > team game engine > retoma a mesma vaza após Vale Quatro em 3v3
+ ✓ shared/teamGameEngine.test.ts > team game engine > defines capacities and alternating teams for every supported mode
+ ✓ shared/teamGameEngine.test.ts > team game engine > não envia a semente do embaralhamento aos jogadores
+ ✓ shared/teamGameEngine.test.ts > team game engine > mostra só a Flor e o Envido da própria equipe, e nenhuma carta alheia
+ ✓ shared/teamGameEngine.test.ts > team game engine > allows the turn player to call a team truco and an opponent team member to accept envido
+stdout | server/adminMonitoring.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/adminMonitoring.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/adminMonitoring.test.ts > admin.monitoring > rejects unauthenticated users
+ ✓ server/adminMonitoring.test.ts > admin.monitoring > rejects non-admin users
+ ✓ server/adminMonitoring.test.ts > admin.monitoring > returns monitoring data for admin users
+ ✓ server/adminMonitoring.test.ts > admin.monitoring > returns at most 50 active rooms
+ ✓ server/adminMonitoring.test.ts > admin.monitoring > returns at most 20 recent matches
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > a lista pública leva só nome, mídia, link e plano
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > confere CPF e CNPJ pelos dígitos, inclusive o CNPJ alfanumérico
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > painel recusa documento errado e grava o alfanumérico normalizado
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > formulário do painel salva com Ativo vindo como 1/0
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > rotas do painel exigem administrador
+ ✓ server/sponsorValue.test.ts > dados do patrocinador > data de hoje no horário de Brasília
+ ✓ server/tournamentRelay.test.ts > repasse dos avisos do campeonato entre instâncias (P2-17-15) > campeonato que começou noutra instância: início e confronto pronto, uma vez só
+ ✓ server/tournamentRelay.test.ts > repasse dos avisos do campeonato entre instâncias (P2-17-15) > nova rodada: chave atualizada e o confronto da final, só para quem está nela
+ ✓ server/tournamentRelay.test.ts > repasse dos avisos do campeonato entre instâncias (P2-17-15) > fim do campeonato: campeão certo para os quatro; fim antigo não é repetido
+ ✓ server/tournamentRelay.test.ts > repasse dos avisos do campeonato entre instâncias (P2-17-15) > não inventa nada: sem chave legível, em inscrição ou cancelado, nenhum aviso
+stdout | server/shopCatalog.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/shopCatalog.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cliente e servidor têm os mesmos itens premium e preços em skins
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cliente e servidor têm os mesmos itens premium e preços em themes
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cliente e servidor têm os mesmos itens premium e preços em avatars
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > todo item premium do cliente está marcado como premium e tem preço inteiro positivo
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor mesmo com preço adulterado (0)
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor mesmo com preço adulterado (1)
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor mesmo com preço adulterado (-15)
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor mesmo com preço adulterado (999)
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor mesmo com preço adulterado (14.5)
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > cobra o preço do servidor quando o navegador não manda preço
+ ✓ server/shopCatalog.test.ts > catálogo de Pilas > recusa item gratuito, de moedas ou inexistente sem tocar no saldo
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > 1×1: o estado de versão menor da mesma mesa é descartado
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > equipes: continua descartando o estado antigo
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > versão igual ou maior é aplicada (a mesma versão repete sem prejuízo)
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > outra mesa começa do zero: a versão menor de uma mesa nova é aplicada
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > sem versão (servidor antigo ou estado sem número) nada é descartado
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > o estado descartado não vira o estado atual do cliente
+ ✓ client/src/game/estadoOnlineAntigo.test.ts > estado online antigo depois de um mais novo > o descarte vem antes de mexer no histórico das vazas
+stdout | server/securityFixes.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/securityFixes.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/securityFixes.test.ts > preço da loja > usa o preço do servidor para cada item premium do cliente
+ ✓ server/securityFixes.test.ts > preço da loja > recusa item que não está à venda, mesmo com preço enviado pelo navegador
+ ✓ server/securityFixes.test.ts > eventos de socket > responde com erro em vez de lançar quando o evento chega sem dados
+ ✓ server/securityFixes.test.ts > nomes exibidos para outros jogadores > recusa marcação no nome do cadastro
+ ✓ server/securityFixes.test.ts > nomes exibidos para outros jogadores > escapa nomes de outros jogadores nas telas do jogo
+ ✓ server/multiplayerRecovery.test.ts > multiplayer recovery client contract > executa a restauração dos modais de Truco, Envido e Flor
+ ✓ server/multiplayerRecovery.test.ts > multiplayer recovery client contract > mantém o contrato de lock otimista e registro de evento no snapshot
+ ✓ server/multiplayerRecovery.test.ts > multiplayer recovery client contract > reidrata uma sala já presente na nova instância com o snapshot persistido mais recente
+ ✓ server/socketRodada8.test.ts > sincronização da mesa pedida pelo cliente > a mesa pedida é atendida mesmo quando o jogador já tem outra partida ativa
+ ✓ server/socketRodada8.test.ts > sincronização da mesa pedida pelo cliente > sem partida ativa segue pedindo a mesa informada ou, na falta dela, a que o socket ocupa
+ ✓ server/socketRodada8.test.ts > entrega do fim a uma conexão > só quem jogou a partida recebe, e só se ela estiver encerrada
+ ✓ server/socketRodada8.test.ts > entrega do fim a uma conexão > a reserva por conexão vem antes de qualquer await e uma conexão nova recebe de novo
+ ✓ server/socketRodada8.test.ts > entrega do fim à sala > a reserva vem antes do await e é solta no fim, achando ou não o fim gravado
+ ✓ server/mercadopagoTimeout.test.ts > consulta ao Mercado Pago com prazo > cancela a requisição HTTP quando o sinal dispara, sem nova tentativa 2738ms
+ ✓ server/mercadopagoTimeout.test.ts > consulta ao Mercado Pago com prazo > o sinal de uma consulta não contamina as seguintes
+stdout | server/rulesTestRouter.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/rulesTestRouter.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/rulesTestRouter.test.ts > rules test report > lists the three rule groups with actionable scenarios
+ ✓ server/rulesTestRouter.test.ts > rules test report > keeps the administrative report and its loading screen wired in the client
+ ✓ server/rulesTestRouter.test.ts > rules test report > runs the live self-check for an administrator
+ ✓ server/rulesTestRouter.test.ts > rules test report > exposes an admin-only query for failures persisted by any active instance
+ ✓ server/rulesTestRouter.test.ts > rules test report > formats persisted failures and exports a CSV-safe diagnostic
+stdout | server/tournamentReminderDelivery.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminderDelivery.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminderDelivery.test.ts > tournament Web Push delivery > sends one reminder after reserving its durable receipt
+ ✓ server/tournamentReminderDelivery.test.ts > tournament Web Push delivery > does not send again when the idempotency receipt already exists
+ ✓ server/tournamentReminderDelivery.test.ts > tournament Web Push delivery > removes only the subscription rejected as expired by the push service
+stdout | server/profileDashboard.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/profileDashboard.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/profileDashboard.test.ts > profile dashboard > returns zeroed statistics and an empty timeline for a player without matches
+ ✓ server/profileDashboard.test.ts > profile dashboard > combines local and online matches and calculates persistent win statistics
+ ✓ server/profileDashboard.test.ts > profile dashboard > rejects dashboard access without an authenticated user
+ ✓ server/profileDashboard.test.ts > profile dashboard > keeps loading, empty and retryable error states in the profile interface
+ ✓ server/roomDiscoveryClient.test.ts > room discovery client regression > reproduz a perda de visibilidade do fluxo legado e executa o handler atual sem transferir a lista local
+ ✓ server/executedRows.test.ts > executedRows > entrega as linhas quando o driver devolve [linhas, campos] (mysql2)
+ ✓ server/executedRows.test.ts > executedRows > não confunde uma consulta sem resultado com duas linhas
+ ✓ server/executedRows.test.ts > executedRows > mysql2 com uma única linha devolve essa linha
+ ✓ server/executedRows.test.ts > executedRows > aceita drivers que devolvem as linhas direto ou em .rows
+ ✓ server/executedRows.test.ts > executedRows > formatos inesperados viram lista vazia, sem lançar erro
+ ✓ server/executedRows.test.ts > executedRows > descarta itens que não são objetos de linha
+ ✓ server/executedRows.test.ts > executedRows > um array de 3 posições não é lido como [linhas, campos]
+ ✓ client/src/game/cards.test.ts > adaptador modular de cartas > aponta as quarenta cartas para os arquivos do baralho em /cartas, sem Base64
+ ✓ client/src/game/cards.test.ts > adaptador modular de cartas > resolve a carta e salva a URL gerenciada no cache local
+ ✓ client/src/game/cards.test.ts > adaptador modular de cartas > faz preload somente para cartas resolvidas
+ ✓ client/src/game/cards.test.ts > adaptador modular de cartas > tem o arquivo de cada carta em client/public
+stdout | server/auth.logout.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/auth.logout.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/auth.logout.test.ts > auth.logout > clears the session cookie and reports success
+ ✓ server/socketSecurity.test.ts > guardas de segurança Socket.IO > rejeita identidades locais ausentes, inválidas ou excessivamente longas
+ ✓ server/socketSecurity.test.ts > guardas de segurança Socket.IO > normaliza uma identidade local válida sem confiar em valores implícitos
+ ✓ server/socketSecurity.test.ts > guardas de segurança Socket.IO > restringe o fallback local a endereços de loopback
+ ✓ server/socketSecurity.test.ts > guardas de segurança Socket.IO > impede que um socket autenticado use outra sala enquanto mantém reconexão na mesma sala
+ ✓ server/tournamentCertificate.test.ts > champion tournament certificate > generates a valid one-page PDF with champion and tournament fields
+ ✓ server/tournamentCertificate.test.ts > champion tournament certificate > stores the champion certificate with a stable tournament key
+stderr | server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > banco configurado mas o pool não abre: indisponível
+[Database] Falha ao criar pool: TypeError: Invalid URL
+    at new URL (node:internal/url:818:25)
+    at createPool (/tmp/arena/r5/integ/server/db.ts:19:18)
+    at getDb (/tmp/arena/r5/integ/server/db.ts:60:13)
+    at Module.getRanking (/tmp/arena/r5/integ/server/db.ts:1624:20)
+    at /tmp/arena/r5/integ/server/rankingUnavailable.test.ts:24:18
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:146:14
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:11
+    at runWithTimeout (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:39:7)
+    at runTest (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:17)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_INVALID_URL',
+  input: 'isto-nao-e-uma-url'
+}
+
+ ✓ server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > banco configurado mas o pool não abre: indisponível
+ ✓ server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > sem DATABASE_URL (ferramentas locais): lista vazia
+ ✓ server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > dentro dos testes: lista vazia, sem tocar em banco
+ ✓ server/mercadopago.test.ts > Mercado Pago webhook signature > accepts a valid x-signature
+ ✓ server/mercadopago.test.ts > Mercado Pago webhook signature > rejects a signature generated with another payload
+ ✓ server/mercadopago.test.ts > Mercado Pago webhook signature > rejects missing signature metadata
+ ✓ server/inPersonTable.test.ts > Mesa Presencial invite > generates an opaque token and stores only a deterministic SHA-256 hash
+ ✓ server/inPersonTable.test.ts > Mesa Presencial invite > rejects invitations at or after their expiry time
+ ✓ server/inPersonTable.test.ts > Mesa Presencial invite > defines the exact number of QR seats for mano a mano, duplas and trios
+ ✓ server/onlineCommunication.test.ts > chat da mesa > bloqueia palavrões sem bloquear palavras maiores
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia call_truco ao nível 2
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia accept_truco ao nível 2
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia refuse_truco ao nível 2
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia raise_truco ao nível 3
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia team_action:raise_truco ao nível 4
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia call_flor:flor ao nível 1
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia call_flor:contra_flor ao nível 1
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia team_action:call_flor:contra_flor_resto ao nível 1
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia call_envido:envido ao nível 1
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia call_envido:real_envido ao nível 1
+ ✓ server/onlineCommunication.test.ts > voz das negociações > anuncia team_action:call_envido:falta_envido ao nível 1
+stdout | server/tournamentReminders.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminders.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminders.test.ts > tournament reminder schedule > selects only the one-hour and fifteen-minute delivery windows
+ ✓ server/tournamentReminders.test.ts > tournament reminder schedule > creates a visible, tournament-specific push payload
+ ✓ server/tournamentReminders.test.ts > tournament reminder schedule > preserves authorization failures instead of converting them into server errors
+ ✓ server/seatSaveRetry.test.ts > isRetryableTransactionError (regravação dos assentos) > deadlock (1213) embrulhado pelo drizzle em cause é refeito
+ ✓ server/seatSaveRetry.test.ts > isRetryableTransactionError (regravação dos assentos) > deadlock (1213) e conflito de escrita do TiDB (9007) direto do driver são refeitos
+ ✓ server/seatSaveRetry.test.ts > isRetryableTransactionError (regravação dos assentos) > espera de trava esgotada, chave duplicada, gatilho e erros sem código não são refeitos
+ ✓ server/publicTournament.test.ts > public tournament bracket > exposes bracket progress without leaking the champion certificate URL
+ ✓ client/src/const.test.ts > getLoginUrl (P3-17-17) > leva para a tela de entrar do app, sem montar no navegador um state do login externo
+ ✓ client/src/const.test.ts > getLoginUrl (P3-17-17) > nenhuma parte do cliente monta mais a ida do login externo sozinha
+ ✓ client/src/const.test.ts > getLoginUrl (P3-17-17) > o app trata o pedido de entrar abrindo a própria tela de login
+ ✓ server/pushRouter.test.ts > Web Push subscription contract > accepts a complete browser subscription
+ ✓ server/pushRouter.test.ts > Web Push subscription contract > rejects a malformed endpoint or incomplete key material
+ ✓ client/src/game/gameEngineClient.test.ts > adaptação cliente do motor de Truco > consome o motor compartilhado sem dependência do script legado
+ ✓ server/pushConfig.test.ts > push configuration endpoint > returns the configured public VAPID key without exposing the private key
+ ✓ server/notificationsRouter.test.ts > notification metadata > parses an object payload and rejects malformed or non-object values
+ ✓ server/pushSubscriptions.test.ts > Web Push subscription identity > derives a stable SHA-256 identifier without preserving the endpoint
+ ✓ server/rulesTestRunner.test.ts > rules self-check > executes representative Truco, Envido and Flor checks
+
+ Test Files  76 passed (76)
+      Tests  854 passed | 1 skipped (855)
+   Start at  16:18:50
+   Duration  79.27s (transform 1.54s, setup 0ms, collect 24.63s, tests 43.47s, environment 10ms, prepare 3.10s)
+
+=== fim 2026-12-05T16:20:09Z   duração: 80 s   código de saída: 0   resultado: PASSOU

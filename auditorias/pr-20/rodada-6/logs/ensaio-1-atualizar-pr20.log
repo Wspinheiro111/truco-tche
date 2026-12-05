@@ -1,0 +1,222 @@
+=== registro: início 2026-12-05T17:27:43Z
+pasta:            .
+HEAD:             7316c82c9323bce0631cdec24d8a715dccafebe5  (Rodada 6 (PR #20): ferramentas do encerramento (hashes que falham sem arquivo, roteiro do P2-20-10, )
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          auditorias/pr-20/rodada-6/ferramentas/atualizar-pr20.sh /tmp/arena/r6/pr20-novo 56cc63794498f3fa4c7ca203bff5473326ef2785 24ead0433c49bc1cf19d98c05cd4c532db81613e b801ade130a9d4898fc9fa8f4c32f5e9edd7eb07 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.32 0.59 0.31
+=== saída
+main:           56cc63794498f3fa4c7ca203bff5473326ef2785
+PR #20 (antes): 7316c82c9323bce0631cdec24d8a715dccafebe5
+#23 esperado:   24ead0433c49bc1cf19d98c05cd4c532db81613e
+#22 esperado:   b801ade130a9d4898fc9fa8f4c32f5e9edd7eb07
+ajuste:         91e990a3d79fc0e8520b5dcda4f5ce0480691090
+
+== 1 e 2: a main já tem o #23 e o #22?
+OK     o head do #23 está na main
+OK     o head do #22 está na main
+
+== 3: merge da main no PR #20 (pasta nova /tmp/arena/r6/pr20-novo)
+Merge made by the 'ort' strategy.
+ auditorias/e2e-acesso-1v1/PROTOCOLO-RODADA-4.md    | 121 ++++
+ auditorias/e2e-acesso-1v1/PROTOCOLO.md             | 131 ++++
+ auditorias/e2e-acesso-1v1/README.md                | 419 ++++++++++++
+ auditorias/e2e-acesso-1v1/ferramentas/comparar.py  | 167 +++++
+ .../e2e-acesso-1v1/ferramentas/diag_ordem.py       |  75 +++
+ .../e2e-acesso-1v1/ferramentas/diag_original.py    |  90 +++
+ .../e2e-acesso-1v1/ferramentas/executar-lote.sh    |  13 +
+ auditorias/e2e-acesso-1v1/ferramentas/potencia.py  |  35 +
+ auditorias/e2e-acesso-1v1/ferramentas/registrar.sh |  43 ++
+ .../ferramentas/repro_corrida_gravacao.py          | 163 +++++
+ auditorias/e2e-acesso-1v1/ferramentas/resumo.py    | 120 ++++
+ .../ferramentas/sabotagem-monitor.py               |  50 ++
+ .../e2e-acesso-1v1/ferramentas/sobreposicao.py     |  45 ++
+ .../e2e-acesso-1v1/resultados-resumo/E1a/log.txt   |  61 ++
+ .../resultados-resumo/E1a/resultados.jsonl         |  60 ++
+ .../e2e-acesso-1v1/resultados-resumo/E1a/resumo.md |  50 ++
+ .../resultados-resumo/E1b/resultados.jsonl         |  24 +
+ .../e2e-acesso-1v1/resultados-resumo/E1b/resumo.md |  45 ++
+ .../resultados-resumo/E1b/saida-do-lote.txt        |  25 +
+ .../E2/diagnostico-par17-integrado.txt             |  18 +
+ .../resultados-resumo/E2/resultados.jsonl          |  60 ++
+ .../e2e-acesso-1v1/resultados-resumo/E2/resumo.md  |  36 +
+ .../resultados-resumo/E2/saida-do-lote.txt         |  61 ++
+ .../resultados-resumo/E3/resultados.jsonl          |  60 ++
+ .../e2e-acesso-1v1/resultados-resumo/E3/resumo.md  |  59 ++
+ .../resultados-resumo/E3/saida-do-lote.txt         |  61 ++
+ .../e2e-acesso-1v1/resultados-resumo/G1/G1-fim.txt |   1 +
+ .../resultados-resumo/G1/G1-inicio.txt             |   1 +
+ .../G1/diagnostico-par05-integrado.txt             |  56 ++
+ .../resultados-resumo/G1/resultados.jsonl          |  20 +
+ .../e2e-acesso-1v1/resultados-resumo/G1/resumo.md  |  36 +
+ .../falha-1v1-1796384922864-18516.json             |   1 +
+ .../resultados-resumo/IDENTIDADE.txt               |  22 +
+ .../e2e-acesso-1v1/resultados-resumo/LOTE-FIM.txt  |   1 +
+ .../resultados-resumo/dist-integrado.sha256        |  65 ++
+ .../resultados-resumo/dist-main.sha256             |  55 ++
+ .../e2e-acesso-1v1/resultados-resumo/potencia.md   |  19 +
+ .../resultados-resumo/repro-corrida/integrado.json | 547 +++++++++++++++
+ .../resultados-resumo/repro-corrida/main.json      | 547 +++++++++++++++
+ .../resultados-resumo/rodada-4/G2/G2.FIM           |   1 +
+ .../resultados-resumo/rodada-4/G2/G2.INICIO        |   1 +
+ .../resultados-resumo/rodada-4/G2/LOTE-INICIO.txt  |  37 ++
+ .../resultados-resumo/rodada-4/G2/comparar.out     |  61 ++
+ .../resultados-resumo/rodada-4/G2/resultados.jsonl |  60 ++
+ .../resultados-resumo/rodada-4/G2/resumo.md        |  42 ++
+ .../resultados-resumo/rodada-4/G3/G3.FIM           |   1 +
+ .../resultados-resumo/rodada-4/G3/G3.INICIO        |   1 +
+ .../resultados-resumo/rodada-4/G3/LOTE-INICIO.txt  |  37 ++
+ .../rodada-4/G3/PR23-HEAD-CONFERIDO-DEPOIS.txt     |   9 +
+ .../resultados-resumo/rodada-4/G3/comparar.out     |  61 ++
+ .../resultados-resumo/rodada-4/G3/resultados.jsonl |  60 ++
+ .../resultados-resumo/rodada-4/G3/resumo.md        |  42 ++
+ .../rodada-4/calibracao-1/LOTE-INICIO.txt          |  37 ++
+ .../rodada-4/calibracao-1/comparar.out             |   7 +
+ .../rodada-4/calibracao-1/resultados.jsonl         |   6 +
+ .../rodada-4/calibracao-1/resumo.md                |  42 ++
+ .../rodada-4/controle-positivo/IDENTIDADE.txt      |   8 +
+ .../rodada-4/controle-positivo/comparar.out        |   3 +
+ .../rodada-4/controle-positivo/resultados.jsonl    |   2 +
+ .../controle-positivo/saida-01-integrado.log       |  18 +
+ .../rodada-4/controle-positivo/saida-01-main.log   |  18 +
+ .../rodada-4/desenvolvimento-monitor/c1.log        |  17 +
+ .../rodada-4/desenvolvimento-monitor/c1.server.log |  63 ++
+ .../c1.voo/falha-1v1-1796437003764-6975.json       |   1 +
+ .../rodada-4/desenvolvimento-monitor/c2.log        |  19 +
+ .../rodada-4/desenvolvimento-monitor/c2.server.log |  63 ++
+ .../rodada-4/desenvolvimento-monitor/s1.log        |  17 +
+ .../rodada-4/desenvolvimento-monitor/s1.server.log |  63 ++
+ .../resultados-resumo/rodada-4/lote-g2-g3.sh       |  20 +
+ .../resultados-resumo/rodada-4/lote-inicio.sh      |  33 +
+ .../rodada-5/c16-autoteste-pagina-em-branco.log    |  12 +
+ .../rodada-5/c17-adendo-autoteste.log              |  12 +
+ .../rodada-5/c17-adendo-numeros-extraidos.log      |  30 +
+ .../rodada-5/c17-adendo-par-com-numeros.log        |  13 +
+ .../rodada-5/c18-par-controle-positivo.log         |  14 +
+ .../rodada-5/c18-par-sem-falso-alarme.log          |  14 +
+ .../resultados-resumo/rodada-6/autoteste.log       |  13 +
+ .../rodada-6/par-controle-positivo.log             |  14 +
+ .../rodada-6/par-sem-falso-alarme.log              |  14 +
+ .../resultados-resumo/rodada-6/sabotagem.log       |  22 +
+ .../resultados-resumo/sobreposicao-cruzada.txt     |  27 +
+ .../resultados-resumo/sobreposicoes.json           |  15 +
+ .../scripts/e2e-acesso-1v1.original.py             | 384 +++++++++++
+ client/public/game-runtime.js                      |  95 ++-
+ client/src/game/estadoOnlineAntigo.test.ts         |  99 +++
+ client/src/game/motorDefeitos.test.ts              | 378 +++++++++++
+ scripts/e2e-acesso-1v1.py                          | 733 ++++++++++++++++++++-
+ server/multiplayerRecovery.test.ts                 |   4 +-
+ server/roomLock.test.ts                            | 118 ++++
+ server/roomLock.ts                                 |  44 ++
+ server/socketSerializacaoSala.mysql.test.ts        | 262 ++++++++
+ server/socketServer.ts                             | 377 ++++++-----
+ 92 files changed, 6784 insertions(+), 223 deletions(-)
+ create mode 100644 auditorias/e2e-acesso-1v1/PROTOCOLO-RODADA-4.md
+ create mode 100644 auditorias/e2e-acesso-1v1/PROTOCOLO.md
+ create mode 100644 auditorias/e2e-acesso-1v1/README.md
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/comparar.py
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/diag_ordem.py
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/diag_original.py
+ create mode 100755 auditorias/e2e-acesso-1v1/ferramentas/executar-lote.sh
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/potencia.py
+ create mode 100755 auditorias/e2e-acesso-1v1/ferramentas/registrar.sh
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/repro_corrida_gravacao.py
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/resumo.py
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/sabotagem-monitor.py
+ create mode 100644 auditorias/e2e-acesso-1v1/ferramentas/sobreposicao.py
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1a/log.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1a/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1a/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1b/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1b/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E1b/saida-do-lote.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E2/diagnostico-par17-integrado.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E2/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E2/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E2/saida-do-lote.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E3/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E3/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/E3/saida-do-lote.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/G1-fim.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/G1-inicio.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/diagnostico-par05-integrado.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/G1/voo-05-integrado/falha-1v1-1796384922864-18516.json
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/IDENTIDADE.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/LOTE-FIM.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/dist-integrado.sha256
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/dist-main.sha256
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/potencia.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/repro-corrida/integrado.json
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/repro-corrida/main.json
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/G2.FIM
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/G2.INICIO
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/LOTE-INICIO.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/comparar.out
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G2/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/G3.FIM
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/G3.INICIO
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/LOTE-INICIO.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/PR23-HEAD-CONFERIDO-DEPOIS.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/comparar.out
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/G3/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/calibracao-1/LOTE-INICIO.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/calibracao-1/comparar.out
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/calibracao-1/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/calibracao-1/resumo.md
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/controle-positivo/IDENTIDADE.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/controle-positivo/comparar.out
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/controle-positivo/resultados.jsonl
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/controle-positivo/saida-01-integrado.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/controle-positivo/saida-01-main.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/c1.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/c1.server.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/c1.voo/falha-1v1-1796437003764-6975.json
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/c2.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/c2.server.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/s1.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/desenvolvimento-monitor/s1.server.log
+ create mode 100755 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/lote-g2-g3.sh
+ create mode 100755 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/lote-inicio.sh
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c16-autoteste-pagina-em-branco.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c17-adendo-autoteste.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c17-adendo-numeros-extraidos.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c17-adendo-par-com-numeros.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c18-par-controle-positivo.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-5/c18-par-sem-falso-alarme.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-6/autoteste.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-6/par-controle-positivo.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-6/par-sem-falso-alarme.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/rodada-6/sabotagem.log
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/sobreposicao-cruzada.txt
+ create mode 100644 auditorias/e2e-acesso-1v1/resultados-resumo/sobreposicoes.json
+ create mode 100644 auditorias/e2e-acesso-1v1/scripts/e2e-acesso-1v1.original.py
+ create mode 100644 client/src/game/estadoOnlineAntigo.test.ts
+ create mode 100644 client/src/game/motorDefeitos.test.ts
+ create mode 100644 server/roomLock.test.ts
+ create mode 100644 server/roomLock.ts
+ create mode 100644 server/socketSerializacaoSala.mysql.test.ts
+OK     merge da main sem conflito: 601ea0fab1a9483a997b2e42867f12e981570d7c
+
+== 4: ajuste 91e990a no ramo do PR #20 (cherry-pick -x)
+OK     cherry-pick sem conflito: 296210380ca708955b2b9fb2fcbd7d462bc79adb
+OK     o commit do ajuste toca só client/src/game/homeEngineCensus.test.ts
+OK     client/src/game/homeEngineCensus.test.ts ficou byte a byte igual ao da árvore integrada
+
+== conferências: nenhuma mudança de produção a mais
+OK     motor, servidor, shared, drizzle e dependências: iguais aos da main (o #20 não mexe neles)
+OK     todo arquivo que difere da main vem do PR #20 ou do ajuste (522 arquivos)
+-- arquivos que diferem da árvore integrada da rodada 5 (91e990a):
+     13 auditorias/e2e-acesso-1v1/…
+     22 auditorias/pr-20/…
+      1 scripts/e2e-acesso-1v1.py
+OK     fora de auditorias/ e do script do #22, nada difere da árvore integrada
+
+head novo do PR #20: 296210380ca708955b2b9fb2fcbd7d462bc79adb
+pais: 2962103 601ea0f | Integração (#23 + #22 + #20): ajuste do censo do motor ao PR #23, só no arquivo de testes do motor 601ea0f 7316c82 56cc637 | Atualiza o PR #20 com a main (56cc637), que já tem o #23 e o #22 
+próximo passo: portoes-pr20.sh nesta pasta; só depois: git -C /tmp/arena/r6/pr20-novo push origin HEAD:claude/project-thread-376uaj
+=== fim 2026-12-05T17:27:46Z   duração: 3 s   código de saída: 0   resultado: PASSOU

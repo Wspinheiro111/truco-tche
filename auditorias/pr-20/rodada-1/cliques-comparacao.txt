@@ -1,0 +1,58 @@
+
+== guest: base 26 elementos, novo 28
+igual         x1->x1 show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]')) => shop-scr +shop-coins,shop-content,shop-scr
+igual         x1->x1 openModal('m-auth');laShowScreen('la-register') => home +btn-google-register,la-register,m-auth
+igual         x1->x1 openModal('m-auth');laShowScreen('la-login') => home +btn-google-login,la-login,li-email
+igual         x1->x1 openModal('m-auth');laShowScreen('la-logged') => oculto
+DIFERENTE     x1->x2 openAISelection() 
+   base: {"s":"home","a":["btn-google-login","la-login","la-login-info","li-email","li-password","li-submit","m-auth"],"v":[],"t":"","l":"","e":[]}
+   novo: {"s":"home","a":["btn-google-login","la-login","la-login-info","li-email","li-password","li-submit","m-auth"],"v":[],"t":"","l":"","e":[]} || oculto
+igual         x2->x3 openOnlineLobby() => home +btn-google-login,la-login,la-login-info
+igual         x1->x1 startTournament() => home +btn-google-login,la-login,la-login-info
+igual         x1->x1 openLegalScreen() => legal-scr +legal-contact,legal-login-button,legal-scr
+igual         x1->x1 show('tutorial-scr') => tutorial-scr +tutorial-scr
+igual         x1->x1 show('rules-scr') => rules-scr +rules-scr
+igual         x1->x1 show('profile-scr') => profile-scr +profile-body,profile-scr
+igual         x1->x1 show('ranking-scr');renderRanking() => ranking-scr +rank-filter-city,rank-filter-state,rank-results
+igual         x1->x1 show('regional-scr');renderRegional() => regional-scr +region-grid,regional-scr,regional-table
+igual         x1->x1 toast('Conquistas em breve, tchê! 🏆','info') => home +toast
+igual         x1->x1 show('shop-scr');loadServerPurchases();renderShop() => shop-scr +shop-coins,shop-content,shop-scr
+igual         x1->x1 openFriendsScreen() => home +btn-google-login,la-login,la-login-info
+igual         x1->x1 openNotificationsCenter() => notifications-scr +notifications-list,notifications-scr
+igual         x1->x1 openInPersonTableScreen() => in-person-scr +in-person-create-card,in-person-invite-input,in-person-mode
+igual         x1->x1 openModal('m-auth');renderAuthModal() => home +btn-google-login,la-login,li-email
+igual         x1->x1 show('history-scr');renderHistory() => history-scr +history-body,history-scr
+igual         x1->x1 show('tournament-scr');renderTournament() => tournament-scr +tab-bracket,tab-history,tab-online
+igual         x1->x1 openSettings() => home +cap-btn,cfg-speed,cfg-speed-val
+igual         x1->x1 cycleLang() => home +toast
+igual         x1->x1 toggleTheme() => home +
+igual         x1->x1 show('admin-scr');loadAdminSponsors() => oculto
+
+== logged: base 26 elementos, novo 28
+igual         x1->x1 show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]')) => shop-scr +shop-coins,shop-content,shop-scr
+igual         x1->x1 openModal('m-auth');laShowScreen('la-register') => oculto
+igual         x1->x1 openModal('m-auth');laShowScreen('la-login') => oculto
+igual         x1->x1 openModal('m-auth');laShowScreen('la-logged') => home +la-logged,la-logged-name,la-uc-email
+DIFERENTE     x1->x2 openAISelection() 
+   base: {"s":"ai-selection","a":["ai-selection","ai-selection-title","char-row"],"v":[],"t":"","l":"","e":[]}
+   novo: {"s":"ai-selection","a":["ai-selection","ai-selection-title","char-row"],"v":[],"t":"","l":"","e":[]} || oculto
+igual         x2->x3 openOnlineLobby() => online-lobby +active-rooms-count,active-rooms-list,active-rooms-panel
+igual         x1->x1 startTournament() => tournament-scr +tab-bracket,tab-history,tab-online
+igual         x1->x1 openLegalScreen() => legal-scr +legal-contact,legal-scr,legal-title
+igual         x1->x1 show('tutorial-scr') => tutorial-scr +tutorial-scr
+igual         x1->x1 show('rules-scr') => rules-scr +rules-scr
+igual         x1->x1 show('profile-scr') => profile-scr +profile-body,profile-scr
+igual         x1->x1 show('ranking-scr');renderRanking() => ranking-scr +rank-filter-city,rank-filter-state,rank-results
+igual         x1->x1 show('regional-scr');renderRegional() => regional-scr +region-grid,regional-scr,regional-table
+igual         x1->x1 toast('Conquistas em breve, tchê! 🏆','info') => home +toast
+igual         x1->x1 show('shop-scr');loadServerPurchases();renderShop() => shop-scr +shop-coins,shop-content,shop-scr
+igual         x1->x1 openFriendsScreen() => friends-scr +friend-search,friends-scr,toast
+igual         x1->x1 openNotificationsCenter() => notifications-scr +notifications-list,notifications-scr
+igual         x1->x1 openInPersonTableScreen() => in-person-scr +in-person-create-card,in-person-invite-input,in-person-mode
+igual         x1->x1 openModal('m-auth');renderAuthModal() => home +btn-google-login,la-login,li-email
+igual         x1->x1 show('history-scr');renderHistory() => history-scr +history-body,history-scr
+igual         x1->x1 show('tournament-scr');renderTournament() => tournament-scr +tab-bracket,tab-history,tab-online
+igual         x1->x1 openSettings() => home +cap-btn,cfg-speed,cfg-speed-val
+igual         x1->x1 cycleLang() => home +toast
+igual         x1->x1 toggleTheme() => home +
+igual         x1->x1 show('admin-scr');loadAdminSponsors() => oculto

@@ -1,0 +1,193 @@
+# SHA d6f409a0494b25ae2a8d98250914f40f6947f8c4
+# 2026-12-03T20:19:16Z
+# pnpm test (VAPID_PUBLIC_KEY com 60 caracteres; testes com MySQL real ficam de fora: sem MYSQL_IT_DATABASE_URL)
+
+> truco-tche-manus@1.0.0 test /home/claude/truco-tche
+> vitest run
+
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ✓ server/roomTasks.test.ts (26 tests) 56ms
+ ✓ client/src/game/homeMarkup.test.ts (39 tests) 41ms
+ ✓ client/src/game/homeLive.test.ts (62 tests) 213ms
+ ✓ client/src/game/sponsorSlots.test.ts (33 tests) 25ms
+ ✓ client/src/game/homeFocusOrder.test.ts (21 tests) 15ms
+ ✓ client/src/game/onlineTricks.test.ts (18 tests) 16ms
+stderr | server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > recusa toda jogada antes da liberação, em 1x1 e duplas, e libera depois
+[Socket] Requisição inválida em play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em raise_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em fold_hand: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_action: A partida começa quando a contagem do patrocinador terminar.
+
+ ✓ server/sponsorCountdown.test.ts (17 tests) 54ms
+stdout | server/tournamentRound.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentRound.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketGuard.test.ts (41 tests) 41ms
+ ↓ server/tournamentRound.mysql.test.ts (16 tests | 16 skipped)
+ ✓ server/googleLink.test.ts (10 tests) 5ms
+ ✓ server/pixWebhook.test.ts (21 tests) 154ms
+ ✓ server/onlineTournamentRules.test.ts (14 tests) 5ms
+ ✓ shared/gameEngine.test.ts (28 tests) 1096ms
+   ✓ Game Engine > distribui as cartas de forma uniforme 1080ms
+ ✓ server/tournament.test.ts (19 tests) 5ms
+ ✓ server/gameplayVisualClient.test.ts (10 tests) 10ms
+stdout | server/localAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/localAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/localAuth.test.ts (17 tests) 142ms
+stdout | server/socketRooms.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRooms.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/admin.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/admin.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/onlineTournamentClient.test.ts (13 tests) 12ms
+ ✓ server/socketRooms.test.ts (9 tests) 8ms
+ ✓ server/admin.test.ts (13 tests) 20ms
+ ✓ server/rulesTestsClient.test.ts (4 tests) 16ms
+stdout | server/pilas.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/pilas.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/tournamentBracket.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentBracket.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ↓ server/ranking.mysql.test.ts (4 tests | 4 skipped)
+ ✓ server/pilas.test.ts (11 tests | 1 skipped) 5ms
+ ✓ shared/teamGameEngine.test.ts (8 tests) 13ms
+ ✓ server/tournamentBracket.test.ts (8 tests) 9ms
+stdout | server/adminMonitoring.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/adminMonitoring.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/shopCatalog.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/shopCatalog.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/adminMonitoring.test.ts (5 tests) 4ms
+ ✓ server/sponsorValue.test.ts (6 tests) 22ms
+ ✓ server/shopCatalog.test.ts (11 tests) 19ms
+ ✓ server/multiplayerRecovery.test.ts (3 tests) 6ms
+stdout | server/securityFixes.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/securityFixes.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/securityFixes.test.ts (5 tests) 9ms
+stdout | server/socketAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketAuth.test.ts (8 tests) 5ms
+stdout | server/tournamentReminderDelivery.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminderDelivery.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminderDelivery.test.ts (3 tests) 5ms
+stdout | server/rulesTestRouter.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/rulesTestRouter.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/rulesTestRouter.test.ts (5 tests) 9ms
+ ✓ server/roomDiscoveryClient.test.ts (1 test) 3ms
+stdout | server/profileDashboard.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/profileDashboard.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/profileDashboard.test.ts (4 tests) 6ms
+ ✓ server/executedRows.test.ts (7 tests) 2ms
+ ✓ client/src/game/cards.test.ts (4 tests) 4ms
+ ✓ server/socketSecurity.test.ts (4 tests) 2ms
+ ✓ server/tournamentCertificate.test.ts (2 tests) 46ms
+stdout | server/auth.logout.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/auth.logout.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/auth.logout.test.ts (1 test) 3ms
+ ✓ server/mercadopago.test.ts (3 tests) 3ms
+stderr | server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > banco configurado mas o pool não abre: indisponível
+[Database] Falha ao criar pool: TypeError: Invalid URL
+    at new URL (node:internal/url:818:25)
+    at createPool (/home/claude/truco-tche/server/db.ts:19:18)
+    at getDb (/home/claude/truco-tche/server/db.ts:60:13)
+    at Module.getRanking (/home/claude/truco-tche/server/db.ts:892:20)
+    at /home/claude/truco-tche/server/rankingUnavailable.test.ts:24:18
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:146:14
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:11
+    at runWithTimeout (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:39:7)
+    at runTest (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:17)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_INVALID_URL',
+  input: 'isto-nao-e-uma-url'
+}
+
+ ✓ server/rankingUnavailable.test.ts (3 tests) 10ms
+ ✓ server/inPersonTable.test.ts (3 tests) 3ms
+ ✓ server/onlineCommunication.test.ts (12 tests) 5ms
+ ✓ server/mercadopagoTimeout.test.ts (2 tests) 2750ms
+   ✓ consulta ao Mercado Pago com prazo > cancela a requisição HTTP quando o sinal dispara, sem nova tentativa 2740ms
+stdout | server/tournamentReminders.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminders.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminders.test.ts (3 tests) 2ms
+ ✓ server/publicTournament.test.ts (1 test) 3ms
+ ✓ server/pushRouter.test.ts (2 tests) 3ms
+ ✓ client/src/game/gameEngineClient.test.ts (1 test) 3ms
+ ✓ server/pushConfig.test.ts (1 test) 3ms
+ ✓ server/rulesTestRunner.test.ts (1 test) 4ms
+ ✓ server/notificationsRouter.test.ts (1 test) 2ms
+ ✓ server/pushSubscriptions.test.ts (1 test) 2ms
+
+ Test Files  50 passed | 2 skipped (52)
+      Tests  544 passed | 21 skipped (565)
+   Start at  20:19:16
+   Duration  8.31s (transform 1.13s, setup 0ms, collect 12.64s, tests 4.90s, environment 6ms, prepare 1.95s)
+
+exit=0

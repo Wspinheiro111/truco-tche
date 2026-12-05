@@ -1,0 +1,8 @@
+# SHA d6f409a0494b25ae2a8d98250914f40f6947f8c4
+# 2026-12-03T20:19:11Z
+# pnpm check
+
+> truco-tche-manus@1.0.0 check /home/claude/truco-tche
+> tsc --noEmit
+
+exit=0

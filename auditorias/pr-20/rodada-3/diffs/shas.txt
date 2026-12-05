@@ -1,0 +1,5 @@
+HEAD ao gerar (o último commit antes das evidências): 4ca2d5f2ae45e25aa13cb6ebfe372cdf34a9843d
+último head auditado:     77ffd241cd1d0b4e1f4b3188a8819a01823ddcb0
+código da rodada 2:       d6f409a0494b25ae2a8d98250914f40f6947f8c4
+base do PR:               48706f10245f96779968d466cb0d7483f0f17086
+main atual (origin/main): 78f16dcb3952c277089c977082a300fed926b9df

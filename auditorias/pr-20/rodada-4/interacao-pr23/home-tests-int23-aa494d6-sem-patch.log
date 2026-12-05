@@ -1,0 +1,193 @@
+
+ RUN  v2.1.9 /tmp/arena/side-int23
+
+ ✓ client/src/game/homeFocusOrder.test.ts (21 tests) 21ms
+ ✓ client/src/game/homeMarkup.test.ts (39 tests) 40ms
+ ❯ client/src/game/homeLive.test.ts (109 tests | 5 failed) 1419ms
+   × última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar) 37ms
+     → TT_G solto: expected [ 'TT_G', 'TT_G' ] to be null
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome 19ms
+     → expected { VariableDeclaration: 3, …(3) } to deeply equal { BinaryExpression: 5, …(3) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função 55ms
+     → expected { ArrowFunction: 56, …(2) } to deeply equal { ArrowFunction: 59, …(3) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar 15ms
+     → expected { VariableDeclaration: 1, …(5) } to deeply equal { BindingElement: 1, …(2) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido) 68ms
+     → expected [ 'Array', 'Blob', 'Boolean', …(53) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(53) ]
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+AssertionError: TT_G solto: expected [ 'TT_G', 'TT_G' ] to be null
+
+- Expected: 
+null
+
++ Received: 
+Array [
+  "TT_G",
+  "TT_G",
+]
+
+ ❯ client/src/game/homeLive.test.ts:1352:66
+    1350|         rest = rest.replaceAll(needle, "§");
+    1351|       }
+    1352|       expect(rest.match(/(?<![\w$.])TT_G(?!\.)/g), "TT_G solto").toBeN…
+       |                                                                  ^
+    1353| 
+    1354|       // Só estes três Object.assign mexem no jogo de uma vez: a nova …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/5]⎯
+
+ FAIL  client/src/game/homeLive.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome
+AssertionError: expected { VariableDeclaration: 3, …(3) } to deeply equal { BinaryExpression: 5, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "BinaryExpression": 5,
++   "BinaryExpression": 6,
+    "PrefixUnaryExpression": 2,
+-   "VariableDeclaration": 2,
++   "VariableDeclaration": 3,
+    "argumento de Object.assign": 3,
+  }
+
+ ❯ client/src/game/homeLive.test.ts:1466:18
+    1464|     const { ".prop": fields, ...bare } = contexts.TT_G;
+    1465|     expect(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gravar u…
+    1466|     expect(bare).toEqual({
+       |                  ^
+    1467|       BinaryExpression: 5, // `TT_G = {...}` na abertura, três `TT_G &…
+    1468|       PrefixUnaryExpression: 2, // `!TT_G`
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/5]⎯
+
+ FAIL  client/src/game/homeLive.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected { ArrowFunction: 56, …(2) } to deeply equal { ArrowFunction: 59, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "ArrowFunction": 59,
+-   "ConditionalExpression": 2,
++   "ArrowFunction": 56,
+    "FunctionExpression": 2,
+-   "Identifier": 44,
++   "Identifier": 25,
+  }
+
+ ❯ client/src/game/homeLive.test.ts:1562:24
+    1560|     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamen…
+    1561|     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe…
+    1562|     expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpress…
+       |                        ^
+    1563|     expect([...timerFunctions].sort()).toEqual([
+    1564|       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFl…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/5]⎯
+
+ FAIL  client/src/game/homeLive.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar
+AssertionError: expected { VariableDeclaration: 1, …(5) } to deeply equal { BindingElement: 1, …(2) }
+
+- Expected
++ Received
+
+  Object {
++   ".prop": 2,
++   "BinaryExpression": 1,
+    "BindingElement": 1,
+    "ShorthandPropertyAssignment": 1,
+    "SpreadAssignment": 1,
++   "VariableDeclaration": 1,
+  }
+
+ ❯ client/src/game/homeLive.test.ts:1668:29
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/5]⎯
+
+ FAIL  client/src/game/homeLive.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)
+AssertionError: expected [ 'Array', 'Blob', 'Boolean', …(53) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(53) ]
+
+- Expected
++ Received
+
+  Array [
+    "Array",
+    "Blob",
+    "Boolean",
+    "Chart",
+    "Date",
+    "Error",
+    "FileReader",
+-   "G",
+    "Html5Qrcode",
+    "JSON",
+    "Map",
+    "Math",
+    "Notification",
+    "Number",
+    "Object",
+    "Promise",
+    "QRCode",
+    "Set",
+    "SpeechSynthesisUtterance",
+    "String",
++   "Symbol",
+    "SyntaxError",
+    "TextEncoder",
+    "TypeError",
+    "URL",
+    "URLSearchParams",
+    "Uint8Array",
+    "btoa",
+    "clearInterval",
+    "clearTimeout",
+    "confirm",
+    "conn",
+    "console",
+    "crypto",
+    "dealOnline",
+    "document",
+    "encodeURIComponent",
+    "fetch",
+    "innerHeight",
+    "innerWidth",
+    "io",
+    "laShowScreen",
+    "loadHistory",
+    "localStorage",
+    "navigator",
+    "parseInt",
+    "peer",
+    "prompt",
+    "queueMicrotask",
+    "renderTournamentBracketFromSocket",
+    "requestAnimationFrame",
+    "saveMatchToServer",
+    "sessionStorage",
+    "setInterval",
+    "setTimeout",
+    "undefined",
+    "window",
+  ]
+
+ ❯ client/src/game/homeLive.test.ts:1875:36
+    1873|       if (ts.isIdentifier(node) && isReference(node) && !declared.has(…
+    1874|     });
+    1875|     expect([...undeclared].sort()).toEqual([
+       |                                    ^
+    1876|       // do navegador e da linguagem
+    1877|       "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/5]⎯
+
+ Test Files  1 failed | 2 passed (3)
+      Tests  5 failed | 164 passed (169)
+   Start at  03:37:03
+   Duration  2.61s (transform 475ms, setup 0ms, collect 1.37s, tests 1.48s, environment 0ms, prepare 152ms)
+
+saída 1

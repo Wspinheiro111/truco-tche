@@ -1,0 +1,36 @@
+lado=intwebkit pasta=/tmp/arena/side-int porta=3204 banco=e2e_rot_intwebkit_3204 tabelas=33 servidorSubiu=sim início=2026-12-05T02:52:50Z carga1min=1.57
+comando: /tmp/arena/r4/navegadores/no-container.sh /ferr/atalhos-da-home.py /saida/atalhos-intwebkit.json
+visitante/celular: 25 ações distintas, 23 clicadas
+visitante/computador: 25 ações distintas, 23 clicadas
+Traceback (most recent call last):
+  File "/ferr/atalhos-da-home.py", line 122, in <module>
+    main()
+  File "/ferr/atalhos-da-home.py", line 80, in main
+    context, page = fresh_page(browser, viewport, who == "jogador")
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/ferr/atalhos-da-home.py", line 67, in fresh_page
+    page.wait_for_function("window.localUser?.id && window.sioAuthenticated")
+  File "/usr/local/lib/python3.12/dist-packages/playwright/sync_api/_generated.py", line 21268, in wait_for_function
+    self._sync(
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/_sync_base.py", line 124, in _sync
+    return task.result()
+           ^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/page.py", line 1609, in wait_for_function
+    return await self._main_frame.wait_for_function(
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/frame.py", line 1209, in wait_for_function
+    result = await self._channel.waitForFunction(
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/channel_owner.py", line 398, in _mapped
+    return mapper(await awaitable)
+                  ^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/channel_owner.py", line 387, in finish
+    raise e from None
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/channel_owner.py", line 352, in finish
+    result = await zone.run_async(lambda: awaitable)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/usr/local/lib/python3.12/dist-packages/playwright/_impl/utils/zones.py", line 58, in run_async
+    return await func()
+           ^^^^^^^^^^^^
+playwright._impl._errors.TimeoutError: Page.wait_for_function: Timeout 15000ms exceeded.
+saída=1 fim=2026-12-05T02:54:18Z

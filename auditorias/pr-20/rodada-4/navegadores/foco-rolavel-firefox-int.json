@@ -1,0 +1,276 @@
+{
+ "navegador": "firefox",
+ "larguras": [
+  {
+   "largura": 320,
+   "altura": 640,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 30,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on hm",
+     "texto": "Truco Tchê Moedas: 🪙0 Pilas: ",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "SPAN",
+     "id": null,
+     "classe": "hm-pill hm-pill-gold hm-pill-btn",
+     "texto": "Pilas: 0",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": "0",
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-gold",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-ghost",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 390,
+   "altura": 844,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 30,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on hm",
+     "texto": "Truco Tchê Moedas: 🪙0 Pilas: ",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "SPAN",
+     "id": null,
+     "classe": "hm-pill hm-pill-gold hm-pill-btn",
+     "texto": "Pilas: 0",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": "0",
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-gold",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-ghost",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 768,
+   "altura": 1024,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 30,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on hm",
+     "texto": "Truco Tchê Moedas: 🪙0 Pilas: ",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "SPAN",
+     "id": null,
+     "classe": "hm-pill hm-pill-gold hm-pill-btn",
+     "texto": "Pilas: 0",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": "0",
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-gold",
+     "texto": "Criar conta",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-btn hm-btn-ghost",
+     "texto": "Entrar",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 1024,
+   "altura": 768,
+   "home": {
+    "overflowY": "auto",
+    "rola": true,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 1,
+   "paradas": 30,
+   "primeiras": [
+    {
+     "tag": "DIV",
+     "id": "home",
+     "classe": "scr on hm",
+     "texto": "Truco Tchê Início Online Salão",
+     "eHome": true,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": true
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Online",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Salão",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Histórico",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  },
+  {
+   "largura": 1366,
+   "altura": 768,
+   "home": {
+    "overflowY": "auto",
+    "rola": false,
+    "tabindex": null,
+    "position": "static"
+   },
+   "homeNaSequencia": 0,
+   "paradas": 29,
+   "primeiras": [
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Online",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Salão",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Histórico",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    },
+    {
+     "tag": "BUTTON",
+     "id": null,
+     "classe": "hm-nav-it",
+     "texto": "Perfil",
+     "eHome": false,
+     "dentroDaHome": true,
+     "tabindex": null,
+     "rola": false
+    }
+   ]
+  }
+ ],
+ "versao": "159.0"
+}

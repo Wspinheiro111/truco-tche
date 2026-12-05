@@ -1,0 +1,19 @@
+2026-12-05T02:32:59Z
+v1.65.3-noble: Pulling from playwright/python
+750d153daf04: Pulling fs layer
+8e8df94085bf: Pulling fs layer
+64a159c3e61c: Pulling fs layer
+716ae732150d: Pulling fs layer
+8e8df94085bf: Download complete
+8e8df94085bf: Pull complete
+64a159c3e61c: Download complete
+716ae732150d: Download complete
+64a159c3e61c: Pull complete
+716ae732150d: Pull complete
+750d153daf04: Download complete
+750d153daf04: Pull complete
+Digest: sha256:480ed4660a817474a498c4d4f8cd58871a6d4354e57aa048d8ed53c3f2cc17f6
+Status: Downloaded newer image for mcr.microsoft.com/playwright/python:v1.65.3-noble
+mcr.microsoft.com/playwright/python:v1.65.3-noble
+saída 0
+2026-12-05T02:34:02Z

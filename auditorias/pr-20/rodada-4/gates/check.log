@@ -1,0 +1,6 @@
+pnpm check — 2026-12-05T02:20:02Z — código c3e81ecf3d462937242699d1818d77fe04a86704
+
+> truco-tche-manus@1.0.0 check /home/claude/truco-tche
+> tsc --noEmit
+
+saída 0

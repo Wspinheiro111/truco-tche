@@ -1,0 +1,6 @@
+loja — abre pelo início e pelo saldo de Pilas, com a aba de compra de Pilas
+regional — abre com as regiões
+modo treino — a mão é distribuída e as dicas aparecem e podem ser desligadas
+partida — 22 jogadas em 100 s; estado: {'fim': False, 'placar': '{"ai":2,"hu":1}', 'tela': 'game', 'abertos': ['m-history-title'], 'mao': 2, 'jogaveis': 0, 'foco': 'BODY'}
+erros de página: []
+exit 0

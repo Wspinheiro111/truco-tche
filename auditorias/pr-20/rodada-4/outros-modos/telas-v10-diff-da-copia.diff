@@ -1,0 +1,18 @@
+--- /home/claude/truco-tche/scripts/e2e-telas-v10.py	2026-12-01 22:06:14.143462280 +0000
++++ ferramentas/e2e-telas-v10-com-barra.py	2026-12-05 03:31:01.317095915 +0000
+@@ -52,7 +52,14 @@
+ 
+ 
+ def answer_open_modal(page):
+-    """Responde um pedido da IA (Truco, Envido ou Flor) com o primeiro botão de aceite."""
++    """Responde um pedido da IA (Truco, Envido ou Flor) com o primeiro botão de aceite.
++    CÓPIA da rodada 4: o Truco da IA hoje é respondido pela barra lateral (`#sbtns .sb-yes`, "Aceitar / Retruco /
++    Correr"), não por um modal; o original só olhava os modais e a partida parava em `truco_neg` sem resposta (nos
++    dois lados, `main` e PR #20). Só esta função mudou; o resto é o roteiro de scripts/e2e-telas-v10.py."""
++    bar = page.locator("#sbtns .sb-yes")
++    if bar.count():
++        bar.first.click()
++        return True
+     for modal in ("#m-truco", "#m-envido", "#m-flor", "#m-env-pick"):
+         box = page.locator(f"{modal}:not(.hidden)")
+         if box.count():

@@ -1,0 +1,446 @@
+pnpm test com MySQL — 2026-12-05T02:20:36Z — código c3e81ecf3d462937242699d1818d77fe04a86704 — banco descartável r4_suite
+
+> truco-tche-manus@1.0.0 test /home/claude/truco-tche
+> vitest run
+
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ✓ client/src/game/homeMarkup.test.ts (39 tests) 35ms
+stdout | server/authRodada5.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada5.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/authRodada3.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:18924) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo autorizado por uma sessão revogada antes da trava (sair de todos): recusado, nada muda, nenhum cookie
+[Database] Pool conectado com sucesso
+
+(node:18980) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > mesmo e-mail sem pedido de vínculo: recusa, não abre sessão e não muda a conta, mesmo com provedor 'google'
+[Database] Pool conectado com sucesso
+
+Sat, 05 Dec 2026 02:20:38 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 02:20:38 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > pedido do dono logado, e-mail confirmado: liga e preserva id, senha, Pilas, partidas e histórico
+[OAuth] Conta Google ligada à conta local id=1999
+
+stdout | server/authRodada3.mysql.test.ts > Rodada 3: segurança da conta (MySQL real) > P1-17-01: vínculo Google pelo callback completo > duas voltas simultâneas com o mesmo pedido: só uma liga, sem erro 500
+[OAuth] Conta Google ligada à conta local id=2014
+
+ ✓ client/src/game/homeLive.test.ts (109 tests) 1553ms
+ ✓ server/roomTasks.test.ts (26 tests) 57ms
+ ✓ server/authRodada3.mysql.test.ts (25 tests) 1530ms
+stdout | server/authRodada4.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/localAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/localAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+Sat, 05 Dec 2026 02:20:40 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 02:20:40 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+(node:19028) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-01: volta do Google presa à ida deste navegador > pedido de vínculo adulterado ou vencido: não liga e não abre sessão
+[Database] Pool conectado com sucesso
+
+stdout | server/authRodada4.mysql.test.ts > Rodada 4: segurança da conta (MySQL real) > P1-17-02: versão das sessões nas mudanças de identidade > vínculo pelo callback: versão sobe, a sessão nova vale e a antiga não
+[OAuth] Conta Google ligada à conta local id=2064
+
+stderr | server/localAuth.test.ts > Cadastro, login e e-mails da conta > guarda um hash, cria a sessão e prepara o link de confirmação no cadastro
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+
+stderr | server/localAuth.test.ts > Cadastro, login e e-mails da conta > confirma o e-mail pelo link e recusa link vencido
+[Email] Envio ignorado (Resend não configurado): "Bem-vindo ao Truco Tchê, tchê!".
+
+ ✓ server/localAuth.test.ts (30 tests) 712ms
+   ✓ Cadastro, login e e-mails da conta > trava o e-mail na 6ª senha errada, com ou sem conta, com a mesma mensagem 327ms
+Sat, 05 Dec 2026 02:20:41 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 02:20:41 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+ ✓ client/src/game/sponsorSlots.test.ts (33 tests) 24ms
+stdout | server/authRodada5.mysql.test.ts > Rodada 5: sessões, fila e e-mail (MySQL real) > P2-17-12: um e-mail, uma conta > cadastro devolve a conta criada pela própria transação (versão 0), e o cookie vale
+
+[Email - desenvolvimento] Para: cadastro-r5-1796437238387@example.test
+Assunto: Confirme seu e-mail no Truco Tchê
+Olá, Novo!
+
+Confirme seu e-mail no Truco Tchê abrindo este link (vale por 24 horas):
+https://novotrucotche.manus.space/?verifyEmail=285fbd778c9c365faa269ff1618418d805a4b5c4d116022481917a3b4d28bb16
+
+Se você não criou uma conta, ignore este e-mail.
+
+
+ ✓ server/authRodada5.mysql.test.ts (17 tests) 3285ms
+   ✓ Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > desvínculo contra nova senha, ao mesmo tempo: só um dos dois acontece, e o cookie que sai tem a versão que a própria operação gravou 612ms
+   ✓ Rodada 5: sessões, fila e e-mail (MySQL real) > P1-17-02: operação que perdeu a autorização não sai com sessão nova > duas novas senhas ao mesmo tempo (dois links, dois aparelhos): no máximo um cookie vale, e cada cookie tem a versão da sua troca 1302ms
+ ✓ client/src/game/onlineTricks.test.ts (22 tests) 28ms
+stdout | server/tournamentRound.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentRound.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ client/src/game/homeFocusOrder.test.ts (21 tests) 14ms
+ ✓ server/authRodada4.mysql.test.ts (15 tests) 1741ms
+   ✓ Rodada 4: segurança da conta (MySQL real) > P2-17-08: troca do PIN presa à credencial conferida > login com PIN e nova senha ao mesmo tempo: nunca sobra um link de troca para o PIN substituído 1331ms
+(node:19095) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/tournamentRound.mysql.test.ts > recordAiRound (MySQL real) > dois envios simultâneos da final: uma partida, um avanço, um prêmio
+[Database] Pool conectado com sucesso
+
+stdout | server/authRodada4.comportamento.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.comportamento.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentRound.mysql.test.ts (16 tests) 411ms
+stdout | server/authRodada6.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada6.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19171) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada6.mysql.test.ts > Rodada 6: sessão no SDK e posse da fila (MySQL real) > P1-17-02: validar a sessão não recria contas > sessão válida: autentica e grava o último acesso pelo id, sem criar linha
+[Database] Pool conectado com sucesso
+
+Sat, 05 Dec 2026 02:20:42 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 02:20:42 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+(node:19152) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P1-17-01: a mesma volta do Google repetida (mesmo state e cookies) não abre sessão de novo
+[Database] Pool conectado com sucesso
+
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-11: pedido antigo retomado depois de um pedido mais novo: não manda link morto nem marca como enviado
+[Auth] Pedido de nova senha #73 terminado sem envio (newer_request).
+
+stdout | server/authRodada7.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada7.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19190) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > PIN antes da nova senha: o link do e-mail continua valendo e, usado, derruba o da troca do PIN
+[Database] Pool conectado com sucesso
+
+stdout | server/authRodada4.comportamento.mysql.test.ts > Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-12: e-mail trocado enquanto a fila prepara o envio: nada vai para o endereço antigo
+[Auth] Pedido de nova senha #78 terminado sem envio (email_changed).
+
+ ✓ server/authRodada4.comportamento.mysql.test.ts (10 tests) 764ms
+   ✓ Rodada 4: comportamento por caminhos públicos (MySQL real) > P2-17-12: e-mail trocado enquanto a fila prepara o envio: nada vai para o endereço antigo 318ms
+ ✓ server/authRodada6.mysql.test.ts (14 tests) 1120ms
+stderr | server/sponsorCountdown.test.ts > liberação da partida patrocinada (servidor) > recusa toda jogada antes da liberação, em 1x1 e duplas, e libera depois
+[Socket] Requisição inválida em play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em raise_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_truco: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_envido: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em call_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em accept_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em refuse_flor: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em fold_hand: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_play_card: A partida começa quando a contagem do patrocinador terminar.
+[Socket] Requisição inválida em team_action: A partida começa quando a contagem do patrocinador terminar.
+
+ ✓ server/sponsorCountdown.test.ts (17 tests) 40ms
+stdout | server/authEmailSessions.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authEmailSessions.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stderr | server/authEmailSessions.test.ts > Sockets com sessão encerrada > recusa o evento de um socket cuja sessão foi encerrada, com o código session_revoked
+[Socket] Requisição inválida em play_card: Sua sessão foi encerrada. Entre de novo para continuar.
+
+ ✓ server/authEmailSessions.test.ts (21 tests) 172ms
+stdout | server/authRodada3.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/authRodada3.test.ts (13 tests) 169ms
+ ✓ shared/gameEngine.test.ts (28 tests) 1189ms
+   ✓ Game Engine > distribui as cartas de forma uniforme 1169ms
+ ✓ server/socketGuard.test.ts (41 tests) 38ms
+stdout | server/authRodada3.comportamento.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada3.comportamento.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+Sat, 05 Dec 2026 02:20:46 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:46:9
+Sat, 05 Dec 2026 02:20:46 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at server/_core/oauth.ts:47:9
+(node:19310) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authRodada3.comportamento.mysql.test.ts > Rodada 3: comportamento por caminhos públicos (MySQL real) > P1-17-01: volta do Google com o e-mail de uma conta local, sem pedido do dono logado, não liga nem entra
+[Database] Pool conectado com sucesso
+
+ ✓ server/pixWebhook.test.ts (21 tests) 154ms
+stdout | server/socketRodada7.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada7.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19375) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada7.mysql.test.ts > Rodada 7: 1×1 entre instâncias, gravação versionada (MySQL real) > jogada gravada por X antes do tempo esgotado de Y: o tempo de Y perde a versão e a cópia de Y fica com a jogada
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada7.mysql.test.ts (4 tests) 89ms
+stdout | server/socketRodada9.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada9.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19397) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada9.mysql.test.ts > Rodada 9: caminhos mistos de entrega do fim (MySQL real) > individual, depois coletiva: o outro jogador recebe uma vez e quem pediu não repete
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada9.mysql.test.ts (5 tests) 122ms
+ ✓ server/socketRodada7.test.ts (10 tests) 4ms
+ ✓ server/authRodada3.comportamento.mysql.test.ts (7 tests) 1930ms
+   ✓ Rodada 3: comportamento por caminhos públicos (MySQL real) > P2-17-06: emissão e consumo de links da mesma conta ao mesmo tempo não dão impasse 1692ms
+ ✓ server/googleLink.test.ts (10 tests) 5ms
+ ✓ server/onlineTournamentRules.test.ts (14 tests) 5ms
+stdout | server/authRodada4.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authRodada4.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Socket.io] Multiplayer server initialized
+
+stderr | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Cleanup] Error during stale room cleanup: Error: Database not available
+    at db (/home/claude/truco-tche/server/socketServer.ts:34:17)
+    at cleanupStaleRooms (/home/claude/truco-tche/server/socketServer.ts:585:17)
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > sessão encerrada: o socket sai das salas e da sala própria; nem transmissão nem mensagem privada chegam
+[Socket] Connected: -5hsCuaT6HGRibYHAAAB
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > sessão encerrada: o socket sai das salas e da sala própria; nem transmissão nem mensagem privada chegam
+[Socket] Disconnected: -5hsCuaT6HGRibYHAAAB from room none
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > banco fora: dentro do prazo nada muda; passado o prazo, os sockets são cortados como "unverifiable"
+[Socket] Connected: 5Qb4A4PXCGQcmRV_AAAD
+
+ ✓ server/tournament.test.ts (19 tests) 4ms
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > banco fora: dentro do prazo nada muda; passado o prazo, os sockets são cortados como "unverifiable"
+[Socket] Disconnected: 5Qb4A4PXCGQcmRV_AAAD from room none
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > o banco volta antes do prazo: a contagem recomeça e ninguém cai
+[Socket] Connected: Q_jT1JOJB2lEUe2PAAAF
+
+stderr | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas) > o banco volta antes do prazo: a contagem recomeça e ninguém cai
+[Socket] Varredura de sessões sem banco: ECONNRESET
+
+stdout | server/authRodada4.test.ts > P1-17-02: corte dos sockets (salas e mensagens privadas)
+[Socket] Disconnected: Q_jT1JOJB2lEUe2PAAAF from room none
+
+ ✓ server/authRodada4.test.ts (7 tests) 530ms
+stdout | server/socketRodada8.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRodada8.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19516) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketRodada8.mysql.test.ts > Rodada 8: entrega do fim gravado (MySQL real) > duas chamadas concorrentes entregam o fim gravado uma vez só
+[Database] Pool conectado com sucesso
+
+ ✓ server/socketRodada8.mysql.test.ts (3 tests) 86ms
+ ✓ server/gameplayVisualClient.test.ts (10 tests) 10ms
+stdout | server/authSecurity.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/authSecurity.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:19535) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/authSecurity.mysql.test.ts > Segurança da conta (MySQL real) > limite no banco: 25 tentativas simultâneas, só 5 passam
+[Database] Pool conectado com sucesso
+
+stdout | server/socketRooms.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketRooms.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketRooms.test.ts (9 tests) 11ms
+ ✓ server/authSecurity.mysql.test.ts (6 tests) 583ms
+   ✓ Segurança da conta (MySQL real) > conta só do Google cria a primeira senha pelo link do e-mail e continua ligada 321ms
+stdout | server/admin.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/admin.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/socketAuth.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketAuth.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/admin.test.ts (13 tests) 20ms
+ ✓ server/onlineTournamentClient.test.ts (13 tests) 19ms
+ ✓ server/socketAuth.test.ts (10 tests) 13ms
+ ✓ server/rulesTestsClient.test.ts (4 tests) 14ms
+stdout | server/pilas.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/pilas.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/tournamentBracket.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentBracket.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/pilas.test.ts (11 tests | 1 skipped) 6ms
+ ✓ server/tournamentBracket.test.ts (8 tests) 6ms
+ ✓ shared/teamGameEngine.test.ts (8 tests) 13ms
+(node:19716) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/ranking.mysql.test.ts > getRanking (MySQL real) > conta só partidas reais: sem partidas fica fora, 1 derrota = 1 jogo, 2V/1D = 3 jogos e 67%
+[Database] Pool conectado com sucesso
+
+ ✓ server/ranking.mysql.test.ts (4 tests) 58ms
+stdout | server/adminMonitoring.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/adminMonitoring.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/sponsorValue.test.ts (6 tests) 21ms
+ ✓ server/adminMonitoring.test.ts (5 tests) 4ms
+ ✓ server/tournamentRelay.test.ts (4 tests) 3ms
+stdout | server/shopCatalog.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/shopCatalog.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/securityFixes.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/securityFixes.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/shopCatalog.test.ts (11 tests) 18ms
+ ✓ server/securityFixes.test.ts (5 tests) 8ms
+ ✓ server/multiplayerRecovery.test.ts (3 tests) 5ms
+ ✓ server/socketRodada8.test.ts (5 tests) 2ms
+stdout | server/rulesTestRouter.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/rulesTestRouter.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/rulesTestRouter.test.ts (5 tests) 9ms
+stdout | server/tournamentReminderDelivery.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminderDelivery.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminderDelivery.test.ts (3 tests) 4ms
+stdout | server/profileDashboard.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/profileDashboard.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/profileDashboard.test.ts (4 tests) 7ms
+ ✓ server/roomDiscoveryClient.test.ts (1 test) 3ms
+ ✓ server/executedRows.test.ts (7 tests) 3ms
+ ✓ client/src/game/cards.test.ts (4 tests) 5ms
+stdout | server/authRodada7.mysql.test.ts > Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com PIN e nova senha ao mesmo tempo (40 vezes): a nova senha sempre vale e nenhum link sobra
+[P3-17-19] 40 rodadas: link do PIN emitido antes da troca em 19, PIN recusado em 21
+
+ ✓ server/authRodada7.mysql.test.ts (10 tests) 12940ms
+   ✓ Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > PIN antes da nova senha: o link do e-mail continua valendo e, usado, derruba o da troca do PIN 479ms
+   ✓ Rodada 7: PIN antigo × nova senha pelo e-mail (MySQL real) > login com PIN e nova senha ao mesmo tempo (40 vezes): a nova senha sempre vale e nenhum link sobra 10884ms
+stdout | server/auth.logout.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/auth.logout.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/socketSecurity.test.ts (4 tests) 2ms
+ ✓ server/mercadopagoTimeout.test.ts (2 tests) 2776ms
+   ✓ consulta ao Mercado Pago com prazo > cancela a requisição HTTP quando o sinal dispara, sem nova tentativa 2735ms
+ ✓ server/auth.logout.test.ts (1 test) 3ms
+ ✓ server/tournamentCertificate.test.ts (2 tests) 60ms
+ ✓ server/mercadopago.test.ts (3 tests) 2ms
+stderr | server/rankingUnavailable.test.ts > getRanking sem conexão com o banco > banco configurado mas o pool não abre: indisponível
+[Database] Falha ao criar pool: TypeError: Invalid URL
+    at new URL (node:internal/url:818:25)
+    at createPool (/home/claude/truco-tche/server/db.ts:19:18)
+    at getDb (/home/claude/truco-tche/server/db.ts:60:13)
+    at Module.getRanking (/home/claude/truco-tche/server/db.ts:1624:20)
+    at /home/claude/truco-tche/server/rankingUnavailable.test.ts:24:18
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:146:14
+    at file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:11
+    at runWithTimeout (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:39:7)
+    at runTest (file:///home/claude/truco-tche/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:17)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5) {
+  code: 'ERR_INVALID_URL',
+  input: 'isto-nao-e-uma-url'
+}
+
+ ✓ server/rankingUnavailable.test.ts (3 tests) 13ms
+ ✓ server/inPersonTable.test.ts (3 tests) 3ms
+ ✓ server/onlineCommunication.test.ts (12 tests) 4ms
+ ✓ server/seatSaveRetry.test.ts (3 tests) 2ms
+stdout | server/tournamentReminders.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/tournamentReminders.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+ ✓ server/tournamentReminders.test.ts (3 tests) 2ms
+ ✓ server/publicTournament.test.ts (1 test) 2ms
+ ✓ client/src/const.test.ts (3 tests) 9ms
+ ✓ client/src/game/gameEngineClient.test.ts (1 test) 3ms
+ ✓ server/pushConfig.test.ts (1 test) 3ms
+ ✓ server/pushRouter.test.ts (2 tests) 3ms
+ ✓ server/rulesTestRunner.test.ts (1 test) 3ms
+ ✓ server/notificationsRouter.test.ts (1 test) 2ms
+ ✓ server/pushSubscriptions.test.ts (1 test) 3ms
+
+ Test Files  71 passed (71)
+      Tests  812 passed | 1 skipped (813)
+   Start at  02:20:36
+   Duration  21.59s (transform 1.44s, setup 0ms, collect 22.44s, tests 32.49s, environment 9ms, prepare 2.67s)
+
+saída 0

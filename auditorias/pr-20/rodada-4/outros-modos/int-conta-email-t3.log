@@ -1,0 +1,14 @@
+lado=int pasta=/tmp/arena/side-int porta=3441 banco=e2e_rot_int_3441 tabelas=33 servidorSubiu=sim início=2026-12-05T03:51:29Z carga1min=1.90
+comando: python3 /home/claude/truco-tche/scripts/e2e-conta-email.py
+conta — cadastro com erros claros, senha visível sob pedido e e-mail de confirmação enviado
+conta — reenvio da confirmação invalida o link anterior
+conta — link confirma o e-mail, manda boas-vindas e não vale de novo
+conta — senha errada responde igual a e-mail sem conta, e a senha certa entra no segundo aparelho
+conta — nova senha pelo e-mail derruba as outras sessões e a senha antiga para de valer
+conta — sair de todos os aparelhos encerra esta sessão, a outra e a conexão em tempo real
+conta — cadastro com PIN é recusado
+conta — o IP é bloqueado depois de 20 senhas erradas, mesmo em contas diferentes
+conta — o e-mail trava na 6ª senha errada, com ou sem conta, com a mesma mensagem
+conta — volta do login externo sem vínculo mostra a tela de entrar com o aviso
+conta e e-mail — tudo certo
+saída=0 fim=2026-12-05T03:51:44Z
