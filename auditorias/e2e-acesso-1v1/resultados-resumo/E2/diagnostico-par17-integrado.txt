@@ -1,0 +1,18 @@
+motivo: 1v1 p2: vaza 2 sem a etiqueta certa logo após o resultado: {'n': 2, 'room': 'JT97', 'hand': 'p2', 'reloads': 0, 'tags': ['1ª vaza: tua']}
+
+== página p2: leitura #2 ruim: {'n': 2, 'room': 'JT97', 'hand': 'p2', 'reloads': 0, 'tags': ['1ª vaza: tua']}
+   round_result #2 (rw=['p2', 'p1']); eventos seguintes, em ms desde ele:
+        0.0  rx    round_result               {'rw': ['p2', 'p1'], 'res': 'p1'}
+        0.1  fn    rememberOnlineTrick        {'rw': ['p2', 'p1'], 'res': 'p1'} guardado n=[1, 2] visto=['p2', 'p1']
+        0.5  fn    renderOnlineDoneTricks     {'tags': ['1ª vaza: tua', '2ª vaza: Online 1']} guardado n=[1, 2] visto=['p2', 'p1']
+        0.9  rx    game_state                 {'hand': 'p2', 'phase': 'playing', 'rw': ['p2']}
+        0.9  fn    syncOnlineTrickHistory     {} guardado n=[1, 2] visto=['p2']
+        1.1  fn    renderOnlineDoneTricks     {'tags': ['1ª vaza: tua']} guardado n=[1, 2] visto=['p2']
+       49.2  rx    game_state                 {'hand': 'p2', 'phase': 'playing', 'rw': ['p2', 'p1']}
+       49.2  fn    syncOnlineTrickHistory     {} guardado n=[1, 2] visto=['p2', 'p1']
+       49.5  fn    renderOnlineDoneTricks     {'tags': ['1ª vaza: tua', '2ª vaza: Online 1']} guardado n=[1, 2] visto=['p2', 'p1']
+       92.1  tx    play_card                  {}
+      108.0  rx    game_state                 {'hand': 'p2', 'phase': 'between_hands', 'rw': ['p2', 'p1', 'p2']}
+      108.0  fn    syncOnlineTrickHistory     {} guardado n=[1, 2] visto=['p2', 'p1', 'p2']
+   o desenho com a leitura ruim foi 1.1 ms depois do round_result; as etiquetas certas voltaram 49.5 ms depois: ['1ª vaza: tua', '2ª vaza: Online 1']
+   leitura: chegou game_state com 1 vaza(s) (rw=['p2']) 0.9 ms depois de um round_result com 2: estado antigo depois do resultado
