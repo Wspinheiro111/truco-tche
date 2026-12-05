@@ -57,8 +57,8 @@ async function cleanup() {
 }
 
 try {
-  const hostRegistration = await trpc("localAuth.register", { name: `Mesa Host ${runId}`, email: `mesa-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-  const guestRegistration = await trpc("localAuth.register", { name: `Mesa Guest ${runId}`, email: `mesa-guest-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
+  const hostRegistration = await trpc("localAuth.register", { name: `Mesa Host ${runId}`, email: `mesa-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+  const guestRegistration = await trpc("localAuth.register", { name: `Mesa Guest ${runId}`, email: `mesa-guest-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
   hostUserId = hostRegistration.data.user.id;
   guestUserId = guestRegistration.data.user.id;
   hostSocket = await connectAndAuth(hostRegistration.data.user, hostRegistration.cookie);

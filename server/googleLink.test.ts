@@ -142,18 +142,18 @@ describe('unlinkGoogleAccount', () => {
   });
 
   it('should call db.unlinkGoogleAccount with the correct userId', async () => {
-    vi.mocked(db.unlinkGoogleAccount).mockResolvedValue(undefined);
+    vi.mocked(db.unlinkGoogleAccount).mockResolvedValue({ outcome: 'stale' });
 
-    await db.unlinkGoogleAccount(42);
+    await db.unlinkGoogleAccount(42, { openId: 'google-42', sessionVersion: 3 });
 
-    expect(db.unlinkGoogleAccount).toHaveBeenCalledWith(42);
+    expect(db.unlinkGoogleAccount).toHaveBeenCalledWith(42, { openId: 'google-42', sessionVersion: 3 });
     expect(db.unlinkGoogleAccount).toHaveBeenCalledTimes(1);
   });
 
   it('should throw if db is not available', async () => {
     vi.mocked(db.unlinkGoogleAccount).mockRejectedValue(new Error('Database not available'));
 
-    await expect(db.unlinkGoogleAccount(99)).rejects.toThrow('Database not available');
+    await expect(db.unlinkGoogleAccount(99, { openId: 'google-99', sessionVersion: 0 })).rejects.toThrow('Database not available');
   });
 });
 

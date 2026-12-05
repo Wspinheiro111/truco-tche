@@ -32,7 +32,7 @@ async function connectAndAuth(user, cookie) {
 }
 
 async function createUser(label, index) {
-  const registration = await trpc("localAuth.register", { name: `${label} ${index} ${runId}`, email: `mesa-${label.toLowerCase()}-${index}-${runId}@test.local`, pin: `11${String(index).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
+  const registration = await trpc("localAuth.register", { name: `${label} ${index} ${runId}`, email: `mesa-${label.toLowerCase()}-${index}-${runId}@test.local`, password: `senha-11${String(index).padStart(4, "0")}`, city: "Porto Alegre", state: "RS" });
   createdUsers.push(registration.data.user.id);
   return { registration, socket: await connectAndAuth(registration.data.user, registration.cookie) };
 }

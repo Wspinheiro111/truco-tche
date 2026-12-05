@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, pinResetTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 import mysql from 'mysql2/promise';
@@ -106,6 +106,23 @@ async function getRawPool() {
   return _pool;
 }
 
+/**
+ * Marca o último acesso de uma sessão já conferida (P1-17-02). Só atualiza, nunca insere:
+ * a linha é procurada pelo id e precisa ainda ter a mesma identidade (openId) e a mesma
+ * versão de sessão que foram conferidas. Devolve false se a conta mudou no meio (vínculo,
+ * desvínculo, nova senha ou "sair de todos"): a sessão não vale mais.
+ */
+export async function touchSessionUser(userId: number, openId: string, sessionVersion: number, at: Date): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  const same = and(eq(users.id, userId), eq(users.openId, openId), eq(users.sessionVersion, sessionVersion));
+  const [result] = await db.update(users).set({ lastSignedIn: at }).where(same);
+  if (result.affectedRows > 0) return true;
+  // Sem linha alterada: ou a conta mudou, ou o horário gravado já era este. Confere qual.
+  const [still] = await db.select({ id: users.id }).from(users).where(same).limit(1);
+  return Boolean(still);
+}
+
 export async function upsertUser(user: InsertUser): Promise<void> {
   if (!user.openId) {
     throw new Error("User openId is required for upsert");
@@ -175,7 +192,7 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// ─── Local Auth (email + 6-digit PIN) ───────────────────────────────────────
+// ─── Conta local (e-mail e senha) ───────────────────────────────────────
 
 /**
  * Sugestão 9: Normaliza o nome da cidade (trim + title case) para garantir
@@ -189,11 +206,20 @@ export function normalizeCityName(city: string): string {
     .replace(/(?:^|\s)\S/g, (c) => c.toLocaleUpperCase('pt-BR'));
 }
 
+/**
+ * A conta dona do e-mail. Um e-mail identifica no máximo uma conta: sem conta, ou com
+ * mais de uma (duplicidade antiga, de antes da trava por e-mail), devolve undefined.
+ * Assim login, recuperação de senha e vínculo nunca escolhem uma das contas ao acaso.
+ */
 export async function getUserByEmail(email: string) {
   const db = await getDb();
   if (!db) return undefined;
-  const result = await db.select().from(users).where(eq(users.email, email)).limit(1);
-  return result.length > 0 ? result[0] : undefined;
+  const result = await db.select().from(users).where(eq(users.email, email.toLowerCase())).limit(2);
+  if (result.length > 1) {
+    console.warn(`[Auth] E-mail em mais de uma conta (ids ${result.map(row => row.id).join(', ')}): nada é feito por e-mail até o suporte resolver.`);
+    return undefined;
+  }
+  return result[0];
 }
 
 export async function getUserById(id: number) {
@@ -525,8 +551,46 @@ export async function listInPersonTablePlayers(roomCode: string) {
 export async function saveActiveOnlineGamePlayers(roomCode: string, players: Array<{ userId: number; userName: string; seat: number; team: "A" | "B" }>): Promise<void> {
   const db = await getDb();
   if (!db) throw new Error("Database not available");
-  await db.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
-  if (players.length) await db.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+  // Numa transação só: quem lê os assentos ao mesmo tempo (reconexão, partida ativa do
+  // usuário) vê os assentos antigos ou os novos, nunca a sala sem assentos entre o
+  // DELETE e o INSERT. Se o INSERT falhar, os assentos antigos ficam.
+  // A trava na linha da partida põe em fila duas regravações da mesma sala (duas
+  // instâncias ao mesmo tempo): sem ela, uma das duas cairia em deadlock.
+  // Salas vizinhas no índice (roomCode, seat) ainda podem se travar no MySQL/MariaDB: o
+  // DELETE trava também o intervalo até o próximo registro do índice, e a 1ª gravação de uma
+  // sala nova que caia nesse intervalo, enquanto a vizinha é regravada, termina em deadlock.
+  // O banco desfaz a transação inteira da sala escolhida (nada fica gravado pela metade e os
+  // assentos antigos continuam), então ela é refeita do começo, até SEAT_SAVE_ATTEMPTS vezes.
+  // Conflito de escrita do TiDB no modo otimista (9007) é tratado do mesmo jeito.
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await db.transaction(async tx => {
+        await tx.select({ roomCode: activeOnlineGames.roomCode }).from(activeOnlineGames).where(eq(activeOnlineGames.roomCode, roomCode)).for("update");
+        await tx.delete(activeOnlineGamePlayers).where(eq(activeOnlineGamePlayers.roomCode, roomCode));
+        if (players.length) await tx.insert(activeOnlineGamePlayers).values(players.map(player => ({ roomCode, ...player })));
+      });
+      return;
+    } catch (error) {
+      if (attempt >= SEAT_SAVE_ATTEMPTS || !isRetryableTransactionError(error)) throw error;
+      console.warn(`[Database] assentos da sala ${roomCode}: transação desfeita pelo banco (${transactionErrno(error)}), tentativa ${attempt + 1} de ${SEAT_SAVE_ATTEMPTS}`);
+      await new Promise(resolve => setTimeout(resolve, 20 * attempt + Math.floor(Math.random() * 30)));
+    }
+  }
+}
+
+const SEAT_SAVE_ATTEMPTS = 3;
+// 1213 = ER_LOCK_DEADLOCK (MySQL, MariaDB e TiDB pessimista); 9007 = conflito de escrita do
+// TiDB otimista. Nos dois o banco já desfez a transação inteira. Espera de trava esgotada
+// (1205) não entra: no MySQL ela desfaz só o comando, e refazer esperaria de novo.
+const RETRYABLE_TRANSACTION_ERRNOS = new Set([1213, 9007]);
+function transactionErrno(error: unknown): number | undefined {
+  // O drizzle embrulha o erro do mysql2 em `cause`.
+  const e = error as any;
+  return e?.cause?.errno ?? e?.errno;
+}
+export function isRetryableTransactionError(error: unknown): boolean {
+  const errno = transactionErrno(error);
+  return typeof errno === "number" && RETRYABLE_TRANSACTION_ERRNOS.has(errno);
 }
 
 export async function listActiveOnlineGamePlayers(roomCode: string) {
@@ -541,30 +605,50 @@ function localOpenIdForEmail(email: string) {
   return openId.length <= 64 ? openId : `local:sha256:${createHash("sha256").update(normalizedEmail).digest("base64url")}`;
 }
 
+/** O e-mail já é de outra conta: nada foi criado nem alterado. */
+export class EmailInUseError extends Error {
+  constructor() {
+    super('E-mail já usado por outra conta');
+    this.name = 'EmailInUseError';
+  }
+}
+
+/**
+ * Cria a conta local numa transação com a trava do e-mail: um cadastro e um login
+ * externo simultâneos com o mesmo endereço entram um de cada vez, e o segundo recebe
+ * EmailInUseError. Devolve a linha criada, lida na mesma transação (a versão das
+ * sessões é a da criação, não uma lida depois).
+ */
 export async function createLocalUser(data: {
   name: string;
   email: string;
   phone?: string;
   state?: string;
   city?: string;
-  pinHash: string;
+  passwordHash: string;
 }) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  const openId = localOpenIdForEmail(data.email);
+  const email = data.email.toLowerCase();
+  const openId = localOpenIdForEmail(email);
   const normalizedCity = data.city ? normalizeCityName(data.city) : null;
-  await db.insert(users).values({
-    openId,
-    name: data.name,
-    email: data.email.toLowerCase(),
-    phone: data.phone ?? null,
-    state: data.state ?? null,
-    city: normalizedCity,
-    pinHash: data.pinHash,
-    loginMethod: 'local',
-    // lastSignedIn left null — will be set on first real login
+  return db.transaction(async tx => {
+    await lockEmail(tx, email);
+    if (await emailOwnerIds(tx, email)) throw new EmailInUseError();
+    const [inserted] = await tx.insert(users).values({
+      openId,
+      name: data.name,
+      email,
+      phone: data.phone ?? null,
+      state: data.state ?? null,
+      city: normalizedCity,
+      passwordHash: data.passwordHash,
+      loginMethod: 'local',
+      // lastSignedIn left null — will be set on first real login
+    });
+    const [user] = await tx.select().from(users).where(eq(users.id, (inserted as unknown as { insertId: number }).insertId)).limit(1);
+    return user;
   });
-  return getUserByEmail(data.email.toLowerCase());
 }
 
 export async function updateUserLastSignedIn(userId: number) {
@@ -577,153 +661,801 @@ export async function updateUserLastSignedIn(userId: number) {
   }).where(eq(users.id, userId));
 }
 
+// ─── Ordem das travas na conta ──────────────────────────────────────────────
+//
+// Toda transação que mexe na conta e nos seus links (nova senha, confirmação, vínculo
+// Google) trava PRIMEIRO a linha do jogador e só depois os links. A mesma ordem em
+// todo lugar evita impasse (deadlock) entre pedidos simultâneos da mesma conta.
+
+type LockedUser = Pick<typeof users.$inferSelect, 'id' | 'openId' | 'name' | 'email' | 'emailVerifiedAt' | 'loginMethod' | 'googleLinked' | 'passwordHash' | 'sessionVersion'>;
+type AuthTx = Parameters<Parameters<NonNullable<Awaited<ReturnType<typeof getDb>>>['transaction']>[0]>[0];
+
+/** Trava a linha do jogador até o fim da transação e devolve o estado atual dela. */
+async function lockUserRow(tx: AuthTx, userId: number): Promise<LockedUser | null> {
+  const [row] = await tx.select({
+    id: users.id,
+    openId: users.openId,
+    name: users.name,
+    email: users.email,
+    emailVerifiedAt: users.emailVerifiedAt,
+    loginMethod: users.loginMethod,
+    googleLinked: users.googleLinked,
+    passwordHash: users.passwordHash,
+    sessionVersion: users.sessionVersion,
+  }).from(users).where(eq(users.id, userId)).limit(1).for('update');
+  return row ?? null;
+}
+
+// ─── Um e-mail, uma conta ───────────────────────────────────────────────────
+//
+// users.email tem só um índice comum (pode haver duplicidade antiga; ver
+// scripts/diagnostico-emails-duplicados.sql antes de pensar num índice único). Para não
+// criar novas, toda gravação que dá um e-mail a uma conta (cadastro local, conta nova do
+// login externo, troca de e-mail informada pelo provedor) trava antes a linha
+// `email-lock:<sha256>` da tabela authRateLimits, cuja chave é primária: funciona igual
+// no MySQL e no TiDB, entre instâncias, sem migração. Ordem das travas: e-mail, depois
+// a linha do jogador.
+
+export function emailLockKey(email: string): string {
+  return `email-lock:${createHash('sha256').update(email.toLowerCase()).digest('hex')}`;
+}
+
+async function lockEmail(tx: AuthTx, email: string) {
+  await tx.execute(sql`INSERT INTO authRateLimits (bucketKey, hits, resetAt)
+    VALUES (${emailLockKey(email)}, 0, NOW(3) + INTERVAL 1 DAY)
+    ON DUPLICATE KEY UPDATE resetAt = NOW(3) + INTERVAL 1 DAY`);
+}
+
+/** Ids das contas (até 2) com este e-mail, fora `exceptId`; null se não há nenhuma. */
+async function emailOwnerIds(tx: AuthTx, email: string, exceptId?: number): Promise<number[] | null> {
+  const rows = await tx.select({ id: users.id }).from(users).where(eq(users.email, email.toLowerCase())).limit(3);
+  const ids = rows.map(row => row.id).filter(id => id !== exceptId).slice(0, 2);
+  return ids.length ? ids : null;
+}
+
+/** Depois de uma troca de identidade, os links pendentes da conta deixam de valer. */
+async function invalidatePendingAccountLinks(tx: AuthTx, userId: number, now: Date) {
+  await tx.update(passwordResetTokens).set({ used: true })
+    .where(and(eq(passwordResetTokens.userId, userId), eq(passwordResetTokens.used, false)));
+  await tx.update(emailVerificationTokens).set({ usedAt: now })
+    .where(and(eq(emailVerificationTokens.userId, userId), isNull(emailVerificationTokens.usedAt)));
+}
+
+// ─── Login externo (OAuth) ──────────────────────────────────────────────────
+
+/**
+ * Marca uma chave de uso único (por exemplo, o nonce de uma ida ao login externo).
+ * Devolve true só na primeira vez, em qualquer instância: a linha fica na tabela de
+ * limites até vencer e ser podada.
+ */
+export async function consumeOneTimeKey(key: string, ttlMs: number): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const pool = await getRawPool();
+  const bucketKey = `once:${createHash('sha256').update(key).digest('hex')}`;
+  const [result] = await pool.query(
+    'INSERT IGNORE INTO authRateLimits (bucketKey, hits, resetAt) VALUES (?, 1, NOW(3) + INTERVAL ? MICROSECOND)',
+    [bucketKey, ttlMs * 1000],
+  ) as unknown as [{ affectedRows: number }];
+  return result.affectedRows === 1;
+}
+
+export type OAuthUserInput = {
+  openId: string;
+  name: string | null;
+  email: string | null;
+  loginMethod: string;
+  /**
+   * Versão das sessões que esta volta do login deixou na conta (o vínculo que ela
+   * acabou de fazer). Se a conta estiver em outra versão, outra operação mexeu nela no
+   * meio: StaleSessionError, e nenhuma sessão é aberta.
+   */
+  expectedSessionVersion?: number;
+};
+
+/** A conta mudou (outra sessão saiu de todos, trocou a senha...) depois que esta operação começou. */
+export class StaleSessionError extends Error {
+  constructor() {
+    super('A conta mudou durante a operação');
+    this.name = 'StaleSessionError';
+  }
+}
+
+/**
+ * Grava (ou cria) o jogador que voltou do login externo, numa transação com a linha
+ * travada. Se o e-mail informado pelo provedor for outro, é uma mudança de segurança:
+ * a confirmação de e-mail anterior deixa de valer, os links pendentes caem e a versão
+ * das sessões sobe. Devolve o id, a versão atual e se o e-mail mudou.
+ */
+export async function syncOAuthUser(input: OAuthUserInput): Promise<{ id: number; sessionVersion: number; emailChanged: boolean }> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const now = new Date();
+    // O e-mail informado pelo provedor só vai para esta conta se nenhuma outra o usar.
+    if (input.email !== null) await lockEmail(tx, input.email);
+    const [found] = await tx.select({ id: users.id }).from(users).where(eq(users.openId, input.openId)).limit(1).for('update');
+    if (!found) {
+      if (input.expectedSessionVersion !== undefined) throw new StaleSessionError();
+      if (input.email !== null && await emailOwnerIds(tx, input.email)) throw new EmailInUseError();
+      await tx.insert(users).values({
+        openId: input.openId,
+        name: input.name,
+        email: input.email,
+        loginMethod: input.loginMethod,
+        lastSignedIn: now,
+        ...(input.openId === ENV.ownerOpenId ? { role: 'admin' as const } : {}),
+      });
+      const [created] = await tx.select({ id: users.id, sessionVersion: users.sessionVersion }).from(users)
+        .where(eq(users.openId, input.openId)).limit(1);
+      return { id: created.id, sessionVersion: created.sessionVersion ?? 0, emailChanged: false };
+    }
+    const user = await lockUserRow(tx, found.id);
+    if (!user) throw new Error('Conta sumiu durante o login');
+    if (input.expectedSessionVersion !== undefined && (user.sessionVersion ?? 0) !== input.expectedSessionVersion) {
+      throw new StaleSessionError();
+    }
+    const emailChanged = input.email !== null && (user.email ?? '').toLowerCase() !== input.email;
+    // Outra conta já tem o endereço novo: a troca não acontece e não há login (nenhuma
+    // das duas contas é alterada; o suporte resolve).
+    if (emailChanged && await emailOwnerIds(tx, input.email!, user.id)) throw new EmailInUseError();
+    const sessionVersion = (user.sessionVersion ?? 0) + (emailChanged ? 1 : 0);
+    await tx.update(users).set({
+      name: input.name,
+      loginMethod: input.loginMethod,
+      lastSignedIn: now,
+      ...(input.openId === ENV.ownerOpenId ? { role: 'admin' as const } : {}),
+      ...(emailChanged ? { email: input.email, emailVerifiedAt: null, sessionVersion, updatedAt: now } : {}),
+    }).where(eq(users.id, user.id));
+    if (emailChanged) await invalidatePendingAccountLinks(tx, user.id, now);
+    return { id: user.id, sessionVersion, emailChanged };
+  });
+}
+
 // ─── Vinculação de Conta Google ─────────────────────────────────────────────
 
+export type GoogleLinkExpectation = {
+  /** openId, e-mail e versão de sessão da conta local quando o jogador pediu o vínculo. */
+  openId: string;
+  email: string;
+  sessionVersion: number;
+};
+
+export type GoogleLinkResult = 'linked' | 'stale' | 'taken';
+
 /**
- * Links a Google/Manus OAuth account to an existing local account.
- * Updates the local user's openId to the OAuth openId so all history is preserved.
- * Also updates loginMethod to 'google' and sets googleLinked flag.
- * Returns the updated user.
+ * Liga a conta Google a uma conta local, a pedido do próprio dono logado nela.
+ *
+ * Tudo é conferido de novo dentro da transação, com a linha do jogador travada: a
+ * conta continua local, sem Google, com o mesmo openId, o mesmo e-mail confirmado e a
+ * mesma versão de sessão do momento do pedido; e nenhuma outra conta usa esse Google.
+ * Qualquer mudança no meio do caminho (senha nova, sair de todos, outro vínculo)
+ * devolve 'stale' e nada muda. A senha local continua valendo. A linha `users` é a
+ * mesma, então id, Pilas, partidas e histórico ficam. Os links pendentes de nova senha
+ * e de confirmação deixam de valer, e a versão das sessões sobe, porque a identidade
+ * da conta mudou.
  */
-export async function linkGoogleAccount(localUserId: number, googleOpenId: string): Promise<void> {
+export async function linkGoogleAccount(localUserId: number, googleOpenId: string, expected: GoogleLinkExpectation): Promise<GoogleLinkResult> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
-  await db.update(users).set({
-    openId: googleOpenId,
-    loginMethod: 'google',
-    googleLinked: true,
-    lastSignedIn: new Date(),
-    updatedAt: new Date(),
-  }).where(eq(users.id, localUserId));
+  return db.transaction(async tx => {
+    const now = new Date();
+    const user = await lockUserRow(tx, localUserId);
+    if (!user
+      || user.openId !== expected.openId
+      || user.email !== expected.email
+      || user.sessionVersion !== expected.sessionVersion
+      || user.loginMethod !== 'local'
+      || user.googleLinked
+      || !user.emailVerifiedAt) {
+      return 'stale';
+    }
+    const [other] = await tx.select({ id: users.id }).from(users).where(eq(users.openId, googleOpenId)).limit(1);
+    if (other) return 'taken';
+
+    await tx.update(users).set({
+      openId: googleOpenId,
+      loginMethod: 'google',
+      googleLinked: true,
+      lastSignedIn: now,
+      updatedAt: now,
+      // Mudança de identidade: as sessões anteriores (cookies e sockets) deixam de valer
+      // e não voltam a valer se o openId local for restaurado depois.
+      sessionVersion: sql`${users.sessionVersion} + 1`,
+    }).where(eq(users.id, localUserId));
+    await invalidatePendingAccountLinks(tx, localUserId, now);
+    return 'linked';
+  });
 }
 
+export type UnlinkResult =
+  | { outcome: 'unlinked'; openId: string; sessionVersion: number }
+  | { outcome: 'stale' }
+  | { outcome: 'no_password' };
+
 /**
- * Unlinks Google from a local account: restores the local:email openId format
- * and resets googleLinked to false.
+ * Desliga o Google e volta ao openId local (local:e-mail). Só com senha local: sem ela o
+ * jogador ficaria sem como entrar.
+ *
+ * `authorizedBy` é a sessão que pediu (openId e versão do cookie conferido). Com a
+ * linha travada, a conta precisa estar ainda nesse openId e nessa versão: se outro
+ * aparelho saiu de todos, trocou a senha ou mexeu no vínculo antes da trava, a sessão
+ * que pediu já foi revogada e nada muda ('stale').
+ *
+ * Os links pendentes deixam de valer e a versão das sessões sobe exatamente um passo
+ * (a identidade mudou): nenhum cookie anterior volta a valer. Devolve o openId local e
+ * a versão gravada por esta transação, para a sessão nova deste aparelho.
  */
-export async function unlinkGoogleAccount(userId: number): Promise<void> {
+export async function unlinkGoogleAccount(userId: number, authorizedBy: { openId: string; sessionVersion: number }): Promise<UnlinkResult> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
-  const user = await getUserById(userId);
-  if (!user || !user.email) throw new Error('User not found or has no email');
-
-  // Restore local: openId format
-  const localOpenId = localOpenIdForEmail(user.email);
-  await db.update(users).set({
-    openId: localOpenId,
-    loginMethod: 'local',
-    googleLinked: false,
-    updatedAt: new Date(),
-  }).where(eq(users.id, userId));
+  return db.transaction(async tx => {
+    const now = new Date();
+    const user = await lockUserRow(tx, userId);
+    if (!user || user.openId !== authorizedBy.openId || (user.sessionVersion ?? 0) !== authorizedBy.sessionVersion) {
+      return { outcome: 'stale' } as const;
+    }
+    if (!user.email || !user.passwordHash) return { outcome: 'no_password' } as const;
+    const openId = localOpenIdForEmail(user.email);
+    const sessionVersion = (user.sessionVersion ?? 0) + 1;
+    await tx.update(users).set({
+      openId,
+      loginMethod: 'local',
+      googleLinked: false,
+      updatedAt: now,
+      sessionVersion,
+    }).where(eq(users.id, userId));
+    await invalidatePendingAccountLinks(tx, userId, now);
+    return { outcome: 'unlinked', openId, sessionVersion } as const;
+  });
 }
 
-// ─── Sugestão 2: Rate limiting / login lockout ────────────────────────────────
-
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_MINUTES = 15;
+// ─── Limites de tentativas compartilhados entre instâncias ──────────────────
 
 /**
- * Records a failed login attempt and locks the account if threshold is reached.
- * Returns the updated user record.
+ * Resultado de uma reserva. `windowId` identifica a janela em que a tentativa foi
+ * contada: a devolução só desconta dessa mesma janela.
  */
-export async function recordFailedLogin(userId: number) {
+export type RateLimitDecision = { allowed: boolean; retryAfterMs: number; windowId: string };
+
+/**
+ * Conta uma tentativa no balde `bucketKey` e diz se ela cabe no limite.
+ *
+ * O incremento e a leitura acontecem na mesma transação: o INSERT ... ON DUPLICATE
+ * KEY UPDATE trava a linha até o COMMIT, então pedidos simultâneos, nesta ou em
+ * outra instância, entram um de cada vez e cada um vê o próprio número.
+ * Devolve null sem banco.
+ */
+export async function consumeAuthRateLimit(bucketKey: string, limit: number, windowMs: number): Promise<RateLimitDecision | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const pool = await getRawPool();
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+    await conn.query(
+      `INSERT INTO authRateLimits (bucketKey, hits, resetAt) VALUES (?, 1, NOW(3) + INTERVAL ? MICROSECOND)
+       ON DUPLICATE KEY UPDATE
+         hits = IF(resetAt <= NOW(3), 1, hits + 1),
+         resetAt = IF(resetAt <= NOW(3), VALUES(resetAt), resetAt)`,
+      [bucketKey, windowMs * 1000],
+    );
+    const [rows] = await conn.query(
+      `SELECT hits, TIMESTAMPDIFF(MICROSECOND, NOW(3), resetAt) DIV 1000 AS remainingMs,
+              DATE_FORMAT(resetAt, '%Y-%m-%d %H:%i:%s.%f') AS windowId
+         FROM authRateLimits WHERE bucketKey = ?`,
+      [bucketKey],
+    ) as unknown as [{ hits: number; remainingMs: number | string; windowId: string }[]];
+    await conn.commit();
+    const row = rows[0];
+    if (!row) throw new Error('authRateLimits sem a linha recém-gravada');
+    const hits = Number(row.hits);
+    const remainingMs = Math.max(0, Number(row.remainingMs));
+    return hits <= limit
+      ? { allowed: true, retryAfterMs: 0, windowId: row.windowId }
+      : { allowed: false, retryAfterMs: Math.max(1, remainingMs), windowId: row.windowId };
+  } catch (error) {
+    await conn.rollback().catch(() => undefined);
+    throw error;
+  } finally {
+    conn.release();
+  }
+}
+
+/**
+ * Devolve uma tentativa reservada (login que deu certo). Só desconta se a janela da
+ * reserva ainda for a atual: numa janela nova, a devolução não apaga tentativas alheias.
+ */
+export async function releaseAuthRateLimit(bucketKey: string, windowId: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const pool = await getRawPool();
+  const [result] = await pool.query(
+    'UPDATE authRateLimits SET hits = hits - 1 WHERE bucketKey = ? AND resetAt = ? AND hits > 0',
+    [bucketKey, windowId],
+  ) as unknown as [{ affectedRows: number }];
+  return result.affectedRows === 1;
+}
+
+/** Apaga baldes vencidos há mais de um dia. */
+export async function pruneAuthRateLimits(): Promise<void> {
   const db = await getDb();
   if (!db) return;
+  const pool = await getRawPool();
+  await pool.query('DELETE FROM authRateLimits WHERE resetAt < NOW(3) - INTERVAL 1 DAY LIMIT 500');
+}
 
-  const user = await getUserById(userId);
-  if (!user) return;
+// ─── Links de nova senha ────────────────────────────────────────────────────
 
-  const attempts = (user.failedLoginAttempts ?? 0) + 1;
-  const shouldLock = attempts >= MAX_FAILED_ATTEMPTS;
-  const lockedUntil = shouldLock
-    ? new Date(Date.now() + LOCKOUT_MINUTES * 60 * 1000)
-    : null;
+export const PASSWORD_RESET_TTL_MS = 15 * 60 * 1000;
+/** Prazo do link de troca do PIN antigo, entregue na hora do login com o PIN. */
+export const PIN_UPGRADE_TTL_MS = 10 * 60 * 1000;
 
-  await db.update(users).set({
-    failedLoginAttempts: attempts,
-    lockedUntil: lockedUntil,
-    updatedAt: new Date(),
-  }).where(eq(users.id, userId));
+type TokenTx = AuthTx;
 
-  return { attempts, lockedUntil };
+/**
+ * Grava um link novo para a conta travada. Os links ainda ativos dela deixam de valer,
+ * com uma exceção (P3-17-19, decisão do Will): o link da troca do PIN antigo não derruba o
+ * link de nova senha enviado por e-mail (`keepEmailLinks`). O link do e-mail tem
+ * prioridade; os dois podem ficar ativos ao mesmo tempo, e usar qualquer um derruba o
+ * outro (`resetLocalCredential`).
+ */
+async function insertResetToken(tx: TokenTx, user: LockedUser, tokenHash: string, ttlMs: number, jobId: number | null, keepEmailLinks = false) {
+  await tx.update(passwordResetTokens)
+    .set({ used: true })
+    .where(and(
+      eq(passwordResetTokens.userId, user.id),
+      eq(passwordResetTokens.used, false),
+      keepEmailLinks ? isNull(passwordResetTokens.jobId) : undefined,
+    ));
+  await tx.insert(passwordResetTokens).values({
+    tokenHash,
+    userId: user.id,
+    email: user.email,
+    openId: user.openId,
+    expiresAt: new Date(Date.now() + ttlMs),
+    used: false,
+    jobId,
+  });
+}
+
+/** O link ainda pode ser usado: não usado, não vencido e preso à identidade atual da conta. */
+function isTokenActive(entry: Pick<typeof passwordResetTokens.$inferSelect, 'used' | 'expiresAt' | 'email' | 'openId'>, user: LockedUser, now: Date): boolean {
+  return !entry.used && entry.expiresAt > now && entry.email !== null && entry.email === user.email && entry.openId === user.openId;
 }
 
 /**
- * Checks if a user account is currently locked.
- * Returns { locked: true, until: Date } if locked, or { locked: false } if not.
+ * Nível das transações que geram links de nova senha (P2-17-11). Em REPEATABLE READ, as
+ * buscas e a atualização por userId em pinResetTokens travam intervalos do índice, e duas
+ * contas diferentes emitindo ao mesmo tempo esperam uma pela outra para inserir
+ * (ER_LOCK_DEADLOCK). Em READ COMMITTED o InnoDB não trava intervalos nas buscas. A ordem
+ * continua garantida porque toda transação que grava links de uma conta trava antes a
+ * linha da conta (lockUserRow), e o hash do link é único no índice.
  */
-export function checkAccountLocked(user: { lockedUntil?: Date | null }) {
-  if (!user.lockedUntil) return { locked: false };
-  if (new Date() < user.lockedUntil) {
-    return { locked: true, until: user.lockedUntil };
-  }
-  return { locked: false };
-}
-
-// ─── Sugestão 3: PIN Reset Tokens persistidos no banco ───────────────────────
+const LINK_ISSUE_TX = { isolationLevel: 'read committed' } as const;
 
 /**
- * Stores a PIN reset token in the database with a 15-minute expiry.
- * Invalidates any existing unused tokens for this user first.
+ * Guarda só o SHA-256 do link de nova senha, junto com o e-mail e o openId da conta
+ * naquele momento. Os links anteriores do jogador deixam de valer.
+ *
+ * Se o mesmo hash já existe, nada muda: devolve true só se esse link ainda estiver
+ * ativo (nunca reativa um link usado, substituído ou vencido). Devolve false se a conta
+ * não existe, não tem e-mail ou o link existente já não vale.
  */
-export async function createPinResetToken(userId: number, token: string) {
+export async function createPasswordResetToken(userId: number, tokenHash: string, ttlMs = PASSWORD_RESET_TTL_MS): Promise<boolean> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
-  // Mark old tokens for this user as used
-  await db.update(pinResetTokens)
-    .set({ used: true })
-    .where(and(eq(pinResetTokens.userId, userId), eq(pinResetTokens.used, false)));
-
-  const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
-  await db.insert(pinResetTokens).values({ token, userId, expiresAt, used: false });
+  return db.transaction(async tx => {
+    const user = await lockUserRow(tx, userId);
+    if (!user?.email) return false;
+    const [existing] = await tx.select().from(passwordResetTokens)
+      .where(eq(passwordResetTokens.tokenHash, tokenHash)).limit(1);
+    if (existing) return existing.userId === user.id && isTokenActive(existing, user, new Date());
+    await insertResetToken(tx, user, tokenHash, ttlMs, null);
+    return true;
+    // READ COMMITTED pelo mesmo motivo da fila (issuePasswordResetForJob): pedidos de
+    // contas diferentes ao mesmo tempo davam ER_LOCK_DEADLOCK (15 de 30 no teste da rodada 6).
+  }, LINK_ISSUE_TX);
 }
 
 /**
- * Retrieves and validates a PIN reset token.
- * Returns the token record if valid, or null if expired/used/not found.
+ * Link da troca do PIN antigo, emitido no login com o PIN. A conferência do PIN (bcrypt)
+ * acontece antes, fora da transação; aqui, com a conta travada, o link só sai se a
+ * credencial e a versão das sessões ainda forem exatamente as que foram conferidas.
+ * Uma senha trocada no meio do caminho (por outro pedido) impede a emissão.
  */
-export async function getPinResetToken(token: string) {
+export async function createPinUpgradeToken(
+  userId: number,
+  tokenHash: string,
+  expected: { passwordHash: string; sessionVersion: number },
+): Promise<boolean> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+
+  return db.transaction(async tx => {
+    const user = await lockUserRow(tx, userId);
+    if (!user?.email
+      || user.passwordHash !== expected.passwordHash
+      || (user.sessionVersion ?? 0) !== expected.sessionVersion) {
+      return false;
+    }
+    // O link do e-mail, se houver, continua valendo (tem prioridade sobre este).
+    await insertResetToken(tx, user, tokenHash, PIN_UPGRADE_TTL_MS, null, true);
+    return true;
+    // READ COMMITTED: ver createPasswordResetToken (14 impasses em 30 no teste da rodada 6).
+  }, LINK_ISSUE_TX);
+}
+
+/** Folga mínima de prazo para reaproveitar o link de um pedido numa nova tentativa. */
+export const PASSWORD_RESET_REUSE_MARGIN_MS = 2 * 60 * 1000;
+
+export type JobResetIssue =
+  | { outcome: 'send'; userId: number; to: string; name: string; firstPassword: boolean; generation: number }
+  | { outcome: 'skip'; reason: 'no_account' | 'ambiguous_email' | 'email_changed' | 'consumed' | 'superseded' | 'newer_request' }
+  /** Este worker não tem mais o pedido (prazo vencido ou retomado por outra instância): nada foi gravado. */
+  | { outcome: 'lost' };
+
+/**
+ * Confere, com a linha do pedido travada até o fim da transação, que este worker ainda
+ * tem o pedido: status 'processing', a mesma tentativa (o número da tentativa é o
+ * identificador da posse; quem retoma o pedido soma um) e o prazo ainda correndo. Se
+ * sim, renova o prazo por `leaseMs` e devolve true. Uma retomada por outra instância
+ * espera esta transação terminar.
+ */
+async function holdJobLease(tx: AuthTx, jobId: number, attempts: number, leaseMs: number): Promise<boolean> {
+  const [rows] = await tx.execute(sql`SELECT id FROM passwordResetJobs
+    WHERE id = ${jobId} AND status = 'processing' AND attempts = ${attempts} AND lockedUntil > NOW(3)
+    FOR UPDATE`) as unknown as [{ id: number }[]];
+  if (rows.length !== 1) return false;
+  await tx.execute(sql`UPDATE passwordResetJobs SET lockedUntil = NOW(3) + INTERVAL ${leaseMs * 1000} MICROSECOND WHERE id = ${jobId}`);
+  return true;
+}
+
+/** Este worker ainda tem o pedido (mesma tentativa, prazo correndo)? Consulta só, sem trava. */
+export async function holdsPasswordResetJob(jobId: number, attempts: number): Promise<boolean> {
+  const pool = await getRawPool();
+  const [rows] = await pool.query(
+    "SELECT id FROM passwordResetJobs WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)",
+    [jobId, attempts],
+  ) as unknown as [{ id: number }[]];
+  return rows.length === 1;
+}
+
+/**
+ * Prepara o envio de um pedido da fila, numa transação só com a conta travada:
+ * - procura a conta pelo e-mail do pedido e confere, travada, que o e-mail continua o
+ *   mesmo; o destinatário devolvido é esse e-mail, o mesmo gravado no link;
+ * - o link do pedido é o da geração atual (hashForGeneration): se ainda está ativo,
+ *   com folga de prazo, é reaproveitado (a mesma chave de idempotência evita e-mail
+ *   duplicado); se venceu sem uso, sai uma geração nova; se foi usado ('consumed') ou
+ *   substituído/invalidado ('superseded'), o pedido termina sem envio;
+ * - se a conta já tem um link de um pedido mais recente, a retomada deste pedido antigo
+ *   não mexe nele ('newer_request'); o link da troca do PIN não conta, porque o link do
+ *   e-mail tem prioridade sobre ele (P3-17-19);
+ * - e-mail em mais de uma conta (duplicidade antiga): nada sai ('ambiguous_email');
+ * - antes de tudo, a posse do pedido (holdJobLease): um worker atrasado, cujo prazo
+ *   venceu ou cujo pedido outra instância retomou, recebe 'lost' e não grava nada.
+ */
+export async function issuePasswordResetForJob(
+  job: Pick<PasswordResetJob, 'id' | 'email' | 'createdAt' | 'attempts'>,
+  hashForGeneration: (generation: number) => string,
+  leaseMs: number,
+): Promise<JobResetIssue> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+
+  const email = job.email.toLowerCase();
+  const hints = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(2);
+
+  return db.transaction(async tx => {
+    const now = new Date();
+    if (!await holdJobLease(tx, job.id, job.attempts, leaseMs)) return { outcome: 'lost' } as const;
+    if (hints.length === 0) return { outcome: 'skip', reason: 'no_account' } as const;
+    if (hints.length > 1) return { outcome: 'skip', reason: 'ambiguous_email' } as const;
+    const user = await lockUserRow(tx, hints[0].id);
+    if (!user?.email) return { outcome: 'skip', reason: 'no_account' } as const;
+    if (user.email.toLowerCase() !== email) return { outcome: 'skip', reason: 'email_changed' } as const;
+
+    const tokens = await tx.select().from(passwordResetTokens)
+      .where(eq(passwordResetTokens.userId, user.id))
+      .orderBy(desc(passwordResetTokens.id))
+      .for('update');
+    const own = tokens.filter(token => token.jobId === job.id);
+    const latest = own[0];
+    // Só um pedido de e-mail mais novo vence este. O link da troca do PIN não conta: o
+    // link do e-mail tem prioridade sobre ele (P3-17-19).
+    const newer = tokens.some(token => token.id > (latest?.id ?? 0) && token.jobId !== null && token.jobId > job.id);
+    if (newer) return { outcome: 'skip', reason: 'newer_request' } as const;
+
+    const send = (generation: number) => ({
+      outcome: 'send' as const,
+      userId: user.id,
+      to: user.email!,
+      name: user.name ?? 'Jogador',
+      firstPassword: !user.passwordHash,
+      generation,
+    });
+
+    if (latest) {
+      if (latest.consumedAt) return { outcome: 'skip', reason: 'consumed' } as const;
+      if (latest.used) return { outcome: 'skip', reason: 'superseded' } as const;
+      if (isTokenActive(latest, user, new Date(now.getTime() + PASSWORD_RESET_REUSE_MARGIN_MS))) {
+        return send(own.length - 1);
+      }
+      if (latest.expiresAt > now && !isTokenActive(latest, user, now)) {
+        return { outcome: 'skip', reason: 'superseded' } as const;
+      }
+    }
+    // Primeira tentativa, ou o link anterior deste pedido venceu (ou está para vencer)
+    // sem uso: sai uma geração nova, e a anterior deixa de valer.
+    const generation = own.length;
+    await insertResetToken(tx, user, hashForGeneration(generation), PASSWORD_RESET_TTL_MS, job.id);
+    return send(generation);
+    // READ COMMITTED: duas instâncias emitindo links de contas diferentes ao mesmo tempo
+    // davam impasse no MySQL (ER_LOCK_DEADLOCK em ~metade das tentativas), porque as
+    // buscas por userId em pinResetTokens travavam o mesmo intervalo do índice e cada uma
+    // esperava a outra para inserir. Nesse nível o InnoDB não trava intervalos nas buscas.
+    // A ordem continua garantida: o pedido e a linha da conta estão travados (FOR UPDATE),
+    // e todo caminho que grava links da conta trava a linha da conta antes.
+  }, LINK_ISSUE_TX);
+}
+
+/** Procura o link pelo SHA-256. Devolve null se for inválido, usado ou vencido. */
+export async function getPasswordResetToken(tokenHash: string) {
   const db = await getDb();
   if (!db) return null;
 
   const result = await db.select()
-    .from(pinResetTokens)
+    .from(passwordResetTokens)
     .where(and(
-      eq(pinResetTokens.token, token),
-      eq(pinResetTokens.used, false),
-      gt(pinResetTokens.expiresAt, new Date()),
+      eq(passwordResetTokens.tokenHash, tokenHash),
+      eq(passwordResetTokens.used, false),
+      gt(passwordResetTokens.expiresAt, new Date()),
     ))
     .limit(1);
 
   return result.length > 0 ? result[0] : null;
 }
 
-export async function resetLocalCredential(userId: number, token: string, pinHash: string) {
+/**
+ * Consome o link e grava a senha nova numa transação (trava a conta, depois o link).
+ * O link só vale se a conta ainda tiver o mesmo e-mail e o mesmo openId de quando ele
+ * foi emitido. Serve também para a primeira senha de quem só entrava pelo Google e para
+ * trocar o PIN antigo. As sessões dos outros aparelhos caem. Devolve o id, o openId e
+ * a versão das sessões gravados por esta transação.
+ */
+export type CredentialReset = { userId: number; openId: string; name: string | null; sessionVersion: number };
+
+export async function resetLocalCredential(tokenHash: string, passwordHash: string): Promise<CredentialReset | null> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
-  return db.transaction(async tx => {
-    const [claimed] = await tx.update(pinResetTokens)
-      .set({ used: true })
-      .where(and(
-        eq(pinResetTokens.userId, userId),
-        eq(pinResetTokens.token, token),
-        eq(pinResetTokens.used, false),
-        gt(pinResetTokens.expiresAt, new Date()),
-      ));
-    if (claimed.affectedRows !== 1) return false;
+  // Só para saber qual conta travar; tudo é conferido de novo dentro da transação.
+  const [hint] = await db.select({ userId: passwordResetTokens.userId }).from(passwordResetTokens)
+    .where(eq(passwordResetTokens.tokenHash, tokenHash)).limit(1);
+  if (!hint) return null;
 
+  return db.transaction(async tx => {
+    const now = new Date();
+    const user = await lockUserRow(tx, hint.userId);
+    if (!user) return null;
+    const [entry] = await tx.select().from(passwordResetTokens)
+      .where(and(eq(passwordResetTokens.tokenHash, tokenHash), eq(passwordResetTokens.userId, user.id)))
+      .limit(1).for('update');
+    if (!entry || entry.used || entry.expiresAt <= now) return null;
+    if (entry.email === null || entry.email !== user.email || entry.openId !== user.openId) {
+      await tx.update(passwordResetTokens).set({ used: true }).where(eq(passwordResetTokens.id, entry.id));
+      return null;
+    }
+    await tx.update(passwordResetTokens).set({ used: true, consumedAt: now }).where(eq(passwordResetTokens.id, entry.id));
+    // A credencial muda: nenhum outro link da conta (do e-mail ou da troca do PIN) volta a
+    // valer depois desta troca (P3-17-19).
+    await tx.update(passwordResetTokens).set({ used: true })
+      .where(and(eq(passwordResetTokens.userId, user.id), eq(passwordResetTokens.used, false)));
+
+    // A versão nova é calculada com a linha travada: é exatamente a que esta troca
+    // grava, nunca uma lida depois (que pode já ser de outra operação).
+    const sessionVersion = (user.sessionVersion ?? 0) + 1;
     await tx.update(users).set({
-      pinHash,
-      updatedAt: new Date(),
+      passwordHash,
+      updatedAt: now,
       failedLoginAttempts: 0,
       lockedUntil: null,
-    }).where(eq(users.id, userId));
-    return true;
+      sessionVersion,
+    }).where(eq(users.id, user.id));
+    return { userId: user.id, openId: user.openId, name: user.name, sessionVersion };
   });
+}
+
+// ─── Pedidos de nova senha (fila persistente) ───────────────────────────────
+
+export type PasswordResetJob = { id: number; email: string; attempts: number; createdAt: Date };
+
+/** Grava o pedido. A resposta ao jogador não espera o envio. */
+export async function enqueuePasswordResetJob(email: string): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const pool = await getRawPool();
+  const [result] = await pool.query(
+    "INSERT INTO passwordResetJobs (email, status, attempts, nextAttemptAt) VALUES (?, 'pending', 0, NOW(3))",
+    [email],
+  ) as unknown as [{ insertId: number }];
+  return result.insertId;
+}
+
+const CLAIMABLE_JOB = "((status = 'pending' AND nextAttemptAt <= NOW(3)) OR (status = 'processing' AND lockedUntil < NOW(3)))";
+
+/**
+ * Pega o próximo pedido pronto, por um tempo (`leaseMs`). Um pedido largado no meio
+ * (servidor reiniciado) volta a ficar disponível quando esse tempo acaba. Duas
+ * instâncias nunca pegam o mesmo pedido ao mesmo tempo: a troca para 'processing'
+ * só vale para quem a fez primeiro.
+ */
+export async function claimPasswordResetJob(leaseMs: number): Promise<PasswordResetJob | null> {
+  const db = await getDb();
+  if (!db) return null;
+  const pool = await getRawPool();
+  for (let tries = 0; tries < 5; tries++) {
+    const [candidates] = await pool.query(
+      `SELECT id FROM passwordResetJobs WHERE ${CLAIMABLE_JOB} ORDER BY id LIMIT 1`,
+    ) as unknown as [{ id: number }[]];
+    const candidate = candidates[0];
+    if (!candidate) return null;
+    // Pegar o pedido e ler a tentativa concedida numa transação só, com a linha travada
+    // (P2-17-11): a tentativa devolvida é exatamente a que esta troca gravou, sem janela
+    // para outra instância retomar o pedido entre a troca e a leitura.
+    const conn = await pool.getConnection();
+    let row: { id: number; email: string | null; attempts: number; createdAt: Date } | undefined;
+    try {
+      await conn.beginTransaction();
+      const [locked] = await conn.query(
+        `SELECT id FROM passwordResetJobs WHERE id = ? AND ${CLAIMABLE_JOB} FOR UPDATE`,
+        [candidate.id],
+      ) as unknown as [{ id: number }[]];
+      if (locked.length === 1) {
+        await conn.query(
+          `UPDATE passwordResetJobs
+              SET status = 'processing', attempts = attempts + 1, lockedUntil = NOW(3) + INTERVAL ? MICROSECOND
+            WHERE id = ?`,
+          [leaseMs * 1000, candidate.id],
+        );
+        const [rows] = await conn.query(
+          'SELECT id, email, attempts, createdAt FROM passwordResetJobs WHERE id = ?',
+          [candidate.id],
+        ) as unknown as [{ id: number; email: string | null; attempts: number; createdAt: Date }[]];
+        row = rows[0];
+      }
+      await conn.commit();
+    } catch (error) {
+      await conn.rollback().catch(() => undefined);
+      throw error;
+    } finally {
+      conn.release();
+    }
+    if (!row) continue;
+    if (row.email === null) {
+      await finishPasswordResetJob(row.id, row.attempts, 'skipped');
+      continue;
+    }
+    return { id: row.id, email: row.email, attempts: row.attempts, createdAt: new Date(row.createdAt) };
+  }
+  return null;
+}
+
+/**
+ * Fecha o pedido e apaga o e-mail da linha. Só vale para quem ainda está com o pedido:
+ * mesma tentativa e prazo correndo (P2-17-11). Com o prazo vencido, mesmo que ninguém
+ * tenha retomado, não fecha: o pedido volta a ficar disponível e quem o pegar termina.
+ */
+export async function finishPasswordResetJob(id: number, attempts: number, status: 'sent' | 'skipped' | 'failed'): Promise<boolean> {
+  const pool = await getRawPool();
+  const [result] = await pool.query(
+    "UPDATE passwordResetJobs SET status = ?, email = NULL, lockedUntil = NULL WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)",
+    [status, id, attempts],
+  ) as unknown as [{ affectedRows: number }];
+  return result.affectedRows === 1;
+}
+
+/** Devolve o pedido para a fila, para tentar de novo depois de `delayMs`. Mesmas condições de posse do fim. */
+export async function retryPasswordResetJob(id: number, attempts: number, delayMs: number): Promise<boolean> {
+  const pool = await getRawPool();
+  const [result] = await pool.query(
+    `UPDATE passwordResetJobs SET status = 'pending', lockedUntil = NULL, nextAttemptAt = NOW(3) + INTERVAL ? MICROSECOND
+      WHERE id = ? AND status = 'processing' AND attempts = ? AND lockedUntil > NOW(3)`,
+    [delayMs * 1000, id, attempts],
+  ) as unknown as [{ affectedRows: number }];
+  return result.affectedRows === 1;
+}
+
+/** Apaga pedidos terminados há mais de uma semana. */
+export async function prunePasswordResetJobs(): Promise<void> {
+  const db = await getDb();
+  if (!db) return;
+  const pool = await getRawPool();
+  await pool.query("DELETE FROM passwordResetJobs WHERE status IN ('sent', 'skipped', 'failed') AND updatedAt < NOW() - INTERVAL 7 DAY LIMIT 500");
+}
+
+// ─── Confirmação de e-mail ───────────────────────────────────────────────────
+
+export const EMAIL_VERIFICATION_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Guarda só o SHA-256 do link; links anteriores do mesmo jogador deixam de valer. */
+export async function createEmailVerificationToken(userId: number, email: string, tokenHash: string) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.transaction(async tx => {
+    await lockUserRow(tx, userId);
+    const now = new Date();
+    await tx.update(emailVerificationTokens)
+      .set({ usedAt: now })
+      .where(and(eq(emailVerificationTokens.userId, userId), isNull(emailVerificationTokens.usedAt)));
+    await tx.insert(emailVerificationTokens).values({
+      tokenHash,
+      userId,
+      email: email.toLowerCase(),
+      expiresAt: new Date(now.getTime() + EMAIL_VERIFICATION_TTL_MS),
+    });
+  });
+}
+
+/**
+ * Consome o link e marca o e-mail como confirmado, numa transação (trava a conta,
+ * depois o link). Só confirma se o e-mail da conta ainda for o mesmo para o qual o
+ * link foi enviado. Devolve o id do jogador, ou null se o link for inválido, usado ou vencido.
+ */
+export async function consumeEmailVerificationToken(tokenHash: string): Promise<number | null> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+
+  const [hint] = await db.select({ userId: emailVerificationTokens.userId }).from(emailVerificationTokens)
+    .where(eq(emailVerificationTokens.tokenHash, tokenHash)).limit(1);
+  if (!hint) return null;
+
+  return db.transaction(async tx => {
+    const now = new Date();
+    const user = await lockUserRow(tx, hint.userId);
+    if (!user) return null;
+    const [entry] = await tx.select().from(emailVerificationTokens)
+      .where(and(eq(emailVerificationTokens.tokenHash, tokenHash), eq(emailVerificationTokens.userId, user.id)))
+      .limit(1).for('update');
+    if (!entry || entry.usedAt !== null || entry.expiresAt <= now) return null;
+    await tx.update(emailVerificationTokens).set({ usedAt: now }).where(eq(emailVerificationTokens.id, entry.id));
+    if (user.email !== entry.email) return null;
+    await tx.update(users).set({ emailVerifiedAt: now, updatedAt: now }).where(eq(users.id, user.id));
+    return user.id;
+  });
+}
+
+// ─── Sessões ──────────────────────────────────────────────────────────────────
+
+/** Invalida todas as sessões do jogador e devolve a nova versão. */
+export async function bumpSessionVersion(userId: number): Promise<number> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.update(users)
+    .set({ sessionVersion: sql`${users.sessionVersion} + 1`, updatedAt: new Date() })
+    .where(eq(users.id, userId));
+  const user = await getUserById(userId);
+  return user?.sessionVersion ?? 0;
+}
+
+/**
+ * Versão atual das sessões de vários jogadores, numa consulta só. Conta apagada fica
+ * fora do mapa. Sem banco, devolve null (quem chama não tem como decidir).
+ */
+export async function getSessionVersions(userIds: number[]): Promise<Map<number, number> | null> {
+  const result = new Map<number, number>();
+  if (userIds.length === 0) return result;
+  const db = await getDb();
+  if (!db) return null;
+  const rows = await db.select({ id: users.id, sessionVersion: users.sessionVersion })
+    .from(users)
+    .where(inArray(users.id, Array.from(new Set(userIds))));
+  for (const row of rows) result.set(row.id, row.sessionVersion);
+  return result;
 }
 
 // ─── Match History ────────────────────────────────────────────────────────────
@@ -987,8 +1719,9 @@ export async function deleteUserById(userId: number) {
   if (!db) throw new Error('Database not available');
   // Delete matches
   await db.delete(matches).where(eq(matches.userId, userId));
-  // Delete pin reset tokens
-  await db.delete(pinResetTokens).where(eq(pinResetTokens.userId, userId));
+  // Delete password reset and email confirmation links
+  await db.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, userId));
+  await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
   // Delete user
   await db.delete(users).where(eq(users.id, userId));
 }

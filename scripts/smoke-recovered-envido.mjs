@@ -7,8 +7,8 @@ async function trpc(path, input) { const response = await fetch(`${primaryUrl}/a
 function waitFor(socket, event, timeoutMs = 8000) { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error(`Timeout ${event}`)), timeoutMs); socket.once(event, data => { clearTimeout(timer); resolve(data); }); }); }
 async function connectAndAuth(url, user, cookie) { const socket = io(url, { path: "/api/socketio", extraHeaders: { cookie }, transports: ["websocket"] }); await waitFor(socket, "connect"); const auth = await new Promise(resolve => socket.emit("auth", { userId: user.id, userName: user.name }, resolve)); if (!auth?.success) throw new Error(`Auth falhou em ${url}`); return socket; }
 
-const hostReg = await trpc("localAuth.register", { name: `Envido Host ${runId}`, email: `envido-host-${runId}@test.local`, pin: "111111", city: "Porto Alegre", state: "RS" });
-const guestReg = await trpc("localAuth.register", { name: `Envido Guest ${runId}`, email: `envido-guest-${runId}@test.local`, pin: "222222", city: "Caxias do Sul", state: "RS" });
+const hostReg = await trpc("localAuth.register", { name: `Envido Host ${runId}`, email: `envido-host-${runId}@test.local`, password: "senha-111111", city: "Porto Alegre", state: "RS" });
+const guestReg = await trpc("localAuth.register", { name: `Envido Guest ${runId}`, email: `envido-guest-${runId}@test.local`, password: "senha-222222", city: "Caxias do Sul", state: "RS" });
 const hostA = await connectAndAuth(primaryUrl, hostReg.data.user, hostReg.cookie);
 const guestA = await connectAndAuth(primaryUrl, guestReg.data.user, guestReg.cookie);
 let guestB;

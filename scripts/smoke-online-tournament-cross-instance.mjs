@@ -43,7 +43,7 @@ async function findTournamentMatch(socket) {
 const registrations = await Promise.all(Array.from({ length: 4 }, async (_, index) => trpc("localAuth.register", {
   name: `Cross Tournament ${index + 1} ${runId}`,
   email: `cross-tournament-${runId}-${index + 1}@test.local`,
-  pin: `${index + 1}`.repeat(6),
+  password: `senha-${`${index + 1}`.repeat(6)}`,
   city: "Porto Alegre",
   state: "RS",
 })));

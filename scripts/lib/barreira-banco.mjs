@@ -10,6 +10,9 @@
 //   <tabela>  ou  insert:<tabela>     → SQL que começa por `insert into \`<tabela>\``
 //   update:<tabela>:<valor>            → `update \`<tabela>\`` com <valor> entre os
 //                                        parâmetros (ex.: update:activeOnlineGames:sponsor_release)
+//   delete:<tabela>                    → SQL que começa por `delete from \`<tabela>\``
+// Vale também dentro de uma transação (conexão do pool): insert/update param depois do
+// COMMIT; delete para logo depois do DELETE, com a transação ainda aberta.
 // Assim o teste age (outra instância, reconexão, saída) exatamente entre uma gravação
 // e o que o servidor faz depois dela. Cada barreira vale uma vez: ao liberar, os três
 // arquivos são apagados.
@@ -38,6 +41,7 @@ if (dir) {
     const [kind, table, value] = spec.includes(":") ? spec.split(":") : ["insert", spec];
     const text = sql.toLowerCase();
     if (kind === "insert") return text.startsWith(`insert into \`${table.toLowerCase()}\``);
+    if (kind === "delete") return text.startsWith(`delete from \`${table.toLowerCase()}\``);
     if (kind === "update") {
       return text.startsWith(`update \`${table.toLowerCase()}\``) && JSON.stringify(params ?? []).includes(String(value));
     }
@@ -62,12 +66,21 @@ if (dir) {
     return mode ?? "erro";
   }
 
-  async function hold(sql, params) {
+  /** Consome a barreira armada se `sql` casar com ela; devolve a especificação. */
+  function take(sql, params) {
     let spec;
-    try { spec = fs.readFileSync(file("ativa"), "utf8").trim(); } catch { return; }
-    if (!spec || !matches(spec, sql, params)) return;
-    const table = spec;
+    try { spec = fs.readFileSync(file("ativa"), "utf8").trim(); } catch { return null; }
+    if (!spec || !matches(spec, sql, params)) return null;
     remove("ativa");
+    return spec;
+  }
+
+  async function hold(sql, params) {
+    const spec = take(sql, params);
+    if (spec) await park(spec);
+  }
+
+  async function park(table) {
     const since = Date.now();
     fs.writeFileSync(file("parado"), String(since));
     console.log(`[barreira de teste] parado depois de ${table}`);
@@ -78,16 +91,43 @@ if (dir) {
     console.log(`[barreira de teste] liberado depois de ${Date.now() - since}ms`);
   }
 
-  const wrap = pool => {
+  const wrapped = Symbol("barreira");
+  const wrap = (pool, inTransaction = false) => {
+    if (pool[wrapped]) return pool;
+    pool[wrapped] = true;
+    // Transações usam uma conexão do pool: embrulha também essa conexão.
+    if (typeof pool.getConnection === "function") {
+      const getConnection = pool.getConnection.bind(pool);
+      pool.getConnection = async (...args) => wrap(await getConnection(...args), true);
+    }
+    // Numa conexão de transação, insert/update só "terminam no banco" no COMMIT: a barreira
+    // espera depois do COMMIT (a resposta do commit é que fica segura), para não parar com
+    // a transação aberta e travas presas. delete: para logo depois do DELETE, ainda dentro
+    // da transação (é o meio da regravação que o teste quer ver de fora).
+    let pending = null;
     for (const method of ["query", "execute"]) {
       const original = pool[method].bind(pool);
       pool[method] = async (...args) => {
         const result = await original(...args);
+        const sql = sqlOf(args[0]);
         const params = args[1] ?? args[0]?.values;
-        const failed = fault(sqlOf(args[0]), params);
+        const failed = fault(sql, params);
         if (failed === "vazio") return [[], result[1]];
         if (failed) throw new Error("[barreira de teste] falha simulada na leitura");
-        await hold(sqlOf(args[0]), params);
+        if (!inTransaction) {
+          await hold(sql, params);
+          return result;
+        }
+        const head = sql.trim().toLowerCase();
+        if (pending && (head.startsWith("commit") || head.startsWith("rollback"))) {
+          const spec = pending;
+          pending = null;
+          await park(spec);
+          return result;
+        }
+        const spec = take(sql, params);
+        if (spec && spec.startsWith("delete:")) await park(spec);
+        else if (spec) pending = spec;
         return result;
       };
     }

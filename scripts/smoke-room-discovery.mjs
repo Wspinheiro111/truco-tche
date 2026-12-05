@@ -35,14 +35,14 @@ async function connectAndAuth(user, cookie) {
 const hostReg = await trpc("localAuth.register", {
   name: `Discovery Host ${runId}`,
   email: `discovery-host-${runId}@test.local`,
-  pin: "111111",
+  password: "senha-111111",
   city: "Porto Alegre",
   state: "RS",
 });
 const guestReg = await trpc("localAuth.register", {
   name: `Discovery Guest ${runId}`,
   email: `discovery-guest-${runId}@test.local`,
-  pin: "222222",
+  password: "senha-222222",
   city: "Caxias do Sul",
   state: "RS",
 });
