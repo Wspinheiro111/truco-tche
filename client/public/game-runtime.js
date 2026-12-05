@@ -8492,7 +8492,8 @@ function renderTeamSeats(state) {
   const boardKey = JSON.stringify([state.roomCode, state.myRole, activeSeat, state.handMano, played, state.cardCounts, participants, state.vira, latestResult, winner?.role, showLastTrick]);
   if (board.dataset.rendered === boardKey) return;
   board.dataset.rendered = boardKey;
-  vira.textContent = state.vira ? `Vira: ${state.vira.rank === 1 ? 'A' : state.vira.rank} ${state.vira.suit}` : '';
+  // A vira não aparece na mesa (ver o comentário "── Vira ──" da mesa 1×1).
+  vira.textContent = '';
 
   seats.dataset.teamSize = String(state.teamSize);
   // Tu embaixo; os outros em volta da mesa, na ordem em que jogam (o próximo à tua direita).
@@ -8673,26 +8674,13 @@ function renderOnlineGame(state) {
   if (oppNameStrip) oppNameStrip.textContent = state.opponentName || 'Adversário';
   const oppTableLabel = document.getElementById('og-fz-opp-lbl');
   if (oppTableLabel) oppTableLabel.textContent = state.opponentName || 'Adversário';
-  // ── Vira card ──
+  // ── Vira ──
+  // O truco gaúcho daqui não usa vira: as manilhas são fixas (`trucoValue` em
+  // shared/gameEngine.ts) e a carta que o motor separa no começo da mão não muda a força
+  // de nenhuma outra. Por isso a mesa não mostra essa carta. O motor e o estado da mão
+  // continuam iguais; só a tela deixa de exibir.
   const viraWrap = document.getElementById('og-vira-wrap');
-  const viraCard = document.getElementById('og-vira-card');
-  const feltVs = document.getElementById('og-felt-vs');
-  if (state.vira && viraWrap && viraCard) {
-    viraWrap.style.display = 'flex';
-    if (feltVs) feltVs.style.display = 'none'; // hide ⚔ when vira is shown
-    const viraImg = cimg(state.vira);
-    if (viraImg) {
-      viraCard.innerHTML = '';
-      const img = document.createElement('img');
-      img.src = viraImg; img.alt = 'Vira';
-      img.style.cssText = 'width:28px;height:44px;border-radius:3px;border:1px solid rgba(255,255,255,.3);object-fit:cover';
-      viraCard.appendChild(img);
-    } else {
-      const vVal = CARD_VALUES_DISPLAY[state.vira.rank] || state.vira.rank;
-      const vSuit = SUIT_SYMBOLS[state.vira.suit] || state.vira.suit;
-      viraCard.textContent = vVal + ' ' + vSuit;
-    }
-  }
+  if (viraWrap) viraWrap.style.display = 'none';
   // ── Truco badge ──
   const trucoBadge = document.getElementById('og-truco-badge');
   if (trucoBadge) {
