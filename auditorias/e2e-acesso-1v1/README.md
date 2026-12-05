@@ -199,3 +199,124 @@ Isto prova o **mecanismo** (uma jogada legítima é recusada e desfeita quando a
 - As duas falhas têm registro de voo e **a mesma família**: o servidor entrega à página um estado mais velho que um já entregue (par 17 do E2: resposta antiga a um `sync_game_state`, 0,9 ms depois do `round_result`; par 5 do G1: o caminho de versão perdida de `persistRoomState`). Não afirmo que a causa seja a mesma; afirmo que as duas estão em código que é idêntico nos dois builds.
 - **O que não se pode dizer:** que o `integrado` falha o mesmo que a `main`, nem o contrário. 2 contra 0 em 40 pares não separa acaso de um efeito pequeno (por exemplo, a Home mudar de milissegundos a hora em que a página pede e joga). O argumento causal continua sendo o que sustenta a conclusão, e ele não demonstra a ausência de efeito de temporização.
 - **O que se pode dizer, reproduzido:** existe, na `main`, uma corrida entre duas gravações da mesma sala que recusa e desfaz uma jogada legítima quando a gravação de uma jogada demora mais que o intervalo até a seguinte (reprodução acima, 5/5 na `main` e 5/5 no `integrado`). Aqui a volta da jogada, de cliente a cliente, passou de ~10 ms a 100 a 300 ms no meio da partida (banco em contêiner numa máquina de 4 núcleos; a parte da gravação não foi medida); em produção a latência é outra e o jogador humano é mais lento, mas isto não foi medido. Fica para PR separado (seção 8).
+
+## 10. Rodada 4 (a reauditoria da rodada 3 do PR #20: P2-20-04 e P3-20-09)
+
+**Nada aqui é nota de aprovação.** O PR continua em rascunho; nada foi mesclado nem publicado. A rodada 4 pediu três coisas: preservar a
+estabilização da "carta sem imagem"; **separar** a verificação de estado final da verificação de inconsistência
+transitória, sem mascarar falha real com espera ou nova tentativa (P3-20-09); e demonstrar, ou não, a estabilidade do online
+1×1 (P2-20-04), agora também com os quatro defeitos do jogo corrigidos (PR #23, de outra thread).
+
+### 10.1 O que mudou no script (`ed6888a`) e o que NÃO mudou
+
+Duas famílias de verificação no passo "online 1×1", com etiqueta na mensagem de falha:
+
+| Etiqueta | Espera? | O que confere |
+|---|---|---|
+| `[estado final]` | sim (`settle`, até 15 s) | a página chegou ao estado oficial do anfitrião (sala, fase, vez, vazas, mesa, placar) e só então compara |
+| `[inconsistência transitória]` | **não** | o monitor dentro de cada página: **T1** chega `game_state` com menos vazas do que a página já viu na mesma mão; **T2** o histórico desenhado perde etiquetas na mesma mão; mais as etiquetas lidas logo depois de cada `round_result` |
+| `[funcional]` | n/a | teclado e foco |
+| `[instrumento]` | n/a | o monitor não viu eventos (instrumento morto), o autoteste falhou ou, no controle positivo, o monitor não viu o estado antigo injetado |
+
+Uma inconsistência que some sozinha continua sendo falha. Nenhuma asserção saiu ou foi afrouxada, `TIMEOUT` continua 15 000 ms,
+**nenhuma espera nova entrou nas verificações** (as únicas esperas novas estão no autoteste do detector e no controle positivo opcional, e nenhuma das duas rodou no G2 nem no G3). O gravador de voo das funções do motor (que mexia na temporização) saiu do caminho padrão
+(`E2E_DIAG_FUNCOES=1` o liga); os eventos do socket continuam gravados. `E2E_TRANSITORIO=aviso` e `E2E_CONTROLE_POSITIVO=1`
+**não foram usados em nenhuma medição** (calibração, G2, G3); o controle positivo rodou à parte, 1 par, depois do G3 (10.3). `comparar.py` e `resumo.py` tabelam a falha por tipo, sem somar os tipos.
+O monitor tem **duas regras (T1 e T2)**; as etiquetas lidas depois de cada `round_result` são uma verificação **separada** do teste (`check_trick_tags`), não uma terceira regra do monitor. **O monitor também é um instrumento** e pode deslocar o tempo por milissegundos; a ressalva da seção 10.6 vale para ele.
+A "carta sem imagem" continua tratada como antes (o script espera a primeira mão antes de injetar a sua).
+
+O protocolo da rodada (`PROTOCOLO-RODADA-4.md`) foi commitado (`056a096`) **antes** da calibração, do G2 e do G3.
+
+### 10.2 O que foi medido e em que versões (`resultados-resumo/rodada-4/`)
+
+| Nome | O que é | `dist/index.js` (servidor) |
+|---|---|---|
+| `main` | `origin/main` `78f16dc` | `f62e3696…` |
+| `integrado` | ramo do PR #20 em `c3e81ec` (main integrada, Home, censo ajustado) | `f62e3696…` (**igual ao da `main`**: a Home só muda o cliente) |
+| `main23` | PR #23 em `aa494d6` (o head de quando o G3 começou). **O `a596345` e o hash `f288a9cc…` aparecem só no `PROTOCOLO-RODADA-4.md` (o head de quando o protocolo foi escrito); nenhuma medição de navegador usou o `a596345`, e esse hash não está gravado em nenhum outro arquivo** | `8294230a…` |
+| `int23` | `integrado` + merge local de `aa494d6` (sem conflito, não publicado) | `8294230a…` (igual ao da `main23`) |
+
+Script `scripts/e2e-acesso-1v1.py` com sha256 `aeeb8893…` (não mudou desde `ed6888a`), conferido em `LOTE-INICIO.txt` de cada lote, que também
+guarda os hashes de `dist/`, o SHA de cada versão, o head do PR #23 e a carga da máquina antes do primeiro par. Uma execução por vez, banco e servidor novos em cada uma, ordem
+alternada, Chromium 158, MySQL 8.4. A árvore do `int23` tem **um arquivo rastreado modificado**: `homeLive.test.ts` com o patch do censo
+(`auditorias/pr-20/rodada-4/interacao-pr23/` no PR #20); é teste, não entra no `dist/`.
+
+### 10.3 Calibração do monitor (não conta em nada)
+
+3 pares `main` × `integrado`, 6 execuções: **6 de 6 passaram, 0 falhas `[inconsistência transitória]` e 0 `[instrumento]`, nenhum falso alarme** (o contador de "avisos" só conta no modo `E2E_TRANSITORIO=aviso`, que não foi usado: é 0 por construção e não é evidência) (`resultados-resumo/rodada-4/calibracao-1/`).
+Não foi preciso revisar o monitor; o script que vale para o G2 e o G3 é o de `ed6888a`. Isto mostra que o monitor não dispara
+em jogo normal nestas 6 execuções; não mostra que ele não dispararia em outra.
+
+**Controle positivo** (`E2E_CONTROLE_POSITIVO=1`, fora do G2 e do G3 e de qualquer contagem), rodado **depois** do G3 com o script
+final (`aeeb8893…`), 1 par, 2 execuções: **2 de 2 passaram, e em cada uma o monitor viu `T1` e `T2` no estado antigo injetado de propósito**
+(1 vaza numa mão com 2). Isso mostra que o monitor enxerga o que procura quando acontece, no caso que injetei; não mostra que
+ele enxerga qualquer inconsistência. `resultados-resumo/rodada-4/controle-positivo/`. A identidade desse controle (script, lados, hora) vem do git e do que a execução imprimiu, em `controle-positivo/IDENTIDADE.txt`; não houve `LOTE-INICIO.txt` nem hash de `dist/` nele. Antes disso, duas execuções de
+desenvolvimento (02:16Z e 02:18Z, antes do commit `ed6888a`) já tinham ligado o controle: na 1ª o monitor anotou T1 e T2 e a execução reportou
+`[inconsistência transitória]`; a 2ª passou. O que mudou no script entre as duas não está registrado à parte, e por isso o controle foi refeito com o script final. Os logs das duas estão em `resultados-resumo/rodada-4/desenvolvimento-monitor/`.
+
+### 10.4 G2 — a Home piora o online 1×1? (`main` × `integrado`, 30 pares)
+
+| Lado | passou inteira | detector | acesso e Gauchão | carta sem imagem | online 1×1 |
+|---|---|---|---|---|---|
+| main | **30/30** (IC95% de Wilson 89 a 100%) | 30/30 | 30/30 | 30/30 | 30/30 |
+| integrado | **30/30** (IC95% 89 a 100%) | 30/30 | 30/30 | 30/30 | 30/30 |
+
+Pares discordantes: **0** em todas as medidas (execução inteira, só estado final, só transitória, cada passo); p = 1,0. Falhas de qualquer tipo: **0** (o contador de avisos do monitor é 0 por construção: o modo aviso não foi usado).
+Execuções inválidas: 0. Duração das que passaram: mediana **58,85 s** (45,4 a 71,5 s; o `resumo.py` imprime 58,9 porque usa o valor central de cima em vez da média dos dois centrais). **Máquina não quieta em 16 das 60 execuções**: a
+carga de 1 minuto ao iniciar passou de 1,5 (máxima 2,36), como o protocolo manda marcar; as execuções contam do mesmo jeito. Nada
+pesado, que eu saiba, rodava ao mesmo tempo (só leitura e escrita de texto); parte dessa carga é da própria execução anterior
+(o navegador, o servidor e o MySQL da execução que acabou de terminar ainda estão na média de 1 minuto), e não distingo o que é de quê.
+`resultados-resumo/rodada-4/G2/`. **Critério do protocolo (item 7): G2 passa** (nenhuma falha atribuída à Home, nenhuma não determinada).
+
+A frase permitida: **30 de 30 nos dois lados (IC95% de Wilson 89 a 100%), sem inconsistência transitória vista pelo monitor** (definida no protocolo para o G3; **para o G2 foi estendida por analogia**). Ela não
+é "sem regressão" nem "estável": 30 execuções não demonstram ausência de falha rara (o `PROTOCOLO.md`, item 7, tem a tabela de poder),
+e o G2 usa a `main` sem os quatro defeitos corrigidos nos dois lados.
+**Poder e comparabilidade:** com 0 pares discordantes o p = 1,0 **não informa nada** (não há diferença para testar; o limite superior de cerca de 11% e a tabela de poder estão em `PROTOCOLO.md`, item 7). **O instrumento mudou na rodada 4** (monitor sem espera), então o G2 e o G3 **não são comparáveis** com as medições anteriores: no E2 a `main` fez 30/30 e o integrado 29/30 (1 falha), no G1 10/10 e 9/10; somando as duas medições, o lado integrado teve **2 falhas em 40 e a `main` 0 em 40** (diferença pequena demais para concluir, mas é o histórico que existia). Isso não mostra que a causa de antes sumiu: mostra que, com este instrumento e estas 120 execuções, não apareceu falha.
+
+### 10.5 G3 — `main23` × `int23`, com o PR #23 em `aa494d6` (30 pares)
+
+De 2026-12-05 05:03:59Z a 06:04:56Z, logo depois do G2, no mesmo script (`aeeb8893…`), com o PR #23 em `aa494d6` no começo e na conferência
+entre o G2 e o G3 (feita pelo próprio script do lote). **Conferido de novo às 10:33Z** (depois do G3, que terminou às 06:04:56Z; o registro está em `G3/PR23-HEAD-CONFERIDO-DEPOIS.txt`): continua `aa494d6`, e a `main` continua `78f16dc`. Uma conferência que eu disse ter feito às 06:07Z **não deixou arquivo** e não conta. O PR #20 estava em `674822b` (o merge da rodada 4 ainda não estava publicado).
+
+| Lado | passou inteira | detector | acesso e Gauchão | carta sem imagem | online 1×1 |
+|---|---|---|---|---|---|
+| main23 | **30/30** (IC95% de Wilson 89 a 100%) | 30/30 | 30/30 | 30/30 | 30/30 |
+| int23 | **30/30** (IC95% 89 a 100%) | 30/30 | 30/30 | 30/30 | 30/30 |
+
+Pares discordantes: **0** em todas as medidas; p = 1,0 (sem informação, ver 10.4). Execuções inválidas: 0. Falhas de qualquer tipo
+(`[estado final]`, `[inconsistência transitória]`, `[funcional]`, `[instrumento]`): **nenhuma**; não há causa a classificar. Duração das
+que passaram: mediana **59,65 s** (44,4 a 69,1 s; o `resumo.py` imprime 59,8 pelo mesmo motivo do G2). Ordem: 15/15 e 15/15 quando o lado rodou primeiro, 15/15 e 15/15 quando rodou
+em segundo. **Máquina não quieta em 12 das 60 execuções** (carga de 1 minuto ao iniciar acima de 1,5; máxima 1,89), como o protocolo manda
+marcar; contam do mesmo jeito, e a carga tem a mesma ressalva do G2 (parte vem da execução anterior).
+`resultados-resumo/rodada-4/G3/`. **Critério do protocolo (item 7): G3 passa** (30 de 30 nos dois lados nas duas famílias de verificação).
+
+A árvore do `int23` tinha o `homeLive.test.ts` modificado (patch do censo, só de teste). O `dist/index.js` do `int23` é igual ao da `main23`
+(`8294230a…`); o que muda entre os dois lados é só o cliente (a Home).
+
+### 10.6 O que isto permite afirmar e o que não
+
+Permitido, e só isto: **30 de 30 nos dois lados (IC95% de Wilson 89 a 100%), sem inconsistência transitória vista pelo monitor**, no G2
+(`main` × `integrado`) e no G3 (`main23` × `int23`).
+
+Não permitido, e por quê:
+
+- **"Sem regressão" ou "estável"**: 30 execuções por lado (60 por comparação, 120 no G2 e no G3 juntos) não demonstram ausência de falha rara. O limite superior do IC95% de Wilson para 0 falhas em 30 é de cerca de 11%; uma falha que acontecesse uma vez em 50 execuções passaria despercebida em 30 com probabilidade de cerca de 55%.
+- **Que o monitor garante a ausência da inconsistência**: ele viu as duas condições que sabe procurar (T1 e T2 e as etiquetas logo após cada resultado) e não viu nada. A calibração (6/6) mostra que ele não dispara em jogo normal; o controle positivo (`E2E_CONTROLE_POSITIVO=1`, injeta o estado antigo) viu T1 e T2 nas 2 execuções em que foi ligado com o script final (seção 10.3), mas não faz parte das 60 + 60 execuções do G2 e do G3. Outro tipo de inconsistência, ou o mesmo tipo de outro jeito, passaria por ele.
+- **Que isto vale em outro navegador ou outra máquina**: Chromium 158, uma máquina de 4 núcleos, banco em contêiner, rede local. Firefox e WebKit rodaram só a Home (ver PR #20), não o online 1×1.
+- **Que a Home não mexe na temporização**: o G2 e o G3 não distinguem um efeito pequeno de milissegundos; o argumento causal (o `dist/index.js` do servidor é byte a byte o mesmo nos dois lados, a Home só muda o cliente) é o argumento que temos; ele não é uma medição. **O próprio monitor também é um instrumento** que pode deslocar o tempo por milissegundos.
+- **Que o `int23` seja o que será mesclado**: é um merge local, não publicado, com um patch de teste que só vale para o head `aa494d6` do PR #23. Se esse head andar, o G3 vale para o que foi medido, não para o novo.
+- **Que a carga da máquina não pesou**: 16 execuções do G2 e 12 do G3 começaram com carga acima de 1,5. Não houve falha em nenhuma, mas não se pode afirmar que o resultado seria o mesmo em máquina quieta ou em máquina mais carregada.
+
+- **O que o registro de voo guarda**: ele só existe nas falhas, e nas 120 execuções não houve falha; portanto não há registro de voo desta rodada para olhar.
+
+### 10.7 Como repetir a rodada 4
+
+```
+python3 auditorias/e2e-acesso-1v1/ferramentas/comparar.py --saida resultados/G2 --pares 30 --script scripts/e2e-acesso-1v1.py --lado main=<main> --lado integrado=<integrado>
+python3 auditorias/e2e-acesso-1v1/ferramentas/comparar.py --saida resultados/G3 --pares 30 --script scripts/e2e-acesso-1v1.py --lado main23=<main23> --lado int23=<int23>
+python3 auditorias/e2e-acesso-1v1/ferramentas/resumo.py resultados/G2 main integrado
+bash auditorias/e2e-acesso-1v1/resultados-resumo/rodada-4/lote-inicio.sh <pasta>   # grava a identidade do lote (ajustar os caminhos das versões)
+```
+O encadeamento que rodou (G2 e depois G3, com a conferência de que o PR #23 não andou entre os dois) é `resultados-resumo/rodada-4/lote-g2-g3.sh`.
+O registro completo de cada execução (saída do teste, log do servidor, registro de voo) fica na pasta do projeto,
+`/mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-4/`.
