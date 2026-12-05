@@ -12,6 +12,8 @@ const runtime = readFileSync(resolve(process.cwd(), "client/public/game-runtime.
 const start = runtime.indexOf("sio.on('game_state'");
 const end = runtime.indexOf("sio.on('round_result'");
 const handlerSource = runtime.slice(start, end);
+// P3-23-08: a conferência da mesa ativa, a mesma função do runtime.
+const tableGateSource = runtime.slice(runtime.indexOf("function fromOtherOnlineTable("), runtime.indexOf("var sioRole = '';"));
 
 function world(initial: Record<string, unknown> | null) {
   const rendered: Array<Record<string, unknown>> = [];
@@ -34,9 +36,13 @@ function world(initial: Record<string, unknown> | null) {
     renderOnlineGame: (data: Record<string, unknown>) => { rendered.push(data); },
   };
   vm.createContext(ctx);
+  vm.runInContext(tableGateSource, ctx);
   vm.runInContext(handlerSource, ctx);
   return {
     receive: (data: Record<string, unknown>) => handler!(data),
+    /** O cliente troca de mesa como na entrada (join, partida encontrada, campeonato, reconexão). */
+    enterTable: (code: string) => vm.runInContext(`sioRoom = ${JSON.stringify(code)}`, ctx),
+    activeTable: () => vm.runInContext("sioRoom", ctx) as string | null,
     rendered,
     current: () => vm.runInContext("sioGameState", ctx) as Record<string, unknown> | null,
   };
@@ -71,10 +77,43 @@ describe("estado online antigo depois de um mais novo", () => {
   });
 
   it("outra mesa começa do zero: a versão menor de uma mesa nova é aplicada", () => {
+    // P3-23-08: versões de mesas diferentes não se comparam. A mesa nova entra como o cliente
+    // entra nela (join, partida encontrada, campeonato); a versão 1 dela vale depois da 9 da antiga.
     const w = world(null);
     w.receive(state(9));
+    w.enterTable("NOVA99");
     w.receive(state(1, { roomCode: "NOVA99" }));
     expect(w.rendered.map(s => s.roomCode)).toEqual(["ABC123", "NOVA99"]);
+    expect(w.current()?.version).toBe(1);
+  });
+
+  it("P3-23-08: estado de outra mesa sem a troca de mesa (atrasado, de uma mesa deixada) não troca a mesa nem a tela", () => {
+    const w = world(null);
+    w.receive(state(3));
+    w.receive(state(50, { roomCode: "VELHA1" }));
+    expect(w.rendered.map(s => s.roomCode)).toEqual(["ABC123"]);
+    expect(w.activeTable()).toBe("ABC123");
+    expect(w.current()?.roomCode).toBe("ABC123");
+  });
+
+  it("P3-23-08: a resposta do servidor a uma sincronização ou reconexão deste cliente troca a mesa (o servidor é a autoridade)", () => {
+    const w = world(null);
+    w.receive(state(3));
+    w.receive(state(2, { roomCode: "PROX01", synchronized: true }));
+    expect(w.activeTable()).toBe("PROX01");
+    w.receive(state(1, { roomCode: "OUTRA2", reconnected: true }));
+    expect(w.activeTable()).toBe("OUTRA2");
+    expect(w.rendered.map(s => s.roomCode)).toEqual(["ABC123", "PROX01", "OUTRA2"]);
+  });
+
+  it("P3-23-08: depois de entrar numa mesa nova, um estado atrasado da mesa anterior (de versão maior) não volta", () => {
+    const w = world(null);
+    w.receive(state(40));
+    w.enterTable("NOVA99");
+    w.receive(state(1, { roomCode: "NOVA99" }));
+    w.receive(state(41));
+    expect(w.rendered.map(s => [s.roomCode, s.version])).toEqual([["ABC123", 40], ["NOVA99", 1]]);
+    expect(w.activeTable()).toBe("NOVA99");
   });
 
   it("sem versão (servidor antigo ou estado sem número) nada é descartado", () => {

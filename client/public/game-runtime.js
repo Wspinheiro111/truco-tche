@@ -29,6 +29,18 @@ var trpcQuery = async function(path, input) {
 };
 var sioConnected = false;
 var sioRoom = '';
+/** A mesa que este cliente assiste como espectador (P3-23-08). */
+var sioSpectating = null;
+/**
+ * P3-23-08. A mesa ativa (sioRoom) é a autoridade para tudo o que chega da partida: um evento
+ * com o código de outra mesa (uma mesa deixada, o jogo anterior do campeonato, um atraso da
+ * rede) não mexe na tela, no estado, nos modais nem na voz. Versões só se comparam dentro da
+ * mesma mesa. Sem roomCode no evento (servidor antigo) ou sem mesa ativa, passa como antes.
+ */
+function fromOtherOnlineTable(data) {
+  const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
+  return !!(eventRoom && sioRoom && eventRoom !== String(sioRoom));
+}
 var sioRole = '';
 var sioOpponentName = '';
 var sioMyName = '';
@@ -6355,6 +6367,10 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
+    // P3-23-08: estado de outra mesa (uma mesa deixada, o jogo anterior do campeonato, um atraso)
+    // não troca a mesa ativa nem a tela. Só a resposta do servidor a uma sincronização ou
+    // reconexão deste cliente (o servidor já pôs o socket nessa mesa) pode trocar a mesa.
+    if (fromOtherOnlineTable(data) && !(data.synchronized || data.reconnected)) return;
     // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta antes de
     // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
     // numérica; sem versão (servidor antigo) nada é descartado.
@@ -6380,6 +6396,7 @@ function ensureSocket() {
   });
 
   sio.on('round_result', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     rememberOnlineTrick(data, sioGameState);
     // O servidor manda o estado antes do resultado da vaza: nas duplas e trios a vaza
     // nova entra no histórico agora, sem redesenhar a mesa (o tempo da jogada segue).
@@ -6393,6 +6410,7 @@ function ensureSocket() {
   });
 
   sio.on('hand_winner', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
     toast(isMe ? `${data.teamGame ? 'Sua equipe' : 'Você'} fez ${data.points} ponto(s)!` : `${data.winnerName} fez ${data.points} ponto(s)`, isMe ? 'win' : 'lose');
   });
@@ -6430,24 +6448,29 @@ function ensureSocket() {
   sio.on('game_over', onGameOver);
 
   sio.on('truco_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineTrucoModal(data);
   });
 
   sio.on('truco_accepted', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
     toast(`${TT_TN[data.level]} aceito. Vale ${TT_TP[data.level]} pontos.`, 'info');
   });
 
   sio.on('truco_refused', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
     toast(`${data.winnerName} ganhou a mão (adversário correu)`, 'info');
   });
 
   sio.on('envido_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineEnvidoModal(data);
   });
 
   sio.on('envido_resolved', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-envido');
     if (data.accepted) {
       toast(`Envido resolvido! ${data.winnerName} ganhou ${data.points} pts`, 'info');
@@ -6457,15 +6480,18 @@ function ensureSocket() {
   });
 
   sio.on('flor_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineFlorModal(data);
   });
 
   sio.on('flor_resolved', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-flor');
     toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
   });
 
   sio.on('player_folded', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     if (data.reason === 'timeout') {
       toast(`⏰ ${data.folderName} estourou o tempo! ${data.winnerName} ganhou a mão`, 'warn');
     } else {
@@ -6488,15 +6514,18 @@ function ensureSocket() {
     if (typeof window.saveLocalUser === 'function') window.saveLocalUser(null);
   });
   sio.on('game_error', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';
     toast(message, 'error', 5000);
   });
   sio.on('room_recovered', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Partida retomada.';
     toast(message, 'success', 3500);
   });
 
   sio.on('turn_timeout', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     // Show warning that a player timed out
     const isMe = data.player === sioRole;
     if (isMe) {
@@ -6505,6 +6534,7 @@ function ensureSocket() {
   });
 
   sio.on('opponent_disconnected_temp', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     // Opponent disconnected but has a grace period to reconnect
     window._ogOpponentPresence = 'reconnecting';
     if (sioGameState) renderOnlineGame(sioGameState);
@@ -6522,6 +6552,7 @@ function ensureSocket() {
     }, 1000);
   });
   sio.on('opponent_reconnected', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     window._ogOpponentPresence = 'online';
     if (sioGameState) renderOnlineGame(sioGameState);
     if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; }
@@ -6530,6 +6561,7 @@ function ensureSocket() {
     toast(`${data.name} voltou à partida!`, 'win');
   });
   sio.on('opponent_disconnected', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     window._ogOpponentPresence = 'offline';
     if (sioGameState) renderOnlineGame(sioGameState);
     if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; }
@@ -6688,6 +6720,8 @@ function ensureSocket() {
   });
   // ── Espectador: estado inicial ──
   sio.on('spectator_state', (data) => {
+    // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta).
+    if (data && data.roomCode && sioSpectating && String(data.roomCode) !== sioSpectating) return;
     // Exibir estado parcial na tela de jogo online como espectador
     const phEl = document.getElementById('og-phase');
     if (phEl) phEl.textContent = '👁️ Assistindo ao vivo';
@@ -8124,6 +8158,7 @@ function spectateRoom(code) {
   if (!sio || !sioConnected) return;
   sio.emit('spectate', { code }, (res) => {
     if (res.error) { toast(res.error, 'warn'); return; }
+    sioSpectating = String(code).toUpperCase();
     toast('Assistindo partida...', 'info');
     show('online-game');
   });
