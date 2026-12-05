@@ -1,3 +1,4 @@
+4354c9f39458d0473b32bb07a646bd3a111af333 Rodada 4 (PR #20): relatório, portões P1 a P13, evidências e interação com o PR #23
 7a5adc3cd57d0f8a51bc9dcce3010b4d796add9e Rodada 4 (PR #20): protocolo de aceite, logs dos portões que já rodaram e ferramentas de atalhos da Home
 c3e81ecf3d462937242699d1818d77fe04a86704 P2-20-06: censos de homeLive.test.ts ajustados ao motor da main 78f16dc, cada diferença justificada
 7acba192fe56d06c98f911646af1a410cd018e8a Integra a main 78f16dc ao PR #20 (Home nova); conflito só em legacyMarkup.ts
