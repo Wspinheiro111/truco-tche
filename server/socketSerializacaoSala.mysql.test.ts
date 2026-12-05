@@ -230,7 +230,33 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
       expect(versions[versions.length - 1]).toBe((await snapshot(code)).version);
     }
   });
+
+  it("P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga", async () => {
+    const { code, first, second } = await openMatch();
+    const firstCard = first.last().myHand[0].id;
+    const laterCard = first.last().myHand[1].id;
+    const gate = makeGate(id => id.startsWith("play_card:"));
+    const original = db.updateActiveOnlineGame;
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code && gate.matches(String(patch.lastEventId)) && gate.claim()) await gate.wait();
+      return original(roomCode, expectedVersion, patch);
+    });
+    // A primeira jogada segura a trava; na mesma fila, o jogador sai da mesa e tenta jogar de novo.
+    const firstAck = first.client.timeout(10000).emitWithAck("play_card", { cardId: firstCard });
+    await gate.reached;
+    const leaveAck = first.client.timeout(10000).emitWithAck("leave_match", {});
+    const laterAck = first.client.timeout(10000).emitWithAck("play_card", { cardId: laterCard });
+    await sleep(200);
+    gate.open();
+    expect(await firstAck).toEqual({ ok: true });
+    expect((await leaveAck)?.ok).toBe(true);
+    // A ação de uma mesa que o socket já deixou é recusada com aviso, nunca executada.
+    expect(await laterAck).toEqual({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
+    expect(second.client.connected).toBe(true);
+    expect(code).toBeTruthy();
+  });
 });
 
+// 
 // Rótulo usado pelo teste de ordem na limpeza.
 void onlineRooms;
