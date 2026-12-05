@@ -778,7 +778,11 @@ describe("última partida", () => {
       expect(code).toMatch(
         /if\(TT_G\.lastEnvChal==='hu'&&last==='real_envido'&&[^{]*\)\{TT_G\.envChain\.push\('falta_envido'\);TT_G\.envBet=falta;/,
       );
-      expect(code).toContain("function humanEnvido(action){if(TT_G.lastEnvChal==='hu')return;");
+      // PR #23 (rodada 3, P2-23-12): humanEnvido valida onde o Envido é oferecido antes de qualquer efeito; a trava
+      // "nunca duas vezes seguidas" (`lastEnvChal==='hu'`) continua na abertura da função, agora junto das demais.
+      expect(code).toContain(
+        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;",
+      );
       expect(code).toContain("if(TT_G.lastEnvChal==='ai'){if(lastCall==='envido'){");
       expect(code).toContain("}else if(lastCall==='real_envido'){");
       expect([...code.matchAll(/humanCounter\('(\w+)'\)/g)].map(match => match[1])).toEqual([
@@ -1391,7 +1395,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // `Symbol` entra na lista de globais da linguagem porque o PR #23 dá a cada mão uma geração (`_gen: Symbol('mao')` em deal e
     // `Symbol('restaurada')` na partida salva). O `G` solto continua listado, nos mesmos dois lugares: o `const G` de guardedTimeout
     // é local e não o esconde (era o defeito da conta achatada, P3-20-07).
-    expect(free.get("Symbol")).toEqual(["checkSavedGame", "deal"]);
+    // Rodada 3 do #23 (P2-23-06): `markAction` renova a geração a cada decisão aceita dentro da mão (`Symbol(kind)`).
+    expect(free.get("Symbol")).toEqual(["checkSavedGame", "deal", "markAction"]);
   });
 
   it("controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto", () => {

@@ -116,7 +116,7 @@ function applyNetMove(data){
     closeModal('m-truco');
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
-    if(nt==='ai')setTimeout(()=>aiPlay(pickCard()),900);
+    if(nt==='ai')guardedTimeout(()=>aiPlay(pickCard()),900);
   }else if(data.action==='refuse_truco'){
     closeModal('m-truco');
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
@@ -135,9 +135,10 @@ function applyNetMove(data){
 // ══ FUNÇÕES AUXILIARES CONSOLIDADAS ══
 
 function aiPlay(card){
-  if(!card||!TT_G.aiHand.length)return;
+  if(!card||!TT_G.aiHand.length||stepPending())return;
   // REGRA: nunca jogar 2 cartas na mesma rodada
   if(TT_G.table.some(t=>t.player==='ai'))return;
+  markAction('jogada-ia');
   SFX.card();
   const bks=document.getElementById('ai-bks');
   if(bks&&bks.children[0])bks.children[0].classList.add('fly');
@@ -165,8 +166,9 @@ function bubbleSay(msg,thinking=false){
 }
 
 function humanTruco(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   if(TT_G.lastTruChal==='hu'||TT_G.truLvl>=4)return;
+  markAction('truco');
   stopTimer();SFX.truco();
   trackStat('trucosCalled');
   const lvl=TT_G.truLvl+1;
@@ -191,12 +193,32 @@ function guardedTimeout(fn,ms){
   },ms);
 }
 
+// Identidade de cada ação (P2-23-06): a geração também muda a cada decisão aceita dentro da mão
+// (jogada, canto, resposta, desistência, apuração da vaza, revelação do Envido). Um temporizador
+// marcado por uma decisão só age se nenhuma outra tiver sido aceita depois dela: mesmo que a fase
+// e o turno voltem aos mesmos valores, a resposta agendada para uma negociação anterior não vale
+// para a atual.
+function markAction(kind){TT_G._gen=Symbol(kind);}
+
+// O jogo espera um passo automático e não aceita decisão de ninguém até ele acontecer: partida
+// encerrada, mão encerrada à espera da próxima, vaza sendo apurada (as duas cartas na mesa) ou
+// Envido sendo revelado. É o que mantém um único passo agendado por vez: sem isto, uma jogada,
+// um canto ou uma desistência nesse intervalo agia por cima do passo pendente (pontos depois de a
+// mão já estar decidida, Envido alterado durante a revelação).
+function stepPending(){
+  return !!(TT_G._ended||TT_G.phase==='game_over'||TT_G._handEnding
+    ||(TT_G._envResolving&&!TT_G.envRes)
+    ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
+}
+
 function resolveEnvido(accept){
-  closeModal('m-envido');
   // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
   // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
-  // Nada mexe no envido de uma partida encerrada, nem depois de resolvido (validação antes de qualquer efeito).
-  if(TT_G._ended||TT_G.phase==='game_over'||TT_G.envRes||TT_G._envResolving)return;
+  // Nada mexe no envido de uma partida encerrada, nem depois de resolvido, nem fora de uma
+  // negociação de Envido: a validação vem antes de qualquer efeito (modal, estatística, pontos).
+  if(TT_G._ended||TT_G.phase!=='envido_neg'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  closeModal('m-envido');
+  markAction('envido-resolvido');
   TT_G._envResolving=true;
   // Track stats
   trackStat('envidoCalled');
@@ -218,7 +240,8 @@ function resolveEnvido(accept){
     document.getElementById('pts-reveal').classList.remove('hidden');
     guardedTimeout(()=>{
       document.getElementById('pts-reveal').classList.add('hidden');
-      if(TT_G.phase==='game_over')return;
+      if(TT_G.phase==='game_over'||TT_G._ended)return;
+      markAction('envido-revelado');
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
       addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
@@ -237,6 +260,7 @@ function resolveEnvido(accept){
 }
 
 function aiCallTruco(){
+  markAction('truco-ia');
   const lvl=TT_G.truLvl+1;
   TT_G.phase='truco_neg';TT_G.truLvl=lvl;TT_G.truChal='ai';TT_G.lastTruChal='ai';TT_G.turn='hu';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou ${TT_TN[lvl]}!`);
@@ -245,6 +269,7 @@ function aiCallTruco(){
 }
 
 function aiCallEnvido(){
+  markAction('envido-ia');
   const pts=TT_G.envPts.ai;
   let action=pts>=30?'real_envido':'envido';
   let bet=action==='real_envido'?3:2;
@@ -709,9 +734,10 @@ function deal(){
 }
 
 function humanPlay(idx){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending()||!TT_G.pHand[idx])return;
   // REGRA: nunca jogar 2 cartas na mesma rodada
   if(TT_G.table.some(t=>t.player==='hu'))return;
+  markAction('jogada');
   stopTimer();SFX.card();
   const card=TT_G.pHand.splice(idx,1)[0];
   // Replay recording
@@ -743,14 +769,15 @@ function checkRound(){
   const aiC=TT_G.table.find(t=>t.player==='ai'),huC=TT_G.table.find(t=>t.player==='hu');
   if(!aiC||!huC)return;
   // Coach: frase contextual antes de resolver
-  if(aiC.card.tv>=11)setTimeout(()=>bubbleSay(ctxSlang('manilha')),200);
-  else if(aiC.card.tv>huC.card.tv)setTimeout(()=>bubbleSay(ctxSlang('round_win')),600);
-  else if(huC.card.tv>aiC.card.tv)setTimeout(()=>bubbleSay(ctxSlang('round_lose')),600);
+  if(aiC.card.tv>=11)guardedTimeout(()=>bubbleSay(ctxSlang('manilha')),200);
+  else if(aiC.card.tv>huC.card.tv)guardedTimeout(()=>bubbleSay(ctxSlang('round_win')),600);
+  else if(huC.card.tv>aiC.card.tv)guardedTimeout(()=>bubbleSay(ctxSlang('round_lose')),600);
   // Track stats
   if(huC&&isMan(huC.card.rank,huC.card.suit))trackStat('manilhaWins');
   trackStat('roundsPlayed');
   guardedTimeout(()=>{
-    if(TT_G.phase==='game_over')return;
+    if(TT_G.phase==='game_over'||TT_G._ended)return;
+    markAction('vaza');
     let winner;
     if(aiC.card.tv>huC.card.tv)winner='ai';
     else if(huC.card.tv>aiC.card.tv)winner='hu';
@@ -776,11 +803,13 @@ function checkRound(){
       if(hw==='hu')SFX.win();else SFX.lose();
       renderScores();
       if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}
+      // A mão está decidida: até a próxima distribuição ninguém canta, joga ou corre nesta mão.
+      TT_G._handEnding=true;
       guardedTimeout(TT_G.isOnline?dealOnline:deal,1900);
     }else{
       // Segurança: após 3 rodadas handWinner sempre retorna um vencedor.
       // Se por algum motivo retornou null com 3 rodadas, forçar nova mão.
-      if(TT_G.rw.length>=3){guardedTimeout(TT_G.isOnline?dealOnline:deal,1200);return;}
+      if(TT_G.rw.length>=3){TT_G._handEnding=true;guardedTimeout(TT_G.isOnline?dealOnline:deal,1200);return;}
       const nt=winner==='draw'?TT_G.handMano:winner;
       TT_G.table=[];TT_G.turn=nt;
       renderAll();
@@ -795,7 +824,7 @@ function endGame(winner){
   // sozinha não basta: um caminho que mude a fase depois do fim (a Flor mudava para flor_neg)
   // reabria o encerramento e gravava uma segunda partida.
   if(TT_G.phase==='game_over'||TT_G._ended)return;
-  TT_G._ended=true;
+  TT_G._ended=true;markAction('fim');
   TT_G.phase='game_over';stopTimer();
   try{ initAdvStats(); }catch(e){ console.error('endGame initAdvStats error',e); }
   // --- Base: XP, coins, profile ---
@@ -1447,7 +1476,8 @@ function renderSideBtns(){
     return;
   }
   hideTrucoCall();
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  // Com um passo automático pendente (vaza sendo apurada, mão encerrada) não há decisão a oferecer.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   const btns=[];
   if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
     const lvl=TT_G.truLvl+1;
@@ -1497,7 +1527,13 @@ function openEnvidoPick(){
 }
 
 function humanEnvido(action){
-  if(TT_G.lastEnvChal==='hu')return;
+  // P2-23-12: o Envido só é cantado onde o jogo o oferece (a vez do jogador, ou a resposta a um
+  // Truco da máquina), na 1ª rodada, antes da 1ª carta do jogador, sem Envido resolvido nem Flor
+  // cantada, e com nenhum passo automático pendente. Validação antes de qualquer efeito.
+  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
+  if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;
+  if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;
+  markAction('envido');
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
@@ -1514,9 +1550,15 @@ function humanEnvido(action){
 function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=true;humanEnvido(action);}
 
 function humanFlor(action){
-  // Só se canta Flor com a partida em andamento (a vez, a resposta de um Truco ou de uma Flor).
-  if(!['playing','truco_neg','flor_neg'].includes(TT_G.phase)||TT_G._ended)return;
-  if(TT_G.envRes)return;
+  // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
+  // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; a
+  // Contra-Flor só em resposta à Flor da máquina. Chamada repetida durante a negociação pendente
+  // (P2-23-12) não passa: depois do 1º canto a vez é da máquina.
+  if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
+  const sing=action==='flor'&&TT_G.phase==='playing'&&TT_G.rw.length===0&&TT_G.florChal===null;
+  const counter=(action==='contra_flor'||action==='contra_flor_resto')&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
+  if(!sing&&!counter)return;
+  markAction('flor');
   const pending=TT_G.phase==='truco_neg';
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
@@ -1527,10 +1569,11 @@ function humanFlor(action){
 
 function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||TT_G._ended||TT_G._handEnding)return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   if(!confirm('Correr da mão? '+aiName()+' leva 1 ponto.'))return;
-  if(TT_G._handEnding)return;
-  TT_G._handEnding=true;
+  // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  TT_G._handEnding=true;markAction('correu');
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
@@ -1554,8 +1597,10 @@ function showTrucoModal(){
   setPh('🔥 '+TT_TN[lvl],'ph-truco');
 }
 
+// Aceitar, correr ou aumentar só valem com um Truco da máquina esperando resposta do jogador
+// (trucoAnswerOpen: fase de Truco, vez do jogador, ainda sem resposta) e nenhum passo pendente.
 function acceptTruco(){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();
+  if(!trucoAnswerOpen()||stepPending())return;TT_G._trucoAnswered=true;markAction('truco-aceito');hideTrucoCall();
   closeModal('m-truco');SFX.click();
   addHist(`Você aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_TN[TT_G.truLvl]} aceito! 🔥`,'info');
   let nt=TT_G.truChal;
@@ -1567,7 +1612,7 @@ function acceptTruco(){
 }
 
 function refuseTruco(){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
+  if(!trucoAnswerOpen()||stepPending())return;TT_G._trucoAnswered=true;TT_G._handEnding=true;markAction('truco-recusado');hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
@@ -1578,7 +1623,7 @@ function refuseTruco(){
 }
 
 function humanRaiseTruco(lvl){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
+  if(!trucoAnswerOpen()||stepPending()||lvl!==TT_G.truLvl+1||lvl>4)return;TT_G._trucoAnswered=true;markAction('truco-aumentado');hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.truco();
   TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);guardedTimeout(aiRespondTruco,1500);
@@ -1659,7 +1704,14 @@ function showEnvidoChallenge(action,bet){
 }
 
 function humanCounter(action){
-  // Jogador aumenta o envido da IA
+  // Jogador aumenta o envido da IA. Só em resposta a um Envido da máquina (a vez do jogador na
+  // negociação de Envido), com o aumento que o modal oferece para o último canto, antes de qualquer
+  // efeito (P2-23-12).
+  if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  const last=TT_G.envChain[TT_G.envChain.length-1];
+  const allowed=last==='envido'?['real_envido','falta_envido']:last==='real_envido'?['falta_envido']:[];
+  if(!allowed.includes(action))return;
+  markAction('envido-aumentado');
   TT_G.lastEnvChal='hu';TT_G.envChal='hu';
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   const falta=Math.max(1,target-maxSc);
@@ -1719,8 +1771,10 @@ function showFlorChallenge(){
 function resolveFlor(accept){
   // P2-23-04: a Flor se resolve uma vez, só com uma Flor pendente, e nunca depois do fim da
   // partida: a pontuação não muda por uma segunda chamada (clique repetido, callback atrasado).
-  if(TT_G._ended||TT_G._florResolving||TT_G.florChal===null||!['flor_neg','truco_neg','playing'].includes(TT_G.phase))return;
+  // Só existe Flor pendente na fase de Flor (quem canta Flor ou Contra-Flor passa para flor_neg).
+  if(TT_G._ended||TT_G._florResolving||TT_G.florChal===null||TT_G.phase!=='flor_neg'||stepPending())return;
   TT_G._florResolving=true;
+  markAction('flor-resolvida');
   closeModal('m-flor');
   const nextPhase=TT_G.trucoPendEnv?'truco_neg':'playing';
   let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
@@ -1834,7 +1888,7 @@ function aiAdaptiveAggression(){
 }
 
 function aiTurn(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='ai')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='ai'||stepPending())return;
   // Segurança: se a IA não tem cartas, a mão já deveria ter terminado
   if(!TT_G.aiHand||TT_G.aiHand.length===0)return;
   // Segurança: se a IA já jogou nesta rodada, passar turno para humano
@@ -1843,7 +1897,7 @@ function aiTurn(){
   }
   bubbleSay('',true);
   guardedTimeout(()=>{
-    if(TT_G.phase!=='playing'||TT_G.turn!=='ai')return;
+    if(TT_G.phase!=='playing'||TT_G.turn!=='ai'||stepPending())return;
     const ch=TT_G.char;
     // REGRA: Se o jogador já jogou carta nesta rodada, IA DEVE jogar também (sem cantar)
     const huAlreadyPlayed=TT_G.table.some(t=>t.player==='hu');
@@ -1901,9 +1955,13 @@ function pickCard(){
 }
 
 function aiRespondTruco(){
-  if(TT_G.phase!=='truco_neg'&&TT_G.phase!=='envido_neg')return;
+  // A IA só responde a um Truco do jogador que espera resposta dela: fase de Truco, vez da IA e
+  // nenhum passo pendente. (Antes aceitava também a fase de Envido: um temporizador do Truco que
+  // vencesse durante um Envido respondia ao Truco no meio da negociação do Envido.)
+  if(TT_G.phase!=='truco_neg'||TT_G.turn!=='ai'||stepPending())return;
   // IA só responde quando o humano cantou (truChal='hu'). Se a IA cantou, não faz nada.
-  if(TT_G.truChal==='ai')return;
+  if(TT_G.truChal!=='hu')return;
+  markAction('truco-resposta-ia');
   const ch=TT_G.char;
   const strong=TT_G.aiHand.filter(c=>c.tv>=ch.tThr).length;
   const hasMan=TT_G.aiHand.some(c=>c.tv>=11);
@@ -1923,6 +1981,7 @@ function aiRespondTruco(){
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }else{
+    TT_G._handEnding=true;
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
     renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
@@ -1931,9 +1990,11 @@ function aiRespondTruco(){
 }
 
 function aiRespondEnvido(){
-  if(TT_G.phase==='game_over')return;
-  // Só responde se ainda estiver em negociação de envido
-  if(TT_G.phase!=='envido_neg')return;
+  if(TT_G.phase==='game_over'||TT_G._ended)return;
+  // Só responde se ainda estiver em negociação de envido, ao canto do jogador, com a vez dela e
+  // o Envido ainda não resolvido nem em revelação.
+  if(TT_G.phase!=='envido_neg'||TT_G.turn!=='ai'||TT_G.lastEnvChal!=='hu'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  markAction('envido-resposta-ia');
   const pts=TT_G.envPts.ai,ch=TT_G.char;
   const last=TT_G.envChain[TT_G.envChain.length-1];
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
@@ -1966,6 +2027,7 @@ function aiRespondEnvido(){
 }
 
 function aiCallFlor(){
+  markAction('flor-ia');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
   TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
@@ -1974,7 +2036,8 @@ function aiCallFlor(){
 
 function aiRespondFlor(){
   // Só responde a uma Flor cantada pelo jogador, com a partida ainda em andamento.
-  if(TT_G._ended||TT_G._florResolving||TT_G.phase!=='flor_neg'||TT_G.turn!=='ai')return;
+  if(TT_G._ended||TT_G._florResolving||TT_G.phase!=='flor_neg'||TT_G.turn!=='ai'||TT_G.florChal!=='hu'||stepPending())return;
+  markAction('flor-resposta-ia');
   bubbleSay(slang());closeModal('m-flor');
   if(TT_G.hFlor.ai){
     if(TT_G.envPts.ai>34&&Math.random()<.4){
@@ -2212,7 +2275,7 @@ function checkSavedGame(){
     if(Date.now()-ts>3600000){clearGameSave();return false;} // expire after 1h
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
-      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._gen=Symbol('restaurada');
+      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._gen=Symbol('restaurada');
       // Reload char from CHARS array
       const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;
       TT_G.char=ch;
@@ -2225,7 +2288,9 @@ function checkSavedGame(){
       show('game');
       renderAll();updateManoIndicator();
       setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
-      if(TT_G.turn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(1100));
+      // Salva com as duas cartas na mesa: a vaza ainda não tinha sido apurada; a retomada a apura.
+      if(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai'))checkRound();
+      else if(TT_G.turn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(1100));
       return true;
     }
     clearGameSave();
