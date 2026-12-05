@@ -6080,12 +6080,18 @@ function restorePendingOnlineNegotiation(state) {
   if (state.phase === 'truco_neg' && !document.getElementById('m-online-truco')) {
     showOnlineTrucoModal({ level: state.trucoLevel, callerName: callerName(state.trucoCaller) });
   }
-  if (state.phase === 'envido_neg' && !document.getElementById('m-online-envido')) {
-    showOnlineEnvidoModal({
+  if (state.phase === 'envido_neg') {
+    const envido = {
       action: (state.envidoChain || []).slice(-1)[0] || 'envido',
       bet: state.envidoBet,
       callerName: callerName(state.envidoCaller),
-    }, state);
+    };
+    // 1×1: um painel que ficou aberto de antes da queda pode ser de outra negociação ou ter
+    // outros pontos. Se o que ele mostra não bate com o estado que chegou, dá lugar ao atual;
+    // se bate, fica como está.
+    const open = document.getElementById('m-online-envido');
+    if (open && !state.isTeamGame && open.dataset.sig !== onlineEnvidoSignature(envido, state)) open.remove();
+    if (!document.getElementById('m-online-envido')) showOnlineEnvidoModal(envido, state);
   }
   if (state.phase === 'flor_neg' && !document.getElementById('m-online-flor')) {
     showOnlineFlorModal({
@@ -8925,6 +8931,8 @@ function showOnlineTrucoModal(data) {
   const current = document.getElementById('m-online-truco');
   if (current?.dataset.level === String(level)) return;
   current?.remove();
+  // O pedido de Truco tira da frente o aviso do resultado do Envido.
+  closeOnlineModal('m-online-envido-result');
 
   const banner = document.createElement('div');
   banner.id = 'm-online-truco';
@@ -8986,7 +8994,15 @@ function respondToOnlineBid(modalId, action, payload = {}) {
 // o sioGameState ainda é o antigo (ou nenhum) nesse momento.
 function showOnlineEnvidoModal(data, state = sioGameState) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
-  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state) });
+  // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
+  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data);
+  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) });
+}
+
+// O que o painel do Envido do 1×1 mostra (pedido, valor e teus pontos), para a volta da
+// negociação saber se o painel aberto ainda é o atual.
+function onlineEnvidoSignature(data, state) {
+  return `${data.action}|${Number(data.bet)}|${onlineMyEnvidoPoints(state)}`;
 }
 
 // O painel do Envido e o resultado ficam sobre o pano, com a mesa visível em volta
@@ -9006,8 +9022,8 @@ function onlineMyEnvidoPoints(state) {
   return cards.length ? calcEnvido(cards).pts : null;
 }
 
-// Último Envido aceito no 1×1, para a tela de fim mostrar os pontos quando o Falta Envido
-// fecha a partida (a tela de fim chega logo depois do resultado).
+// Envido aceito que fechou a partida no 1×1: a sala, o vencedor e o placar do fim, como o
+// servidor mandou. A tela de fim só mostra os pontos se o fim que chegar for esse.
 let lastOnlineEnvidoReveal = null;
 
 function showOnlineEnvidoResult(data) {
@@ -9018,22 +9034,44 @@ function showOnlineEnvidoResult(data) {
   const opp = escapeRoomText(sioGameState?.opponentName || 'Adversário');
   const winner = escapeRoomText(data.winnerName || '');
   const points = Number(data.points) || 0;
-  lastOnlineEnvidoReveal = { at: Date.now(), room: sioRoom, text: `Envido: tu ${mine} × ${theirs} ${opp}` };
+  // O servidor manda o estado da mesa antes do envido_resolved. Se esse estado já é o fim da
+  // partida, foi o Envido que fechou: guarda o fim dele para a tela de fim.
+  const final = sioGameState && sioGameState.phase === 'game_over' && sioGameState.roomCode
+    && (!sioRoom || String(sioGameState.roomCode) === String(sioRoom)) ? sioGameState : null;
+  lastOnlineEnvidoReveal = final ? {
+    room: String(final.roomCode),
+    winner: final.winner,
+    score: { p1: Number(final.score?.p1), p2: Number(final.score?.p2) },
+    text: `Envido: tu ${mine} × ${theirs} ${opp}`,
+  } : null;
   const id = 'm-online-envido-result';
   document.getElementById(id)?.remove();
-  // Só informa: não bloqueia a mesa e some sozinho depois de 6 s (a animação de entrada
-  // tocada ao contrário; no fim dela o aviso sai da página).
+  // Só informa: não bloqueia a mesa (só o Ok recebe toque) e some sozinho depois de 6 s (a
+  // animação de entrada tocada ao contrário; no fim dela, ou se for interrompida, o aviso
+  // sai da página).
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
-      <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:auto">
+      <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:none">
         <div class="sh-ttl">Envido</div>
         <div class="sh-stakes">Tu: <strong>${mine}</strong> · ${opp}: <strong>${theirs}</strong></div>
         <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
-        <div class="mbtns"><button class="mb mb-yes" type="button" onclick="closeOnlineModal('${id}')">Ok</button></div>
+        <div class="mbtns"><button class="mb mb-yes" type="button" style="pointer-events:auto" onclick="closeOnlineModal('${id}')">Ok</button></div>
       </div>
     </div>`);
   const shown = document.getElementById(id);
-  shown?.addEventListener('animationend', event => { if (event.target === shown) shown.remove(); });
+  const done = event => { if (event.target === shown) shown.remove(); };
+  shown?.addEventListener('animationend', done);
+  shown?.addEventListener('animationcancel', done);
+}
+
+// A tela de fim traz os pontos do Envido só quando o fim que chegou é o que o Envido fechou:
+// mesma sala, mesmo vencedor e mesmo placar, sem saída da mesa nem W.O.
+function onlineEnvidoLineFor(reveal, data, youLeft) {
+  if (!reveal || youLeft || data.teamGame || data.left || data.isWalkover || !data.roomCode) return '';
+  const score = data.score || {};
+  const same = String(data.roomCode) === reveal.room && data.winner === reveal.winner
+    && Number(score.p1) === reveal.score.p1 && Number(score.p2) === reveal.score.p2;
+  return same ? reveal.text : '';
 }
 
 function showOnlineFlorModal(data) {
@@ -9054,8 +9092,11 @@ function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
   const sheet = envido ? ` style="${ONLINE_ENVIDO_SHEET}"` : '';
   const mine = envido && Number.isFinite(envido.mine)
     ? `<div class="sh-sub" style="color:var(--txt2);font-size:.8rem">Seus pontos de envido: <strong>${envido.mine}</strong></div>` : '';
+  const sig = envido ? ` data-sig="${escapeRoomText(envido.sig)}"` : '';
+  // Um pedido novo tira o aviso do resultado do Envido anterior da frente.
+  closeOnlineModal('m-online-envido-result');
   document.body.insertAdjacentHTML('beforeend', `
-    <div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" data-action="${data.action}"${backdrop}>
+    <div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" data-action="${data.action}"${sig}${backdrop}>
       <div class="sheet"${sheet}>
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
@@ -9080,12 +9121,10 @@ function closeOnlineModal(id) {
 function showOnlineGameOver(isWin, data, youLeft = false) {
   closeOnlineModal('m-online-gameover');
   closeOnlineModal('m-online-envido-result');
-  // Quando o Envido (em geral o Falta Envido) fecha a partida, a tela de fim chega logo
-  // depois do resultado: os pontos dos dois aparecem aqui também.
-  const reveal = lastOnlineEnvidoReveal;
+  // Quando o Envido (em geral o Falta Envido) fecha a partida, os pontos dos dois aparecem
+  // aqui também.
+  const envidoLine = onlineEnvidoLineFor(lastOnlineEnvidoReveal, data, youLeft);
   lastOnlineEnvidoReveal = null;
-  const envidoLine = reveal && Date.now() - reveal.at < 15000 && !data.teamGame
-    && (!data.roomCode || !reveal.room || String(data.roomCode) === reveal.room) ? reveal.text : '';
   const score = data.score || {};
   const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];
   const reason = youLeft
@@ -9235,7 +9274,7 @@ function releaseOnlineTable() {
   sioRoom = null;
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();
-  for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick']) closeOnlineModal(modal);
+  for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick', 'm-online-envido-result']) closeOnlineModal(modal);
 }
 function confirmLeaveOnlineMatch() {
   if (!sioGameActive) {
