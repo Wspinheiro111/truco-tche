@@ -1,0 +1,22 @@
+=== registro: início 2026-12-05T17:19:04Z
+pasta:            .
+HEAD:             d8c7b6ffec7cf3e7af1aa958bb4466bec4120060  (Rodada 6 (PR #22): fecha as cinco lacunas do monitor (P3-22-13))
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          python3 auditorias/e2e-acesso-1v1/ferramentas/sabotagem-monitor.py scripts/e2e-acesso-1v1.py 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): não consultado
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.08 0.06 0.01
+=== saída
+PASSOU sem sabotagem (código 0)
+PEGOU  histórico some e o observador não avisa: código 1; detector transitório — FALHOU: [instrumento] autoteste do detector: esperado {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domNasceDepois
+PEGOU  sumiço nunca vira T2: código 1; detector transitório — FALHOU: [instrumento] autoteste do detector: esperado {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domNasceDepois
+PEGOU  troca de mão não limpa o sumiço: código 1; detector transitório — FALHOU: [instrumento] autoteste do detector: esperado {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domNasceDepois
+PEGOU  fim de partida não limpa o sumiço: código 1; detector transitório — FALHOU: [instrumento] autoteste do detector: esperado {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domNasceDepois
+PEGOU  aceita documento com script já carregado: código 1; detector transitório — FALHOU: [instrumento] a conferência C17 não acusou 'entrou com script já carregado' como devia: []
+PEGOU  só cobra gancho se houve game_state: código 1; detector transitório — FALHOU: [instrumento] a conferência C17 não acusou 'não ligou socket sem game_state' como devia: []
+PEGOU  lista vazia de registros passa: código 1; detector transitório — FALHOU: [instrumento] a conferência C17 não acusou 'nenhum registro' como devia: []
+PEGOU  não confere a quantidade de registros: código 1; detector transitório — FALHOU: [instrumento] a conferência C17 não acusou 'registro a menos' como devia: []
+PEGOU  controle positivo volta a aceitar T1 de um só (a regra da rodada 5): código 1; detector transitório — FALHOU: [instrumento] a conferência do controle positivo errou em 'só um viu T1': []
+sabotagens: 9; escaparam ou deram erro: 0
+=== fim 2026-12-05T17:19:13Z   duração: 9 s   código de saída: 0   resultado: PASSOU
+sha256 scripts/e2e-acesso-1v1.py: 3e6e4c6cacc99aa778d2fcdb39144d2a06ae381f7d30d85a10d9a0e2b27b22a2

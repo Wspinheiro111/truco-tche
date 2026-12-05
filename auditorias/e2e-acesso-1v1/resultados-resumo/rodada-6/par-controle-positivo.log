@@ -1,0 +1,14 @@
+=== registro: início 2026-12-05T17:23:53Z
+pasta:            .
+HEAD:             d8c7b6ffec7cf3e7af1aa958bb4466bec4120060  (Rodada 6 (PR #22): fecha as cinco lacunas do monitor (P3-22-13))
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          env E2E_CONTROLE_POSITIVO=1 python3 auditorias/e2e-acesso-1v1/ferramentas/comparar.py --saida /mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-6/controle --pares 1 --script scripts/e2e-acesso-1v1.py --lado main=/tmp/arena/side-main --lado integrado=/tmp/arena/r5/integ 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 1.11 0.51 0.19
+=== saída
+{"par": 1, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.9, "carga1min": 1.11}
+{"par": 1, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.0, "carga1min": 0.99}
+FIM
+=== fim 2026-12-05T17:26:04Z   duração: 131 s   código de saída: 0   resultado: PASSOU
+sha256 scripts/e2e-acesso-1v1.py: 3e6e4c6cacc99aa778d2fcdb39144d2a06ae381f7d30d85a10d9a0e2b27b22a2
