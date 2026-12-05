@@ -3,6 +3,8 @@
 # SHA completo da árvore, data e hora (UTC), comando, versões do ambiente, resultado, código de saída e hashes pedidos.
 # Uso: registrar.sh <arquivo.log> <pasta onde rodar> [HASHES="arq1 arq2 ..."] -- comando args...
 # O log nunca é sobrescrito: se já existe, o novo ganha o sufixo .2, .3 ...
+# Rodada 6: se um arquivo ou pasta pedido em HASHES não existe, o log diz ERRO e o código de saída passa a ser 3, mesmo que
+# o comando tenha passado (antes saía "(não existe)" com o código do comando).
 set -u
 LOG="$1"; DIR="$2"; shift 2
 [ "${1:-}" = "--" ] && shift
@@ -26,13 +28,16 @@ ini=$(date -u +%s)
 ( cd "$DIR" && "$@" ) >> "$LOG" 2>&1
 rc=$?
 fim=$(date -u +%s)
+hs=""; falta=0
+for f in ${HASHES:-}; do
+  if [ -d "$DIR/$f" ]; then hs+="sha256 (árvore) $f: $(cd "$DIR/$f" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)  (mesmo método do LOTE-INICIO do G3)"$'\n'
+  elif [ -f "$DIR/$f" ]; then hs+="sha256 $f: $(sha256sum "$DIR/$f" | cut -d' ' -f1)"$'\n'
+  else hs+="ERRO sha256 $f: o arquivo ou a pasta não existe"$'\n'; falta=1; fi
+done
+[ $falta -eq 1 ] && [ $rc -eq 0 ] && rc=3
 {
-  echo "=== fim $(date -u +%Y-%m-%dT%H:%M:%SZ)   duração: $((fim-ini)) s   código de saída: $rc   resultado: $([ $rc -eq 0 ] && echo PASSOU || echo FALHOU)"
-  for f in ${HASHES:-}; do
-    if [ -d "$DIR/$f" ]; then echo "sha256 (árvore) $f: $(cd "$DIR/$f" && find . -type f | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -d' ' -f1)  (mesmo método do LOTE-INICIO do G3)"
-    elif [ -f "$DIR/$f" ]; then echo "sha256 $f: $(sha256sum "$DIR/$f" | cut -d' ' -f1)"
-    else echo "sha256 $f: (não existe)"; fi
-  done
+  echo "=== fim $(date -u +%Y-%m-%dT%H:%M:%SZ)   duração: $((fim-ini)) s   código de saída: $rc   resultado: $([ $rc -eq 0 ] && echo PASSOU || echo FALHOU)$([ $falta -eq 1 ] && echo '   (falta arquivo pedido em HASHES)')"
+  printf '%s' "$hs"
 } >> "$LOG"
 echo "$LOG: código $rc"
 exit $rc

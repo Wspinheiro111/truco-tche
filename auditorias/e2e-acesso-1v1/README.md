@@ -370,3 +370,50 @@ as quatro que sabe procurar, e não vê o encolhimento desfeito na mesma tarefa)
 mudou). Navegador: só Chromium.
 
 Os registros completos ficam em `/mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-5/`.
+
+## 12. Rodada 6 (a reauditoria da rodada 5: P3-22-13)
+
+**Nada aqui é nota de aprovação**, e nada aqui se compara com o G2 nem com o G3. Pedido da reauditoria: fechar as cinco
+lacunas do script com controles sintéticos rápidos, sem bateria nova de partidas, sem tirar nenhuma asserção. Só mudam
+`scripts/e2e-acesso-1v1.py` (`d8c7b6f`) e ferramentas de auditoria; nenhum código do jogo.
+
+### 12.1 As cinco lacunas (linhas do `scripts/e2e-acesso-1v1.py` em `d8c7b6f`)
+
+| Lacuna (linhas da rodada 5) | O que fazia | O que faz agora | Controle sintético |
+|---|---|---|---|
+| 145–146: histórico que some | o observador só reagia a `#og-won` criado ou trocado; se o elemento saía da tela e não voltava, nada era anotado | quando `#og-won` sai da tela com etiquetas já mostradas na mão, o monitor guarda o fato (`m.vanish`, linha 113). Vira **T2** só se a mesma mão continuar: o elemento volta na mesma mão (`m.draw`, 134), chega `game_state` da mesma mão (`m.state`, 123) ou chega `round_result` (`m.result`, 128). Troca de mão (122) e fim de partida (`phase === 'game_over'`, 123) limpam, porque aí sumir é transição legítima | 6 casos novos no autoteste: some e volta, some e o jogo segue, some e chega resultado (os três **T2**); some na troca de mão, some no fim da partida, some sem etiqueta nenhuma (os três **sem alarme**) |
+| 670–672: documento já carregado | aceitava o registro se `readyState` fosse `loading` **ou** se não houvesse script | exige `readyState == 'loading'` **e** 0 scripts (linha 740) | caso novo "entrou com script já carregado" (`loading` com 1 script) |
+| 677–678: gancho do socket | só cobrava o gancho quando o gravador tinha visto `game_state` | todo carregamento tem de ter ligado um socket (linha 746) | caso novo "não ligou socket sem game_state" |
+| 699: lista vazia | uma lista de registros vazia passava | lista vazia é falha (linha 733); e a quantidade de registros tem de ser **1 + recargas** de cada página (linha 735; as recargas são contadas em `reload_page`, linha 476) | 3 casos novos: nenhum registro, registro a menos, registro a mais |
+| 733–739: controle positivo | bastava T1 em qualquer jogador | o estado antigo é injetado **nas duas páginas** (linha 972) e cada monitor tem de ver T1 na sua (`control_problems`, linha 786) | 5 casos: os dois viram T1 (passa); só um viu, nenhum viu, injetado numa página só, nada injetado (os quatro falham) |
+
+Dependência comum, declarada (linhas 172–175 e 730–731 do script): o gravador de eventos e o monitor **não são independentes**. Os dois
+são ligados pelo mesmo ponto, o setter de `window.sio` instalado pelo init script. A igualdade dos contadores (C17) mostra que
+os dois viram a mesma coisa a partir desse ponto; não prova que algo não se perdeu antes dele.
+
+### 12.2 Resultados (`resultados-resumo/rodada-6/`, todos pelo `registrar.sh`, árvore limpa em `d8c7b6f`)
+
+| O quê | Resultado | Log |
+|---|---|---|
+| autoteste em página em branco | **17 de 17** casos do detector como esperado (os 11 de antes, mais 6 de sumiço); conferência do instrumento acusa os **12** defeitos montados à mão e não o carregamento sadio; controle positivo: os **5** casos como esperado | `autoteste.log` |
+| sabotagem: cada regra nova desligada numa cópia do script | sem sabotagem: passa. **9 de 9** sabotagens pegas pelo autoteste, 0 escaparam (`ferramentas/sabotagem-monitor.py`) | `sabotagem.log` |
+| 1 par de checagem `main` × integrado (não é bateria) | 2 de 2 passaram; em cada um dos 10 carregamentos: documento em `loading` com 0 scripts, 1 socket ligado antes de conectar, `game_state` e `round_result` iguais aos do gravador, `#og-won` nunca saiu da tela; quantidade de registros = 1 + recargas | `par-sem-falso-alarme.log` |
+| 1 par de controle positivo (`E2E_CONTROLE_POSITIVO=1`) | 2 de 2 passaram; nos dois lados, o estado antigo foi injetado nas duas páginas e **cada** monitor anotou T1 (e T2) | `par-controle-positivo.log` |
+
+Os dois pares só conferem que as conferências novas, mais duras, não dão falso alarme no jogo de verdade e que o controle
+positivo funciona nas duas páginas. Não medem nada. Carga de 1 minuto ao iniciar: 0,15 a 1,11. Registros completos em
+`/mnt/project-files/auditorias/e2e-acesso-1v1-resultados/rodada-6/`.
+
+### 12.3 Ferramenta de log
+
+`ferramentas/registrar.sh` agora falha quando um arquivo pedido em `HASHES` não existe: o log diz `ERRO` e o código de saída
+vira 3 (antes saía "(não existe)" com o código do comando). É a mesma cópia de `auditorias/pr-20/rodada-6/ferramentas/` no
+PR #20, onde está o controle sintético dela. Os logs desta rodada rodaram com a versão anterior, que não teve arquivo
+faltando.
+
+### 12.4 O que isto permite afirmar e o que não
+
+Permitido: as cinco lacunas apontadas estão fechadas, cada uma com um caso sintético que falha quando a regra é desligada.
+
+Não permitido: "estável", "sem regressão", qualquer taxa; que o monitor vê toda inconsistência (o limite da mesma tarefa
+síncrona continua); independência entre gravador e monitor. Navegador: só Chromium.
