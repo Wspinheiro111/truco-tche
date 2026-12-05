@@ -71,7 +71,9 @@ TRUCO_BAR = """() => [...document.querySelectorAll('#og-actions button')].map(b 
 # script dela e NÃO espera nada: olha cada estado recebido e cada desenho do histórico no instante em que
 # acontecem. Quatro regras, todas "dentro da mesma mão" (sala, mano e vira):
 #   T1  um game_state chega com MENOS vazas do que a página já viu nessa mão (estado antigo);
-#   T2  o histórico desenhado (#og-won .g2-trick-tag) passa a ter MENOS etiquetas do que já teve;
+#   T2  o histórico desenhado (#og-won .g2-trick-tag) passa a ter MENOS etiquetas do que já teve; ou (rodada 6)
+#       o próprio #og-won SOME da tela com etiquetas já mostradas e a mesma mão continua (ele volta na mesma
+#       mão, ou chega game_state/round_result dela sem ele); sumir na troca de mão ou no fim da partida não conta;
 #   T3  um game_state (ou round_result) com a mesma quantidade de vazas ou mais, mas que não CONTINUA as que a
 #       página já viu (quem levou cada vaza mudou);
 #   T4  o histórico desenhado troca o texto de uma etiqueta que já estava na tela (mesma quantidade ou mais).
@@ -89,7 +91,7 @@ MONITOR_INIT = r"""(() => {
     const cardId = c => (c && (c.id || (c.rank + '|' + c.suit))) || null;
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     window.__monMake = persist => {
-        const m = {v: [], key: null, rw: [], tags: [], synthetic: false, seen: {state: 0, result: 0, draw: 0}, hooks: []};
+        const m = {v: [], key: null, rw: [], tags: [], gone: null, synthetic: false, seen: {state: 0, result: 0, draw: 0, vanish: 0}, hooks: []};
         if (persist) { try { m.v = JSON.parse(sessionStorage.getItem(persist) || '[]'); } catch (e) {} }
         const add = (kind, detail) => {
             m.v.push(Object.assign({t: stamp(), kind, mao: m.key}, m.synthetic ? {sintetico: true} : {}, detail));
@@ -101,21 +103,35 @@ MONITOR_INIT = r"""(() => {
             if (!same(rw.slice(0, m.rw.length), m.rw)) add('T3', {origem, recebeu: rw, visto: m.rw});
             m.rw = rw.slice();
         };
+        // O histórico (#og-won) SUMIU da tela com etiquetas já mostradas nesta mão (rodada 6, P3-22-13). Só vira
+        // T2 se a mesma mão continuar: o elemento volta na mesma mão, ou chega game_state/round_result dela com
+        // ele fora da tela. Sumir junto com a troca de mão ou com o fim da partida é transição legítima.
+        const gone = como => {
+            if (m.gone) add('T2', {viu: 0, antes: m.gone.antes, tags: [], mostradas: m.gone.mostradas, sumiu: como});
+            m.gone = null;
+        };
+        m.vanish = () => {
+            m.seen.vanish++;
+            if (m.key != null && m.tags.length && !m.gone) m.gone = {t: stamp(), mao: m.key, antes: m.tags.length, mostradas: m.tags.slice()};
+        };
         m.state = s => {
             if (!s || s.isTeamGame) return;
             m.seen.state++;
             const rw = (s.roundWins || []).slice();
             const key = [s.roomCode, s.handMano, cardId(s.vira)].join('|');
-            if (key !== m.key) { m.key = key; m.rw = rw; m.tags = []; return; }
+            if (key !== m.key) { m.key = key; m.rw = rw; m.tags = []; m.gone = null; return; }
+            if (m.gone) { if (s.phase === 'game_over') m.gone = null; else gone('o jogo seguiu na mesma mão sem o histórico na tela'); }
             rounds(rw, 'game_state');
         };
         m.result = d => {
             m.seen.result++;
+            if (m.gone) gone('chegou o resultado de uma vaza da mesma mão sem o histórico na tela');
             if (m.key != null && d) rounds((d.roundWins || []).slice(), 'round_result');
         };
         // Etiquetas desenhadas contra as já mostradas na mão: menos é T2; o começo trocado é T4; senão, avança.
         m.draw = tags => {
             m.seen.draw++;
+            if (m.gone) gone('o histórico sumiu e voltou na mesma mão');
             if (m.key == null) return;
             if (tags.length < m.tags.length) { add('T2', {viu: tags.length, antes: m.tags.length, tags, mostradas: m.tags}); return; }
             if (!same(tags.slice(0, m.tags.length), m.tags)) add('T4', {viu: tags, mostradas: m.tags});
@@ -144,6 +160,7 @@ MONITOR_INIT = r"""(() => {
             if (!records.some(touches)) return;
             const el = document.getElementById(id);
             if (el) m.draw([...el.querySelectorAll('.g2-trick-tag')].map(t => t.textContent));
+            else m.vanish();
         });
         observer.observe(document, {childList: true, subtree: true, characterData: true});
         return observer;
@@ -152,7 +169,10 @@ MONITOR_INIT = r"""(() => {
     live.boot = {t: stamp(), readyState: document.readyState, scripts: document.scripts.length};
     window.__monWatchDoc(live, 'og-won');
     // O instrumento de cada carregamento da página: quando entrou, como ligou o socket, o que viu, e o que o
-    // gravador (outro gancho, independente) viu no mesmo carregamento. Guardado ao sair (o teste recarrega).
+    // gravador viu no mesmo carregamento. Guardado ao sair (o teste recarrega). O gravador NÃO é independente
+    // do monitor: os dois são ligados pelo mesmo ponto (o setter de window.sio, em RECORDER_INIT) e ouvem o
+    // mesmo socket com onAny. Contadores iguais mostram que o monitor não perdeu evento que esse ponto de
+    // captura viu; não mostram que o ponto de captura viu tudo o que o servidor mandou.
     window.__monInstance = () => {
         const rec = window.__rec;
         const rx = rec ? rec.events.filter(e => e.kind === 'rx' && e.t >= rec.boot) : null;
@@ -204,7 +224,19 @@ MONITOR_INIT = r"""(() => {
         const id = 'og-won-autoteste';
         const draw = (el, n, text) => { el.innerHTML = Array.from({length: n}, (_, i) => '<span class="g2-trick-tag">' + (i + 1) + 'ª vaza' + (text || '') + '</span>').join(''); };
         const fresh = () => { const el = document.createElement('div'); el.id = id; return el; };
-        const watch = async run => { const mm = window.__monMake(); mm.state(mk(['p1', 'p2'])); const ob = window.__monWatchDoc(mm, id); await run(); await tick(); ob.disconnect(); document.getElementById(id)?.remove(); return kinds(mm); };
+        const watch = async run => { const mm = window.__monMake(); mm.state(mk(['p1', 'p2'])); const ob = window.__monWatchDoc(mm, id); await run(mm); await tick(); ob.disconnect(); document.getElementById(id)?.remove(); return kinds(mm); };
+        const shown = async n => { const el = fresh(); document.body.appendChild(el); draw(el, n); await tick(); return el; };
+        // Rodada 6 (P3-22-13): o histórico inteiro some da tela com etiquetas já mostradas na mão.
+        // some numa tarefa e volta noutra, na mesma mão
+        out.domSomeEVolta = await watch(async () => { (await shown(2)).remove(); await tick(); const back = fresh(); draw(back, 2); document.body.appendChild(back); });
+        // some e o jogo segue na mesma mão (chega estado com mais vazas, e um resultado) sem ele voltar
+        out.domSomeEJogoSegue = await watch(async mm => { (await shown(2)).remove(); await tick(); mm.state(mk(['p1', 'p2', 'p1'])); });
+        out.domSomeEResultado = await watch(async mm => { (await shown(2)).remove(); await tick(); mm.result({roundWins: ['p1', 'p2', 'p1']}); });
+        // transições legítimas, nenhuma pode disparar: some e a mão troca; some no fim da partida; some sem
+        // nada mostrado na mão
+        out.domSomeTrocaDeMao = await watch(async mm => { (await shown(2)).remove(); await tick(); mm.state(mk([], 'p2', 'Ouros7')); const back = fresh(); document.body.appendChild(back); });
+        out.domSomeFimDePartida = await watch(async mm => { (await shown(2)).remove(); await tick(); mm.state(Object.assign(mk(['p1', 'p2']), {phase: 'game_over'})); });
+        out.domSomeVazio = await watch(async mm => { (await shown(0)).remove(); await tick(); mm.state(mk(['p1', 'p2', 'p1'])); const back = fresh(); draw(back, 1); document.body.appendChild(back); });
         // o elemento nasce DEPOIS do observador e encolhe numa tarefa seguinte
         out.domNasceDepois = await watch(async () => { const el = fresh(); document.body.appendChild(el); await tick(); draw(el, 1); await tick(); draw(el, 2); await tick(); draw(el, 1); });
         // o elemento é trocado por outro com menos etiquetas
@@ -218,7 +250,9 @@ MONITOR_INIT = r"""(() => {
 })();"""
 SELFTEST_EXPECTED = {"estadoAntigo": ["T1"], "etiquetasEncolhem": ["T2"], "vazaTrocada": ["T3"], "resultadoNaoContinua": ["T3"],
                      "etiquetaTrocada": ["T4", "T4"], "semFalsoAlarme": [], "fiacao": ["T1", "gancho conectado=false"],
-                     "domNasceDepois": ["T2"], "domTrocado": ["T2"], "domTextoTrocado": ["T4"], "limiteMesmaTarefa": []}
+                     "domNasceDepois": ["T2"], "domTrocado": ["T2"], "domTextoTrocado": ["T4"], "limiteMesmaTarefa": [],
+                     "domSomeEVolta": ["T2"], "domSomeEJogoSegue": ["T2"], "domSomeEResultado": ["T2"],
+                     "domSomeTrocaDeMao": [], "domSomeFimDePartida": [], "domSomeVazio": []}
 
 
 class Transitoria(AssertionError):
@@ -331,6 +365,7 @@ TRANSITORIO_AVISO = os.environ.get("E2E_TRANSITORIO") == "aviso"
 CONTROLE = os.environ.get("E2E_CONTROLE_POSITIVO") == "1"
 ACTIONS = []
 CONTROLE_FEITO = []
+RECARGAS = {}  # id(página) -> quantas vezes o teste a recarregou (rodada 6: um registro do monitor por carregamento)
 
 
 def note(text, **extra):
@@ -438,6 +473,7 @@ def reload_page(page, label):
     """Recarrega a página guardando antes o que o gravador já viu (a memória da página se perde)."""
     page.evaluate("window.__rec && window.__rec.flush()")
     note(f"recarrega {label}")
+    RECARGAS[id(page)] = RECARGAS.get(id(page), 0) + 1  # o monitor tem de deixar um registro por carregamento
     page.reload(wait_until="domcontentloaded")
     ready(page)
 
@@ -610,14 +646,37 @@ def check_instrument_rules():
              "ligou depois do estado": ({"hooks": [{"conectado": False, "estadoAntes": True}]}, "já tendo estado do jogo"),
              "ligou socket conectado": ({"hooks": [{"conectado": True, "estadoAntes": False}]}, "já conectado"),
              "perdeu game_state": ({"seen": {"state": 4, "result": 2}}, "monitor viu 4 game_state"),
-             "perdeu round_result": ({"seen": {"state": 5, "result": 1}}, "e 1 round_result")}
-    if instrument_problems("controle", [sadio]):
+             "perdeu round_result": ({"seen": {"state": 5, "result": 1}}, "e 1 round_result"),
+             # rodada 6 (P3-22-13)
+             "entrou com script já carregado": ({"boot": {"readyState": "loading", "scripts": 1}}, "1 script(s) já carregado(s)"),
+             "não ligou socket sem game_state": ({"hooks": [], "seen": {"state": 0, "result": 0}, "gravador": {"state": 0, "result": 0, "eventos": 2}}, "não ligou socket nenhum")}
+    if instrument_problems("controle", [sadio]) or instrument_problems("controle", [sadio, sadio], 2):
         raise AssertionError(f"[instrumento] a conferência C17 acusou um carregamento sadio: {instrument_problems('controle', [sadio])}")
     for nome, (troca, trecho) in casos.items():
         got = instrument_problems("controle", [{**sadio, **troca}])
         if len(got) != 1 or trecho not in got[0]:
             raise AssertionError(f"[instrumento] a conferência C17 não acusou '{nome}' como devia: {got}")
-    print(f"conferência do instrumento (C17) — acusa os {len(casos)} defeitos montados à mão ({', '.join(casos)}) e não acusa o carregamento sadio", flush=True)
+    listas = {"nenhum registro": (([], None), "nenhum registro de carregamento"),
+              "registro a menos": (([sadio], 2), "1 registro(s) de carregamento do monitor para 2 carregamento(s)"),
+              "registro a mais": (([sadio, sadio], 1), "2 registro(s) de carregamento do monitor para 1 carregamento(s)")}
+    for nome, ((insts, esperado), trecho) in listas.items():
+        got = instrument_problems("controle", insts, esperado)
+        if len(got) != 1 or trecho not in got[0]:
+            raise AssertionError(f"[instrumento] a conferência C17 não acusou '{nome}' como devia: {got}")
+    t1 = [("anfitrião", "T1"), ("convidado", "T1"), ("anfitrião", "T2")]
+    feito = [("p1", ["T1"]), ("p2", ["T1"])]
+    controle = {"os dois viram T1": ((feito, t1), []),
+                "só um viu T1": ((feito, [("anfitrião", "T1"), ("anfitrião", "T2"), ("convidado", "T2")]), ["do convidado não viu"]),
+                "nenhum viu T1": ((feito, []), ["do anfitrião não viu", "do convidado não viu"]),
+                "injetado numa página só": (([("p1", ["T1"])], t1), ["em 1 página(s)"]),
+                "nada injetado": (([], t1), ["nada foi injetado"])}
+    for nome, ((done, provoked), trechos) in controle.items():
+        got = control_problems(done, provoked)
+        if len(got) != len(trechos) or any(t not in g for t, g in zip(trechos, got)):
+            raise AssertionError(f"[instrumento] a conferência do controle positivo errou em '{nome}': {got}")
+    print(f"conferência do instrumento (C17 e rodada 6) — acusa os {len(casos) + len(listas)} defeitos montados à mão "
+          f"({', '.join(list(casos) + list(listas))}) e não acusa o carregamento sadio; controle positivo exige T1 em cada jogador "
+          f"({len(controle)} casos: {', '.join(controle)})", flush=True)
 
 
 def instrument_counts(monitors):
@@ -628,7 +687,8 @@ def instrument_counts(monitors):
             boot, seen, rec, hooks = inst.get("boot") or {}, inst.get("seen") or {}, inst.get("gravador") or {}, inst.get("hooks") or []
             out.append(f"{who}, carregamento {n}: entrou com o documento em {boot.get('readyState')!r} e {boot.get('scripts')} script(s); "
                        f"{len(hooks)} socket(s) ligado(s), {sum(1 for h in hooks if not h.get('conectado'))} antes de conectar; "
-                       f"game_state monitor {seen.get('state')} / gravador {rec.get('state')}; round_result monitor {seen.get('result')} / gravador {rec.get('result')}")
+                       f"game_state monitor {seen.get('state')} / gravador {rec.get('state')}; round_result monitor {seen.get('result')} / gravador {rec.get('result')}; "
+                       f"#og-won fora da tela {seen.get('vanish', 0)} vez(es)")
     return out
 
 
@@ -660,22 +720,31 @@ def read_monitor(pages):
     return out
 
 
-def instrument_problems(who, instances):
+def instrument_problems(who, instances, expected=None):
     """Monitor presente desde o início (rodada 5, C17), em cada carregamento da página: entrou antes dos scripts
     da página, ligou cada socket antes de ele conectar (e o primeiro antes de a página ter estado do jogo) e viu
-    exatamente os game_state e round_result que o gravador viu no mesmo carregamento."""
+    exatamente os game_state e round_result que o gravador viu no mesmo carregamento.
+    Rodada 6 (P3-22-13): o documento tem de estar em 'loading' E sem nenhum script; todo carregamento do online
+    1×1 é uma página com conta que abre o socket, então o gancho é obrigatório em todos (mesmo sem game_state);
+    nenhum registro, ou menos registros que carregamentos (`expected` = 1 + recargas feitas pelo teste), é
+    falha, nunca prova de integridade. O gravador e o monitor são ligados pelo mesmo ponto (o setter de
+    window.sio): a igualdade dos contadores é conferência relativa, não captura independente."""
+    if not instances:
+        return [f"{who}: nenhum registro de carregamento do monitor (sem registro não há prova de que ele estava lá)"]
     out = []
+    if expected is not None and len(instances) != expected:
+        out.append(f"{who}: {len(instances)} registro(s) de carregamento do monitor para {expected} carregamento(s) da página")
     for n, inst in enumerate(instances, 1):
         tag = f"{who}, carregamento {n}"
         boot = inst.get("boot") or {}
-        if boot.get("readyState") != "loading":
-            out.append(f"{tag}: o monitor entrou com o documento em {boot.get('readyState')!r}, não antes dos scripts da página")
+        if boot.get("readyState") != "loading" or boot.get("scripts") != 0:
+            out.append(f"{tag}: o monitor entrou com o documento em {boot.get('readyState')!r} e {boot.get('scripts')} script(s) já carregado(s), não antes dos scripts da página")
         hooks, seen, rec = inst.get("hooks") or [], inst.get("seen") or {}, inst.get("gravador")
         if rec is None:
             out.append(f"{tag}: sem gravador para comparar")
             continue
-        if rec["state"] and not hooks:
-            out.append(f"{tag}: o gravador viu {rec['state']} game_state e o monitor não ligou socket nenhum")
+        if not hooks:
+            out.append(f"{tag}: o monitor não ligou socket nenhum (o gravador viu {rec['state']} game_state)")
         if hooks and hooks[0].get("estadoAntes"):
             out.append(f"{tag}: o monitor ligou o primeiro socket com a página já tendo estado do jogo")
         if any(h.get("conectado") for h in hooks):
@@ -685,23 +754,26 @@ def instrument_problems(who, instances):
     return out
 
 
-def summarize_monitor(monitors):
+def summarize_monitor(monitors, expected=(None, None)):
     """(ocorrências, instrumento_morto, provocadas): o que o monitor anotou, quem não viu nada
-    (instrumento morto) e o que o controle positivo provocou de propósito (marcado "sintetico")."""
+    (instrumento morto) e o que o controle positivo provocou de propósito (marcado "sintetico").
+    `expected`: quantos carregamentos cada página teve (anfitrião, convidado)."""
     found, dead, provoked = [], [], []
-    for who, mon in zip(("anfitrião", "convidado"), monitors):
+    for who, mon, n_loads in zip(("anfitrião", "convidado"), monitors, expected):
         if not mon or mon.get("erro"):
             dead.append(f"{who}: sem monitor ({(mon or {}).get('erro')})")
             continue
         seen = mon["seen"]
         if not (seen["state"] and seen["result"] and seen["draw"]):
             dead.append(f"{who}: o monitor viu {seen}")
-        dead.extend(instrument_problems(who, mon.get("instancias") or []))
+        dead.extend(instrument_problems(who, mon.get("instancias") or [], n_loads))
         for o in mon["v"]:
             if o.get("sintetico"):
                 provoked.append((who, o["kind"]))
             elif o["kind"] == "T1":
                 found.append(f"{who}: T1 estado com {o['recebeu']} vaza(s) depois de já ter visto {o['jaVisto']} na mão {o['mao']} (t={o['t']})")
+            elif o["kind"] == "T2" and o.get("sumiu"):
+                found.append(f"{who}: T2 o histórico (#og-won) sumiu da tela com {o['antes']} etiqueta(s) já mostradas na mão {o['mao']}: {o['sumiu']} (t={o['t']})")
             elif o["kind"] == "T2":
                 found.append(f"{who}: T2 histórico desenhado com {o['viu']} etiqueta(s) depois de já ter mostrado {o['antes']} na mão {o['mao']} (t={o['t']})")
             elif o["kind"] == "T3":
@@ -711,17 +783,33 @@ def summarize_monitor(monitors):
     return found, dead, provoked
 
 
+def control_problems(done, provoked):
+    """Controle positivo (rodada 6, P3-22-13): o estado antigo é injetado nas DUAS páginas e cada jogador tem
+    de ver T1 no seu próprio monitor; T1 de um só não conta pelos dois."""
+    if not done:
+        return ["[instrumento] controle positivo: a partida acabou sem uma mão que chegasse a duas vazas depois da queda de conexão; nada foi injetado"]
+    out = []
+    if len(done) != 2:
+        out.append(f"[instrumento] controle positivo: o estado antigo foi injetado em {len(done)} página(s), não nas duas")
+    for who in ("anfitrião", "convidado"):
+        kinds = sorted({k for w, k in provoked if w == who})
+        if "T1" not in kinds:
+            out.append(f"[instrumento] controle positivo: o monitor do {who} não viu o estado antigo injetado (viu {kinds})")
+    return out
+
+
 def check_online_1v1(browser, contexts, errors):
     pages = []
     ACTIONS.clear()
     CONTROLE_FEITO.clear()
+    RECARGAS.clear()
     failure = None
     try:
         _online_1v1(browser, contexts, errors, pages)
     except Exception as exc:
         failure = exc
     monitors = read_monitor(pages)
-    transient, dead, provoked = summarize_monitor(monitors)
+    transient, dead, provoked = summarize_monitor(monitors, [1 + RECARGAS.get(id(p), 0) for p in pages])
     for line in instrument_counts(monitors):
         print(f"1v1 — instrumento: {line}", flush=True)
     # O monitor só vale se estava vivo. Um instrumento morto é falha, não "nenhuma ocorrência".
@@ -730,13 +818,11 @@ def check_online_1v1(browser, contexts, errors):
     dead = dead if failure is None else []
     parts = []
     if CONTROLE and failure is None:
-        kinds = sorted({k for _, k in provoked})
-        if not CONTROLE_FEITO:
-            parts.append("[instrumento] controle positivo: a partida acabou sem uma mão que chegasse a duas vazas depois da queda de conexão; nada foi injetado")
-        elif "T1" not in kinds:
-            parts.append(f"[instrumento] controle positivo: o estado antigo injetado não foi visto pelo monitor (viu {kinds})")
-        else:
-            print(f"1v1 — controle positivo: o monitor viu {kinds} no estado antigo injetado (T2 depende de o motor desenhar o estado antigo)", flush=True)
+        problems = control_problems(CONTROLE_FEITO, provoked)
+        parts.extend(problems)
+        if not problems:
+            per = {who: sorted({k for w, k in provoked if w == who}) for who in ("anfitrião", "convidado")}
+            print(f"1v1 — controle positivo: cada monitor viu o estado antigo injetado na sua página: {per} (T2 depende de o motor desenhar o estado antigo)", flush=True)
     if transient and TRANSITORIO_AVISO:
         print(f"online 1×1 — AVISO transitório (E2E_TRANSITORIO=aviso; não conta como falha): {' | '.join(transient)}"[:1800], flush=True)
     elif transient:
@@ -882,21 +968,24 @@ def _online_1v1(browser, contexts, errors, pages):
             continue
 
         if CONTROLE and drop_checked and not control_done and len(state["rounds"]) == 2 and not state["cards"]:
-            settle(other, state, "quem vai receber o estado antigo do controle")
-            note("controle positivo: injeta game_state antigo", quem=other.evaluate("sioGameState.myRole"))
-            injected = other.evaluate("""async () => {
-                const mon = window.__mon;
-                const stale = JSON.parse(JSON.stringify(window.sioGameState));
-                stale.roundWins = stale.roundWins.slice(0, 1); stale.reconnected = false;
-                mon.synthetic = true;
-                window.sio.onevent({data: ['game_state', stale]});
-                await new Promise(resolve => setTimeout(resolve, 60));
-                mon.synthetic = false;
-                return mon.v.filter(o => o.sintetico).map(o => o.kind);
-            }""")
-            print(f"1v1 — controle positivo: estado antigo (1 vaza numa mão com 2) injetado, o monitor anotou {injected}", flush=True)
+            # Rodada 6 (P3-22-13): nas DUAS páginas, cada uma com o seu próprio estado; cada monitor tem de ver T1.
+            for target in (other, actor):
+                settle(target, state, "quem vai receber o estado antigo do controle")
+                role = target.evaluate("sioGameState.myRole")
+                note("controle positivo: injeta game_state antigo", quem=role)
+                injected = target.evaluate("""async () => {
+                    const mon = window.__mon;
+                    const stale = JSON.parse(JSON.stringify(window.sioGameState));
+                    stale.roundWins = stale.roundWins.slice(0, 1); stale.reconnected = false;
+                    mon.synthetic = true;
+                    window.sio.onevent({data: ['game_state', stale]});
+                    await new Promise(resolve => setTimeout(resolve, 60));
+                    mon.synthetic = false;
+                    return mon.v.filter(o => o.sintetico).map(o => o.kind);
+                }""")
+                print(f"1v1 — controle positivo: estado antigo (1 vaza numa mão com 2) injetado em {role}, o monitor dele anotou {injected}", flush=True)
+                CONTROLE_FEITO.append((role, injected))
             control_done = True
-            CONTROLE_FEITO.append(injected)
             continue
 
         playable = actor.locator("#og-my-hand .hc:not(.dis)")
