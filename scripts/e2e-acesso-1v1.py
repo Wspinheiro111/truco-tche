@@ -67,69 +67,101 @@ TAG_HOOK = """() => {
 TRUCO_BAR = """() => [...document.querySelectorAll('#og-actions button')].map(b => b.getAttribute('aria-label'))"""
 
 
-# Monitor de inconsistência transitória. Entra em cada página do "online 1×1" antes de qualquer script
-# dela e NÃO espera nada: olha cada estado recebido e cada desenho do histórico no instante em que
-# acontecem. Duas regras, as duas "dentro da mesma mão" (sala, mano e vira):
+# Monitor de inconsistência transitória (v2, rodada 5). Entra em cada página do "online 1×1" antes de qualquer
+# script dela e NÃO espera nada: olha cada estado recebido e cada desenho do histórico no instante em que
+# acontecem. Quatro regras, todas "dentro da mesma mão" (sala, mano e vira):
 #   T1  um game_state chega com MENOS vazas do que a página já viu nessa mão (estado antigo);
-#   T2  o histórico desenhado (#og-won .g2-trick-tag) passa a ter MENOS etiquetas do que já teve.
-# A mão nova começa do zero e a página recarregada começa sem memória, então nenhuma das duas dispara aí.
+#   T2  o histórico desenhado (#og-won .g2-trick-tag) passa a ter MENOS etiquetas do que já teve;
+#   T3  um game_state (ou round_result) com a mesma quantidade de vazas ou mais, mas que não CONTINUA as que a
+#       página já viu (quem levou cada vaza mudou);
+#   T4  o histórico desenhado troca o texto de uma etiqueta que já estava na tela (mesma quantidade ou mais).
+# A mão nova começa do zero e a página recarregada começa sem memória, então nenhuma dispara aí.
+# Diferenças para a v1 (rodada 4): o observador do histórico é instalado no DOCUMENTO no início (sem a espera de
+# 200 ms do setInterval que procurava #og-won), e por isso vê #og-won criado depois ou trocado; T3 e T4 são novas;
+# o monitor anota quando e como ligou o socket (para provar que estava lá antes do primeiro estado). Limite que
+# fica, mostrado no autoteste: um encolhimento desfeito na MESMA tarefa síncrona não é visto (o observador recebe
+# o lote depois da tarefa); o navegador também não pinta esse meio-termo.
 # As ocorrências ficam em window.__mon.v (e no sessionStorage, para sobreviver ao recarregamento que o
-# teste provoca). O mesmo código roda no autoteste (check_detector), com eventos sintéticos, em uma
-# página sem partida.
+# teste provoca). O mesmo código roda no autoteste (check_detector), com eventos sintéticos.
 MONITOR_INIT = r"""(() => {
     if (window.__monMake) return;
     const stamp = () => Math.round(performance.now() * 10) / 10;
     const cardId = c => (c && (c.id || (c.rank + '|' + c.suit))) || null;
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     window.__monMake = persist => {
-        const m = {v: [], key: null, rw: 0, tags: 0, synthetic: false, seen: {state: 0, result: 0, draw: 0}};
+        const m = {v: [], key: null, rw: [], tags: [], synthetic: false, seen: {state: 0, result: 0, draw: 0}, hooks: []};
         if (persist) { try { m.v = JSON.parse(sessionStorage.getItem(persist) || '[]'); } catch (e) {} }
         const add = (kind, detail) => {
             m.v.push(Object.assign({t: stamp(), kind, mao: m.key}, m.synthetic ? {sintetico: true} : {}, detail));
             if (persist) { try { sessionStorage.setItem(persist, JSON.stringify(m.v)); } catch (e) {} }
         };
+        // Vazas recebidas contra as já vistas na mão: menos é T1; o começo diferente é T3; senão, avança.
+        const rounds = (rw, origem) => {
+            if (rw.length < m.rw.length) { if (origem === 'game_state') add('T1', {recebeu: rw.length, jaVisto: m.rw.length, roundWins: rw, visto: m.rw}); return; }
+            if (!same(rw.slice(0, m.rw.length), m.rw)) add('T3', {origem, recebeu: rw, visto: m.rw});
+            m.rw = rw.slice();
+        };
         m.state = s => {
             if (!s || s.isTeamGame) return;
             m.seen.state++;
-            const n = (s.roundWins || []).length;
+            const rw = (s.roundWins || []).slice();
             const key = [s.roomCode, s.handMano, cardId(s.vira)].join('|');
-            if (key !== m.key) { m.key = key; m.rw = n; m.tags = 0; return; }
-            if (n < m.rw) add('T1', {recebeu: n, jaVisto: m.rw, roundWins: s.roundWins});
-            else m.rw = n;
+            if (key !== m.key) { m.key = key; m.rw = rw; m.tags = []; return; }
+            rounds(rw, 'game_state');
         };
         m.result = d => {
             m.seen.result++;
-            if (m.key != null && d) m.rw = Math.max(m.rw, (d.roundWins || []).length);
+            if (m.key != null && d) rounds((d.roundWins || []).slice(), 'round_result');
         };
+        // Etiquetas desenhadas contra as já mostradas na mão: menos é T2; o começo trocado é T4; senão, avança.
         m.draw = tags => {
             m.seen.draw++;
             if (m.key == null) return;
-            if (tags.length < m.tags) add('T2', {viu: tags.length, antes: m.tags, tags});
-            else m.tags = tags.length;
+            if (tags.length < m.tags.length) { add('T2', {viu: tags.length, antes: m.tags.length, tags, mostradas: m.tags}); return; }
+            if (!same(tags.slice(0, m.tags.length), m.tags)) add('T4', {viu: tags, mostradas: m.tags});
+            m.tags = tags.slice();
         };
         return m;
     };
     window.__monHook = (sock, m) => {
         if (!sock || sock.__monHooked || typeof sock.onAny !== 'function') return;
         sock.__monHooked = true;
+        // Como estava o socket quando o monitor ligou: se já estivesse conectado, ou se a página já tivesse um
+        // estado do jogo, algum game_state poderia ter passado antes (vira [instrumento]).
+        m.hooks.push({t: stamp(), conectado: !!sock.connected, estadoAntes: window.sioGameState != null});
         sock.onAny((ev, ...args) => {
             if (ev === 'game_state') m.state(args[0]);
             else if (ev === 'round_result') m.result(args[0]);
         });
     };
-    window.__monWatch = (el, m) => {
-        const read = () => [...el.querySelectorAll('.g2-trick-tag')].map(t => t.textContent);
-        const observer = new MutationObserver(() => m.draw(read()));
-        observer.observe(el, {childList: true, subtree: true, characterData: true});
+    // Um observador no documento inteiro, instalado agora: vê o elemento `id` nascer, mudar e ser trocado.
+    // Só um lote que toca o elemento (dentro dele, ou ele entrando/saindo) conta como desenho.
+    window.__monWatchDoc = (m, id) => {
+        const inside = node => { const el = node && (node.nodeType === 1 ? node : node.parentElement); return !!(el && el.closest && el.closest('#' + id)); };
+        const holds = node => node && node.nodeType === 1 && (node.id === id || !!(node.querySelector && node.querySelector('#' + id)));
+        const touches = r => inside(r.target) || [...r.addedNodes, ...r.removedNodes].some(holds);
+        const observer = new MutationObserver(records => {
+            if (!records.some(touches)) return;
+            const el = document.getElementById(id);
+            if (el) m.draw([...el.querySelectorAll('.g2-trick-tag')].map(t => t.textContent));
+        });
+        observer.observe(document, {childList: true, subtree: true, characterData: true});
         return observer;
     };
-    const live = window.__mon = window.__monMake('__mon_v1');
-    let watched = null;
-    const find = () => {
-        const el = document.getElementById('og-won');
-        if (el && el !== watched) { watched = el; window.__monWatch(el, live); }
+    const live = window.__mon = window.__monMake('__mon_v2');
+    live.boot = {t: stamp(), readyState: document.readyState, scripts: document.scripts.length};
+    window.__monWatchDoc(live, 'og-won');
+    // O instrumento de cada carregamento da página: quando entrou, como ligou o socket, o que viu, e o que o
+    // gravador (outro gancho, independente) viu no mesmo carregamento. Guardado ao sair (o teste recarrega).
+    window.__monInstance = () => {
+        const rec = window.__rec;
+        const rx = rec ? rec.events.filter(e => e.kind === 'rx' && e.t >= rec.boot) : null;
+        return {boot: live.boot, hooks: live.hooks, seen: Object.assign({}, live.seen),
+            gravador: rx ? {state: rx.filter(e => e.ev === 'game_state').length, result: rx.filter(e => e.ev === 'round_result').length, eventos: rec.events.length} : null};
     };
-    setInterval(find, 200);  // o motor monta a mesa online depois do carregamento
-    document.addEventListener('DOMContentLoaded', find);
+    addEventListener('pagehide', () => {
+        try { const list = JSON.parse(sessionStorage.getItem('__mon_inst_v2') || '[]'); list.push(window.__monInstance()); sessionStorage.setItem('__mon_inst_v2', JSON.stringify(list)); } catch (e) {}
+    });
     window.__monSelfTest = async () => {
         const mk = (rw, hand, vira) => ({roomCode: 'ZZZZ', handMano: hand || 'p1', vira: {id: vira || 'Copas4'}, roundWins: rw});
         const kinds = m => m.v.map(x => x.kind);
@@ -141,31 +173,52 @@ MONITOR_INIT = r"""(() => {
         m = window.__monMake();
         m.state(mk(['p1', 'p2'])); m.draw(['1ª vaza: tua', '2ª vaza: dele']); m.draw(['1ª vaza: tua']);
         out.etiquetasEncolhem = kinds(m);
-        // Nada disto pode disparar: avanço normal, mão nova, mão nova com o mesmo mano.
+        // T3: mesma quantidade de vazas com outro dono; e um round_result que não continua o que se viu.
+        m = window.__monMake();
+        m.state(mk(['p1'])); m.state(mk(['p2']));
+        out.vazaTrocada = kinds(m);
+        m = window.__monMake();
+        m.state(mk(['p1'])); m.result({roundWins: ['p2', 'p1']});
+        out.resultadoNaoContinua = kinds(m);
+        // T4: a etiqueta que já estava na tela muda de texto (sozinha, ou junto com uma etiqueta nova).
+        m = window.__monMake();
+        m.state(mk(['p1'])); m.draw(['1ª vaza: tua']); m.draw(['1ª vaza: dele']);
+        m.state(mk(['p1', 'p2'])); m.draw(['1ª vaza: tua', '2ª vaza: dele']);
+        out.etiquetaTrocada = kinds(m);
+        // Nada disto pode disparar: avanço normal, empate, mão nova, mão nova com o mesmo mano.
         m = window.__monMake();
         m.state(mk([])); m.state(mk(['p1'])); m.result({roundWins: ['p1']}); m.draw(['1ª vaza: tua']);
         m.state(mk(['p1', 'p2'])); m.result({roundWins: ['p1', 'p2']}); m.draw(['1ª vaza: tua', '2ª vaza: dele']);
         m.state(mk([], 'p2', 'Ouros7')); m.draw([]);
         m.state(mk(['p2'], 'p2', 'Ouros7')); m.draw(['1ª vaza: dele']);
         m.state(mk([], 'p1', 'Copas4')); m.draw([]);
+        m.state(mk(['draw'], 'p1', 'Espadas1')); m.draw(['1ª vaza: empate']); m.result({roundWins: ['draw', 'p2']});
+        m.state(mk(['draw', 'p2'], 'p1', 'Espadas1')); m.draw(['1ª vaza: empate', '2ª vaza: dele']);
         out.semFalsoAlarme = kinds(m);
-        // A fiação do gancho do socket (onAny) com um socket de mentira.
-        const fake = {fn: null, onAny(f) { this.fn = f; }};
+        // A fiação do gancho do socket (onAny) com um socket de mentira, e o registro de como ele estava.
+        const fake = {fn: null, connected: false, onAny(f) { this.fn = f; }};
         m = window.__monMake(); window.__monHook(fake, m);
         fake.fn('game_state', mk(['p1'])); fake.fn('round_result', {roundWins: ['p1', 'p2']}); fake.fn('game_state', mk(['p1']));
-        out.fiacao = kinds(m);
-        // A fiação do observador do histórico desenhado.
-        const box = document.createElement('div');
-        const draw = n => { box.innerHTML = Array.from({length: n}, (_, i) => '<span class="g2-trick-tag">' + (i + 1) + 'ª vaza</span>').join(''); };
-        m = window.__monMake(); m.state(mk(['p1', 'p2']));
-        const observer = window.__monWatch(box, m);
-        draw(1); await tick(); draw(2); await tick(); draw(1); await tick();
-        observer.disconnect();
-        out.dom = kinds(m);
+        out.fiacao = kinds(m).concat(m.hooks.map(h => 'gancho conectado=' + h.conectado));
+        // O observador no documento, com um id só do autoteste (a página pode ter o #og-won de verdade).
+        const id = 'og-won-autoteste';
+        const draw = (el, n, text) => { el.innerHTML = Array.from({length: n}, (_, i) => '<span class="g2-trick-tag">' + (i + 1) + 'ª vaza' + (text || '') + '</span>').join(''); };
+        const fresh = () => { const el = document.createElement('div'); el.id = id; return el; };
+        const watch = async run => { const mm = window.__monMake(); mm.state(mk(['p1', 'p2'])); const ob = window.__monWatchDoc(mm, id); await run(); await tick(); ob.disconnect(); document.getElementById(id)?.remove(); return kinds(mm); };
+        // o elemento nasce DEPOIS do observador e encolhe numa tarefa seguinte
+        out.domNasceDepois = await watch(async () => { const el = fresh(); document.body.appendChild(el); await tick(); draw(el, 1); await tick(); draw(el, 2); await tick(); draw(el, 1); });
+        // o elemento é trocado por outro com menos etiquetas
+        out.domTrocado = await watch(async () => { const el = fresh(); document.body.appendChild(el); draw(el, 2); await tick(); const other = fresh(); draw(other, 1); el.replaceWith(other); });
+        // o texto de uma etiqueta muda dentro do elemento
+        out.domTextoTrocado = await watch(async () => { const el = fresh(); document.body.appendChild(el); draw(el, 1); await tick(); el.querySelector('.g2-trick-tag').firstChild.data = '1ª vaza: outro'; });
+        // LIMITE declarado: encolher e voltar na mesma tarefa síncrona não é visto (nem pintado)
+        out.limiteMesmaTarefa = await watch(async () => { const el = fresh(); document.body.appendChild(el); draw(el, 2); await tick(); draw(el, 1); draw(el, 2); });
         return out;
     };
 })();"""
-SELFTEST_EXPECTED = {"estadoAntigo": ["T1"], "etiquetasEncolhem": ["T2"], "semFalsoAlarme": [], "fiacao": ["T1"], "dom": ["T2"]}
+SELFTEST_EXPECTED = {"estadoAntigo": ["T1"], "etiquetasEncolhem": ["T2"], "vazaTrocada": ["T3"], "resultadoNaoContinua": ["T3"],
+                     "etiquetaTrocada": ["T4", "T4"], "semFalsoAlarme": [], "fiacao": ["T1", "gancho conectado=false"],
+                     "domNasceDepois": ["T2"], "domTrocado": ["T2"], "domTextoTrocado": ["T4"], "limiteMesmaTarefa": []}
 
 
 class Transitoria(AssertionError):
@@ -516,7 +569,10 @@ def check_card_image_fallback(browser, contexts, errors):
     print(f"imagem — 7 de Espadas sem arte mostra o texto na mão e na mesa; as outras {len(shown) - 2} seguem com a arte", flush=True)
 
 
-def check_detector(browser, contexts, errors):
+BLANK = "http://autoteste.invalid/"
+
+
+def check_detector(browser, contexts, errors, blank=False):
     """Autoteste do monitor, no mesmo código que roda nas páginas do 1v1 (init script), com eventos
     sintéticos e uma página sem partida: o detector tem de ver o estado antigo e o histórico que
     encolhe, e não pode disparar com avanço normal nem com mão nova."""
@@ -527,12 +583,19 @@ def check_detector(browser, contexts, errors):
     page.set_default_timeout(TIMEOUT)
     page.on("pageerror", lambda error: errors.add(f"detector: {error}"))
     page.route("https://fonts.**", lambda route: route.abort())
-    page.goto(BASE, wait_until="domcontentloaded")
+    if blank:  # página em branco servida pelo próprio navegador: sem servidor, sem jogo
+        page.route(BLANK + "**", lambda route: route.fulfill(content_type="text/html", body="<!doctype html><title>autoteste</title><body><script>window.__pagina = 1</script></body>"))
+    page.goto(BLANK if blank else BASE, wait_until="domcontentloaded")
     page.wait_for_function("typeof window.__monSelfTest === 'function'")
+    boot = page.evaluate("window.__mon.boot")
+    if boot.get("readyState") != "loading" or boot.get("scripts") != 0:
+        raise AssertionError(f"[instrumento] o monitor não entrou antes dos scripts da página: {boot}")
     got = page.evaluate("window.__monSelfTest()")
     if got != SELFTEST_EXPECTED:
         raise AssertionError(f"[instrumento] autoteste do detector: esperado {SELFTEST_EXPECTED}, veio {got}")
-    print("detector — vê estado antigo e histórico que encolhe, e não dispara com avanço normal nem com mão nova", flush=True)
+    print(f"detector ({'página em branco' if blank else 'página do jogo'}) — entrou antes dos scripts da página; vê T1, T2, T3 e T4 nos casos "
+          f"que as provocam, #og-won criado depois e trocado, e não dispara com avanço normal, empate nem mão nova; "
+          f"limite mostrado: encolher e voltar na mesma tarefa não é visto: {got}", flush=True)
 
 
 def settle(page, snap, label):
@@ -545,13 +608,46 @@ def settle(page, snap, label):
                           f"anfitrião={ {k: snap[k] for k in ('room', 'phase', 'turn', 'rounds', 'cards', 'score')} }, página={page.evaluate(VIEW)}") from None
 
 
+MONITOR_READ = """() => {
+    if (!window.__mon) return null;
+    let before = [];
+    try { before = JSON.parse(sessionStorage.getItem('__mon_inst_v2') || '[]'); } catch (e) {}
+    return {v: window.__mon.v, seen: window.__mon.seen, instancias: before.concat([window.__monInstance()])};
+}"""
+
+
 def read_monitor(pages):
     out = []
     for page in pages:
         try:
-            out.append(page.evaluate("window.__mon ? {v: window.__mon.v, seen: window.__mon.seen} : null"))
+            out.append(page.evaluate(MONITOR_READ))
         except Exception as exc:  # a página pode ter fechado
             out.append({"erro": str(exc)[:200]})
+    return out
+
+
+def instrument_problems(who, instances):
+    """Monitor presente desde o início (rodada 5, C17), em cada carregamento da página: entrou antes dos scripts
+    da página, ligou cada socket antes de ele conectar (e o primeiro antes de a página ter estado do jogo) e viu
+    exatamente os game_state e round_result que o gravador viu no mesmo carregamento."""
+    out = []
+    for n, inst in enumerate(instances, 1):
+        tag = f"{who}, carregamento {n}"
+        boot = inst.get("boot") or {}
+        if boot.get("readyState") != "loading":
+            out.append(f"{tag}: o monitor entrou com o documento em {boot.get('readyState')!r}, não antes dos scripts da página")
+        hooks, seen, rec = inst.get("hooks") or [], inst.get("seen") or {}, inst.get("gravador")
+        if rec is None:
+            out.append(f"{tag}: sem gravador para comparar")
+            continue
+        if rec["state"] and not hooks:
+            out.append(f"{tag}: o gravador viu {rec['state']} game_state e o monitor não ligou socket nenhum")
+        if hooks and hooks[0].get("estadoAntes"):
+            out.append(f"{tag}: o monitor ligou o primeiro socket com a página já tendo estado do jogo")
+        if any(h.get("conectado") for h in hooks):
+            out.append(f"{tag}: o monitor ligou um socket já conectado {hooks}")
+        if (seen.get("state"), seen.get("result")) != (rec["state"], rec["result"]):
+            out.append(f"{tag}: monitor viu {seen.get('state')} game_state e {seen.get('result')} round_result; o gravador, {rec['state']} e {rec['result']} ({rec['eventos']} eventos guardados)")
     return out
 
 
@@ -566,13 +662,18 @@ def summarize_monitor(monitors):
         seen = mon["seen"]
         if not (seen["state"] and seen["result"] and seen["draw"]):
             dead.append(f"{who}: o monitor viu {seen}")
+        dead.extend(instrument_problems(who, mon.get("instancias") or []))
         for o in mon["v"]:
             if o.get("sintetico"):
                 provoked.append((who, o["kind"]))
             elif o["kind"] == "T1":
                 found.append(f"{who}: T1 estado com {o['recebeu']} vaza(s) depois de já ter visto {o['jaVisto']} na mão {o['mao']} (t={o['t']})")
-            else:
+            elif o["kind"] == "T2":
                 found.append(f"{who}: T2 histórico desenhado com {o['viu']} etiqueta(s) depois de já ter mostrado {o['antes']} na mão {o['mao']} (t={o['t']})")
+            elif o["kind"] == "T3":
+                found.append(f"{who}: T3 {o['origem']} com vazas {o['recebeu']} que não continuam as já vistas {o['visto']} na mão {o['mao']} (t={o['t']})")
+            else:
+                found.append(f"{who}: T4 histórico trocou etiqueta já mostrada: {o['mostradas']} -> {o['viu']} na mão {o['mao']} (t={o['t']})")
     return found, dead, provoked
 
 
@@ -821,6 +922,15 @@ if __name__ == "__main__":
     failed = False
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
+        if os.environ.get("E2E_SO_AUTOTESTE") == "1":  # só o autoteste do monitor, sem servidor (rodada 5, C16)
+            contexts = []
+            try:
+                check_detector(browser, contexts, set(), blank=True)
+            except Exception as exc:
+                failed = True
+                print(f"detector transitório — FALHOU: {str(exc)[:1500]}", flush=True)
+            browser.close()
+            raise SystemExit(int(failed))
         for name, step in (("detector transitório", lambda c, e: check_detector(browser, c, e)),
                            ("acesso e Gauchão", lambda c, e: check_gauchao(check_access(browser, c, e))),
                            ("carta sem imagem", lambda c, e: check_card_image_fallback(browser, c, e)),

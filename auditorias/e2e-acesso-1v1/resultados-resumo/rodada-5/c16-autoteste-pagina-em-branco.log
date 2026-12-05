@@ -1,0 +1,12 @@
+=== registro: início 2026-12-05T16:22:46Z
+pasta:            .
+HEAD:             8e1f3cff74a559d8edbae6cc9b54d279ff969d8a  (Rodada 4 (PR #22): resultados da calibração, do G2, do G3 e do controle positivo, e a seção 10 d)
+árvore suja:      1 arquivo(s) rastreado(s) modificado(s)
+                   M scripts/e2e-acesso-1v1.py
+comando:          env E2E_SO_AUTOTESTE=1 python3 scripts/e2e-acesso-1v1.py 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 3.07 2.73 1.48
+=== saída
+detector (página em branco) — entrou antes dos scripts da página; vê T1, T2, T3 e T4 nos casos que as provocam, #og-won criado depois e trocado, e não dispara com avanço normal, empate nem mão nova; limite mostrado: encolher e voltar na mesma tarefa não é visto: {'estadoAntigo': ['T1'], 'etiquetasEncolhem': ['T2'], 'vazaTrocada': ['T3'], 'resultadoNaoContinua': ['T3'], 'etiquetaTrocada': ['T4', 'T4'], 'semFalsoAlarme': [], 'fiacao': ['T1', 'gancho conectado=false'], 'domNasceDepois': ['T2'], 'domTrocado': ['T2'], 'domTextoTrocado': ['T4'], 'limiteMesmaTarefa': []}
+=== fim 2026-12-05T16:22:51Z   duração: 5 s   código de saída: 0   resultado: PASSOU
