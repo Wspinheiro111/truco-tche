@@ -342,6 +342,26 @@ export function homeModel(input: HomeInput): HomeModel {
   return model;
 }
 
+/**
+ * Ícone gaúcho (SVG em /icones) do adversário pelo emoji salvo na partida.
+ * O 🌿 era o avatar do antigo Curupira, que virou o Pescador. Sem personagem, devolve "".
+ */
+export function charIconFor(avatar: string): string {
+  // Cópia de `av` → `ico` de characters.ts (o teste iconesGauchos confere que batem), sem importar outro módulo.
+  switch (avatar) {
+    case "🤠": return "gauderio";
+    case "👩‍🦰": return "prenda";
+    case "🧑‍🌾": return "peao";
+    case "🧓": return "missioneiro";
+    case "⚔️": return "farroupilha";
+    case "👸": return "serrana";
+    case "🏇": return "pampeano";
+    case "🎣":
+    case "🌿": return "pescador";
+    default: return "";
+  }
+}
+
 /** O mínimo que `paint` usa de um elemento; facilita testar sem navegador. */
 export interface Paintable {
   textContent: string | null;
@@ -408,6 +428,8 @@ export function paint(model: HomeModel, nodes: HomeNodes): void {
     nodes.lastResult.setAttribute("data-res", model.last.won ? "win" : "lose");
     setText(nodes.lastVersus, model.last.versus);
     setText(nodes.lastAvatar, model.last.avatar);
+    // O emoji segue no texto (leitores e fallback); o CSS troca pelo ícone gaúcho quando há.
+    nodes.lastAvatar?.setAttribute("data-ico", charIconFor(model.last.avatar));
     setHidden(nodes.lastBox, false);
   } else {
     setHidden(nodes.lastBox, true);
