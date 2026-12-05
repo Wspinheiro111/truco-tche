@@ -186,10 +186,13 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     const fake = { addEventListener: (_type: string, fn: (event: { key: string }) => void) => listeners.push(fn), activeElement: { tagName: "BODY" }, querySelector: () => ({ id: "game" }) };
     const names = new Set(Object.keys(world));
     const proxy = new Proxy({ document: fake, CFG: { kbd: true }, ...world } as Record<string, any>, {
-      has: (_t, key) => typeof key === "string" && key !== "e",
+      // `trucoAnswerOpen` é a função real do runtime (declarada logo abaixo), não um mudo.
+      has: (_t, key) => typeof key === "string" && key !== "e" && key !== "trucoAnswerOpen",
       get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" || names.has(String(key)) ? undefined : mute()),
     });
-    new Function("__world", `with (__world) { ${runtime.slice(start, end)} }`)(proxy);
+    const answerOpen = topLevelFunction("trucoAnswerOpen");
+    expect(answerOpen).toBeTruthy();
+    new Function("__world", `with (__world) { ${answerOpen}\n${runtime.slice(start, end)} }`)(proxy);
     expect(listeners).toHaveLength(1);
     return (key: string) => listeners[0]({ key });
   }
@@ -221,7 +224,21 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     expect(humanFlor.called).toBe(0);
   });
 
-  const FLOR = ["humanFlor", "resolveFlor", "aiRespondFlor", "endGame", "guardedTimeout", "markAction", "stepPending"];
+  it("F na resposta ao Truco da máquina (primeira rodada, com Flor) canta Flor, como na main", () => {
+    const humanFlor = () => { humanFlor.called += 1; };
+    humanFlor.called = 0;
+    const answering = { phase: "truco_neg", turn: "hu", truChal: "ai", hFlor: { ai: false, hu: true } };
+    loadKeyboard({ TT_G: hand(answering), humanFlor })("f");
+    expect(humanFlor.called).toBe(1);
+    // Resposta já dada, Truco que o próprio jogador cantou, ou segunda rodada em diante: F não canta.
+    for (const extra of [{ _trucoAnswered: true }, { truChal: "hu" }, { rw: ["hu"] }, { hFlor: { ai: false, hu: false } }, { florChal: "ai" }, { envRes: true }]) {
+      humanFlor.called = 0;
+      loadKeyboard({ TT_G: hand({ ...answering, ...extra }), humanFlor })("F");
+      expect(humanFlor.called, JSON.stringify(extra)).toBe(0);
+    }
+  });
+
+  const FLOR = ["humanFlor", "resolveFlor", "aiRespondFlor", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
   const florWorld = (state: Record<string, unknown>) => {
     const histories: unknown[] = [];
     const world = loadWorld(FLOR, {
@@ -245,6 +262,21 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     expect(world.TT_P).toMatchObject({ games: 1, wins: 1, losses: 0, xp: 120 });
     expect(histories).toHaveLength(1);
     expect(world.TT_G.phase).toBe("game_over");
+  });
+
+  it("Flor cantada na resposta ao Truco da máquina resolve e volta à resposta do Truco, uma vez só", () => {
+    const answering = hand({ phase: "truco_neg", turn: "hu", truChal: "ai", truLvl: 2, lastTruChal: "ai", envChain: [], envBet: 0, envChal: null,
+      lastEnvChal: null, hFlor: { ai: false, hu: true }, florChain: [], flBet: 0, florChal: null, rw: [], score: { hu: 0, ai: 0 }, _gen: Symbol("mao") });
+    const { world } = florWorld(answering);
+    world.humanFlor("flor");
+    expect(world.TT_G).toMatchObject({ phase: "flor_neg", florChal: "hu", trucoPendEnv: true, turn: "ai", flBet: 3 });
+    // A máquina não tem Flor: os pontos da Flor são do jogador e a pergunta do Truco volta para ele.
+    world.clock.advance(5_000);
+    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", truChal: "ai", envRes: true, score: { hu: 1, ai: 0 } });
+    // Cantar de novo (clique repetido, tecla) não soma nem muda a pergunta pendente.
+    world.humanFlor("flor");
+    world.clock.advance(5_000);
+    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", score: { hu: 1, ai: 0 } });
   });
 
   it("o fim da partida é idempotente mesmo que a fase seja mexida depois dele", () => {

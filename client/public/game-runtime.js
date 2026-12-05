@@ -1564,14 +1564,16 @@ function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=tr
 function humanFlor(action){
   // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
   // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; a
-  // Contra-Flor só em resposta à Flor da máquina. Chamada repetida durante a negociação pendente
-  // (P2-23-12) não passa: depois do 1º canto a vez é da máquina.
+  // Contra-Flor só em resposta à Flor da máquina. A Flor também vale como resposta ao Truco da
+  // máquina (tecla F, como na main; volta à resposta do Truco depois). Chamada repetida durante a
+  // negociação pendente (P2-23-12) não passa: depois do 1º canto a vez é da máquina.
   if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
-  const sing=action==='flor'&&TT_G.phase==='playing'&&TT_G.rw.length===0&&TT_G.florChal===null;
+  const sing=action==='flor'&&(TT_G.phase==='playing'||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.florChal===null;
   const counter=(action==='contra_flor'||action==='contra_flor_resto')&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
   if(!sing&&!counter)return;
   markAction('flor');
   const pending=TT_G.phase==='truco_neg';
+  if(pending)closeModal('m-truco');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
   TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
@@ -2179,7 +2181,7 @@ document.addEventListener('keydown',e=>{
     case 'e': case 'E':
       if(TT_G.rw.length===0&&TT_G.phase==='playing'&&TT_G.turn==='hu'&&!TT_G.pfirst.hu&&!TT_G.envRes)openEnvidoPick();break;
     case 'f': case 'F':
-      if(TT_G.phase==='playing'&&TT_G.turn==='hu'&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
+      if(((TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
     case 'Enter':
       // Accept current negotiation
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')acceptTruco();
