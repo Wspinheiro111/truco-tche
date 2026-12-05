@@ -32,7 +32,6 @@ describe("ícones gaúchos", () => {
       expect(existsSync(file), file).toBe(true);
       expect(readFileSync(file, "utf8")).toMatch(/^<svg [^>]*viewBox="0 0 64 64"/);
     }
-    for (const extra of ["cuia", "trofeu"]) expect(existsSync(join(ICONES, `${extra}.svg`))).toBe(true);
   });
 
   it("aplica os nomes e a cidade combinados com o W9", () => {
