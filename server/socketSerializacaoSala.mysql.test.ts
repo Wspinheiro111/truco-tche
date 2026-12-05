@@ -215,6 +215,41 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect((await snapshot(code)).version).toBe(1);
   });
 
+  it("P2-23-11 online: correr repetido (três cliques do jogador e um do adversário, juntos): um ponto, um aviso, uma mão seguinte", async () => {
+    const { code, first, second } = await openMatch({ deckSeed: 1 });
+    const foldedFirst = collect(first.client, "player_folded");
+    const foldedSecond = collect(second.client, "player_folded");
+    const before = await snapshot(code);
+    expect(before.version).toBe(1);
+    const acks = await Promise.all([
+      first.client.timeout(10000).emitWithAck("fold_hand", {}),
+      first.client.timeout(10000).emitWithAck("fold_hand", {}),
+      second.client.timeout(10000).emitWithAck("fold_hand", {}),
+      first.client.timeout(10000).emitWithAck("fold_hand", {}),
+    ]);
+    // A primeira desistência fecha a mão (entre mãos); as outras são recusadas pela regra, sem gravar.
+    expect(acks[0]).toEqual({ ok: true });
+    expect(acks.slice(1).every(ack => typeof ack?.error === "string")).toBe(true);
+    const afterFold = await snapshot(code);
+    expect(afterFold.version).toBe(2);
+    expect(afterFold.lastEventId).toBe("fold_hand");
+    const score = (afterFold.state as unknown as { score: Record<string, number> }).score;
+    expect(score.p1 + score.p2).toBe(1);
+    // A mão seguinte é distribuída uma vez (1,5 s depois) e nada mais grava.
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline && (await snapshot(code)).version < 3) await sleep(100);
+    await sleep(2000);
+    const next = await snapshot(code);
+    expect(next.version).toBe(3);
+    expect(next.state.phase).toBe("playing");
+    expect((next.state as unknown as { score: Record<string, number> }).score).toEqual(score);
+    expect(first.last().myHand).toHaveLength(3);
+    expect(second.last().myHand).toHaveLength(3);
+    expect(foldedFirst).toHaveLength(1);
+    expect(foldedSecond).toHaveLength(1);
+    expect(memory(code).snapshotVersion).toBe(3);
+  });
+
   it("sincronização com uma leitura velha do banco não devolve a sala a um estado antigo", async () => {
     const { code, first, second } = await openMatch();
     // O jogador de trás pede a sincronização; a leitura do banco dele (versão 1) fica parada.

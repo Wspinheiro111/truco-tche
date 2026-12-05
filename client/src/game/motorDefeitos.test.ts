@@ -676,3 +676,161 @@ describe("auditoria rodada 3: partidas inteiras com entradas repetidas e fora de
     expect(finished).toBe(500);
   }, 60_000);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Auditoria rodada 3 (PR #23), P2-23-11: uma desistência e uma recusa por mão. Com o motor
+// inteiro (inclusive o fim da partida de verdade): cada caminho que encerra a mão ou paga uma
+// recusa (correr, Truco recusado pelo jogador ou pela máquina, Envido e Flor não queridos) soma
+// uma vez, distribui uma vez e encerra a partida uma vez, com clique repetido, Esc repetido,
+// resposta da máquina repetida e os outros caminhos chamados logo depois.
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)", () => {
+  const base = (extra: Record<string, unknown> = {}) => hand({ char: gauchao(), phase: "playing", turn: "hu", envChain: [], envBet: 0,
+    envChal: null, lastEnvChal: null, score: { hu: 4, ai: 4 }, handNo: 3, pHand: [card("h1", 5)], aiHand: [card("a1", 1)], _gen: Symbol("mao"), ...extra });
+  /** Tudo o que o jogador e a máquina poderiam disparar de novo depois de a mão estar decidida. */
+  const everythingAgain = (w: any) => {
+    w.humanFold(); w.refuseTruco(); w.acceptTruco(); w.resolveEnvido(false); w.resolveEnvido(true);
+    w.resolveFlor(false); w.resolveFlor(true); w.aiRespondTruco(); w.aiRespondEnvido(); w.aiRespondFlor();
+  };
+
+  it("correr repetido: 1 ponto, uma distribuição, e nenhum outro caminho soma antes da mão seguinte", () => {
+    const w = engineWorld(base());
+    w.humanFold(); w.humanFold(); w.humanFold();
+    everythingAgain(w);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
+    w.clock.advance(1_199);
+    expect(w.TT_G.handNo).toBe(3);
+    w.clock.advance(1);
+    expect(w.TT_G.handNo).toBe(4);
+    w.clock.advance(60); // só a animação da distribuição; depois disso não há outra distribuição marcada
+    expect(w.TT_G.handNo).toBe(4);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
+    expect(w.hist.filter(h => /correu/.test(h.msg))).toHaveLength(1);
+  });
+
+  it("correr com a máquina a um ponto da meta: o ponto, um fim de partida, um histórico e nenhuma distribuição", () => {
+    const w = engineWorld(base({ score: { hu: 4, ai: 11 } }));
+    w.humanFold(); w.humanFold();
+    everythingAgain(w);
+    w.clock.advance(10_000);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 12 });
+    expect(w.TT_G.phase).toBe("game_over");
+    expect(w.TT_G.handNo).toBe(3);
+    expect(w.histories).toHaveLength(1);
+    expect(w.TT_P.games).toBe(1);
+    expect(w.TT_P.losses).toBe(1);
+  });
+
+  it("correr não vale se o jogador desiste na confirmação, nem se a mão mudou enquanto ela estava aberta", () => {
+    const w = engineWorld(base());
+    w.confirm = () => false;
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 });
+    // A mão foi decidida por outro caminho com a confirmação na tela (callback atrasado).
+    w.confirm = () => { w.TT_G._handEnding = true; return true; };
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 });
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  it("correr fora da vez, numa negociação ou com a vaza em apuração não vale", () => {
+    for (const extra of [{ turn: "ai" }, { phase: "truco_neg", truChal: "ai", truLvl: 2 }, { phase: "envido_neg" }, { phase: "flor_neg" },
+      { table: [{ card: card("h9", 9), player: "hu" }, { card: card("a9", 3), player: "ai" }] }, { _ended: true }]) {
+      const w = engineWorld(base(extra));
+      w.humanFold();
+      expect(w.TT_G.score, JSON.stringify(Object.keys(extra))).toEqual({ hu: 4, ai: 4 });
+      expect(w.clock.pending()).toBe(0);
+    }
+  });
+
+  it("Truco recusado pelo jogador (botão e Esc repetidos) e depois correr: só os pontos da recusa, uma distribuição", () => {
+    const w = engineWorld(base({ phase: "truco_neg", truChal: "ai", lastTruChal: "ai", truLvl: 3, turn: "hu", _trucoAnswered: false }));
+    w.refuseTruco(); w.refuseTruco();
+    everythingAgain(w);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 }); // Retruco recusado: 2 pontos, uma vez
+    w.clock.advance(5_000);
+    expect(w.TT_G.handNo).toBe(4);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+  });
+
+  it("Truco recusado pelo jogador com a máquina a um ponto da meta: um fim de partida só", () => {
+    const w = engineWorld(base({ phase: "truco_neg", truChal: "ai", lastTruChal: "ai", truLvl: 2, turn: "hu", _trucoAnswered: false, score: { hu: 0, ai: 11 } }));
+    w.refuseTruco(); w.refuseTruco();
+    everythingAgain(w);
+    w.clock.advance(10_000);
+    expect(w.TT_G.score).toEqual({ hu: 0, ai: 12 });
+    expect(w.histories).toHaveLength(1);
+    expect(w.TT_G.handNo).toBe(3);
+  });
+
+  it("Truco recusado pela máquina, com a resposta dela disparada duas vezes: os pontos e a distribuição uma vez", () => {
+    const w = engineWorld(base({ phase: "truco_neg", truChal: "hu", lastTruChal: "hu", truLvl: 2, turn: "ai" }), { random: () => 0.99 });
+    w.aiRespondTruco(); w.aiRespondTruco();
+    everythingAgain(w);
+    expect(w.TT_G.score).toEqual({ hu: 5, ai: 4 });
+    w.clock.advance(5_000);
+    expect(w.TT_G.handNo).toBe(4);
+    expect(w.TT_G.score).toEqual({ hu: 5, ai: 4 });
+    expect(w.hist.filter(h => /correu/.test(h.msg))).toHaveLength(1);
+  });
+
+  it("Truco recusado pela máquina com o jogador a um ponto da meta: um fim de partida só", () => {
+    const w = engineWorld(base({ phase: "truco_neg", truChal: "hu", lastTruChal: "hu", truLvl: 2, turn: "ai", score: { hu: 11, ai: 2 } }), { random: () => 0.99 });
+    w.aiRespondTruco(); w.aiRespondTruco();
+    everythingAgain(w);
+    w.clock.advance(10_000);
+    expect(w.TT_G.score).toEqual({ hu: 12, ai: 2 });
+    expect(w.histories).toHaveLength(1);
+    expect(w.TT_P.wins).toBe(1);
+    expect(w.TT_G.handNo).toBe(3);
+  });
+
+  it("Envido não querido pelo jogador (Esc repetido): 1 ponto uma vez, e a mão segue sem distribuir", () => {
+    const w = engineWorld(base({ phase: "envido_neg", envChain: ["envido"], envBet: 2, envChal: "ai", lastEnvChal: "ai", rw: [] }));
+    w.resolveEnvido(false); w.resolveEnvido(false); w.resolveEnvido(true); w.aiRespondEnvido();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score.ai).toBe(5);
+    expect(w.TT_G.score.hu).toBe(4);
+    expect(w.TT_G.handNo).toBe(3);
+    expect(w.hist.filter(h => /Envido/.test(h.msg))).toHaveLength(1);
+  });
+
+  it("Envido não querido com a máquina a um ponto da meta: um fim de partida só", () => {
+    const w = engineWorld(base({ phase: "envido_neg", envChain: ["envido"], envBet: 2, envChal: "ai", lastEnvChal: "ai", rw: [], score: { hu: 3, ai: 11 } }));
+    w.resolveEnvido(false); w.resolveEnvido(false);
+    everythingAgain(w);
+    w.clock.advance(10_000);
+    expect(w.TT_G.score).toEqual({ hu: 3, ai: 12 });
+    expect(w.histories).toHaveLength(1);
+  });
+
+  it("Envido do jogador não querido pela máquina, com a resposta dela disparada duas vezes: 1 ponto uma vez", () => {
+    const w = engineWorld(base({ phase: "envido_neg", turn: "ai", envChain: ["envido"], envBet: 2, envChal: "hu", lastEnvChal: "hu", envPts: { ai: 4, hu: 30 }, rw: [] }), { random: () => 0.99 });
+    w.aiRespondEnvido(); w.aiRespondEnvido(); w.resolveEnvido(false);
+    expect(w.TT_G.score.hu).toBe(5);
+    expect(w.TT_G.score.ai).toBe(4);
+  });
+
+  it("Flor não querida pelo jogador (Esc repetido): os pontos da recusa uma vez; a um passo da meta, um fim só", () => {
+    const flor = (score: { hu: number; ai: number }) => engineWorld(base({ phase: "flor_neg", florChain: ["flor"], flBet: 3, florChal: "ai", turn: "hu", rw: [], score }));
+    const w = flor({ hu: 4, ai: 4 });
+    w.resolveFlor(false); w.resolveFlor(false); w.resolveFlor(true); w.aiRespondFlor();
+    w.clock.advance(60);
+    expect(w.TT_G.score.ai).toBe(7);
+    expect(w.TT_G.score.hu).toBe(4);
+    expect(w.TT_G.handNo).toBe(3);
+    const end = flor({ hu: 4, ai: 9 });
+    end.resolveFlor(false); end.resolveFlor(false);
+    everythingAgain(end);
+    end.clock.advance(10_000);
+    expect(end.TT_G.score).toEqual({ hu: 4, ai: 12 });
+    expect(end.histories).toHaveLength(1);
+  });
+
+  it("Flor do jogador não querida pela máquina, com a resposta dela disparada duas vezes: os pontos uma vez", () => {
+    const w = engineWorld(base({ phase: "flor_neg", florChain: ["flor"], flBet: 3, florChal: "hu", turn: "ai", rw: [], hFlor: { ai: false, hu: true } }));
+    w.aiRespondFlor(); w.aiRespondFlor(); w.resolveFlor(false);
+    expect(w.TT_G.score.hu).toBe(7);
+    expect(w.TT_G.score.ai).toBe(4);
+  });
+});
