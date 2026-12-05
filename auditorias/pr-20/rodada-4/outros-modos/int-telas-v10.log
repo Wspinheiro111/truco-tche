@@ -1,0 +1,9 @@
+lado=int pasta=/tmp/arena/side-int porta=3405 banco=e2e_rot_int_3405 tabelas=33 servidorSubiu=sim início=2026-12-05T03:20:37Z carga1min=1.20
+comando: /tmp/arena/r4/telas-com-admin.sh e2e_rot_int_3405
+conta criada admin-1796440837@test.local
+promovidos
+1
+tutorial — aparece na primeira partida, avança e pode ser pulado
+telas do jogador — FALHOU: A partida contra o Gauchão não terminou
+admin — patrocinadores, estatísticas, usuários, métricas e monitoramento abrem e respondem
+saída=1 fim=2026-12-05T03:25:48Z

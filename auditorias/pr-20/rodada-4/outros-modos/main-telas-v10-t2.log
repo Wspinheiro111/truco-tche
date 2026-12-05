@@ -1,0 +1,14 @@
+lado=main pasta=/tmp/arena/side-main porta=3333 banco=e2e_rot_main_3333 tabelas=33 servidorSubiu=sim início=2026-12-05T03:36:51Z carga1min=1.59
+comando: /tmp/arena/r4/telas-com-admin.sh e2e_rot_main_3333
+conta criada admin-1796441811@test.local
+promovidos
+1
+tutorial — aparece na primeira partida, avança e pode ser pulado
+fim contra a IA — tela de resultado com placar 7 × 13 depois de 153 jogadas
+replay — abre do fim da partida e avança pela linha do tempo
+histórico — a partida contra a IA foi gravada e aparece na conta
+loja — abre pelo início e pelo saldo de Pilas, com a aba de compra de Pilas
+regional — abre com as regiões
+modo treino — a mão é distribuída e as dicas aparecem e podem ser desligadas
+admin — patrocinadores, estatísticas, usuários, métricas e monitoramento abrem e respondem
+saída=0 fim=2026-12-05T03:39:23Z

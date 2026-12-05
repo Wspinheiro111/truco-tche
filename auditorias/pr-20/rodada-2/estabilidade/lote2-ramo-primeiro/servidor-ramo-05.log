@@ -1,0 +1,64 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+Server running on http://localhost:3202/
+(node:13887) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: U1VqDD3tk-R8T3hAAAAB
+[Socket] Disconnected: U1VqDD3tk-R8T3hAAAAB from room none
+[Socket] Connected: 4GO5q25kg9O2GHUCAAAD
+Thu, 03 Dec 2026 20:53:37 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/home/claude/truco-tche/dist/index.js:8971:15
+[Socket] Disconnected: 4GO5q25kg9O2GHUCAAAD from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: LKhyu2eb46PYQbt-AAAF
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: i5Mke60C98zq7AdeAAAH
+[Socket] Disconnected: LKhyu2eb46PYQbt-AAAF from room none
+[Socket] Disconnected: i5Mke60C98zq7AdeAAAH from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: amM8q0nQdC07ozq2AAAJ
+[Socket] Disconnected: amM8q0nQdC07ozq2AAAJ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: 03L3DNeCnshQ7snhAAAL
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: QG1SkihWrF5RgOshAAAN
+[Socket] Room PK33 created by Online 1
+[Socket] Online 2 joined room PK33
+[Socket] Room PK33 now has 2 players - starting game...
+[startGame] code=PK33, room exists=true, guestSocket=QG1SkihWrF5RgOshAAAN
+[startGame] Starting game in room PK33
+[Socket] Disconnected: 03L3DNeCnshQ7snhAAAL from room PK33
+[Socket] Connected: _SXmV-WsPFuDmwr9AAAP
+[Socket] Online 1 reconnected to room PK33 as p1
+[Socket] Disconnected: _SXmV-WsPFuDmwr9AAAP from room PK33
+[Socket] Connected: z4wMFWx0i8M6ny-dAAAR
+[Socket] Online 1 reconnected to room PK33 as p1
+[Socket] Disconnected: z4wMFWx0i8M6ny-dAAAR from room PK33
+[Socket] Connected: w5fAuarScivLi8vKAAAT
+[Socket] Online 1 reconnected to room PK33 as p1
+[Socket] Disconnected: QG1SkihWrF5RgOshAAAN from room PK33
+[Socket] Connected: tm2R3FOmAiShNaVPAAAV
+[Socket] Online 2 reconnected to room PK33 as p2
+[Socket] Disconnected: w5fAuarScivLi8vKAAAT from room PK33
+[Socket] Disconnected: tm2R3FOmAiShNaVPAAAV from room PK33

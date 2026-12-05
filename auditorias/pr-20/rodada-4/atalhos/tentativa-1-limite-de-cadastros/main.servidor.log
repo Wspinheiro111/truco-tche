@@ -1,0 +1,383 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3201/
+(node:7181) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3201"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: oFxSPuIWOdLPdC0zAAAB
+[Socket] Disconnected: oFxSPuIWOdLPdC0zAAAB from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: ih-pY1nO_zabB1p1AAAD
+[Socket] Disconnected: ih-pY1nO_zabB1p1AAAD from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 5DDl-Qkt9RVhxoNDAAAF
+[Socket] Disconnected: 5DDl-Qkt9RVhxoNDAAAF from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: REiyRVYBcYOBdiqsAAAH
+[Socket] Disconnected: REiyRVYBcYOBdiqsAAAH from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: bqdvmMoGwvyJyY83AAAJ
+[Socket] Disconnected: bqdvmMoGwvyJyY83AAAJ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: GUfvvBf1Vxgm0sS-AAAL
+[Socket] Disconnected: GUfvvBf1Vxgm0sS-AAAL from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: QD2TeTwfbGerY7w_AAAN
+[Socket] Disconnected: QD2TeTwfbGerY7w_AAAN from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: vw1mbgRvX0sU4XNeAAAP
+[Socket] Disconnected: vw1mbgRvX0sU4XNeAAAP from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: SA248kQ17Ry2DmlxAAAR
+[Socket] Disconnected: SA248kQ17Ry2DmlxAAAR from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: IR8emQsp-s3GCZuyAAAT
+[Socket] Disconnected: IR8emQsp-s3GCZuyAAAT from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 2rJZw8Ua84z324aEAAAV
+[Socket] Disconnected: 2rJZw8Ua84z324aEAAAV from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: zB_sgcBECINyt7ekAAAX
+[Socket] Disconnected: zB_sgcBECINyt7ekAAAX from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: Z4s-5VcXghZt_B6CAAAZ
+[Socket] Disconnected: Z4s-5VcXghZt_B6CAAAZ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: Q2YHGJDvxZ1zqgyAAAAb
+[Socket] Disconnected: Q2YHGJDvxZ1zqgyAAAAb from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: dz3YuBlW-NkP6bsUAAAd
+[Socket] Disconnected: dz3YuBlW-NkP6bsUAAAd from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: O8P5M6C5ftJmJUsAAAAf
+[Socket] Disconnected: O8P5M6C5ftJmJUsAAAAf from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: D5s--QUkXHoKXdzOAAAh
+[Socket] Disconnected: D5s--QUkXHoKXdzOAAAh from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: TYZiYUyzhPcRmL3AAAAj
+[Socket] Disconnected: TYZiYUyzhPcRmL3AAAAj from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: FZMqbFY35QHCtLuMAAAl
+[Socket] Disconnected: FZMqbFY35QHCtLuMAAAl from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: -plPg1le8ZjFbi90AAAn
+[Socket] Disconnected: -plPg1le8ZjFbi90AAAn from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 3P_P2q4sHbFDye_pAAAp
+[Socket] Disconnected: 3P_P2q4sHbFDye_pAAAp from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: FDhAV6g3YCx0gmCuAAAr
+[Socket] Disconnected: FDhAV6g3YCx0gmCuAAAr from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: hgUJKs_L_Nvwk_GhAAAt
+[Socket] Disconnected: hgUJKs_L_Nvwk_GhAAAt from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 7SlPOanMek3PVqpVAAAv
+[Socket] Disconnected: 7SlPOanMek3PVqpVAAAv from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: AqGMXsqKOXTbk1HDAAAx
+[Socket] Disconnected: AqGMXsqKOXTbk1HDAAAx from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: tpyO1d7ckZJTxJTkAAAz
+[Socket] Disconnected: tpyO1d7ckZJTxJTkAAAz from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: yRUsjf4AHVtB5X_3AAA1
+[Socket] Disconnected: yRUsjf4AHVtB5X_3AAA1 from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: TdlKBhSSlQNNMvPvAAA3
+[Socket] Disconnected: TdlKBhSSlQNNMvPvAAA3 from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: QkUqM9aRaOs2HW80AAA5
+[Socket] Disconnected: QkUqM9aRaOs2HW80AAA5 from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: tl8LfGCt8dJc4hLHAAA7
+[Socket] Disconnected: tl8LfGCt8dJc4hLHAAA7 from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie

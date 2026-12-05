@@ -1,0 +1,162 @@
+[
+ {
+  "lado": "main",
+  "n": 1,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.7,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 1,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 2,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 2,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 3,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 3,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 4,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 4,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 5,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 5,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 6,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 6,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 5.5,
+  "motivo": "SEM-FALHA-DE-IMAGEM {\"ra\": [[1, \"at eval (eval at evaluate (:370:30), <anonymous>:10:9) < at UtilityScript.evaluate (<anonymous>:377:18) < at UtilityScript.<anonymous> (<anonymous>:1:44)\"], [26, \"at deal (http://localhost:3211/game-runtime.js:676:3) < at http://localhost:3211/assets/GameApp-DBZh_AQN.js:1228:6960\"]], \"err\": [{\"t\": 25, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}, {\"t\": 25, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}], \"now\": 4011, \"cards\": [{\"l\": \"11 de Espada\", \"failed\": false, \"img\": true, \"complete\": true, \"natural\": 400}, {\"l\": \"2 de O"
+ },
+ {
+  "lado": "main",
+  "n": 7,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 5.3,
+  "motivo": "SEM-FALHA-DE-IMAGEM {\"ra\": [[2, \"at eval (eval at evaluate (:370:30), <anonymous>:10:9) < at UtilityScript.evaluate (<anonymous>:377:18) < at UtilityScript.<anonymous> (<anonymous>:1:44)\"], [35, \"at deal (http://localhost:3211/game-runtime.js:676:3) < at http://localhost:3211/assets/GameApp-DBZh_AQN.js:1228:6960\"]], \"err\": [{\"t\": 29, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}, {\"t\": 29, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}], \"now\": 4012, \"cards\": [{\"l\": \"5 de Bastos \", \"failed\": false, \"img\": true, \"complete\": true, \"natural\": 400}, {\"l\": \"2 de O"
+ },
+ {
+  "lado": "ramo",
+  "n": 7,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 8,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 8,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 9,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 9,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 5.3,
+  "motivo": "SEM-FALHA-DE-IMAGEM {\"ra\": [[2, \"at eval (eval at evaluate (:370:30), <anonymous>:10:9) < at UtilityScript.evaluate (<anonymous>:377:18) < at UtilityScript.<anonymous> (<anonymous>:1:44)\"], [39, \"at deal (http://localhost:3212/game-runtime.js:676:3) < at http://localhost:3212/assets/GameApp-Be7qd36Z.js:1268:6978\"]], \"err\": [{\"t\": 34, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}, {\"t\": 34, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}], \"now\": 4007, \"cards\": [{\"l\": \"5 de Ouros ·\", \"failed\": false, \"img\": true, \"complete\": true, \"natural\": 400}, {\"l\": \"2 de B"
+ },
+ {
+  "lado": "ramo",
+  "n": 10,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 10,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 5.4,
+  "motivo": "SEM-FALHA-DE-IMAGEM {\"ra\": [[1, \"at eval (eval at evaluate (:370:30), <anonymous>:10:9) < at UtilityScript.evaluate (<anonymous>:377:18) < at UtilityScript.<anonymous> (<anonymous>:1:44)\"], [30, \"at deal (http://localhost:3211/game-runtime.js:676:3) < at http://localhost:3211/assets/GameApp-DBZh_AQN.js:1228:6960\"]], \"err\": [{\"t\": 23, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}, {\"t\": 23, \"tag\": \"IMG\", \"connected\": true, \"src\": \"cartas/espadas-7.jpg\"}], \"now\": 4008, \"cards\": [{\"l\": \"4 de Espadas\", \"failed\": false, \"img\": true, \"complete\": true, \"natural\": 400}, {\"l\": \"5 de B"
+ }
+]

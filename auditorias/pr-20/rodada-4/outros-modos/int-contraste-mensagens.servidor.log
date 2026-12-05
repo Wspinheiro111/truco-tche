@@ -1,0 +1,8 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3406/
+(node:12486) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso

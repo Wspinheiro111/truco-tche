@@ -1,0 +1,283 @@
+
+ RUN  v2.1.9 /tmp/arena/side-int23
+
+ ❯ client/src/game/homeLiveSoft.test.ts (109 tests | 5 failed) 1470ms
+   ✓ nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo) 313ms
+   × última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar) 36ms
+     → TT_G solto: expected [ 'TT_G', 'TT_G' ] to be null
+     → expected [ 'target', 'pHand', 'aiHand', …(25) ] to deeply equal [ 'target', 'pHand', 'aiHand', …(24) ]
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome 65ms
+     → expected { VariableDeclaration: 3, …(3) } to deeply equal { BinaryExpression: 5, …(3) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função 49ms
+     → expected { ArrowFunction: 58, …(2) } to deeply equal { ArrowFunction: 59, …(3) }
+     → expected [ 'aiTurn', 'analyzeAndCoach', …(18) ] to deeply equal [ …(25) ]
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar 36ms
+     → expected { VariableDeclaration: 1, …(5) } to deeply equal { BindingElement: 1, …(2) }
+   × o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido) 58ms
+     → expected [ 'Array', 'Blob', 'Boolean', …(52) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(53) ]
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 5 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+AssertionError: TT_G solto: expected [ 'TT_G', 'TT_G' ] to be null
+
+- Expected: 
+null
+
++ Received: 
+Array [
+  "TT_G",
+  "TT_G",
+]
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1352:71
+    1350|         rest = rest.replaceAll(needle, "§");
+    1351|       }
+    1352|       expect.soft(rest.match(/(?<![\w$.])TT_G(?!\.)/g), "TT_G solto").…
+       |                                                                       ^
+    1353| 
+    1354|       // Só estes três Object.assign mexem no jogo de uma vez: a nova …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)
+AssertionError: expected [ 'target', 'pHand', 'aiHand', …(25) ] to deeply equal [ 'target', 'pHand', 'aiHand', …(24) ]
+
+- Expected
++ Received
+
+  Array [
+    "target",
+    "pHand",
+    "aiHand",
+    "table",
+    "rw",
+    "done",
+    "handNo",
+    "_trucoAnswered",
+    "turn",
+    "phase",
+    "truLvl",
+    "truChal",
+    "lastTruChal",
+    "envChain",
+    "envBet",
+    "envChal",
+    "lastEnvChal",
+    "envRes",
++   "_envResolving",
+    "envPts",
+    "hFlor",
+    "florChain",
+    "flBet",
+    "florChal",
+    "trucoPendEnv",
+    "pfirst",
+    "bluffing",
+    "replay",
+  ]
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1365:29
+    1363|       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
+    1364|       expect.soft(dealKeys).not.toContain("score");
+    1365|       expect.soft(dealKeys).toEqual([
+       |                             ^
+    1366|         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", …
+    1367|         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "la…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome
+AssertionError: expected { VariableDeclaration: 3, …(3) } to deeply equal { BinaryExpression: 5, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "BinaryExpression": 5,
++   "BinaryExpression": 6,
+    "PrefixUnaryExpression": 2,
+-   "VariableDeclaration": 2,
++   "VariableDeclaration": 3,
+    "argumento de Object.assign": 3,
+  }
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1466:23
+    1464|     const { ".prop": fields, ...bare } = contexts.TT_G;
+    1465|     expect.soft(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gra…
+    1466|     expect.soft(bare).toEqual({
+       |                       ^
+    1467|       BinaryExpression: 5, // `TT_G = {...}` na abertura, três `TT_G &…
+    1468|       PrefixUnaryExpression: 2, // `!TT_G`
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected { ArrowFunction: 58, …(2) } to deeply equal { ArrowFunction: 59, …(3) }
+
+- Expected
++ Received
+
+  Object {
+-   "ArrowFunction": 59,
+-   "ConditionalExpression": 2,
++   "ArrowFunction": 58,
+    "FunctionExpression": 2,
+-   "Identifier": 44,
++   "Identifier": 26,
+  }
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1562:29
+    1560|     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamen…
+    1561|     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe…
+    1562|     expect.soft(timerKinds).toEqual({ ArrowFunction: 59, ConditionalEx…
+       |                             ^
+    1563|     expect.soft([...timerFunctions].sort()).toEqual([
+    1564|       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFl…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função
+AssertionError: expected [ 'aiTurn', 'analyzeAndCoach', …(18) ] to deeply equal [ …(25) ]
+
+- Expected
++ Received
+
+  Array [
+-   "TT_G.isOnline?dealOnline:deal",
+-   "aiRespondEnvido",
+-   "aiRespondFlor",
+-   "aiRespondTruco",
+    "aiTurn",
+    "analyzeAndCoach",
+    "bird",
+    "checkAchievements",
+    "checkAdminAccess",
+-   "deal",
+    "dealNext",
+    "ensureSocket",
+    "loadAdminMonitoring",
+    "monitorTournamentMatch",
+    "openPublicTournamentFromUrl",
+    "pollRulesTestFailures",
+    "proceed",
+    "r",
+    "refreshActiveRooms",
+    "refreshHomeActiveRooms",
+    "saveGameState",
+    "showOnlineLayoutPreview",
+    "startOnboarding",
+    "sync",
+    "tick",
+  ]
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1563:45
+    1561|     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe…
+    1562|     expect.soft(timerKinds).toEqual({ ArrowFunction: 59, ConditionalEx…
+    1563|     expect.soft([...timerFunctions].sort()).toEqual([
+       |                                             ^
+    1564|       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFl…
+    1565|       "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNe…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > a partida salva e o estado de quem assiste continuam fora da conta do placar
+AssertionError: expected { VariableDeclaration: 1, …(5) } to deeply equal { BindingElement: 1, …(2) }
+
+- Expected
++ Received
+
+  Object {
++   ".prop": 1,
++   "BinaryExpression": 1,
+    "BindingElement": 1,
+    "ShorthandPropertyAssignment": 1,
+    "SpreadAssignment": 1,
++   "VariableDeclaration": 1,
+  }
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1668:34
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/7]⎯
+
+ FAIL  client/src/game/homeLiveSoft.test.ts > o jogo lido pela árvore do analisador: as portas que o texto não enxerga > as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)
+AssertionError: expected [ 'Array', 'Blob', 'Boolean', …(52) ] to deeply equal [ 'Array', 'Blob', 'Boolean', …(53) ]
+
+- Expected
++ Received
+
+  Array [
+    "Array",
+    "Blob",
+    "Boolean",
+    "Chart",
+    "Date",
+    "Error",
+    "FileReader",
+-   "G",
+    "Html5Qrcode",
+    "JSON",
+    "Map",
+    "Math",
+    "Notification",
+    "Number",
+    "Object",
+    "Promise",
+    "QRCode",
+    "Set",
+    "SpeechSynthesisUtterance",
+    "String",
+    "SyntaxError",
+    "TextEncoder",
+    "TypeError",
+    "URL",
+    "URLSearchParams",
+    "Uint8Array",
+    "btoa",
+    "clearInterval",
+    "clearTimeout",
+    "confirm",
+    "conn",
+    "console",
+    "crypto",
+    "dealOnline",
+    "document",
+    "encodeURIComponent",
+    "fetch",
+    "innerHeight",
+    "innerWidth",
+    "io",
+    "laShowScreen",
+    "loadHistory",
+    "localStorage",
+    "navigator",
+    "parseInt",
+    "peer",
+    "prompt",
+    "queueMicrotask",
+    "renderTournamentBracketFromSocket",
+    "requestAnimationFrame",
+    "saveMatchToServer",
+    "sessionStorage",
+    "setInterval",
+    "setTimeout",
+    "undefined",
+    "window",
+  ]
+
+ ❯ client/src/game/homeLiveSoft.test.ts:1875:41
+    1873|       if (ts.isIdentifier(node) && isReference(node) && !declared.has(…
+    1874|     });
+    1875|     expect.soft([...undeclared].sort()).toEqual([
+       |                                         ^
+    1876|       // do navegador e da linguagem
+    1877|       "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/7]⎯
+
+ Test Files  1 failed (1)
+      Tests  5 failed | 104 passed (109)
+   Start at  02:27:11
+   Duration  2.71s (transform 233ms, setup 0ms, collect 979ms, tests 1.47s, environment 0ms, prepare 45ms)
+

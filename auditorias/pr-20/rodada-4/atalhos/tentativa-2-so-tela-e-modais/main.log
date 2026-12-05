@@ -1,0 +1,7 @@
+lado=main pasta=/tmp/arena/side-main porta=3201 banco=e2e_rot_main_3201 tabelas=33 servidorSubiu=sim início=2026-12-05T02:42:54Z carga1min=2.13
+comando: python3 /home/claude/truco-tche/auditorias/pr-20/rodada-4/ferramentas/atalhos-da-home.py /tmp/arena/r4/atalhos/main.json
+visitante/celular: 25 ações distintas, 23 clicadas
+visitante/computador: 25 ações distintas, 23 clicadas
+jogador/celular: 25 ações distintas, 22 clicadas
+jogador/computador: 25 ações distintas, 22 clicadas
+saída=0 fim=2026-12-05T02:45:15Z

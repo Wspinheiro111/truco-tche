@@ -1,0 +1,52 @@
+# Sondagem de Firefox e Safari — 2026-12-05T02:32:22Z
+# máquina: Linux 6.18.44-fc-v1252 x86_64; Ubuntu 24.04.5 LTS
+
+HEAD https://playwright.azureedge.net/builds/firefox/1495/firefox-ubuntu-22.04.zip -> 000
+HEAD https://cdn.playwright.dev/dbazure/download/playwright/builds/firefox/1495/firefox-ubuntu-22.04.zip -> 000
+HEAD https://playwright.download.prss.microsoft.com/dbazure/download/playwright/builds/firefox/1495/firefox-ubuntu-22.04.zip -> 000
+HEAD https://download.mozilla.org/?product=firefox-latest&os=linux64&lang=en-US -> 000
+HEAD https://ftp.mozilla.org/pub/firefox/releases/ -> 000
+HEAD https://deb.debian.org/debian/dists/stable/Release -> 000
+HEAD https://archive.ubuntu.com/ubuntu/dists/jammy/Release -> 200
+HEAD https://github.com/mozilla/geckodriver/releases -> 403
+
+## ferramentas locais
+firefox: ausente
+firefox-esr: ausente
+snap: ausente
+apt-get: /usr/bin/apt-get
+flatpak: ausente
+epiphany-browser: ausente
+
+## navegadores do Playwright instalados
+chromium
+chromium-1243
+chromium_headless_shell
+chromium_headless_shell-1243
+ffmpeg-1011
+headless_shell_as_downloaded
+network-process-on-tmp.sh
+
+## WebKitGTK
+Traceback (most recent call last):
+  File "<stdin>", line 1, in <module>
+  File "/usr/lib/python3/dist-packages/gi/__init__.py", line 40, in <module>
+    from . import _gi
+ImportError: cannot import name '_gi' from partially initialized module 'gi' (most likely due to a circular import) (/usr/lib/python3/dist-packages/gi/__init__.py)
+
+## segunda sondagem — 2026-12-05T02:32:33Z
+HEAD https://ppa.launchpadcontent.net/mozillateam/ppa/ubuntu/dists/noble/Release -> 000
+HEAD https://security.ubuntu.com/ubuntu/dists/noble-security/Release -> 200
+HEAD https://archive.ubuntu.com/ubuntu/pool/main/f/firefox/ -> 403
+HEAD https://registry-1.docker.io/v2/ -> 401
+HEAD https://mcr.microsoft.com/v2/ -> 200
+HEAD https://registry.npmjs.org/playwright-core -> 200
+HEAD https://pypi.org/simple/playwright/ -> 200
+HEAD https://storage.googleapis.com/chrome-for-testing-public/ -> 403
+HEAD https://conda.anaconda.org/conda-forge/linux-64/repodata.json -> 200
+HEAD https://www.browserstack.com -> 000
+HEAD https://saucelabs.com -> 000
+
+## docker
+29.9.3
+mirror.gcr.io/library/mysql:8

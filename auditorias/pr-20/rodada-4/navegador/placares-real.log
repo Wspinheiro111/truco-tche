@@ -1,0 +1,40 @@
+placares-real.cjs — 2026-12-05T02:24:39Z
+ok   "12×0"     win  esperado=aparece | logado=true última=aparece "12 × 0" Vitória | erros na página: 0
+ok   "12×8"     win  esperado=aparece | logado=true última=aparece "12 × 8" Vitória | erros na página: 0
+ok   "12×11"    win  esperado=aparece | logado=true última=aparece "12 × 11" Vitória | erros na página: 0
+ok   "13×11"    win  esperado=aparece | logado=true última=aparece "13 × 11" Vitória | erros na página: 0
+ok   "17×11"    win  esperado=aparece | logado=true última=aparece "17 × 11" Vitória | erros na página: 0
+ok   "0×12"     lose esperado=aparece | logado=true última=aparece "0 × 12" Derrota | erros na página: 0
+ok   "11×12"    lose esperado=aparece | logado=true última=aparece "11 × 12" Derrota | erros na página: 0
+ok   "11×17"    lose esperado=aparece | logado=true última=aparece "11 × 17" Derrota | erros na página: 0
+ok   "15×0"     win  esperado=aparece | logado=true última=aparece "15 × 0" Vitória | erros na página: 0
+ok   "15×14"    win  esperado=aparece | logado=true última=aparece "15 × 14" Vitória | erros na página: 0
+ok   "18×11"    win  esperado=aparece | logado=true última=aparece "18 × 11" Vitória | erros na página: 0
+ok   "20×14"    win  esperado=aparece | logado=true última=aparece "20 × 14" Vitória | erros na página: 0
+ok   "14×15"    lose esperado=aparece | logado=true última=aparece "14 × 15" Derrota | erros na página: 0
+ok   "14×20"    lose esperado=aparece | logado=true última=aparece "14 × 20" Derrota | erros na página: 0
+ok   "16×15"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "15×16"    lose esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "99×98"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "98×99"    lose esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "22×1"     win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "1×22"     lose esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12×14"    lose esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "14×12"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "13×12"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "14×13"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "21×14"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "20×15"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12×12"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "0×0"      win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "11×0"     win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12×8"     lose esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "8×12"     win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12 × 8"   win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "012×8"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12×08"    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12×8 "    win  esperado=some    | logado=true última=some ""  | erros na página: 0
+ok   "12x8"     win  esperado=some    | logado=true última=some ""  | erros na página: 0
+
+36 casos, 0 fora do esperado
+saída 0

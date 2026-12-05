@@ -1,0 +1,61 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3403/
+(node:10683) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3403"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 2s2_O1bKxNO-BS8rAAAB
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: r68r-rsQ9P14nkQ6AAAD
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: tre-BOjGenmR11TEAAAF
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 1q1mp8vP3wwFhAztAAAH
+[Socket] Disconnected: 1q1mp8vP3wwFhAztAAAH from room X4TV
+[Socket] Connected: f6LZaYQazfAJL_sjAAAJ
+[Socket] Disconnected: tre-BOjGenmR11TEAAAF from room X4TV
+[Socket] Connected: t6r2hpKtG_BqftW3AAAL
+[Socket] Disconnected: f6LZaYQazfAJL_sjAAAJ from room X4TV
+[Socket] Connected: MxAACfZNpqNOH2VwAAAN
+[Socket] Disconnected: 2s2_O1bKxNO-BS8rAAAB from room X4TV
+[Socket] Disconnected: r68r-rsQ9P14nkQ6AAAD from room X4TV
+[Socket] Disconnected: t6r2hpKtG_BqftW3AAAL from room X4TV
+[Socket] Disconnected: MxAACfZNpqNOH2VwAAAN from room X4TV
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 3MkBQ-VjQ-7eL1ilAAAP
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: MarjyAfEOgdd2qgbAAAR
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: YaZqZuTxB4RCVY_-AAAT
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: dpOMPa4a2Vz1uTgDAAAV
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 5In1rgBVp3JiYX54AAAX
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: n3M6DG6nU7JG9Nw4AAAZ
+[Socket] Disconnected: n3M6DG6nU7JG9Nw4AAAZ from room HAP9
+[Socket] Connected: 6p437ejxnDhNBdQXAAAb
+[Socket] Disconnected: YaZqZuTxB4RCVY_-AAAT from room HAP9
+[Socket] Connected: MXgFbAbbeVu2DGR7AAAd
+[Socket] Disconnected: MarjyAfEOgdd2qgbAAAR from room HAP9
+[Socket] Connected: 8tJqf1VS2BmspGUfAAAf
+[Socket] Disconnected: 3MkBQ-VjQ-7eL1ilAAAP from room HAP9
+[Socket] Disconnected: 8tJqf1VS2BmspGUfAAAf from room HAP9
+[Socket] Disconnected: MXgFbAbbeVu2DGR7AAAd from room HAP9
+[Socket] Disconnected: dpOMPa4a2Vz1uTgDAAAV from room HAP9
+[Socket] Disconnected: 5In1rgBVp3JiYX54AAAX from room HAP9
+[Socket] Disconnected: 6p437ejxnDhNBdQXAAAb from room HAP9

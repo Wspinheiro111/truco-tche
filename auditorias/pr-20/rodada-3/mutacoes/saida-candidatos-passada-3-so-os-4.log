@@ -1,0 +1,6 @@
+base na cópia: 0 falhas
+MORTO                  homeLive.ts: a Home regrava truco_hist sem os replays por atribuição de propriedade no Storage
+MORTO                  endGame deixa de salvar o histórico por um ReferenceError engolido (a Home segue mostrando a partida anterior)
+MORTO                  Fim da partida pareado com a chave errada quando o gaudério corre do truco (o jogo não termina quando o humano
+SOBREVIVEU             Adversário gravado no histórico trocado por um personagem fixo (a Home mostra contra quem o jogador não jogou)
+{'MORTO': 3, 'SOBREVIVEU': 1}

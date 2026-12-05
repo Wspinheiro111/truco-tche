@@ -1,0 +1,13 @@
+ .../pr-20/rodada-3/defeitos-do-motor/LEIA-ME.md    |   39 +
+ .../pr-20/rodada-3/defeitos-do-motor/repro.py      |  113 ++
+ .../defeitos-do-motor/saida-main-78f16dc.jsonl     |    2 +
+ .../pr-20/rodada-3/mutacoes/candidatos-caca-2.json |  532 +++++++
+ auditorias/pr-20/rodada-3/mutacoes/candidatos.py   |   88 ++
+ auditorias/pr-20/rodada-3/mutacoes/mutacoes.py     |  367 +++++
+ .../mutacoes/saida-3-mutantes-corrigidos.log       |    6 +
+ .../pr-20/rodada-3/mutacoes/saida-completa.log     |  171 ++
+ .../saida-desvios-contra-testes-antigos.log        |   66 +
+ ...ida-desvios-contra-testes-atuais-1a-passada.log |   64 +
+ .../saida-desvios-recheck-bom-e-horario.log        |    6 +
+ .../rodada-3/revisao-adversarial-veredictos.json   | 1636 ++++++++++++++++++++
+ 12 files changed, 3090 insertions(+)

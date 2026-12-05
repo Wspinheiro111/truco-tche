@@ -1,0 +1,4 @@
+MORTO      css scroll-padding reset missing (max-height:520px)  (2 falhas) ['estilo do Início > não declara display na própria tela (quem mostra e esconde é .scr)', 'estilo do Início > o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição']
+MORTO      css scroll-padding reset missing (desktop)  (2 falhas) ['estilo do Início > não declara display na própria tela (quem mostra e esconde é .scr)', 'estilo do Início > o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição']
+
+mortos: 2 | sobreviveram: [] | obsoletos: []

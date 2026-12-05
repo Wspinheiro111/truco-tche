@@ -1,0 +1,15 @@
+lado=int pasta=/tmp/arena/side-int porta=3401 banco=e2e_rot_int_3401 tabelas=33 servidorSubiu=sim início=2026-12-05T03:12:34Z carga1min=0.11
+comando: python3 /home/claude/truco-tche/scripts/e2e-conta-email.py
+Traceback (most recent call last):
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 336, in <module>
+    main()
+    ~~~~^^
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 135, in main
+    run(browser, contexts, errors)
+    ~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 153, in run
+    mail = wait_email(email, "Confirme seu e-mail")
+  File "/home/claude/truco-tche/scripts/e2e-conta-email.py", line 53, in wait_email
+    raise AssertionError(f"e-mail '{subject_part}' para {to} não chegou: {[m['subject'] for m in SENT]}")
+AssertionError: e-mail 'Confirme seu e-mail' para 19fd07041278@test.local não chegou: []
+saída=1 fim=2026-12-05T03:12:47Z

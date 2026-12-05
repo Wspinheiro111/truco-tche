@@ -1,0 +1,18 @@
+jogador | dark(corpo:dark) | normal | 100% | ok
+jogador | dark(corpo:dark) | normal | 125% | ok
+jogador | dark(corpo:dark) | normal | 150% | ok
+jogador | dark(corpo:dark) | normal | 200% | ok
+jogador-novo | dark(corpo:dark) | normal | 100% | ok
+jogador-novo | dark(corpo:dark) | normal | 125% | ok
+jogador-novo | dark(corpo:dark) | normal | 150% | ok
+jogador-novo | dark(corpo:dark) | normal | 200% | ok
+admin | dark(corpo:dark) | normal | 100% | ok
+admin | dark(corpo:dark) | normal | 125% | ok
+admin | dark(corpo:dark) | normal | 150% | ok
+admin | dark(corpo:dark) | normal | 200% | ok
+extenso | dark(corpo:dark) | normal | 100% | ok
+extenso | dark(corpo:dark) | normal | 125% | PROBLEMAS 320px: palavra quebrada: #hm-streak:1.234
+extenso | dark(corpo:dark) | normal | 150% | PROBLEMAS 360px: palavra quebrada: #hm-streak:1.234 || 1024px: palavra quebrada: #hm-streak:1.234 || 1366px: palavra quebrada: #hm-streak:1.234 || 1480px: palavra quebrada: #hm-streak:1.234 || 1920px: palavra quebrada: #hm-streak:1.234 || 2560px: palavra quebrada: #hm-streak:1.234
+extenso | dark(corpo:dark) | normal | 200% | PROBLEMAS 430px: palavra quebrada: #hm-streak:1.234
+
+RESUMO: 16 combinações, 176 medições, 8 com problema

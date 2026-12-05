@@ -1,0 +1,8 @@
+"o jogo continua usando a conta de nível que este módulo espelha"
+"o jogo continua escrevendo e guardando do jeito que este módulo lê"
+"o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem"
+"aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta"
+"alarme de mudança: o texto do jogo em que o modelo do placar se apoia (onde se soma, quanto cada jogada soma, a meta)"
+"alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)"
+"o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico"
+"o código do módulo, lido pela árvore, só importa as constantes do jogo e só lê o armazenamento"

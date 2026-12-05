@@ -1,0 +1,57 @@
+início 2026-12-05T02:16:47Z código c3e81ecf3d462937242699d1818d77fe04a86704
+base na cópia: 0 falhas
+MORTO                  sponsors.ts: a cada abertura do app grava uma vitória inventada no truco_hist (chave montada, fora do censo de
+MORTO                  sponsorSlots.ts: embrulha o saveMatchHistory do jogo por nome montado e troca derrotas por vitórias coerentes
+MORTO                  auth.ts: ouvinte de 'message' do window grava no histórico o placar que qualquer página mandar
+MORTO                  jogo: a partida online passa a gravar uma linha no truco_hist (localStorage.setItem.call + chave montada)
+MORTO                  jogo: sair da partida (show('home')) grava derrota por W.O. com placar escrito por Function montada via .const
+MORTO                  jogo: loadLocalHistory devolve um array com toJSON que, ao gravar, troca a derrota recém-chegada por vitória
+MORTO                  legacyMarkup.ts: botão 'Desistir' na mesa com onclick que chama endGame escrito por entidade HTML (end&#71;ame
+MORTO                  homeLive.ts: a Home regrava truco_hist sem os replays por atribuição de propriedade no Storage
+MORTO                  characters.ts: getter em `name` reescreve o placar no instante em que o endGame monta o registro (Function via
+MORTO                  Alias por valueOf(): TT_G.valueOf().score[hw]+=8 (gravação no placar com caminho nulo)
+MORTO                  this como raiz: método guardado em TT_G grava no placar (this.score[w]+=8)
+MORTO                  valueOf() trocando uma leitura existente (contagem de scoreUses preservada) e gravando antes do histórico
+MORTO                  Texto-como-código sem eval/Function nomeados: [].constructor.constructor com o texto montado em pedaços
+MORTO                  Função de pontos reatribuída depois de declarada: envRefusePts=function(){return 9;}
+MORTO                  Object.assign trocado: o Object.assign(TT_G,{target,...}) já fixado passa a gravar meta 18
+MORTO                  Ponte do cliente: outro módulo muda a tabela do truco com chave montada ('TT'+'_TP')
+MORTO                  Home guarda a leitura do histórico na instalação e mostra a última partida velha
+MORTO                  isCount sem teto: perfil com 1e21 vitórias aparece como '1e+21 vitórias'
+MORTO                  Contador de sequência ligado ao nó das vitórias: 'vitórias' mostra o número da sequência
+MORTO                  Placar escrito no nó do resultado: o '12 × 8' some e fica só 'Vitória'
+MORTO                  parseProfile troca `??` por `||` no xp: texto vazio ou false vira 0 em vez de recusar o perfil
+MORTO                  startOfDay conta o dia em UTC em vez do dia local do aparelho
+MORTO                  xpProgress arredonda o percentual da barra para cima (Math.ceil)
+MORTO                  paint mostra o bloco de números 'pela metade' quando faltam #hm-rate ou #hm-streak
+MORTO                  thousands só separa o último grupo de três algarismos
+MORTO                  shared: o Vale Quatro vale 9 só no navegador (no Node dos testes continua 4)
+MORTO                  Ponte: chave computada repete TT_TP depois do literal e a última vale (Vale Quatro = 9)
+MORTO                  Service worker devolve o jogo reescrito: todo ponto somado vira +1
+MORTO                  Script inline do index.html troca Storage.prototype.setItem e grava toda partida como 12×0 vitória
+MORTO                  Módulo do cliente troca a gravação do histórico por nome montado (Reflect + globalThis)
+MORTO                  Módulo do cliente executa texto como código e infla o perfil (TT_P) a cada abertura
+MORTO                  shared/const.ts, importado por main.tsx, troca Storage.prototype.getItem e apaga as derrotas do perfil lido
+MORTO                  Carregador do jogo busca o texto, reescreve as somas de ponto e o executa inline
+MORTO                  Build do Vite reescreve dist/public/game-runtime.js depois de copiar (closeBundle)
+MORTO                  characters.ts: nome do Gauchão com 49 caracteres e a Home esconde a última partida contra ele
+MORTO                  endGame deixa de salvar o histórico por um ReferenceError engolido (a Home segue mostrando a partida anterior)
+MORTO                  Fim da partida pareado com a chave errada quando o gaudério corre do truco (o jogo não termina quando o humano
+MORTO                  parseLastMatch passa a exibir placar cortado só no retorno (a regra aceita o valor real, a tela mostra outro)
+MORTO                  Teto de contagem MAX_COUNT vira inócuo (Number.MAX_SAFE_INTEGER)
+MORTO                  Seletor da Home trocado de #id para .id (a Home nunca monta no navegador real, os testes passam)
+MORTO                  envRefusePts reatribuída por atribuição simples (recusa de envido passa a valer 9 pontos)
+MORTO                  saveP grava o perfil em outra chave (truco_P6): a Home lê um perfil congelado
+MORTO                  Adversário gravado no histórico trocado por um personagem fixo (a Home mostra contra quem o jogador não jogou)
+MORTO                  Tabela de pontos do truco com as chaves deslocadas (Object.values não vê as chaves)
+MORTO                  Dez-a-um: nona escrita de placar escondida por <!-- + modelo de texto (invisivel para arvore e texto)
+MORTO                  Guarda do fim de partida some para o navegador mas continua visivel para arvore e texto
+MORTO                  Botao Lobby da tela de fim grava truco_hist com chave partida (ignora o caminho unico de gravacao)
+MORTO                  Botao Revanche infla o perfil (TT_P) sem passar por endGame
+MORTO                  Service worker acrescenta codigo ao /game-runtime.js servido, com nome partido
+MORTO                  Tabela da ponte TRUCO_POINTS alterada por chave de string em GameApp
+MORTO                  Texto executado por [].constructor.constructor com nome partido dentro de humanFold
+MORTO                  Wrapper de Storage.prototype.setItem montado por chave de string em sponsors.ts
+MORTO                  Nome do personagem acima de 40 caracteres: a Home esconde toda partida contra ele
+{'MORTO': 53}
+fim candidatos 2026-12-05T02:19:53Z exit 0

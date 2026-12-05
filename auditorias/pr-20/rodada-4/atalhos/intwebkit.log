@@ -1,0 +1,7 @@
+lado=intwebkit pasta=/tmp/arena/side-int porta=3204 banco=e2e_rot_intwebkit_3204 tabelas=33 servidorSubiu=sim início=2026-12-05T02:54:45Z carga1min=0.70
+comando: /tmp/arena/r4/navegadores/no-container.sh /ferr/atalhos-da-home.py /saida/atalhos-intwebkit.json
+visitante/celular: 25 ações distintas, 23 clicadas
+visitante/computador: 25 ações distintas, 23 clicadas
+jogador/celular: 25 ações distintas, 22 clicadas
+jogador/computador: 25 ações distintas, 22 clicadas
+saída=0 fim=2026-12-05T02:57:33Z

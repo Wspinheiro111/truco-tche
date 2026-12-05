@@ -1,0 +1,842 @@
+{
+ "tests": [
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"tira os comentários, de linha e de bloco, e o que parecia código dentro deles\"",
+   "line": 388,
+   "src": true,
+   "why": [
+    "scoreWrites"
+   ]
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"não confunde `//` ou `/*` dentro de texto, de modelo ou de regex com comentário (o que vem depois continua valendo)\"",
+   "line": 395,
+   "src": true,
+   "why": [
+    "scoreWrites"
+   ]
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"divisão não abre regex, e o texto dentro de aspas fica como está\"",
+   "line": 415,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"enxerga a gravação do placar escrita de qualquer forma, e não confunde leitura com gravação\"",
+   "line": 423,
+   "src": true,
+   "why": [
+    "scoreWrites"
+   ]
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"o comentário de linha acaba em qualquer quebra de linha do JavaScript (\\\\n, \\\\r, U+2028, U+2029), não só no \\\\n\"",
+   "line": 443,
+   "src": true,
+   "why": [
+    "scoreWrites",
+    "runtime"
+   ]
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"o analisador acha o alvo de uma gravação escrita de qualquer forma (nome com \\\\u, parênteses, colchetes, desestruturação, laço, texto de modelo)\"",
+   "line": 456,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o leitor do código do jogo (squash), de que dependem as travas abaixo\"",
+   "title": "\"concorda com o analisador do TypeScript sobre onde estão os textos e as expressões regulares do jogo\"",
+   "line": 489,
+   "src": true,
+   "why": [
+    "engine",
+    "runtime"
+   ]
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"o jogo continua usando a conta de nível que este módulo espelha\"",
+   "line": 584,
+   "src": true,
+   "why": [
+    "game"
+   ]
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"o jogo continua escrevendo e guardando do jeito que este módulo lê\"",
+   "line": 588,
+   "src": true,
+   "why": [
+    "game"
+   ]
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"dá o mesmo nível que o jogo nos limites\"",
+   "line": 601,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"dá o mesmo nível que o jogo em toda a faixa de XP plausível\"",
+   "line": 609,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"não trava nem inventa nível com XP absurdo\"",
+   "line": 618,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"calcula quanto do nível já foi andado\"",
+   "line": 625,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"nível e XP\"",
+   "title": "\"a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo)\"",
+   "line": 632,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"sem nada guardado, vale o perfil inicial do jogo\"",
+   "line": 650,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"lê os números que o jogo grava\"",
+   "line": 657,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"recusa qualquer coisa fora do esperado\"",
+   "line": 666,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"campo que existe e não é número é recusado, mesmo quando 'vale falso' (texto vazio, false)\"",
+   "line": 681,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"o teto de 1 bilhão vale em cada campo: no limite passa, um acima não\"",
+   "line": 693,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"recusa perfil que se contradiz: o jogo nunca grava assim\"",
+   "line": 718,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"aceita todo perfil que o jogo grava, inclusive nos limites\"",
+   "line": 736,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas\"",
+   "line": 752,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem\"",
+   "line": 786,
+   "src": true,
+   "why": [
+    "game",
+    "engine"
+   ]
+  },
+  {
+   "path": "\"perfil guardado no aparelho\"",
+   "title": "\"aproveitamento só existe quando a conta fecha\"",
+   "line": 805,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"lê a entrada mais nova do histórico\"",
+   "line": 819,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"usa o avatar padrão quando o guardado não serve\"",
+   "line": 831,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"recusa histórico vazio, quebrado ou adulterado\"",
+   "line": 836,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"recusa placar e resultado que se contradizem\"",
+   "line": 853,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"nome, avatar e horário: cada limite, de um lado e do outro\"",
+   "line": 869,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo\"",
+   "line": 911,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"nome só com espaços não vale, e os espaços das pontas saem do nome\"",
+   "line": 923,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta\"",
+   "line": 928,
+   "src": true,
+   "why": [
+    "game"
+   ]
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações\"",
+   "line": 953,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"os personagens do jogo cabem na regra: nome de 1 a 40 unidades e avatar de 1 a 12 unidades chegam à tela sem troca\"",
+   "line": 971,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"recusa o que o parecer apontou, nos dois sentidos\"",
+   "line": 993,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"aceita o que o jogo grava de verdade, com excesso sobre a meta, em cada ponta de cada meta\"",
+   "line": 1006,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"recusa o que cai logo fora de cada ponta, e o que mistura as duas metas\"",
+   "line": 1028,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"recusa o que não é número inteiro\"",
+   "line": 1052,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"lê só o formato que o jogo grava: dois inteiros sem zero à esquerda, ligados por ×, sem nada em volta\"",
+   "line": 1061,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"só aceita o resultado que o jogo grava ('win' ou 'lose'), qualquer que seja o placar\"",
+   "line": 1128,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"devolve só o que a Home usa: nenhum outro campo guardado vaza (duração, replay, extras)\"",
+   "line": 1139,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"confere com o modelo de todas as partidas possíveis (meta fixa de 12 ou de 15), placar por placar\"",
+   "line": 1176,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"alarme de mudança: o texto do jogo em que o modelo do placar se apoia (onde se soma, quanto cada jogada soma, a meta)\"",
+   "line": 1216,
+   "src": true,
+   "why": [
+    "game",
+    "scoreWrites",
+    "readFileSync"
+   ]
+  },
+  {
+   "path": "\"última partida\" > \"placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98)\"",
+   "title": "\"alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)\"",
+   "line": 1325,
+   "src": true,
+   "why": [
+    "runtime",
+    "game"
+   ]
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico\"",
+   "line": 1380,
+   "src": true,
+   "why": [
+    "runtime",
+    "game"
+   ]
+  },
+  {
+   "path": "\"última partida\"",
+   "title": "\"diz há quantos dias foi, pelo calendário\"",
+   "line": 1405,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"só nove gravações chegam ao placar, e ninguém grava a meta, a tabela de pontos ou o jogo inteiro (de qualquer forma)\"",
+   "line": 1441,
+   "src": true,
+   "why": [
+    "rooted",
+    "scoreWrites",
+    "game",
+    "writes"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"ninguém guarda o jogo, o placar, a meta ou a tabela de pontos sob outro nome\"",
+   "line": 1462,
+   "src": true,
+   "why": [
+    "engine"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"nada executa texto como código, nada chega ao jogo por um nome montado, e todo temporizador recebe uma função\"",
+   "line": 1513,
+   "src": true,
+   "why": [
+    "engine",
+    "game"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"o fim da partida e o histórico seguem um só caminho: nove chamadas, uma gravação, sempre com o mesmo registro\"",
+   "line": 1577,
+   "src": true,
+   "why": [
+    "engine",
+    "game"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"a partida salva e o estado de quem assiste continuam fora da conta do placar\"",
+   "line": 1660,
+   "src": true,
+   "why": [
+    "game",
+    "engine"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"nenhum outro arquivo do cliente chama, troca ou imita o fim da partida, o histórico, o jogo ou a tabela de pontos\"",
+   "line": 1679,
+   "src": true,
+   "why": [
+    "readdirSync",
+    "readFileSync",
+    "game"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"o jogo não tem porta para trocar valor ou comportamento por baixo: reflexão, acessores, funções reatribuídas e embutidos\"",
+   "line": 1758,
+   "src": true,
+   "why": [
+    "engine",
+    "runtime",
+    "writes"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"as nove condições que encerram a partida, uma a uma, e a lista fechada de nomes usados sem declaração (uma letra trocada vira erro engolido)\"",
+   "line": 1835,
+   "src": true,
+   "why": [
+    "game",
+    "engine"
+   ]
+  },
+  {
+   "path": "\"o jogo lido pela árvore do analisador: as portas que o texto não enxerga\"",
+   "title": "\"o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas\"",
+   "line": 1888,
+   "src": true,
+   "why": [
+    "engine",
+    "game"
+   ]
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"o armazenamento do aparelho só é tocado por estes arquivos, cada um com a mesma quantidade de menções de hoje\"",
+   "line": 1987,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"nenhum arquivo do cliente usa reflexão, código como texto ou troca de protótipo; os poucos usos legítimos estão listados\"",
+   "line": 2004,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"nenhum arquivo do cliente monta um nome em tempo de execução para chegar a outro objeto, campo ou função\"",
+   "line": 2022,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"o Vale Quatro, a meta e o carregador do jogo: nada muda o que o motor compartilhado calcula, só de acordo com o navegador\"",
+   "line": 2051,
+   "src": true,
+   "why": [
+    "readFileSync"
+   ]
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"a Home só lê o aparelho e só escreve na tela: toda gravação do módulo, listada\"",
+   "line": 2084,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"o service worker só cuida de notificações: não intercepta nem reescreve nenhuma resposta, o jogo chega como está\"",
+   "line": 2125,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o resto do cliente e o que ele serve ao navegador: portas que mexeriam no jogo, no armazenamento ou no histórico\"",
+   "title": "\"a página e a marcação do jogo não têm script de fora nem botão que chame o jogo por baixo: o texto dos onclick, já decodificado\"",
+   "line": 2137,
+   "src": true,
+   "why": [
+    "readFileSync"
+   ]
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"até 30 dias atrás ainda conta; com 31 a data some\"",
+   "line": 2163,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão\"",
+   "line": 2170,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"o dia é o do calendário local do aparelho, não o de Greenwich (fusos a oeste e a leste)\"",
+   "line": 2196,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"diz quanto falta para a virada do dia, nunca menos de um segundo\"",
+   "line": 2226,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo\"",
+   "line": 2234,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'\"",
+   "line": 2250,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro\"",
+   "line": 2261,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"data da última partida\"",
+   "title": "\"partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado\"",
+   "line": 2272,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"visitante vê só o resumo do aparelho, sem cartão de perfil nem partida\"",
+   "line": 2285,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"visitante em aparelho sem partida, ou com perfil que não bate, não vê resumo\"",
+   "line": 2303,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"quem entrou não vê o resumo de visitante\"",
+   "line": 2310,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"quem entrou vê os números reais do aparelho\"",
+   "line": 2314,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"conta nova mostra zeros, sem partida inventada\"",
+   "line": 2330,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v\"",
+   "line": 2337,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial\"",
+   "line": 2355,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela\"",
+   "line": 2364,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"esconde tudo quando o guardado não bate com o que o jogo escreveu na tela\"",
+   "line": 2380,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"espaço em volta do que o jogo escreveu na tela não muda nada, e texto diferente esconde\"",
+   "line": 2390,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"escreve os números grandes com ponto e o singular certo\"",
+   "line": 2417,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"o ponto de milhar entra de três em três, em todos os grupos (999, 1.000, 12.345, 1.234.567)\"",
+   "line": 2433,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"concorda no singular: 1 vitória e 1 seguida\"",
+   "line": 2464,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"cumprimenta pelo primeiro nome e não quebra com nome estranho\"",
+   "line": 2492,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"não corta um emoji pela metade ao encurtar o nome\"",
+   "line": 2499,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"partida antiga aparece sem a data\"",
+   "line": 2511,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"uma última partida que o jogo não consegue produzir não aparece, e o resto do resumo continua (pelo modelo inteiro)\"",
+   "line": 2522,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"o que a Home pode mostrar\"",
+   "title": "\"partida com data impossível não aparece\"",
+   "line": 2554,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"escrever na tela\"",
+   "title": "\"mostra os blocos de quem entrou\"",
+   "line": 2563,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"escrever na tela\"",
+   "title": "\"esconde de novo quando a pessoa sai da conta\"",
+   "line": 2586,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"escrever na tela\"",
+   "title": "\"marca a derrota\"",
+   "line": 2602,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"escrever na tela\"",
+   "title": "\"não mostra bloco pela metade nem quebra quando falta nó\"",
+   "line": 2610,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"escrever na tela\"",
+   "title": "\"falta qualquer nó que o bloco precisa: o bloco inteiro some e nada dele é escrito pela metade\"",
+   "line": 2620,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"não lança erro sem raiz, sem navegador ou sem a Home\"",
+   "line": 2754,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"começa como visitante e mostra os números quando o jogo marca que alguém entrou\"",
+   "line": 2768,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"cada número vai para o seu próprio elemento, com valores todos diferentes\"",
+   "line": 2824,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"lê o aparelho de novo a cada desenho: a última partida e o perfil de agora, não os da instalação\"",
+   "line": 2868,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"ao voltar a aparecer, redesenha para o dia da última partida não ficar velho\"",
+   "line": 2902,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada\"",
+   "line": 2932,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo\"",
+   "line": 2967,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"depois de desligado não desenha mais nada\"",
+   "line": 3008,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"segue de pé e não mostra número quando o navegador bloqueia o armazenamento\"",
+   "line": 3029,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado\"",
+   "line": 3052,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo\"",
+   "line": 3068,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"nada guardado, com o navegador deixando ler, mostra o perfil inicial\"",
+   "line": 3088,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"leitura que passa a falhar depois esconde de novo o que estava na tela\"",
+   "line": 3102,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho\"",
+   "line": 3122,
+   "src": false,
+   "why": []
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"o código do módulo, lido pela árvore, só importa as constantes do jogo e só lê o armazenamento\"",
+   "line": 3167,
+   "src": true,
+   "why": [
+    "readFileSync"
+   ]
+  },
+  {
+   "path": "\"ligar na Home montada\"",
+   "title": "\"não grava, não fala com a rede e não mexe no navegador em caminho nenhum, nem quando a última partida é escondida\"",
+   "line": 3198,
+   "src": false,
+   "why": []
+  }
+ ],
+ "topLevelReadingSource": [
+  "readdirSync,readFileSync",
+  "runtime",
+  "scoreWrites",
+  "game",
+  "engine"
+ ],
+ "collisions": []
+}
