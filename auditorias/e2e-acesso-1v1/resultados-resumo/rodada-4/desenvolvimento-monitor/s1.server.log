@@ -1,0 +1,63 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3410/
+(node:1396) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: QLe5K8NkW_vOJvbrAAAB
+[Socket] Disconnected: QLe5K8NkW_vOJvbrAAAB from room none
+[Socket] Connected: WoqM7E84LAciDJ2oAAAD
+Sat, 05 Dec 2026 02:13:46 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/home/claude/e2e-wt/dist/index.js:10716:15
+[Socket] Disconnected: WoqM7E84LAciDJ2oAAAD from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Connected: nftsUI8awb5lN5ZhAAAF
+[Socket] Disconnected: nftsUI8awb5lN5ZhAAAF from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: sz8Fv-JkP1g1XHeZAAAH
+[Socket] Disconnected: sz8Fv-JkP1g1XHeZAAAH from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: fFSUNCLcL87h7H7TAAAJ
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: QlvpO4vf8p0TaaRoAAAL
+[Socket] Room FCMB created by Online 1
+[Socket] Online 2 joined room FCMB
+[Socket] Room FCMB now has 2 players - starting game...
+[startGame] code=FCMB, room exists=true, guestSocket=QlvpO4vf8p0TaaRoAAAL
+[startGame] Starting game in room FCMB
+[Socket] Disconnected: fFSUNCLcL87h7H7TAAAJ from room FCMB
+[Socket] Connected: _KGPNF13ha_RW7tAAAAN
+[Socket] Online 1 reconnected to room FCMB as p1
+[Socket] Disconnected: QlvpO4vf8p0TaaRoAAAL from room FCMB
+[Socket] Connected: uRXvj_3b0JdrWzpbAAAP
+[Socket] Online 2 reconnected to room FCMB as p2
+[Socket] Disconnected: _KGPNF13ha_RW7tAAAAN from room FCMB
+[Socket] Connected: cS4hAmFRpaPgW0_xAAAR
+[Socket] Online 1 reconnected to room FCMB as p1
+[Socket] Disconnected: uRXvj_3b0JdrWzpbAAAP from room FCMB
+[Socket] Connected: IxenopEtthO1XaxpAAAT
+[Socket] Online 2 reconnected to room FCMB as p2
+[Socket] Disconnected: cS4hAmFRpaPgW0_xAAAR from room FCMB
+[Socket] Disconnected: IxenopEtthO1XaxpAAAT from room none

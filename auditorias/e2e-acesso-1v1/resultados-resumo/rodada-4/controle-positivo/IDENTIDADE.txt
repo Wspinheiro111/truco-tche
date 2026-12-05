@@ -1,0 +1,8 @@
+Identidade do controle positivo (gravada depois, não é um LOTE-INICIO)
+rodado em 2026-12-05, depois do G3, entre 06:07Z e 06:10Z (resultados.jsonl; carga1min 0.22 e 0.88)
+comando: E2E_CONTROLE_POSITIVO=1 python3 auditorias/e2e-acesso-1v1/ferramentas/comparar.py --saida /tmp/arena/r4/e2e/controle-positivo --pares 1 --script scripts/e2e-acesso-1v1.py --lado main=/tmp/arena/side-main --lado integrado=/tmp/arena/side-int
+script sha256 (impresso no início da execução, 06:07Z): aeeb8893faa5cf0d08866cefd1031579929b0b488509ae5d5899f1bd490f4c58
+script sha256 (conferido de novo em 2026-12-05T10:33:46Z): aeeb8893faa5cf0d08866cefd1031579929b0b488509ae5d5899f1bd490f4c58
+último commit que tocou o script: ed6888a2db4ed551b17516b66b5395720533270b (2026-12-05T02:22:45+00:00); git status do script: sem modificação
+lados: main = 78f16dcb3952c277089c977082a300fed926b9df, integrado = c3e81ecf3d462937242699d1818d77fe04a86704 (mesmas pastas do G2; os dist/index.js não foram refeitos)
+nota: a identidade acima vem do git e do que a execução imprimiu, não de um LOTE-INICIO.txt; não foi gravado hash de dist/ nesta execução.
