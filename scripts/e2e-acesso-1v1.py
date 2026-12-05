@@ -596,6 +596,40 @@ def check_detector(browser, contexts, errors, blank=False):
     print(f"detector ({'página em branco' if blank else 'página do jogo'}) — entrou antes dos scripts da página; vê T1, T2, T3 e T4 nos casos "
           f"que as provocam, #og-won criado depois e trocado, e não dispara com avanço normal, empate nem mão nova; "
           f"limite mostrado: encolher e voltar na mesma tarefa não é visto: {got}", flush=True)
+    check_instrument_rules()
+
+
+def check_instrument_rules():
+    """Controle da conferência C17 (adendo da rodada 5): cada defeito de instrumento, montado à mão, tem de ser
+    acusado pela própria instrument_problems, e um carregamento sadio não pode ser acusado."""
+    sadio = {"boot": {"readyState": "loading", "scripts": 0}, "hooks": [{"conectado": False, "estadoAntes": False}],
+             "seen": {"state": 5, "result": 2}, "gravador": {"state": 5, "result": 2, "eventos": 7}}
+    casos = {"entrou tarde": ({"boot": {"readyState": "interactive", "scripts": 3}}, "não antes dos scripts"),
+             "sem gravador": ({"gravador": None}, "sem gravador"),
+             "não ligou socket": ({"hooks": []}, "não ligou socket nenhum"),
+             "ligou depois do estado": ({"hooks": [{"conectado": False, "estadoAntes": True}]}, "já tendo estado do jogo"),
+             "ligou socket conectado": ({"hooks": [{"conectado": True, "estadoAntes": False}]}, "já conectado"),
+             "perdeu game_state": ({"seen": {"state": 4, "result": 2}}, "monitor viu 4 game_state"),
+             "perdeu round_result": ({"seen": {"state": 5, "result": 1}}, "e 1 round_result")}
+    if instrument_problems("controle", [sadio]):
+        raise AssertionError(f"[instrumento] a conferência C17 acusou um carregamento sadio: {instrument_problems('controle', [sadio])}")
+    for nome, (troca, trecho) in casos.items():
+        got = instrument_problems("controle", [{**sadio, **troca}])
+        if len(got) != 1 or trecho not in got[0]:
+            raise AssertionError(f"[instrumento] a conferência C17 não acusou '{nome}' como devia: {got}")
+    print(f"conferência do instrumento (C17) — acusa os {len(casos)} defeitos montados à mão ({', '.join(casos)}) e não acusa o carregamento sadio", flush=True)
+
+
+def instrument_counts(monitors):
+    """Os números que a conferência C17 comparou, para ficarem no log (adendo da rodada 5)."""
+    out = []
+    for who, mon in zip(("anfitrião", "convidado"), monitors):
+        for n, inst in enumerate((mon or {}).get("instancias") or [], 1):
+            boot, seen, rec, hooks = inst.get("boot") or {}, inst.get("seen") or {}, inst.get("gravador") or {}, inst.get("hooks") or []
+            out.append(f"{who}, carregamento {n}: entrou com o documento em {boot.get('readyState')!r} e {boot.get('scripts')} script(s); "
+                       f"{len(hooks)} socket(s) ligado(s), {sum(1 for h in hooks if not h.get('conectado'))} antes de conectar; "
+                       f"game_state monitor {seen.get('state')} / gravador {rec.get('state')}; round_result monitor {seen.get('result')} / gravador {rec.get('result')}")
+    return out
 
 
 def settle(page, snap, label):
@@ -686,7 +720,10 @@ def check_online_1v1(browser, contexts, errors):
         _online_1v1(browser, contexts, errors, pages)
     except Exception as exc:
         failure = exc
-    transient, dead, provoked = summarize_monitor(read_monitor(pages))
+    monitors = read_monitor(pages)
+    transient, dead, provoked = summarize_monitor(monitors)
+    for line in instrument_counts(monitors):
+        print(f"1v1 — instrumento: {line}", flush=True)
     # O monitor só vale se estava vivo. Um instrumento morto é falha, não "nenhuma ocorrência".
     # Se a partida nem chegou ao fim, os contadores podem estar zerados por isso; só acusa instrumento morto
     # quando o resto do passo terminou sem falha.
