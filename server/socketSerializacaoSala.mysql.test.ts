@@ -17,7 +17,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { activeOnlineGames, onlineRooms, users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import * as db from "./db";
-import { __rooms, __teamRooms, initSocketServer } from "./socketServer";
+import * as engine from "../shared/gameEngine";
+import { __rooms, __socketToRoom, __teamRooms, initSocketServer } from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
 
 const TAG = `ser-${Date.now()}`.slice(0, 20);
@@ -95,8 +96,18 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     return { client, userId: row.insertId, states, last: () => states[states.length - 1] };
   }
 
-  /** Uma partida 1×1 começada (cada jogador com 3 cartas) e quem está na vez. */
-  async function openMatch() {
+  /**
+   * Uma partida 1×1 começada (cada jogador com 3 cartas) e quem está na vez. Com `deckSeed`, a
+   * primeira mão sai de um baralho fixo (P3-23-14): o Envido só existe se ninguém tem Flor, e com
+   * o baralho do servidor (aleatório) uma Flor aparece em cerca de 1 mão em 10. A semente 1 não dá
+   * Flor a ninguém (conferido abaixo, em toda execução).
+   */
+  async function openMatch(options: { deckSeed?: number; withFlor?: boolean } = {}) {
+    if (options.deckSeed !== undefined) {
+      const deal = engine.dealHand;
+      const seed = options.deckSeed;
+      vi.spyOn(engine, "dealHand").mockImplementationOnce(state => deal(state, engine.makeDeckSeeded(seed)));
+    }
     const host = await newPlayer("anfitrião");
     const guest = await newPlayer("convidado");
     const created = await host.client.timeout(6000).emitWithAck("create_room", { mode: "1v1" });
@@ -111,6 +122,14 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(guest.last()?.myHand).toHaveLength(3);
     const first = host.last().turn === host.last().myRole ? host : guest;
     const second = first === host ? guest : host;
+    if (options.deckSeed !== undefined) {
+      // A primeira mão é mesmo a do baralho fixo, e ninguém tem Flor nela.
+      const dealt = __rooms.get(code)!.state!;
+      if (!options.withFlor) expect(dealt.hasFlor).toEqual({ p1: false, p2: false });
+      else expect(dealt.hasFlor.p1 || dealt.hasFlor.p2).toBe(true);
+      const expected = engine.dealHand(dealt, engine.makeDeckSeeded(options.deckSeed));
+      expect(dealt.hands).toEqual(expected.hands);
+    }
     return { code, first, second };
   }
 
@@ -130,7 +149,10 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
       return original(roomCode, expectedVersion, patch);
     });
     const firstAck = first.run();
-    await gate.reached;
+    // Se a primeira ação for recusada sem gravar (regra do jogo), o portão nunca seria alcançado e o
+    // teste esperaria até estourar o tempo (P3-23-14): falha na hora, com a resposta do servidor.
+    const reached = await Promise.race([gate.reached.then(() => true), firstAck.then(() => false)]);
+    if (!reached) throw new Error(`a primeira ação respondeu sem gravar: ${JSON.stringify(await firstAck)}`);
     const secondAck = second();
     // A segunda ação chega enquanto a primeira ainda grava. Dá tempo de o servidor processá-la
     // (se ele processa em paralelo, ela já terá tentado gravar).
@@ -165,7 +187,8 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     ["Truco e depois aceitar o Truco", "call_truco", "accept_truco", () => ({}), () => ({}), (id: string) => id === "call_truco"],
     ["Envido e depois recusar o Envido", "call_envido", "refuse_envido", () => ({ action: "envido" }), () => ({}), (id: string) => id.startsWith("call_envido:")],
   ])("outra ação da mesma sala, mesmo mecanismo: %s", async (_label, firstEvent, secondEvent, firstData, secondData, matches) => {
-    const { code, first, second } = await openMatch();
+    // Baralho fixo nos três casos: o Envido não depende da sorte de ninguém ter Flor (P3-23-14).
+    const { code, first, second } = await openMatch({ deckSeed: 1 });
     const result = await raceTwoActions(
       code,
       { run: () => first.client.timeout(10000).emitWithAck(firstEvent, firstData(first)), eventId: matches },
@@ -175,6 +198,20 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(result.first).toEqual({ ok: true });
     expect(result.second).toEqual({ ok: true });
     expect((await snapshot(code)).version).toBe(3);
+  });
+
+  it("P3-23-14: a causa do tempo esgotado antigo: com Flor na mão o Envido é recusado sem gravar, e a corrida falha na hora", async () => {
+    // Semente 19: o jogador p2 tem Flor (≈9,4% das mãos têm Flor de alguém; medido em 20.000 sementes).
+    const { code, first, second } = await openMatch({ deckSeed: 19, withFlor: true });
+    const started = Date.now();
+    await expect(raceTwoActions(
+      code,
+      { run: () => first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" }), eventId: id => id.startsWith("call_envido:") },
+      () => second.client.timeout(10000).emitWithAck("refuse_envido", {}),
+    )).rejects.toThrow(/a primeira ação respondeu sem gravar: .*Flor has priority over envido/);
+    // Antes, o teste esperava o portão até estourar os 5 s; agora a falha é imediata e explicada.
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect((await snapshot(code)).version).toBe(1);
   });
 
   it("sincronização com uma leitura velha do banco não devolve a sala a um estado antigo", async () => {
@@ -465,6 +502,150 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     await sleep(200);
     players.forEach((player, index) => expect(player.states.slice(counts[index]).every(state => state.table.length === 0)).toBe(true));
     expect(await turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: card })).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(before + 1);
+  });
+
+  // ── P2-23-03: identidade do vínculo socket/mesa (A→B→A) ──
+  it("P2-23-03: ação enfileirada na mesa A não roda depois de o socket ir para B e voltar para A (A→B→A)", async () => {
+    const { code, first, second } = await openMatch();
+    const gate = makeGate(id => id.startsWith("play_card:"));
+    const original = db.updateActiveOnlineGame;
+    const writes: string[] = [];
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code) writes.push(String(patch.lastEventId));
+      if (roomCode === code && gate.matches(String(patch.lastEventId)) && gate.claim()) await gate.wait();
+      return original(roomCode, expectedVersion, patch);
+    });
+    const firstCard = first.last().myHand[0].id;
+    const firstAck = first.client.timeout(10000).emitWithAck("play_card", { cardId: firstCard });
+    await gate.reached;
+    // Na fila da mesa A, atrás da gravação parada: o Truco do adversário.
+    const queued = second.client.timeout(10000).emitWithAck("call_truco", {});
+    await sleep(100);
+    // Enquanto espera, o vínculo do socket vai para outra mesa e volta para a mesma A.
+    const socketId = second.client.id!;
+    __socketToRoom.set(socketId, "OUTRA");
+    __socketToRoom.set(socketId, code);
+    gate.open();
+    expect(await firstAck).toEqual({ ok: true });
+    expect(await queued).toEqual({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
+    expect(writes.filter(id => id === "call_truco")).toHaveLength(0);
+    // Sem trava presa (nada de impasse): o vínculo novo age normalmente na mesma mesa.
+    expect(await second.client.timeout(10000).emitWithAck("play_card", { cardId: second.last().myHand[0].id })).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(3);
+  });
+
+  it("P2-23-03: regravar o mesmo vínculo (sincronização) não cancela a ação legítima que já esperava na fila", async () => {
+    const { code, first, second } = await openMatch();
+    const gate = makeGate(id => id.startsWith("play_card:"));
+    const original = db.updateActiveOnlineGame;
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code && gate.matches(String(patch.lastEventId)) && gate.claim()) await gate.wait();
+      return original(roomCode, expectedVersion, patch);
+    });
+    const firstAck = first.client.timeout(10000).emitWithAck("play_card", { cardId: first.last().myHand[0].id });
+    await gate.reached;
+    const replyCard = second.last().myHand[0].id;
+    const queued = second.client.timeout(10000).emitWithAck("play_card", { cardId: replyCard });
+    await sleep(100);
+    __socketToRoom.set(second.client.id!, code);
+    gate.open();
+    expect(await firstAck).toEqual({ ok: true });
+    expect(await queued).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(3);
+  });
+
+  // ── P2-23-02: sincronização completa (equipes e trios, cliente novo, concorrência) ──
+  /** Segura a primeira leitura do snapshot do usuário (a leitura feita antes da fila da sincronização). */
+  function holdFirstUserRead(userId: number) {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let started!: () => void;
+    const reading = new Promise<void>(resolve => { started = resolve; });
+    const original = db.getActiveOnlineGameForUser;
+    let claimed = false;
+    vi.spyOn(db, "getActiveOnlineGameForUser").mockImplementation(async id => {
+      const row = await original(id);
+      if (id === userId && !claimed) { claimed = true; started(); await held; }
+      return row;
+    });
+    return { release, reading };
+  }
+
+  it("P2-23-02 duplas: sincronização com leitura velha não regride a memória nem a tela, e a voz sai só da versão adotada", async () => {
+    const { code, players, turn } = await openTeamMatch();
+    const before = (await snapshot(code)).version;
+    const late = players.find(player => player !== turn)!;
+    const hold = holdFirstUserRead(late.userId);
+    const voices = collect(late.client, "negotiation_voice");
+    const sync = late.client.timeout(10000).emitWithAck("sync_game_state", { roomCode: code });
+    await hold.reading;
+    expect(await turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: turn.last().myHand[0].id })).toEqual({ ok: true });
+    const seen = late.states.length;
+    hold.release();
+    const ack = await sync;
+    expect(ack).toEqual({ ok: true, version: before + 1 });
+    await sleep(200);
+    const delivered = late.states.slice(seen);
+    expect(delivered.length).toBeGreaterThan(0);
+    for (const state of delivered) {
+      expect(state.version).toBe(before + 1);
+      expect(state.table).toHaveLength(1);
+    }
+    expect(teamMemory(code).snapshotVersion).toBe(before + 1);
+    expect(voices).toHaveLength(0);
+  });
+
+  it("P2-23-02 trios: seis sincronizações concorrentes durante uma jogada e um cliente novo do mesmo jogador ficam na mesma versão do banco", async () => {
+    const host = await newPlayer("trio-1");
+    const created = await host.client.timeout(6000).emitWithAck("create_in_person_table", { mode: "3v3" });
+    expect(created?.success).toBe(true);
+    const code = created.code as string;
+    roomCodes.push(code);
+    const players = [host];
+    for (let index = 2; index <= 6; index++) {
+      const other = await newPlayer(`trio-${index}`);
+      expect((await other.client.timeout(6000).emitWithAck("join_room", { code, inPersonToken: created.inviteToken }))?.success).toBe(true);
+      players.push(other);
+    }
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && !players.every(player => player.last()?.myHand?.length === 3)) await sleep(50);
+    for (const player of players) expect(player.last()?.myHand).toHaveLength(3);
+    const turn = players.find(player => player.last().turn === player.last().myRole)!;
+    const before = (await snapshot(code)).version;
+    // A jogada segura a gravação; as seis sincronizações chegam juntas e esperam na fila da mesa.
+    const gate = makeGate(id => id.startsWith("team_play_card:"));
+    const original = db.updateActiveOnlineGame;
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code && gate.matches(String(patch.lastEventId)) && gate.claim()) await gate.wait();
+      return original(roomCode, expectedVersion, patch);
+    });
+    const play = turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: turn.last().myHand[0].id });
+    await gate.reached;
+    const syncs = players.map(player => player.client.timeout(10000).emitWithAck("sync_game_state", { roomCode: code }));
+    await sleep(200);
+    gate.open();
+    expect(await play).toEqual({ ok: true });
+    for (const ack of await Promise.all(syncs)) expect(ack).toEqual({ ok: true, version: before + 1 });
+    await sleep(200);
+    for (const player of players) {
+      const versions = player.states.map(state => state.version as number);
+      expect([...versions].sort((a, b) => a - b)).toEqual(versions);
+      expect(player.last().version).toBe(before + 1);
+      expect(player.last().table).toHaveLength(1);
+    }
+    // Um cliente novo do mesmo jogador (outra conexão) reconecta e recebe a mesma versão.
+    const fresh = connectClient(url, { path: "/api/socketio", transports: ["websocket"], forceNew: true, reconnection: false });
+    clients.push(fresh);
+    await new Promise<void>(resolve => fresh.on("connect", () => resolve()));
+    expect((await fresh.timeout(6000).emitWithAck("auth", { userId: players[3].userId, userName: "Jogador trio-4" }))?.success).toBe(true);
+    const freshStates: View[] = [];
+    fresh.on("game_state", (state: View) => freshStates.push(state));
+    const reconnected = await fresh.timeout(10000).emitWithAck("reconnect_game", {});
+    expect(reconnected).toMatchObject({ success: true, roomCode: code, teamGame: true, version: before + 1 });
+    await sleep(200);
+    expect(freshStates.at(-1)?.version).toBe(before + 1);
+    expect(__teamRooms.get(code)!.participants.get(players[3].last().myRole as never)?.socketId).toBe(fresh.id);
     expect((await snapshot(code)).version).toBe(before + 1);
   });
 

@@ -26,6 +26,7 @@ import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload }
 import { asSocketError, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
 import { roomTasks, type RoomTaskController } from "./roomTasks";
 import { withRoomLock } from "./roomLock";
+import { SocketBindings } from "./socketBindings";
 import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
@@ -125,7 +126,8 @@ export { rooms as __rooms };
 const teamRooms = new Map<string, TeamRoomData>();
 const matchmakingQueue: { socketId: string; userId: number; userName: string; mode: string }[] = [];
 export { teamRooms as __teamRooms };
-const socketToRoom = new Map<string, string>(); // socketId -> roomCode
+const socketToRoom = new SocketBindings(); // socketId -> roomCode, com a marca de cada vínculo (P2-23-03)
+export { socketToRoom as __socketToRoom };
 
 /**
  * Uma ação da sala por vez (ver roomLock.ts): a trava da sala do socket, tomada na entrada do
@@ -136,8 +138,10 @@ function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefin
   // O vínculo da sala é lido na chegada (define a fila) e conferido de novo ao entrar na trava:
   // se o socket mudou de mesa enquanto esperava, a ação de outra mesa não roda sob esta trava.
   const code = socketToRoom.get(socketId);
+  const mark = socketToRoom.mark(socketId);
   return withRoomLock(code, async () => {
-    if (socketToRoom.get(socketId) !== code) {
+    // Mesma mesa e mesmo vínculo: uma ida e volta (A→B→A) enquanto a ação esperava também cancela.
+    if (socketToRoom.get(socketId) !== code || socketToRoom.mark(socketId) !== mark) {
       cb?.({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
       return undefined;
     }
@@ -2308,6 +2312,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (!room || !room.state) {
           const snapshot = await snapshotForUser(userId);
           if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
+          // A reconexão age só na mesa cuja trava tem: se a partida ativa do jogador é outra
+          // (mudou enquanto esperava a vez), não age nela com a trava errada (P2-23-03).
+          if (lockCode !== undefined && snapshot.roomCode !== lockCode) return cb?.({ error: "A sua mesa mudou; tente reconectar de novo." });
           if (JSON.parse(snapshot.stateJson).kind === "team") {
             const seat = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
             if (!seat) return cb?.({ error: "Partida por equipes indisponível" });
@@ -2452,9 +2459,17 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // A partir daqui a sincronização mexe no estado da sala: entra na fila da sala, como as
       // jogadas, e nunca devolve a sala a uma versão mais antiga que a da memória (a leitura
       // do banco acima pode ter ficado velha enquanto uma jogada gravava).
-      return withRoomLock(snapshot.roomCode, async () => {
+      const lockedSnapshot = snapshot;
+      return withRoomLock(lockedSnapshot.roomCode, async () => {
       // Sincronização durante a recuperação de uma gravação sem confirmação: nada da memória sai.
-      if (!await trustRoomMemory(snapshot.roomCode)) return cb?.({ error: ROOM_STORE_UNCONFIRMED });
+      if (!await trustRoomMemory(lockedSnapshot.roomCode)) return cb?.({ error: ROOM_STORE_UNCONFIRMED });
+      // P2-23-02/03: o estado usado é lido de novo com a trava, e tem de ser da mesma mesa da trava.
+      // A leitura feita antes da fila pode estar velha (uma jogada gravou enquanto esperava) ou ser de
+      // outra mesa (a partida ativa do jogador mudou): nenhuma das duas mexe na memória nem na tela.
+      const snapshot = await snapshotForUser(user.userId);
+      if (!snapshot || snapshot.status !== "active" || snapshot.roomCode !== lockedSnapshot.roomCode) {
+        return cb?.({ error: "A sua mesa mudou; sincronize de novo." });
+      }
       // O anúncio de negociação só sai para a versão que a sala adotou de fato, e depois da adoção:
       // uma leitura feita antes da trava, ou uma versão mais nova na memória, não produz voz antiga.
       const emitVoiceFor = (version: number | null, trucoLevel: number) => {
