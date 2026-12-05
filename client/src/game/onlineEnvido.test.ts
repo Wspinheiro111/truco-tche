@@ -18,7 +18,7 @@ type FakeNode = {
 };
 
 function load(state: Record<string, unknown> | null, extra: Record<string, unknown> = {}) {
-  const start = runtime.indexOf("function showOnlineEnvidoModal(data)");
+  const start = runtime.indexOf("function showOnlineEnvidoModal(");
   const end = runtime.indexOf("// ── Chat ──", start);
   expect(start).toBeGreaterThan(-1);
   expect(end).toBeGreaterThan(start);
@@ -48,6 +48,12 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
   };
   vm.createContext(context);
   vm.runInContext(runtime.slice(start, end), context);
+  // A volta da negociação depois de recarregar ou reconectar (fica em outro trecho do runtime).
+  const restoreStart = runtime.indexOf("function restorePendingOnlineNegotiation(state)");
+  const restoreEnd = runtime.indexOf("// ── Socket.io Connection ──", restoreStart);
+  expect(restoreStart).toBeGreaterThan(-1);
+  expect(restoreEnd).toBeGreaterThan(restoreStart);
+  vm.runInContext(runtime.slice(restoreStart, restoreEnd), context);
   const call = (fn: string, ...args: unknown[]) => (vm.runInContext(fn, context) as (...a: unknown[]) => unknown)(...args);
   return { call, nodes, inserted, context };
 }
@@ -80,6 +86,26 @@ describe("pedido de Envido na mesa online", () => {
     });
     expect(call("onlineMyEnvidoPoints", state)).toBe(33);
     expect(call("onlineMyEnvidoPoints", null)).toBeNull();
+  });
+
+  it("na volta depois de recarregar ou reconectar, os pontos saem do estado que acabou de chegar", () => {
+    // O game_state chama restorePendingOnlineNegotiation antes de guardar o estado novo em
+    // sioGameState: depois de recarregar ele é null; depois de reconectar, é o de antes.
+    const incoming = myState({
+      phase: "envido_neg", turn: "p2", envidoChain: ["envido"], envidoBet: 2, envidoCaller: "p1",
+      names: { p1: "William", p2: "Will" },
+    });
+    const refreshed = load(null);
+    refreshed.call("restorePendingOnlineNegotiation", incoming);
+    expect(refreshed.nodes.get("m-online-envido")!.html).toContain("Seus pontos de envido: <strong>33</strong>");
+
+    const previousHand = myState({ myHand: [card(1, "Espadas"), card(5, "Bastos"), card(3, "Copas")] });
+    const reconnected = load(previousHand);
+    expect(reconnected.call("onlineMyEnvidoPoints", previousHand)).not.toBe(33);
+    reconnected.call("restorePendingOnlineNegotiation", incoming);
+    const modal = reconnected.nodes.get("m-online-envido")!;
+    expect(modal.html).toContain("Seus pontos de envido: <strong>33</strong>");
+    expect(modal.html).toContain("William");
   });
 
   it("a Flor continua com o painel de antes (sem fundo novo nem pontos)", () => {

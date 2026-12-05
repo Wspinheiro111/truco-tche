@@ -6085,7 +6085,7 @@ function restorePendingOnlineNegotiation(state) {
       action: (state.envidoChain || []).slice(-1)[0] || 'envido',
       bet: state.envidoBet,
       callerName: callerName(state.envidoCaller),
-    });
+    }, state);
   }
   if (state.phase === 'flor_neg' && !document.getElementById('m-online-flor')) {
     showOnlineFlorModal({
@@ -8981,9 +8981,12 @@ function respondToOnlineBid(modalId, action, payload = {}) {
   });
 }
 
-function showOnlineEnvidoModal(data) {
+// `state` é o estado da mesa de onde saem os pontos. Na volta depois de recarregar ou
+// reconectar, restorePendingOnlineNegotiation passa o estado que acabou de chegar, porque
+// o sioGameState ainda é o antigo (ou nenhum) nesse momento.
+function showOnlineEnvidoModal(data, state = sioGameState) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
-  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(sioGameState) });
+  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state) });
 }
 
 // O painel do Envido e o resultado ficam sobre o pano, com a mesa visível em volta
