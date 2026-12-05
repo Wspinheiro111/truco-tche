@@ -9,7 +9,7 @@ invalid = [r for r in rows if r.get("invalida")]
 rows = [r for r in rows if not r.get("invalida")]
 sides = sys.argv[2:4] if len(sys.argv) >= 4 else sorted({r["lado"] for r in rows})
 A, B = sides
-STEPS = ("acesso e Gauchão", "carta sem imagem", "online 1×1")
+STEPS = ("detector transitório", "acesso e Gauchão", "carta sem imagem", "online 1×1")
 
 
 def wilson(k, n, z=1.96):
@@ -44,6 +44,8 @@ print(f"Pares completos: {len(pairs)} (execuções válidas: {len(rows)}). Execu
 incomplete = sorted({r["par"] for r in rows} - set(pairs))
 if incomplete:
     print(f"ATENÇÃO: pares sem as duas execuções válidas: {incomplete}.\n")
+# Passos que as execuções antigas (rodadas 2 e 3) não têm: só entram na tabela se algum registro os tem.
+STEPS = tuple(st for st in STEPS if any(st in r["passos"] for r in rows))
 print("| Lado | Execuções | Passou inteira | " + " | ".join(STEPS) + " |")
 print("|---|---|---|" + "---|" * len(STEPS))
 for s in sides:
@@ -63,6 +65,22 @@ print(f"\nPares: ambos passaram / só {A} passou ({B} falhou) / só {B} passou (
 print(f"| Medida | ambos | só {A} | só {B} | nenhum | p |")
 print("|---|---|---|---|---|---|")
 paired("execução inteira", lambda r: r["passou"])
+
+
+def has_type(r, wanted):
+    """A execução tem alguma falha da família `wanted` (transitoria) ou, com wanted=None, alguma que NÃO é só transitória."""
+    for f in r["falhas"]:
+        kinds = f.get("tipos")
+        if wanted == "transitoria" and kinds and "transitoria" in kinds:
+            return True
+        if wanted is None and (not kinds or any(k != "transitoria" for k in kinds)):
+            return True
+    return False
+
+
+if all(r.get("tiposDisponiveis") for r in rows):
+    paired("só estado final e o resto (ignora o monitor transitório)", lambda r: not has_type(r, None))
+    paired("só inconsistência transitória (monitor e etiquetas logo após o resultado)", lambda r: not has_type(r, "transitoria"))
 for st in STEPS:
     paired(st, lambda r, st=st: r["passos"][st])
 print("\nOrdem (quem rodou primeiro no par): ímpares = " + A + " primeiro; pares = " + B + " primeiro.")
@@ -78,6 +96,18 @@ for r in rows:
         cats[(f["categoria"], r["lado"])] += 1
 for c in sorted({c for c, _ in cats}):
     print(f"| {c} | {cats[(c, A)]} | {cats[(c, B)]} |")
+print("\nFalhas por tipo (uma execução pode ter mais de um; sem tipo = script de antes da rodada 4 ou passo que não é o 1×1):\n")
+print("| Tipo | " + A + " | " + B + " |\n|---|---|---|")
+kinds = Counter()
+for r in rows:
+    for f in r["falhas"]:
+        for k in (f.get("tipos") or ["(sem tipo)"]):
+            kinds[(k, r["lado"])] += 1
+for k in sorted({k for k, _ in kinds}):
+    print(f"| {k} | {kinds[(k, A)]} | {kinds[(k, B)]} |")
+warn = {s_: sum(r.get("avisosTransitorios", 0) for r in rows if r["lado"] == s_) for s_ in sides}
+if any(warn.values()):
+    print(f"\nAvisos transitórios (E2E_TRANSITORIO=aviso; não contam como falha): {warn}")
 secs = sorted(r["segundos"] for r in rows if r["passou"])
 if secs:
     print(f"\nDuração das execuções que passaram: mediana {secs[len(secs) // 2]} s, mínimo {secs[0]} s, máximo {secs[-1]} s.")

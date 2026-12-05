@@ -36,7 +36,14 @@ assert len(SIDES) == 2, "dois lados"
 CA = os.environ.get("CA_PEM", "/tmp/claude-0/ca.pem")
 CHROMIUM = os.environ.get("CHROMIUM_PATH", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome")
 os.makedirs(f"{args.saida}/registros", exist_ok=True)
-STEP_NAMES = ("acesso e Gauchão", "carta sem imagem", "online 1×1")
+STEP_NAMES = ("detector transitório", "acesso e Gauchão", "carta sem imagem", "online 1×1")
+# Etiquetas que o script põe no começo de cada falha do "online 1×1" (rodada 4): de que família é a verificação.
+TIPOS = (("[inconsistência transitória]", "transitoria"), ("[estado final]", "estado-final"),
+         ("[funcional]", "funcional"), ("[instrumento]", "instrumento"))
+
+
+def tipos(message):
+    return [nome for tag, nome in TIPOS if tag in message]
 
 
 def mysql(sql):
@@ -54,6 +61,8 @@ def clone_schema(db):
 
 def categorize(step, message):
     m = message
+    if step == "detector transitório":
+        return "detector-instrumento"
     if step == "carta sem imagem":
         return "carta-sem-imagem"
     if step == "online 1×1":
@@ -65,6 +74,8 @@ def categorize(step, message):
         if "tempo esgotado" in m: return "1v1-tempo-esgotado"
         if "resultado final" in m or "placar" in m: return "1v1-resultado-final"
         if "Timeout" in m: return "1v1-espera-esgotada"
+        if "[inconsistência transitória]" in m: return "1v1-transitoria-monitor"
+        if "[instrumento]" in m: return "1v1-instrumento"
         return "1v1-outro"
     return "acesso-outro"
 
@@ -108,12 +119,14 @@ def run_once(side, folder, script, pair, position):
     text = open(out_path, errors="replace").read()
     failed = {}
     for line in text.splitlines():
-        m = re.match(r"^(acesso e Gauchão|carta sem imagem|online 1×1) — FALHOU: (.*)$", line)
+        m = re.match(r"^(detector transitório|acesso e Gauchão|carta sem imagem|online 1×1) — FALHOU: (.*)$", line)
         if m:
             failed[m.group(1)] = m.group(2)
     r["passos"] = {name: (name not in failed) for name in STEP_NAMES}
     r["passou"] = code == 0 and not failed
-    r["falhas"] = [{"passo": k, "categoria": categorize(k, v), "mensagem": v[:1200]} for k, v in failed.items()]
+    r["falhas"] = [{"passo": k, "categoria": categorize(k, v), "tipos": tipos(v), "mensagem": v[:1200]} for k, v in failed.items()]
+    r["tiposDisponiveis"] = True  # a partir da rodada 4 cada falha carrega os tipos; os resumos de antes não os têm
+    r["avisosTransitorios"] = sum(1 for l in text.splitlines() if "AVISO transitório" in l)
     if not r["passou"] and not failed:
         r["falhas"] = [{"passo": "(execução)", "categoria": str(code), "mensagem": " | ".join(l.strip()[:160] for l in text.splitlines()[-4:])}]
     os.killpg(os.getpgid(srv.pid), signal.SIGTERM)
