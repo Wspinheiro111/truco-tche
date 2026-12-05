@@ -59,7 +59,7 @@ interface RoomData {
   spectators: Set<string>;
   tournamentId: number | null;
   // Reconnection support
-  disconnectedPlayers: Map<Player, { userId: number; userName: string; disconnectedAt: number; timer: ReturnType<typeof setTimeout> }>;
+  disconnectedPlayers: Map<Player, { userId: number; userName: string; disconnectedAt: number; timer: ReturnType<typeof setTimeout>; extended?: boolean }>;
   // Waiting timeout (auto-close if no guest joins)
   waitingTimer: ReturnType<typeof setTimeout> | null;
   waitingStartedAt: number;
@@ -399,7 +399,13 @@ export function canJoinPrivateRoom(isPrivate: boolean, privateInviteeId: number 
   return !isPrivate || privateInviteeId === userId;
 }
 
-const RECONNECT_GRACE_MS = 30_000; // 30 seconds grace period
+let RECONNECT_GRACE_MS = 30_000; // 30 seconds grace period
+let WALKOVER_RETRY_MS = 5_000; // nova tentativa do W.O. quando o fim não pôde ser gravado
+/** Só para testes: encurta o prazo de reconexão e a nova tentativa do W.O. `null` volta ao normal. */
+export function configureWalkoverForTests(options: { graceMs: number; retryMs: number } | null) {
+  RECONNECT_GRACE_MS = options?.graceMs ?? 30_000;
+  WALKOVER_RETRY_MS = options?.retryMs ?? 5_000;
+}
 const ROOM_WAIT_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes waiting for opponent
 const TOURNAMENT_REGISTER_TIMEOUT_MS = 30 * 60 * 1000; // 30 minutes max in registering state
 const TURN_TIMEOUT_MS = ENGINE_TURN_TIMEOUT_MS; // shared 30-second AFK limit
@@ -2306,6 +2312,15 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // Uma ação da sala por vez (roomLock.ts). Em Autoscale a sala pode estar só no banco
       // (outra instância): a trava é a da sala do snapshot ativo do jogador.
       const knownCode = userToRoom.get(userId);
+      // Quem tenta voltar não perde por W.O. só porque a reconexão foi recusada (fila cheia ou
+      // memória sem confirmação): a primeira tentativa dentro do prazo o reinicia, uma vez só.
+      const arrivalRoom = knownCode ? rooms.get(knownCode) : undefined;
+      const arrivalRole: Player | null = arrivalRoom?.userMap.p1 === userId ? "p1" : arrivalRoom?.userMap.p2 === userId ? "p2" : null;
+      const held = arrivalRoom && arrivalRole ? arrivalRoom.disconnectedPlayers.get(arrivalRole) : undefined;
+      if (arrivalRoom && arrivalRole && held && !held.extended) {
+        clearTimeout(held.timer);
+        armWalkover(io, arrivalRoom, arrivalRole, held.userId, held.userName, held.disconnectedAt, RECONNECT_GRACE_MS, true);
+      }
       const lockCode = knownCode && rooms.get(knownCode)?.state ? knownCode : (await snapshotForUser(userId))?.roomCode ?? knownCode;
       return admitted(cb, withRoomLock(lockCode, async () => {
         // Identidade da sala: a trava é a da mesa lida ao chegar. Se o jogador foi para outra mesa
@@ -2563,35 +2578,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
               });
 
               // Schedule walkover after grace period
-              const disconnectedAt = Date.now();
-              const timer = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, () => withRoomLock(room.code, async () => {
-                const stillDisconnected = room.disconnectedPlayers.has(player);
-                if (stillDisconnected && room.state && room.state.phase !== "game_over") {
-                  const persisted = await getActiveOnlineGameByRoom(roomCode);
-                  const reconnectedAt = player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt;
-                  const reconnectedElsewhere = Boolean(
-                    persisted?.status === "active" &&
-                    reconnectedAt &&
-                    new Date(reconnectedAt).getTime() >= Math.floor(disconnectedAt / 1_000) * 1_000,
-                  );
-                  if (reconnectedElsewhere) {
-                    room.state = JSON.parse(persisted!.stateJson) as GameState;
-                    room.snapshotVersion = persisted!.version;
-                    room.disconnectedPlayers.delete(player);
-                    return;
-                  }
-                  const winner: Player = player === "p1" ? "p2" : "p1";
-                  io.to(roomCode).emit("opponent_disconnected", { roomCode,
-                    winnerName: room.nameMap[winner],
-                  });
-                  await endOnlineGame(io, room, winner, true);
-                  room.disconnectedPlayers.delete(player);
-                  userToRoom.delete(userId);
-                  socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
-                }
-              }, { label: "reconnect_grace" })), RECONNECT_GRACE_MS);
-
-              room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt: Date.now(), timer });
+              armWalkover(io, room, player, userId, userName, Date.now());
               userToRoom.set(userId, roomCode); // keep mapping for reconnection
             }
           }
@@ -3464,6 +3451,63 @@ function emitGameState(io: Server, room: RoomData) {
  * resultado pelo controlador da sala, que tenta de novo se o banco falhar. Lança se o
  * snapshot final não puder ser gravado; devolve false se outra instância mudou a sala.
  */
+/**
+ * Prazo de reconexão do 1x1 (rodada 3). Passado o prazo com o jogador fora, a partida acaba por
+ * W.O. Voltar (reconnect_game ou sincronização) cancela o W.O.; quem já tem socket vivo no
+ * assento não perde. O W.O. só é anunciado depois de gravado; se a gravação não for confirmada,
+ * nada é anunciado e uma nova tentativa é marcada.
+ */
+function armWalkover(
+  io: Server, room: RoomData, player: Player, userId: number, userName: string,
+  disconnectedAt: number, delayMs = RECONNECT_GRACE_MS, extended = false,
+) {
+  const roomCode = room.code;
+  const timer: ReturnType<typeof setTimeout> = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, () => withRoomLock(roomCode, async () => {
+    const pending = room.disconnectedPlayers.get(player);
+    // Prazo trocado ou cancelado enquanto esperava a vez na fila: este não vale mais.
+    if (!pending || pending.timer !== timer) return;
+    if (!room.state || room.state.phase === "game_over") return;
+    // O jogador já voltou (reconexão ou sincronização): o assento tem um socket vivo.
+    const seated = room.playerMap[player];
+    if (seated && io.sockets.sockets.has(seated)) {
+      room.disconnectedPlayers.delete(player);
+      return;
+    }
+    const persisted = await getActiveOnlineGameByRoom(roomCode);
+    const reconnectedAt = player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt;
+    const reconnectedElsewhere = Boolean(
+      persisted?.status === "active" &&
+      reconnectedAt &&
+      new Date(reconnectedAt).getTime() >= Math.floor(disconnectedAt / 1_000) * 1_000,
+    );
+    if (reconnectedElsewhere) {
+      room.state = JSON.parse(persisted!.stateJson) as GameState;
+      room.snapshotVersion = persisted!.version;
+      room.disconnectedPlayers.delete(player);
+      return;
+    }
+    const winner: Player = player === "p1" ? "p2" : "p1";
+    const ended = await endOnlineGame(io, room, winner, true);
+    if (!ended) {
+      // Fim não gravado (banco fora ou outra instância): nada foi anunciado. Se a partida
+      // segue ativa, tenta de novo em instantes; senão a mesa já recebeu o fim gravado.
+      if (room.state && (room.state.phase as string) !== "game_over" && room.disconnectedPlayers.get(player)?.timer === timer) {
+        armWalkover(io, room, player, userId, userName, disconnectedAt, WALKOVER_RETRY_MS, true);
+      } else {
+        room.disconnectedPlayers.delete(player);
+      }
+      return;
+    }
+    io.to(roomCode).emit("opponent_disconnected", { roomCode,
+      winnerName: room.nameMap[winner],
+    });
+    room.disconnectedPlayers.delete(player);
+    userToRoom.delete(userId);
+    socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
+  }, { label: "reconnect_grace" })), delayMs);
+  room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt, timer, extended });
+}
+
 async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false, left = false) {
   // Guard: prevent double-call if game already ended. O motor já devolve a fase
   // game_over quando a última jogada fecha a partida, então a fase sozinha não
