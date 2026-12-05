@@ -17,7 +17,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { activeOnlineGames, onlineRooms, users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import * as db from "./db";
-import { __rooms, initSocketServer } from "./socketServer";
+import { __rooms, __teamRooms, initSocketServer } from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
 
 const TAG = `ser-${Date.now()}`.slice(0, 20);
@@ -65,7 +65,7 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
 
   afterAll(async () => {
     for (const client of clients) client.close();
-    for (const code of roomCodes) __rooms.delete(code);
+    for (const code of roomCodes) { __rooms.delete(code); __teamRooms.delete(code); }
     io.close();
     await new Promise(resolve => http.close(resolve));
     for (const code of roomCodes) {
@@ -254,6 +254,248 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(await laterAck).toEqual({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
     expect(second.client.connected).toBe(true);
     expect(code).toBeTruthy();
+  });
+
+  // ── P2-23-05: gravação do snapshot sem confirmação (falha injetada, MySQL real) ──
+  // A injeção é determinística: a PRIMEIRA gravação da sala cujo evento casa com `matches`
+  // lança, antes de gravar ("antes") ou depois de gravar de verdade ("depois", a resposta se
+  // perdeu). `readsDown` faz a releitura do banco lançar enquanto estiver ligado.
+  const UNCONFIRMED = "O servidor ainda não confirmou a última jogada desta mesa. Aguarde um instante e tente de novo.";
+  function injectWrite(code: string, matches: (eventId: string) => boolean, when: "antes" | "depois") {
+    const original = db.updateActiveOnlineGame;
+    let fired = false;
+    const writes: string[] = [];
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code) writes.push(String(patch.lastEventId));
+      if (roomCode === code && !fired && matches(String(patch.lastEventId))) {
+        fired = true;
+        if (when === "antes") throw new Error("falha injetada antes do commit");
+        await original(roomCode, expectedVersion, patch);
+        throw new Error("falha injetada: commit feito, resposta perdida");
+      }
+      return original(roomCode, expectedVersion, patch);
+    });
+    const reads = { down: false, failed: 0 };
+    const originalRead = db.getActiveOnlineGameByRoom;
+    vi.spyOn(db, "getActiveOnlineGameByRoom").mockImplementation(async roomCode => {
+      if (roomCode === code && reads.down) { reads.failed += 1; throw new Error("banco fora (leitura injetada)"); }
+      return originalRead(roomCode);
+    });
+    return { writes, reads, fired: () => fired };
+  }
+  function collect(client: ClientSocket, event: string) {
+    const seen: unknown[] = [];
+    client.on(event, (payload: unknown) => seen.push(payload));
+    return seen;
+  }
+  const memory = (code: string) => __rooms.get(code)!;
+
+  it("P2-23-05 1×1, falha antes do commit: nada fica na memória, nenhum anúncio, e a mesma jogada vale depois", async () => {
+    const { code, first, second } = await openMatch();
+    const card = first.last().myHand[0].id;
+    const seenBySecond = second.states.length;
+    const rounds = collect(second.client, "round_result");
+    const fault = injectWrite(code, id => id.startsWith("play_card:"), "antes");
+    const ack = await first.client.timeout(10000).emitWithAck("play_card", { cardId: card });
+    expect(fault.fired()).toBe(true);
+    expect(ack?.ok).not.toBe(true);
+    // Banco e memória na versão 1, mesa vazia: a jogada não existe em lugar nenhum.
+    const stored = await snapshot(code);
+    expect(stored.version).toBe(1);
+    expect(stored.state.table).toHaveLength(0);
+    expect(memory(code).snapshotVersion).toBe(1);
+    expect(memory(code).state!.table).toHaveLength(0);
+    expect(memory(code).storeDirty).toBeFalsy();
+    await sleep(200);
+    // O adversário não viu a carta fantasma.
+    expect(second.states.slice(seenBySecond).every(state => state.table.length === 0)).toBe(true);
+    expect(rounds).toHaveLength(0);
+    // A mesma jogada, de novo, vale (a carta continua na mão).
+    expect(await first.client.timeout(10000).emitWithAck("play_card", { cardId: card })).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(2);
+    expect(memory(code).snapshotVersion).toBe(2);
+  });
+
+  it("P2-23-05 1×1, commit feito e resposta perdida: a jogada vale uma vez, versão igual ao banco, e a sala segue", async () => {
+    const { code, first, second } = await openMatch();
+    const card = first.last().myHand[0].id;
+    const fault = injectWrite(code, id => id.startsWith("play_card:"), "depois");
+    const ack = await first.client.timeout(10000).emitWithAck("play_card", { cardId: card });
+    expect(fault.fired()).toBe(true);
+    // A releitura achou a gravação (versão seguinte, mesmo evento): segue como gravada.
+    expect(ack).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(2);
+    expect(memory(code).snapshotVersion).toBe(2);
+    await sleep(200);
+    for (const player of [first, second]) {
+      expect(player.last().version).toBe(2);
+      expect(player.last().table).toHaveLength(1);
+    }
+    // Sem divergência de versão: a resposta do adversário grava na versão 3.
+    expect(await second.client.timeout(10000).emitWithAck("play_card", { cardId: second.last().myHand[0].id })).toEqual({ ok: true });
+    const stored = await snapshot(code);
+    expect(stored.version).toBe(3);
+    expect(stored.state.roundWins).toHaveLength(1);
+    expect(fault.writes.filter(id => id === `play_card:${card}`)).toHaveLength(1);
+  });
+
+  it("P2-23-05 1×1, conflito de versão: a sala adota o banco, sem anúncio, e a próxima jogada grava em cima", async () => {
+    const { code, first, second } = await openMatch();
+    const card = first.last().myHand[0].id;
+    const original = db.updateActiveOnlineGame;
+    let raced = false;
+    vi.spyOn(db, "updateActiveOnlineGame").mockImplementation(async (roomCode, expectedVersion, patch) => {
+      if (roomCode === code && !raced && String(patch.lastEventId).startsWith("play_card:")) {
+        raced = true;
+        // Outra instância grava antes (uma marca que não muda a mão): a versão esperada some.
+        await conn.execute("UPDATE activeOnlineGames SET version = version + 1, lastEventId = 'outra-instancia' WHERE roomCode = ?", [code]);
+      }
+      return original(roomCode, expectedVersion, patch);
+    });
+    const rounds = collect(second.client, "round_result");
+    const ack = await first.client.timeout(10000).emitWithAck("play_card", { cardId: card });
+    expect(ack).toEqual({ error: "Estado atualizado por outra instância. Tente novamente." });
+    const stored = await snapshot(code);
+    expect(stored.version).toBe(2);
+    expect(stored.lastEventId).toBe("outra-instancia");
+    expect(memory(code).snapshotVersion).toBe(2);
+    expect(memory(code).state!.table).toHaveLength(0);
+    expect(rounds).toHaveLength(0);
+    expect(await first.client.timeout(10000).emitWithAck("play_card", { cardId: card })).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(3);
+  });
+
+  it("P2-23-05 1×1, releitura também falha: a próxima ação da fila e a sincronização esperam o banco, e nada sai da memória", async () => {
+    const { code, first, second } = await openMatch();
+    const card = first.last().myHand[0].id;
+    const fault = injectWrite(code, id => id.startsWith("play_card:"), "depois");
+    fault.reads.down = true;
+    const ack = await first.client.timeout(10000).emitWithAck("play_card", { cardId: card });
+    expect(ack?.ok).not.toBe(true);
+    expect(fault.reads.failed).toBeGreaterThan(0);
+    // O commit aconteceu, mas a sala não sabe: fica marcada.
+    expect(memory(code).storeDirty).toBe(true);
+    expect((await snapshot(code)).version).toBe(2);
+    const statesBefore = second.states.length;
+    const rounds = collect(second.client, "round_result");
+    // A próxima ação na fila (o adversário) e uma sincronização: recusadas com aviso, sem gravar.
+    const reply = second.last().myHand[0].id;
+    expect(await second.client.timeout(10000).emitWithAck("play_card", { cardId: reply })).toEqual({ error: UNCONFIRMED });
+    expect(await second.client.timeout(10000).emitWithAck("sync_game_state", { roomCode: code })).toEqual({ error: UNCONFIRMED });
+    expect(second.states.length).toBe(statesBefore);
+    expect((await snapshot(code)).version).toBe(2);
+    expect(fault.writes.filter(id => id === `play_card:${reply}`)).toHaveLength(0);
+    // O banco volta: a próxima ação relê, os jogadores recebem o estado confirmado (v2) e a jogada grava (v3).
+    fault.reads.down = false;
+    expect(await second.client.timeout(10000).emitWithAck("play_card", { cardId: reply })).toEqual({ ok: true });
+    expect(memory(code).storeDirty).toBeFalsy();
+    const stored = await snapshot(code);
+    expect(stored.version).toBe(3);
+    expect(stored.state.roundWins).toHaveLength(1);
+    await sleep(200);
+    expect(rounds).toHaveLength(1);
+    for (const player of [first, second]) {
+      const versions = player.states.map(state => state.version as number);
+      expect([...versions].sort((a, b) => a - b)).toEqual(versions);
+      expect(versions[versions.length - 1]).toBe(3);
+    }
+  });
+
+  it("P2-23-05 1×1, fim da partida com resposta perdida: um game_over só, resultado gravado uma vez", async () => {
+    const { code, first, second } = await openMatch();
+    const overs = collect(second.client, "game_over");
+    const fault = injectWrite(code, id => id === "leave_match", "depois");
+    const ack = await first.client.timeout(10000).emitWithAck("leave_match", {});
+    expect(fault.fired()).toBe(true);
+    expect(ack).toEqual({ ok: true });
+    const deadline = Date.now() + 8000;
+    let matches: unknown[] = [];
+    while (Date.now() < deadline) {
+      [matches] = await conn.execute("SELECT id FROM onlineMatches WHERE roomCode = ?", [code]) as unknown as [unknown[]];
+      if (matches.length > 0) break;
+      await sleep(100);
+    }
+    await sleep(400);
+    expect(overs).toHaveLength(1);
+    const [rows] = await conn.execute("SELECT id FROM onlineMatches WHERE roomCode = ?", [code]) as unknown as [unknown[]];
+    expect(rows).toHaveLength(1);
+    const stored = await snapshot(code);
+    expect(stored.lastEventId).toBe("leave_match");
+    // A memória ficou com o snapshot final gravado pela saída (versão 2); o registro do
+    // resultado mexe na mesma linha depois (versão 3), sem mudar o estado da partida.
+    expect(memory(code).state!.phase).toBe("game_over");
+    expect(memory(code).snapshotVersion).toBe(2);
+    expect(stored.state.phase).toBe("game_over");
+    expect((stored.state as { winner?: string }).winner).toBe(memory(code).state!.winner);
+    expect((stored.state as { score?: unknown }).score).toEqual(memory(code).state!.score);
+  });
+
+  /** Uma mesa de duplas (Mesa Presencial 2×2) começada, com o estado de cada jogador. */
+  async function openTeamMatch() {
+    const host = await newPlayer("dupla-1");
+    const created = await host.client.timeout(6000).emitWithAck("create_in_person_table", { mode: "2v2" });
+    expect(created?.success).toBe(true);
+    const code = created.code as string;
+    roomCodes.push(code);
+    const others = [await newPlayer("dupla-2"), await newPlayer("dupla-3"), await newPlayer("dupla-4")];
+    for (const other of others) {
+      const joined = await other.client.timeout(6000).emitWithAck("join_room", { code, inPersonToken: created.inviteToken });
+      expect(joined?.success).toBe(true);
+    }
+    const players = [host, ...others];
+    const deadline = Date.now() + 10000;
+    while (Date.now() < deadline && !players.every(player => player.last()?.myHand?.length === 3)) await sleep(50);
+    for (const player of players) expect(player.last()?.myHand).toHaveLength(3);
+    const turn = players.find(player => player.last().turn === player.last().myRole)!;
+    return { code, players, turn };
+  }
+  const teamMemory = (code: string) => __teamRooms.get(code)!;
+
+  it("P2-23-05 duplas, falha antes do commit: a carta fantasma não fica na memória nem chega a ninguém", async () => {
+    const { code, players, turn } = await openTeamMatch();
+    const before = (await snapshot(code)).version;
+    const card = turn.last().myHand[0].id;
+    const counts = players.map(player => player.states.length);
+    injectWrite(code, id => id.startsWith("team_play_card:"), "antes");
+    const ack = await turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: card });
+    expect(ack?.ok).not.toBe(true);
+    expect((await snapshot(code)).version).toBe(before);
+    expect(teamMemory(code).snapshotVersion).toBe(before);
+    expect(teamMemory(code).state!.table).toHaveLength(0);
+    await sleep(200);
+    players.forEach((player, index) => expect(player.states.slice(counts[index]).every(state => state.table.length === 0)).toBe(true));
+    expect(await turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: card })).toEqual({ ok: true });
+    expect((await snapshot(code)).version).toBe(before + 1);
+  });
+
+  it("P2-23-05 duplas, commit feito e resposta perdida, com a releitura fora: espera o banco e depois segue sem divergir", async () => {
+    const { code, players, turn } = await openTeamMatch();
+    const before = (await snapshot(code)).version;
+    const card = turn.last().myHand[0].id;
+    const fault = injectWrite(code, id => id.startsWith("team_play_card:"), "depois");
+    fault.reads.down = true;
+    const ack = await turn.client.timeout(10000).emitWithAck("team_play_card", { cardId: card });
+    expect(ack?.ok).not.toBe(true);
+    expect(teamMemory(code).storeDirty).toBe(true);
+    expect((await snapshot(code)).version).toBe(before + 1);
+    // Quem joga em seguida (a vez gravada no banco) espera a confirmação do banco.
+    const stored = await snapshot(code);
+    const nextPlayer = players.find(player => player.last().myRole === stored.state.turn)!;
+    expect(nextPlayer).not.toBe(turn);
+    expect(await nextPlayer.client.timeout(10000).emitWithAck("team_play_card", { cardId: nextPlayer.last().myHand[0].id })).toEqual({ error: UNCONFIRMED });
+    expect((await snapshot(code)).version).toBe(before + 1);
+    // Com o banco de volta, a próxima ação relê: todos recebem a versão confirmada e a jogada grava em cima.
+    fault.reads.down = false;
+    expect(await nextPlayer.client.timeout(10000).emitWithAck("team_play_card", { cardId: nextPlayer.last().myHand[0].id })).toEqual({ ok: true });
+    expect(teamMemory(code).storeDirty).toBeFalsy();
+    expect((await snapshot(code)).version).toBe(before + 2);
+    expect(teamMemory(code).snapshotVersion).toBe(before + 2);
+    await sleep(200);
+    for (const player of players) {
+      const versions = player.states.map(state => state.version as number);
+      expect([...versions].sort((a, b) => a - b)).toEqual(versions);
+      expect(versions[versions.length - 1]).toBe(before + 2);
+    }
   });
 });
 

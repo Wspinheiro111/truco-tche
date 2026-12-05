@@ -90,6 +90,8 @@ interface RoomData {
   finishDelivering?: boolean;
   /** O que a última gravação perdida para outra instância deixou na sala: versão e evento. */
   adopted?: { version: number; eventId: string | null } | null;
+  /** Memória a reler do banco antes de qualquer uso (ver `reconcileWithStore`, P2-23-05). */
+  storeDirty?: boolean;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -112,6 +114,8 @@ interface TeamRoomData {
   countedInGame?: boolean;
   endAnnounced?: boolean;
   resultObligation?: OnlineResultObligation | null;
+  /** Memória a reler do banco antes de qualquer uso (ver `reconcileWithStore`, P2-23-05). */
+  storeDirty?: boolean;
 }
 
 // ── In-memory state ──
@@ -120,6 +124,7 @@ const rooms = new Map<string, RoomData>();
 export { rooms as __rooms };
 const teamRooms = new Map<string, TeamRoomData>();
 const matchmakingQueue: { socketId: string; userId: number; userName: string; mode: string }[] = [];
+export { teamRooms as __teamRooms };
 const socketToRoom = new Map<string, string>(); // socketId -> roomCode
 
 /**
@@ -136,9 +141,58 @@ function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefin
       cb?.({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
       return undefined;
     }
+    // Uma gravação anterior ficou sem confirmação e o banco ainda não respondeu: a ação não roda
+    // sobre uma memória que pode ter uma jogada fantasma (ou não ter uma jogada gravada).
+    if (!await trustRoomMemory(code)) {
+      cb?.({ error: ROOM_STORE_UNCONFIRMED });
+      return undefined;
+    }
     return operation();
   });
 }
+
+const ROOM_STORE_UNCONFIRMED = "O servidor ainda não confirmou a última jogada desta mesa. Aguarde um instante e tente de novo.";
+
+/**
+ * P2-23-05. Antes de usar a memória de uma sala marcada (`storeDirty`, gravação sem
+ * confirmação), relê o banco e reenvia aos jogadores o estado confirmado. Devolve false se o
+ * banco ainda não respondeu: quem chamou não age sobre a memória e a marca continua.
+ */
+async function trustRoomMemory(code: string | undefined): Promise<boolean> {
+  if (!code) return true;
+  const room = rooms.get(code) ?? teamRooms.get(code);
+  if (!room?.storeDirty) return true;
+  let latest: Awaited<ReturnType<typeof reconcileWithStore>>;
+  try {
+    latest = await reconcileWithStore(room);
+  } catch (error) {
+    console.error(`[Snapshot] sala ${code}: o banco ainda não confirmou a última gravação`, error);
+    return false;
+  }
+  await publishReconciled(room, latest?.lastEventId ?? null);
+  return true;
+}
+
+/** Os jogadores recebem o estado confirmado depois de uma releitura (P2-23-05). */
+async function publishReconciled(room: RoomData | TeamRoomData, lastEventId: string | null) {
+  const io = socketIo;
+  if (!io || !room.state) return;
+  if ("participants" in room) {
+    const state = room.state as TeamGameState;
+    if (state.phase === "game_over" && state.winner) teamFinishHook?.(room, state.winner, lastEventId === "leave_match");
+    else {
+      emitTeamGameState(io, room);
+      if (state.phase === "between_hands") scheduleNextTeamHandFor(io, room, "next_hand:resume");
+    }
+    return;
+  }
+  if (room.state.phase === "game_over") return deliverPersistedFinish(io, room);
+  emitGameState(io, room);
+  if (room.state.phase === "between_hands") scheduleNextHand(io, room, "next_hand:resume");
+}
+
+/** O anúncio do fim da mesa por equipes (definido em `initSocketServer`, onde mora o contador). */
+let teamFinishHook: ((room: TeamRoomData, winner: Team, left?: boolean) => void) | null = null;
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
 /** Mesas 1×1 cujo fim gravado já foi entregue a cada conexão (socketId -> salas); some na desconexão. */
@@ -501,6 +555,10 @@ function adoptPersistedFinish(
 
 async function persistRoomState(room: RoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
+  // Memória sem confirmação (gravação anterior indeterminada): relê o banco, e a mudança
+  // calculada sobre ela não é gravada. Lança se o banco ainda não responde.
+  if (room.storeDirty) { await reconcileWithStore(room); return false; }
+  const expectedVersion = room.snapshotVersion;
   const reconnectAt = eventId === "reconnect:p1" || eventId === "reconnect:p2" ? new Date() : undefined;
   const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
       kind: "1v1",
@@ -511,14 +569,20 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
       tournamentId: room.tournamentId,
       score: room.state!.score,
   }));
-  const persisted = await updateActiveOnlineGame(room.code, room.snapshotVersion, {
-    stateJson: final.json,
-    turnDeadline: getTurnDeadline(room.state),
-    lastEventId: eventId,
-    ...(eventId === "reconnect:p1" ? { player1ReconnectedAt: reconnectAt } : {}),
-    ...(eventId === "reconnect:p2" ? { player2ReconnectedAt: reconnectAt } : {}),
-    status: room.state.phase === "game_over" ? "finished" : "active",
-  });
+  let persisted: boolean;
+  try {
+    persisted = await updateActiveOnlineGame(room.code, room.snapshotVersion, {
+      stateJson: final.json,
+      turnDeadline: getTurnDeadline(room.state),
+      lastEventId: eventId,
+      ...(eventId === "reconnect:p1" ? { player1ReconnectedAt: reconnectAt } : {}),
+      ...(eventId === "reconnect:p2" ? { player2ReconnectedAt: reconnectAt } : {}),
+      status: room.state.phase === "game_over" ? "finished" : "active",
+    });
+  } catch (error) {
+    if (await writeLandedDespiteError(room, expectedVersion, eventId)) return true;
+    throw error;
+  }
   if (persisted) {
     room.snapshotVersion += 1;
     if (final.obligation) room.resultObligation = final.obligation;
@@ -544,12 +608,50 @@ function adoptedByLostWrite(room: RoomData) {
 }
 
 /** A sala passa a ter o estado final gravado, sem a obrigação do resultado. */
-function adoptFinishedState(room: RoomData, latest: { stateJson: string; version: number }) {
+function adoptFinishedState(room: { state: unknown; snapshotVersion: number | null }, latest: { stateJson: string; version: number }) {
   const recorded = readOnlineResult(latest.stateJson);
   const persisted = (recorded?.state ?? JSON.parse(latest.stateJson)) as Record<string, unknown>;
   const { [ONLINE_RESULT_KEY]: _obligation, ...state } = persisted;
-  room.state = state as unknown as GameState;
+  room.state = state;
   room.snapshotVersion = latest.version;
+}
+
+/**
+ * P2-23-05. A memória da sala passa a ser o que o banco guarda: a partida em andamento, ou o
+ * fim gravado (com a obrigação do resultado, se é o mesmo fim que esta cópia tentou gravar).
+ * A sala fica marcada (`storeDirty`) até a leitura dar certo; se a leitura lança, a marca
+ * fica e nada usa a memória (ações, sincronização, reconexão, tarefas e gravações relêem
+ * antes). Nunca desfaz às cegas: a memória só muda para o que foi lido. Devolve a linha
+ * crua lida (com o evento e a versão da última gravação), ou null se não houver.
+ */
+async function reconcileWithStore(room: RoomData | TeamRoomData) {
+  room.storeDirty = true;
+  const raw = await getActiveOnlineGameByRoom(room.code);
+  const latest = await settledSnapshot(raw);
+  if (latest?.status === "active") {
+    room.state = JSON.parse(latest.stateJson);
+    room.snapshotVersion = latest.version;
+  } else if (latest && !adoptPersistedFinish(room, latest)) {
+    adoptFinishedState(room, latest);
+  }
+  room.storeDirty = false;
+  return raw ?? null;
+}
+
+/**
+ * A gravação lançou sem dizer se pegou (erro, banco fora, resposta perdida). Relê o banco:
+ * se a versão seguinte à esperada é a deste evento, a gravação pegou e a sala fica com o
+ * estado gravado (devolve true: segue como gravada, uma vez só). Senão, a sala fica com o que
+ * o banco guarda (devolve false). Sem leitura, a sala fica marcada e devolve false.
+ */
+async function writeLandedDespiteError(room: RoomData | TeamRoomData, expectedVersion: number, eventId: string): Promise<boolean> {
+  try {
+    const raw = await reconcileWithStore(room);
+    return !!raw && raw.version === expectedVersion + 1 && raw.lastEventId === eventId;
+  } catch (readError) {
+    console.error(`[Snapshot] sala ${room.code}: releitura depois de uma gravação sem confirmação falhou; a sala fica marcada`, readError);
+    return false;
+  }
 }
 
 export { guardSocketHandlers };
@@ -660,6 +762,34 @@ export function initSocketServer(httpServer: HttpServer): Server {
     // local. O evento é somente uma invalidação: cada cliente consulta o banco.
     io.emit("rooms_invalidated", { at: Date.now() });
   }
+
+  /**
+   * Fim da partida por equipes, depois de o snapshot final ter sido gravado. O anúncio
+   * e o contador acontecem uma vez só; a marca da sala como encerrada pode ser
+   * repetida sem efeito, então uma nova tentativa não duplica nada.
+   */
+  async function endTeamGame(room: TeamRoomData, winner: Team, left = false) {
+    if (!room.state) return;
+    if (!room.endAnnounced) {
+      room.endAnnounced = true;
+      if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - room.maxPlayers);
+      io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
+      room.participants.forEach(participant => userToRoom.delete(participant.userId));
+      broadcastOnlineStats();
+    }
+    // A obrigação foi gravada com o snapshot final: marca a sala como encerrada (repetível).
+    const outcome = await settleOnlineResult(await db(), room.code, tournamentBracketApplier(io));
+    // Sem snapshot com obrigação (não deveria acontecer): marca a sala como antes.
+    if (outcome.status === "none") await (await db()).update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, room.code));
+  }
+
+  function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
+    // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
+    teamRoomTasks(io, room).run("game_over", () => withRoomLock(room.code, () => endTeamGame(room, winner, left)), { durable: true });
+  }
+
+  // A releitura de uma sala por equipes que achou o fim gravado anuncia por aqui (P2-23-05).
+  teamFinishHook = finishTeamGame;
 
   io.on("connection", (socket: Socket) => {
     console.log(`[Socket] Connected: ${socket.id}`);
@@ -1319,31 +1449,6 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Team Game Actions (Mesa Presencial 2×2 e 3×3) ──
-    /**
-     * Fim da partida por equipes, depois de o snapshot final ter sido gravado. O anúncio
-     * e o contador acontecem uma vez só; a marca da sala como encerrada pode ser
-     * repetida sem efeito, então uma nova tentativa não duplica nada.
-     */
-    async function endTeamGame(room: TeamRoomData, winner: Team, left = false) {
-      if (!room.state) return;
-      if (!room.endAnnounced) {
-        room.endAnnounced = true;
-        if (room.countedInGame !== false) playersInGame = Math.max(0, playersInGame - room.maxPlayers);
-        io.to(room.code).emit("game_over", { winner, score: room.state.score, teamGame: true, left });
-        room.participants.forEach(participant => userToRoom.delete(participant.userId));
-        broadcastOnlineStats();
-      }
-      // A obrigação foi gravada com o snapshot final: marca a sala como encerrada (repetível).
-      const outcome = await settleOnlineResult(await db(), room.code, tournamentBracketApplier(io));
-      // Sem snapshot com obrigação (não deveria acontecer): marca a sala como antes.
-      if (outcome.status === "none") await (await db()).update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, room.code));
-    }
-
-    function finishTeamGame(room: TeamRoomData, winner: Team, left = false) {
-      // Durável: o anúncio acontece uma vez e a marca da sala pode ser repetida.
-      teamRoomTasks(io, room).run("game_over", () => withRoomLock(room.code, () => endTeamGame(room, winner, left)), { durable: true });
-    }
-
     function scheduleNextTeamHand(room: TeamRoomData, eventId: string) {
       scheduleNextTeamHandFor(io, room, eventId);
     }
@@ -2191,6 +2296,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         // enquanto esperava, a reconexão não age sobre a mesa nova com a trava da antiga.
         const currentCode = userToRoom.get(userId);
         if (currentCode !== undefined && currentCode !== lockCode) return cb?.({ error: "A sua mesa mudou; tente reconectar de novo." });
+        // Reconexão durante a recuperação de uma gravação sem confirmação: nada da memória sai.
+        if (!await trustRoomMemory(lockCode)) return cb?.({ error: ROOM_STORE_UNCONFIRMED });
 
         let roomCode = userToRoom.get(userId);
         let room = roomCode ? rooms.get(roomCode) : undefined;
@@ -2346,6 +2453,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       // jogadas, e nunca devolve a sala a uma versão mais antiga que a da memória (a leitura
       // do banco acima pode ter ficado velha enquanto uma jogada gravava).
       return withRoomLock(snapshot.roomCode, async () => {
+      // Sincronização durante a recuperação de uma gravação sem confirmação: nada da memória sai.
+      if (!await trustRoomMemory(snapshot.roomCode)) return cb?.({ error: ROOM_STORE_UNCONFIRMED });
       // O anúncio de negociação só sai para a versão que a sala adotou de fato, e depois da adoção:
       // uma leitura feita antes da trava, ou uma versão mais nova na memória, não produz voz antiga.
       const emitVoiceFor = (version: number | null, trucoLevel: number) => {
@@ -2740,6 +2849,8 @@ function teamNames(room: TeamRoomData): Record<TeamPlayer, string> {
 
 async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
+  // Memória sem confirmação: relê o banco, e a mudança calculada sobre ela não é gravada.
+  if (room.storeDirty) { await reconcileWithStore(room); return false; }
   const expectedVersion = room.snapshotVersion;
   const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
       kind: "team",
@@ -2761,9 +2872,9 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
       status: room.state.phase === "game_over" ? "finished" : "active",
     });
   } catch (error) {
-    // Resultado indeterminado (erro ou resposta perdida): nunca mantém na memória uma transição que
-    // pode não ter sido confirmada. A memória volta ao que o banco guarda.
-    await reloadTeamRoomFromStore(room).catch(() => undefined);
+    // Resultado indeterminado (erro ou resposta perdida): a memória fica com o que o banco
+    // guarda; se a gravação pegou, segue como gravada (P2-23-05).
+    if (await writeLandedDespiteError(room, expectedVersion, eventId)) return true;
     throw error;
   }
   if (persisted) {
@@ -2777,15 +2888,6 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
     return false;
   }
   return adoptPersistedFinish(room, latest);
-}
-
-/** Recarrega a sala por equipes do que o banco guarda, quando a sala ainda está ativa. */
-async function reloadTeamRoomFromStore(room: TeamRoomData): Promise<void> {
-  const latest = await snapshotByRoom(room.code);
-  if (latest?.status === "active") {
-    room.state = JSON.parse(latest.stateJson) as TeamGameState;
-    room.snapshotVersion = latest.version;
-  }
 }
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
@@ -3189,6 +3291,9 @@ function teamRoomTasks(io: Server, room: TeamRoomData): RoomTaskController {
  * depois que a sala se recupera.
  */
 async function recoverRoomFromSnapshot(io: Server, room: RoomData) {
+  // Memória sem confirmação: primeiro a releitura completa (andamento ou fim gravado). O fim
+  // gravado é retomado pelo `resume` do controlador (finishOnlineGame), que anuncia uma vez.
+  if (room.storeDirty) await reconcileWithStore(room);
   const latest = await snapshotByRoom(room.code);
   if (!latest || latest.status !== "active") return;
   // Leitura atrasada (de uma restauração que perdeu a vez): não volta a sala para trás.
@@ -3203,6 +3308,7 @@ async function recoverRoomFromSnapshot(io: Server, room: RoomData) {
 
 /** Volta a sala por equipes ao snapshot gravado e reenvia o estado aos jogadores. */
 async function recoverTeamRoomFromSnapshot(io: Server, room: TeamRoomData) {
+  if (room.storeDirty) await reconcileWithStore(room);
   const latest = await snapshotByRoom(room.code);
   if (!latest || latest.status !== "active") return;
   if (room.snapshotVersion !== null && latest.version < room.snapshotVersion) return;
@@ -3338,7 +3444,6 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   if (!room.state || room.gameEnded) return room.gameEnded === true;
   room.gameEnded = true;
   clearTurnTimer(room); // Stop turn timer when game ends
-  const previous = { phase: room.state.phase, winner: room.state.winner };
   room.state.phase = "game_over";
   room.state.winner = winner;
   // Se a obrigação ainda não foi gravada (fim por W.O. ou saída), ela sai com este snapshot.
@@ -3347,11 +3452,11 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   try {
     persisted = await persistRoomState(room, left ? "leave_match" : `game_over:${winner}`);
   } catch (error) {
-    // Nada foi gravado: a sala volta a como estava, e o jogo segue com o cronômetro.
+    // Gravação sem confirmação (P2-23-05): persistRoomState já deixou a sala com o que o banco
+    // guarda, ou marcada para reler antes de qualquer outra coisa. Nada é desfeito às cegas: se o
+    // fim foi gravado, a nova tentativa o encontra e o anuncia uma vez só.
     room.gameEnded = false;
-    room.state.phase = previous.phase;
-    room.state.winner = previous.winner;
-    if (left) startTurnTimer(io, room);
+    if (left && !room.storeDirty && room.state && room.state.phase !== "game_over") startTurnTimer(io, room);
     throw error;
   }
   if (!persisted) {
