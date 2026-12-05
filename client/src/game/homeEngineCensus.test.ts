@@ -866,9 +866,9 @@ describe("última partida", () => {
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
-        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_gen", "envPts", "hFlor",
+        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]); // `_envResolving`, `_florResolving` e `_gen` vêm do PR #23 (envido e flor valem uma vez; geração da mão); não são o placar
+      ]); // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
