@@ -1,0 +1,234 @@
+=== registro: início 2026-12-05T16:04:46Z
+pasta:            /tmp/arena/side-main23b
+HEAD:             24ead0433c49bc1cf19d98c05cd4c532db81613e  (Teste do cancelamento de ação de mesa deixada (P2-23-03, auditoria rodada 2))
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          /home/claude/truco-tche/auditorias/pr-20/rodada-5/ferramentas/suite-mysql.sh r5_main23b server/roomLock.test.ts server/socketSerializacaoSala.mysql.test.ts server/multiplayerRecovery.test.ts client/src/game/estadoOnlineAntigo.test.ts client/src/game/motorDefeitos.test.ts 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.17 0.49 0.32
+=== saída
+
+ RUN  v2.1.9 /tmp/arena/side-main23b
+
+ ✓ client/src/game/motorDefeitos.test.ts (19 tests) 17ms
+stdout | server/socketSerializacaoSala.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketSerializacaoSala.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade)
+[Socket.io] Multiplayer server initialized
+
+(node:2627) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Database] Pool conectado com sucesso
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Connected: tUmgHDdErP7RH-r2AAAB
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Loopback development auth for socket tUmgHDdErP7RH-r2AAAB, userId: 1995
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Connected: OyWSvMiEmQCm4iuXAAAD
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Loopback development auth for socket OyWSvMiEmQCm4iuXAAAD, userId: 1996
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Room DKNT created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[Socket] Jogador convidado joined room DKNT
+[Socket] Room DKNT now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[startGame] code=DKNT, room exists=true, guestSocket=OyWSvMiEmQCm4iuXAAAD
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem
+[startGame] Starting game in room DKNT
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Connected: fCHUxfXBYF2IMoKzAAAF
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Loopback development auth for socket fCHUxfXBYF2IMoKzAAAF, userId: 1997
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Connected: HDA9WLkj0lGlrHhhAAAH
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Loopback development auth for socket HDA9WLkj0lGlrHhhAAAH, userId: 1998
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Room 5FPS created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[Socket] Jogador convidado joined room 5FPS
+[Socket] Room 5FPS now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[startGame] code=5FPS, room exists=true, guestSocket=HDA9WLkj0lGlrHhhAAAH
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco
+[startGame] Starting game in room 5FPS
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Connected: rB2tgMTvB7-UdedrAAAJ
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Loopback development auth for socket rB2tgMTvB7-UdedrAAAJ, userId: 1999
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Connected: oKsgao6ZLq1BPtedAAAL
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Loopback development auth for socket oKsgao6ZLq1BPtedAAAL, userId: 2000
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[Socket] Room SNA9 created by Jogador anfitrião
+[Socket] Jogador convidado joined room SNA9
+[Socket] Room SNA9 now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[startGame] code=SNA9, room exists=true, guestSocket=oKsgao6ZLq1BPtedAAAL
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco
+[startGame] Starting game in room SNA9
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Connected: bQ7V3155jfeTKSo3AAAN
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Loopback development auth for socket bQ7V3155jfeTKSo3AAAN, userId: 2001
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Connected: dZ2upwd5iKw8glcDAAAP
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Loopback development auth for socket dZ2upwd5iKw8glcDAAAP, userId: 2002
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Room GWBD created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[Socket] Jogador convidado joined room GWBD
+[Socket] Room GWBD now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[startGame] code=GWBD, room exists=true, guestSocket=dZ2upwd5iKw8glcDAAAP
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido
+[startGame] Starting game in room GWBD
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Connected: bxC-FzBWc18Y7MKqAAAR
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Loopback development auth for socket bxC-FzBWc18Y7MKqAAAR, userId: 2003
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Connected: PDDhUpat2fgZ-XkvAAAT
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Loopback development auth for socket PDDhUpat2fgZ-XkvAAAT, userId: 2004
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Room 75UQ created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[Socket] Jogador convidado joined room 75UQ
+[Socket] Room 75UQ now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[startGame] code=75UQ, room exists=true, guestSocket=PDDhUpat2fgZ-XkvAAAT
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo
+[startGame] Starting game in room 75UQ
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Connected: IGWHRdSHLLeX3lxUAAAV
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Loopback development auth for socket IGWHRdSHLLeX3lxUAAAV, userId: 2005
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Connected: KtykCWrMbrPJwbI0AAAX
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Loopback development auth for socket KtykCWrMbrPJwbI0AAAX, userId: 2006
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Room B5C2 created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[Socket] Jogador convidado joined room B5C2
+[Socket] Room B5C2 now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[startGame] code=B5C2, room exists=true, guestSocket=KtykCWrMbrPJwbI0AAAX
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce
+[startGame] Starting game in room B5C2
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Connected: 2S1uFbf9nTKmho9zAAAZ
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Loopback development auth for socket 2S1uFbf9nTKmho9zAAAZ, userId: 2007
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Connected: AKlmEhb0UlNpv8CkAAAb
+
+stderr | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Loopback development auth for socket AKlmEhb0UlNpv8CkAAAb, userId: 2008
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Room 9BQD created by Jogador anfitrião
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[Socket] Jogador convidado joined room 9BQD
+[Socket] Room 9BQD now has 2 players - starting game...
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[startGame] code=9BQD, room exists=true, guestSocket=AKlmEhb0UlNpv8CkAAAb
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga
+[startGame] Starting game in room 9BQD
+
+stdout | server/socketSerializacaoSala.mysql.test.ts > serialização por sala (MySQL real, sockets de verdade)
+[Socket] Disconnected: tUmgHDdErP7RH-r2AAAB from room DKNT
+[Socket] Disconnected: OyWSvMiEmQCm4iuXAAAD from room DKNT
+[Socket] Disconnected: fCHUxfXBYF2IMoKzAAAF from room 5FPS
+[Socket] Disconnected: HDA9WLkj0lGlrHhhAAAH from room 5FPS
+[Socket] Disconnected: rB2tgMTvB7-UdedrAAAJ from room SNA9
+[Socket] Disconnected: oKsgao6ZLq1BPtedAAAL from room SNA9
+[Socket] Disconnected: bQ7V3155jfeTKSo3AAAN from room GWBD
+[Socket] Disconnected: dZ2upwd5iKw8glcDAAAP from room GWBD
+[Socket] Disconnected: bxC-FzBWc18Y7MKqAAAR from room 75UQ
+[Socket] Disconnected: PDDhUpat2fgZ-XkvAAAT from room 75UQ
+[Socket] Disconnected: IGWHRdSHLLeX3lxUAAAV from room B5C2
+[Socket] Disconnected: KtykCWrMbrPJwbI0AAAX from room B5C2
+[Socket] Disconnected: 2S1uFbf9nTKmho9zAAAZ from room none
+[Socket] Disconnected: AKlmEhb0UlNpv8CkAAAb from room 9BQD
+
+ ✓ server/socketSerializacaoSala.mysql.test.ts (7 tests) 9544ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > segunda jogada de carta chega enquanto a primeira ainda grava: as duas são aceitas e gravadas em ordem 1486ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: jogada de carta e depois Truco 1430ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Truco e depois aceitar o Truco 1446ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > outra ação da mesma sala, mesmo mecanismo: Envido e depois recusar o Envido 1429ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > sincronização com uma leitura velha do banco não devolve a sala a um estado antigo 1235ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > todo estado 1×1 enviado ao jogador traz a versão do snapshot, e ela só cresce 1225ms
+   ✓ serialização por sala (MySQL real, sockets de verdade) > P2-23-03: uma ação enfileirada depois de o socket sair da mesa é cancelada, e não roda sob a trava da mesa antiga 1231ms
+ ✓ server/roomLock.test.ts (8 tests) 7ms
+ ✓ client/src/game/estadoOnlineAntigo.test.ts (7 tests) 11ms
+ ✓ server/multiplayerRecovery.test.ts (3 tests) 5ms
+
+ Test Files  5 passed (5)
+      Tests  44 passed (44)
+   Start at  16:04:48
+   Duration  11.88s (transform 334ms, setup 0ms, collect 1.58s, tests 9.58s, environment 1ms, prepare 256ms)
+
+=== fim 2026-12-05T16:05:00Z   duração: 14 s   código de saída: 0   resultado: PASSOU
