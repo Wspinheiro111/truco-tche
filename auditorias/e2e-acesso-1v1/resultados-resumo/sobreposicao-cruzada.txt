@@ -1,0 +1,27 @@
+ATENÇÃO: só contam as janelas anotadas no arquivo; trabalho não anotado (por exemplo, antes de 09:49 UTC no dia 2026-12-04) NÃO aparece como sobreposição.
+
+resultados/E1a/resultados.jsonl: 60 execuções
+  com alguma sobreposição: passou 0/0   |   sem sobreposição: passou 45/60 (75%)
+
+resultados/E2/resultados.jsonl: 60 execuções
+  com alguma sobreposição: passou 0/0   |   sem sobreposição: passou 59/60 (98%)
+
+resultados/E3/resultados.jsonl: 60 execuções
+  com alguma sobreposição: passou 9/14 (64%)   |   sem sobreposição: passou 29/46 (63%)
+    par  1 main       início 2026-12-04T09:48:38+0000   63.5s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 14 desvios candidatos (vitest numa cópia do repositório)
+    par  1 integrado  início 2026-12-04T09:49:44+0000   78.7s  FALHOU <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 14 desvios candidatos (vitest numa cópia do repositório)
+    par  2 integrado  início 2026-12-04T09:51:04+0000   69.1s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura
+    par  2 main       início 2026-12-04T09:52:15+0000   51.7s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura
+    par  3 main       início 2026-12-04T09:53:09+0000   54.8s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura
+    par  3 integrado  início 2026-12-04T09:54:06+0000   73.9s  FALHOU <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 53 desvios candidatos (vitest numa cópia do repositório)
+    par  4 integrado  início 2026-12-04T09:55:21+0000   73.7s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 53 desvios candidatos (vitest numa cópia do repositório)
+    par  4 main       início 2026-12-04T09:56:37+0000   68.3s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 53 desvios candidatos (vitest numa cópia do repositório)
+    par  5 main       início 2026-12-04T09:57:47+0000   71.2s  passou <- rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura; verificação de 53 desvios candidatos (vitest numa cópia do repositório)
+    par  5 integrado  início 2026-12-04T09:59:00+0000   81.8s  FALHOU <- verificação de 53 desvios candidatos (vitest numa cópia do repositório)
+    par  6 integrado  início 2026-12-04T10:00:24+0000   56.6s  passou <- verificação de 4 desvios candidatos; vitest de um arquivo
+    par  6 main       início 2026-12-04T10:01:23+0000   67.5s  FALHOU <- verificação de 1 desvio candidato; verificação de 4 desvios candidatos; vitest de um arquivo
+    par  7 main       início 2026-12-04T10:02:32+0000   64.7s  passou <- pnpm build; pnpm check (tsc); pnpm test (suíte inteira, sem MySQL); verificação de 1 desvio candidato
+    par  7 integrado  início 2026-12-04T10:03:39+0000   82.2s  FALHOU <- pnpm test (suíte inteira, sem MySQL)
+
+resultados/E1b/resultados.jsonl: 24 execuções
+  com alguma sobreposição: passou 0/0   |   sem sobreposição: passou 16/24 (67%)

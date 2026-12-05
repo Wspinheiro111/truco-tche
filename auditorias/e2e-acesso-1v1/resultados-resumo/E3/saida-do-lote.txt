@@ -1,0 +1,61 @@
+{"par": 1, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.5, "carga1min": 1.36}
+{"par": 1, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 78.7, "carga1min": 3.61} carta-sem-imagem
+{"par": 2, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 69.1, "carga1min": 2.43}
+{"par": 2, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 51.7, "carga1min": 1.39}
+{"par": 3, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.8, "carga1min": 1.88}
+{"par": 3, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 73.9, "carga1min": 1.53} carta-sem-imagem
+{"par": 4, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 73.7, "carga1min": 3.49}
+{"par": 4, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 68.3, "carga1min": 3.81}
+{"par": 5, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 71.2, "carga1min": 3.32}
+{"par": 5, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 81.8, "carga1min": 3.04} carta-sem-imagem
+{"par": 6, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 56.6, "carga1min": 4.09}
+{"par": 6, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 67.5, "carga1min": 3.65} carta-sem-imagem
+{"par": 7, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 64.7, "carga1min": 3.05}
+{"par": 7, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 82.2, "carga1min": 3.08} carta-sem-imagem
+{"par": 8, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 70.3, "carga1min": 1.72}
+{"par": 8, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 64.7, "carga1min": 1.28}
+{"par": 9, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 75.3, "carga1min": 0.82} carta-sem-imagem
+{"par": 9, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 60.7, "carga1min": 1.27}
+{"par": 10, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 61.6, "carga1min": 2.26} carta-sem-imagem
+{"par": 10, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.8, "carga1min": 1.64}
+{"par": 11, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.5, "carga1min": 1.39}
+{"par": 11, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 63.0, "carga1min": 1.24}
+{"par": 12, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 53.1, "carga1min": 1.33}
+{"par": 12, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 62.5, "carga1min": 0.87}
+{"par": 13, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 72.9, "carga1min": 0.5} carta-sem-imagem
+{"par": 13, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 62.4, "carga1min": 0.94} carta-sem-imagem
+{"par": 14, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 38.6, "carga1min": 1.08} carta-sem-imagem,1v1-historico-antes-da-queda
+{"par": 14, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 22.6, "carga1min": 0.55} 1v1-historico-antes-da-queda
+{"par": 15, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 55.8, "carga1min": 0.82}
+{"par": 15, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.3, "carga1min": 1.07}
+{"par": 16, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.5, "carga1min": 1.05}
+{"par": 16, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 74.0, "carga1min": 1.37} carta-sem-imagem
+{"par": 17, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 48.8, "carga1min": 1.12}
+{"par": 17, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 69.9, "carga1min": 1.46} carta-sem-imagem
+{"par": 18, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 66.3, "carga1min": 1.86}
+{"par": 18, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 80.0, "carga1min": 1.14} carta-sem-imagem
+{"par": 19, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 59.8, "carga1min": 0.39}
+{"par": 19, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.8, "carga1min": 0.8}
+{"par": 20, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.8, "carga1min": 0.64}
+{"par": 20, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 57.0, "carga1min": 1.19}
+{"par": 21, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 58.6, "carga1min": 2.27}
+{"par": 21, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 77.7, "carga1min": 1.69} carta-sem-imagem
+{"par": 22, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 58.6, "carga1min": 1.84}
+{"par": 22, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 63.1, "carga1min": 2.1} carta-sem-imagem
+{"par": 23, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 78.2, "carga1min": 0.85} carta-sem-imagem
+{"par": 23, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 24.2, "carga1min": 0.94} 1v1-historico-antes-da-queda
+{"par": 24, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 51.3, "carga1min": 0.62}
+{"par": 24, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 53.9, "carga1min": 0.31}
+{"par": 25, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": false, "segundos": 74.3, "carga1min": 1.36} carta-sem-imagem
+{"par": 25, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 79.0, "carga1min": 1.98} carta-sem-imagem
+{"par": 26, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 54.1, "carga1min": 1.48}
+{"par": 26, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 63.4, "carga1min": 1.72} carta-sem-imagem
+{"par": 27, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 65.0, "carga1min": 1.5}
+{"par": 27, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 57.0, "carga1min": 1.54}
+{"par": 28, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 58.7, "carga1min": 1.02}
+{"par": 28, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.1, "carga1min": 1.66}
+{"par": 29, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.9, "carga1min": 1.38}
+{"par": 29, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 52.0, "carga1min": 1.0}
+{"par": 30, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 58.9, "carga1min": 0.71}
+{"par": 30, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": false, "segundos": 71.5, "carga1min": 1.23} carta-sem-imagem
+FIM
