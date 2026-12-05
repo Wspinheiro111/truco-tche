@@ -1,0 +1,91 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3302/
+(node:6987) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3302"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: zamWQ-jKLejfFDzeAAAB
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 7GqOVdv6kKYpq14ZAAAD
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 1KTIHEmmF9WRMOEJAAAF
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: K174IpDKUXTjOrIsAAAH
+[Socket] Peão 8e1a2e 3 joined room 2Z6G
+[Socket] Room 2Z6G now has 2 players - starting game...
+[Socket] Peão 8e1a2e 4 joined room AGUU
+[Socket] Room AGUU now has 2 players - starting game...
+[startGame] code=2Z6G, room exists=true, guestSocket=1KTIHEmmF9WRMOEJAAAF
+[startGame] code=AGUU, room exists=true, guestSocket=K174IpDKUXTjOrIsAAAH
+[startGame] Starting game in room 2Z6G
+[startGame] Starting game in room AGUU
+[Socket] Peão 8e1a2e 2 reconnected to room 2Z6G as p1
+[Socket] Could not persist reconnection marker for 2Z6G
+[Socket] Peão 8e1a2e 3 reconnected to room 2Z6G as p2
+[Socket] Peão 8e1a2e 4 reconnected to room AGUU as p2
+[Socket] Peão 8e1a2e 1 reconnected to room AGUU as p1
+[Socket] Peão 8e1a2e 4 joined room KSYX
+[Socket] Room KSYX now has 2 players - starting game...
+[Socket] Disconnected: 7GqOVdv6kKYpq14ZAAAD from room KSYX
+[Socket] Connected: XICDyrXYD1xdAYo2AAAJ
+[Socket] Disconnected: K174IpDKUXTjOrIsAAAH from room KSYX
+[startGame] code=KSYX, room exists=true, guestSocket=K174IpDKUXTjOrIsAAAH
+[startGame] Starting game in room KSYX
+[Socket] Connected: wqZPM4Q8qaSGBKO7AAAL
+[Socket] Peão 8e1a2e 4 reconnected to room KSYX as p2
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Peão 8e1a2e 2 reconnected to room KSYX as p1
+[Auth] Missing session cookie
+[Socket] Connected: 6hcH8vDdnwgVvKxHAAAN
+[Socket] Disconnected: XICDyrXYD1xdAYo2AAAJ from room KSYX
+[Socket] Connected: 7nsyssPP83boC4_eAAAP
+[Socket] Peão 8e1a2e 2 reconnected to room KSYX as p1
+[Socket] Disconnected: wqZPM4Q8qaSGBKO7AAAL from room KSYX
+[Socket] Connected: 2FBteOF9kev1UhTjAAAR
+[Socket] Peão 8e1a2e 4 reconnected to room KSYX as p2
+[Socket] Disconnected: 6hcH8vDdnwgVvKxHAAAN from room none
+[Socket] Connected: p_oF_5sPQUHQX_2CAAAT
+[Socket] Disconnected: zamWQ-jKLejfFDzeAAAB from room none
+[Socket] Disconnected: 1KTIHEmmF9WRMOEJAAAF from room none
+[Socket] Connected: N6wlRe843Gt0QlYyAAAV
+[Tournament] Certificate generation failed for 1: Error: Storage proxy credentials missing: set BUILT_IN_FORGE_API_URL and BUILT_IN_FORGE_API_KEY
+    at getStorageConfig (file:///tmp/arena/side-main/dist/index.js:4332:11)
+    at storagePut (file:///tmp/arena/side-main/dist/index.js:4359:31)
+    at createChampionCertificate (file:///tmp/arena/side-main/dist/index.js:4444:10)
+    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at async announceTournamentChampion (file:///tmp/arena/side-main/dist/index.js:8201:19)
+    at async after (file:///tmp/arena/side-main/dist/index.js:8193:23)
+    at async settleOnlineResult (file:///tmp/arena/side-main/dist/index.js:5309:7)
+    at async recordOnlineResult (file:///tmp/arena/side-main/dist/index.js:7991:19)
+    at async RoomTaskController.execute (file:///tmp/arena/side-main/dist/index.js:4779:11)
+[Socket] Connected: Alkg8STHHbhjOXbAAAAX
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Socket] Disconnected: N6wlRe843Gt0QlYyAAAV from room none
+[Socket] Disconnected: 7nsyssPP83boC4_eAAAP from room KSYX
+[Socket] Disconnected: Alkg8STHHbhjOXbAAAAX from room none
+[Socket] Disconnected: 2FBteOF9kev1UhTjAAAR from room none
+[Socket] Disconnected: p_oF_5sPQUHQX_2CAAAT from room none

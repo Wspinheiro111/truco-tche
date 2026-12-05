@@ -1,0 +1,9 @@
+Conferência do head do PR #23, gravada depois do G3 (não é a das 06:07Z, que não deixou arquivo)
+data: 2026-12-05T10:33:35Z
+G3 terminou em 2026-12-05T06:04:56Z (G3.FIM)
+gh api repos/Wspinheiro111/truco-tche/pulls/23 --jq '.head.sha, .updated_at, .draft':
+aa494d6e12c162e48c1be7b2ac81c8e5e43ffc45
+2026-12-05T03:10:46Z
+true
+gh api repos/Wspinheiro111/truco-tche/git/ref/heads/main --jq .object.sha:
+78f16dcb3952c277089c977082a300fed926b9df

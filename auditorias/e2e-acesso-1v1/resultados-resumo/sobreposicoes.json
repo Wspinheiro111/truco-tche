@@ -1,0 +1,15 @@
+{
+  "nota": "Trabalho do autor que rodou no mesmo computador durante as medições (sempre fixado no 4º núcleo, com nice 19; as execuções do lote usam todos os núcleos). Horários UTC de 2026-12-04, reconstruídos dos horários de criação e última escrita dos arquivos de saída (candidatos) e das saídas dos comandos. As rodadas curtas de vitest/node do dia (alguns segundos cada) estão agrupadas na janela em que ocorreram. A partir de 10:04 só houve leituras de arquivo e comandos de segundos.",
+  "janelas": [
+    {"inicio": "2026-12-04T09:49:08+0000", "fim": "2026-12-04T09:50:30+0000", "o_que": "verificação de 14 desvios candidatos (vitest numa cópia do repositório)"},
+    {"inicio": "2026-12-04T09:49:30+0000", "fim": "2026-12-04T09:59:00+0000", "o_que": "rodadas curtas de vitest (um arquivo, 4 a 10 s) e de scripts node de leitura"},
+    {"inicio": "2026-12-04T09:55:05+0000", "fim": "2026-12-04T09:59:46+0000", "o_que": "verificação de 53 desvios candidatos (vitest numa cópia do repositório)"},
+    {"inicio": "2026-12-04T10:00:45+0000", "fim": "2026-12-04T10:00:58+0000", "o_que": "vitest de um arquivo"},
+    {"inicio": "2026-12-04T10:01:07+0000", "fim": "2026-12-04T10:01:35+0000", "o_que": "verificação de 4 desvios candidatos"},
+    {"inicio": "2026-12-04T10:02:00+0000", "fim": "2026-12-04T10:02:08+0000", "o_que": "vitest de um arquivo"},
+    {"inicio": "2026-12-04T10:02:20+0000", "fim": "2026-12-04T10:02:50+0000", "o_que": "verificação de 1 desvio candidato"},
+    {"inicio": "2026-12-04T10:02:58+0000", "fim": "2026-12-04T10:03:02+0000", "o_que": "pnpm check (tsc)"},
+    {"inicio": "2026-12-04T10:03:07+0000", "fim": "2026-12-04T10:03:12+0000", "o_que": "pnpm build"},
+    {"inicio": "2026-12-04T10:03:21+0000", "fim": "2026-12-04T10:03:54+0000", "o_que": "pnpm test (suíte inteira, sem MySQL)"}
+  ]
+}

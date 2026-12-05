@@ -1,0 +1,23 @@
+declaração: rightSides
+declaração: writeTo
+declaração: functionBody
+declaração: scoreWrites
+declaração: objectEntries
+declaração: expressionAt
+declaração: game
+declaração: squash
+declaração: tokenize
+declaração: writeTargets
+declaração: accessPath
+declaração: unwrap
+declaração: contextsOf
+declaração: walk
+declaração: engine
+declaração: runtime
+declaração: parseScript
+declaração: sorted
+import: legacyMarkup
+import: TARGET_1V1, TRUCO_POINTS
+import: Script
+import: relative, resolve
+import: readdirSync, readFileSync

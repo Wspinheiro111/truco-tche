@@ -1,0 +1,41 @@
+=== registro: início 2026-12-05T17:48:54Z
+pasta:            .
+HEAD:             631dd3bdd9a823cd6f8a66a463b6b2f4295a6e2f  (Rodada 6 (PR #20): banco dos portões só local, com nome exclusivo, sem DROP prévio e apagado na s)
+árvore suja:      0 arquivo(s) rastreado(s) modificado(s)
+comando:          bash auditorias/pr-20/rodada-6/ferramentas/controle-banco.sh 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.12 0.16 0.08
+=== saída
+ok     nome de banco real ('truco'): código 2
+         ERRO: nome de banco recusado ('truco'): só portoes_ seguido de minúsculas, dígitos e _
+ok     nome sem o prefixo ('e2e_modelo_main'): código 2
+         ERRO: nome de banco recusado ('e2e_modelo_main'): só portoes_ seguido de minúsculas, dígitos e _
+ok     nome com maiúscula: código 2
+         ERRO: nome de banco recusado ('portoes_Teste'): só portoes_ seguido de minúsculas, dígitos e _
+ok     nome com ponto e vírgula: código 2
+         ERRO: nome de banco recusado ('portoes_x;drop'): só portoes_ seguido de minúsculas, dígitos e _
+ok     apagar nome sem o prefixo: código 2
+         ERRO: nome de banco recusado ('truco'): só portoes_ seguido de minúsculas, dígitos e _
+ok     criar banco que já existe: código 2
+         ERRO: o banco portoes_ctrl_existente já existe: recusado, nada foi apagado
+ok     o banco existente continua lá, com o dado
+ok     modelo sem tabelas (não cria nada): código 2
+         ERRO: o modelo modelo_que_nao_existe não tem tabelas
+ok     nada foi criado quando o modelo falhou
+ok     criar banco novo: código 0
+         banco portoes_ctrl_novo criado no contêiner local truco-mysql: 33 tabelas (esquema de e2e_modelo_main, sem dados)
+ok     o banco novo tem as tabelas do modelo
+ok     criar o mesmo de novo: código 2
+         ERRO: o banco portoes_ctrl_novo já existe: recusado, nada foi apagado
+ok     apagar o banco novo: código 0
+         banco portoes_ctrl_novo apagado do contêiner local truco-mysql
+ok     apagar banco que não existe: código 2
+         ERRO: o banco portoes_ctrl_novo não existe
+ok     portoes-pr20.sh com o uso antigo (3 argumentos): código 2
+         uso: portoes-pr20.sh <pasta do head novo> <pasta dos logs>
+ok     nenhum portoes_ctrl_ sobrou
+casos errados: 0
+=== fim 2026-12-05T17:48:56Z   duração: 2 s   código de saída: 0   resultado: PASSOU
+sha256 auditorias/pr-20/rodada-6/ferramentas/banco-portoes.sh: b1eb91821cc2cd0022a8b48450ce25589a92ff914d463c45f01a5cfcff894590
+sha256 auditorias/pr-20/rodada-6/ferramentas/portoes-pr20.sh: accd375336bd0b74d299bf34e0715bb00058ac5fac9144395fdbcca8ba3b22d1

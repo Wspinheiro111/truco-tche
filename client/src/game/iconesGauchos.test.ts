@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { createContext, runInContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { CHARS } from "./characters";
+import { charIconFor } from "./homeLive";
 import { legacyMarkup } from "./legacyMarkup";
 
 const ROOT = join(__dirname, "..", "..");
@@ -61,14 +62,24 @@ describe("ícones gaúchos", () => {
     expect(charAvatarHTML(undefined)).toBe("");
   });
 
-  it("tira o 🤠, o 🌐 e o 🏆 dos cartões da tela inicial e do login", () => {
-    const home = legacyMarkup.slice(legacyMarkup.indexOf('<div class="mode-grid">'), legacyMarkup.indexOf('id="home-active-rooms"'));
-    expect(home).toContain('src="/icones/gauderio.svg"');
-    expect(home).toContain('src="/icones/cuia.svg"');
-    expect(home).toContain('src="/icones/trofeu.svg"');
-    expect(home).not.toMatch(/🤠|🌐|🏆/);
+  it("tira o 🤠 do login e dos lugares do adversário na mesa", () => {
     expect(legacyMarkup).not.toContain('<span class="la-ico" aria-hidden="true">🤠</span>');
-    expect(legacyMarkup).not.toContain('<span style="font-size:1.6rem">🤠</span>');
+    expect(legacyMarkup.split('<span class="la-ico" aria-hidden="true"><img class="tt-av-ico" src="/icones/gauderio.svg"').length - 1).toBe(2);
+    expect(legacyMarkup).toMatch(/id="opp-av"><img class="tt-av-ico" src="\/icones\/gauderio\.svg"/);
+    expect(legacyMarkup).toMatch(/id="opp-av-hdr" hidden><img class="tt-av-ico" src="\/icones\/gauderio\.svg"/);
+  });
+
+  it("a última partida da home nova marca o ícone do adversário", () => {
+    expect(charIconFor("🤠")).toBe("gauderio");
+    expect(charIconFor("🎣")).toBe("pescador");
+    expect(charIconFor("🌿")).toBe("pescador");
+    expect(charIconFor("🌐")).toBe("");
+    for (const ch of CHARS) expect(charIconFor(ch.av), ch.id).toBe(ch.ico);
+    expect(charIconFor("constructor")).toBe("");
+    const css = readFileSync(join(ROOT, "src", "game", "game.css"), "utf8");
+    for (const ch of CHARS) {
+      expect(css).toContain(`.hm-last-av[data-ico="${ch.ico}"]{background-image:url('/icones/${ch.ico}.svg')}`);
+    }
   });
 
   it("o avatar do adversário na mesa não volta a ser texto", () => {

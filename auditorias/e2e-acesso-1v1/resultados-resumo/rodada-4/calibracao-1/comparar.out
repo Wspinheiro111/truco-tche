@@ -1,0 +1,7 @@
+{"par": 1, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 59.8, "carga1min": 0.29}
+{"par": 1, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 61.4, "carga1min": 1.34}
+{"par": 2, "lado": "integrado", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 50.4, "carga1min": 1.71}
+{"par": 2, "lado": "main", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 55.2, "carga1min": 0.98}
+{"par": 3, "lado": "main", "posicao": 1, "tentativa": 1, "invalida": false, "passou": true, "segundos": 57.3, "carga1min": 1.34}
+{"par": 3, "lado": "integrado", "posicao": 2, "tentativa": 1, "invalida": false, "passou": true, "segundos": 62.7, "carga1min": 1.34}
+FIM

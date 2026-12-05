@@ -1,0 +1,547 @@
+{
+ "pasta": "/home/claude/integ-wt",
+ "segurar_ms": 800,
+ "intervalo_ms": 150,
+ "resultados": [
+  {
+   "rodada": 1,
+   "segurando": false,
+   "sala": "8WXM",
+   "cartas": {
+    "1ª": "5-Ouros",
+    "2ª": "12-Ouros"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "3\tplay_card:12-Ouros",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 14
+    },
+    "2ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 18
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.4
+  },
+  {
+   "rodada": 1,
+   "segurando": true,
+   "sala": "LWWE",
+   "cartas": {
+    "1ª": "1-Copas",
+    "2ª": "7-Copas"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "2\tplay_card:1-Copas",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 392
+    },
+    "2ª jogada": {
+     "r": {
+      "error": "Estado atualizado por outra instância. Tente novamente."
+     },
+     "ms": 239
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "1-Copas"
+     ],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "1-Copas"
+     ],
+     "mine": 3,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.6
+  },
+  {
+   "rodada": 2,
+   "segurando": false,
+   "sala": "LL7G",
+   "cartas": {
+    "1ª": "5-Copas",
+    "2ª": "11-Bastos"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "3\tplay_card:11-Bastos",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 26
+    },
+    "2ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 19
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.4
+  },
+  {
+   "rodada": 2,
+   "segurando": true,
+   "sala": "PYJA",
+   "cartas": {
+    "1ª": "5-Copas",
+    "2ª": "1-Espadas"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "2\tplay_card:5-Copas",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 392
+    },
+    "2ª jogada": {
+     "r": {
+      "error": "Estado atualizado por outra instância. Tente novamente."
+     },
+     "ms": 242
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "5-Copas"
+     ],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "5-Copas"
+     ],
+     "mine": 3,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.6
+  },
+  {
+   "rodada": 3,
+   "segurando": false,
+   "sala": "44PQ",
+   "cartas": {
+    "1ª": "3-Espadas",
+    "2ª": "3-Bastos"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "3\tplay_card:3-Bastos",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 8
+    },
+    "2ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 36
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p1",
+     "phase": "playing",
+     "rw": [
+      "draw"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p1",
+     "phase": "playing",
+     "rw": [
+      "draw"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.4
+  },
+  {
+   "rodada": 3,
+   "segurando": true,
+   "sala": "4WAH",
+   "cartas": {
+    "1ª": "11-Copas",
+    "2ª": "2-Espadas"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "2\tplay_card:11-Copas",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 384
+    },
+    "2ª jogada": {
+     "r": {
+      "error": "Estado atualizado por outra instância. Tente novamente."
+     },
+     "ms": 248
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "11-Copas"
+     ],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "11-Copas"
+     ],
+     "mine": 3,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.6
+  },
+  {
+   "rodada": 4,
+   "segurando": false,
+   "sala": "G2PL",
+   "cartas": {
+    "1ª": "3-Espadas",
+    "2ª": "7-Ouros"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "3\tplay_card:7-Ouros",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 15
+    },
+    "2ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 8
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.4
+  },
+  {
+   "rodada": 4,
+   "segurando": true,
+   "sala": "K5UQ",
+   "cartas": {
+    "1ª": "5-Bastos",
+    "2ª": "4-Espadas"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "2\tplay_card:5-Bastos",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 384
+    },
+    "2ª jogada": {
+     "r": {
+      "error": "Estado atualizado por outra instância. Tente novamente."
+     },
+     "ms": 232
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "5-Bastos"
+     ],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "5-Bastos"
+     ],
+     "mine": 3,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.6
+  },
+  {
+   "rodada": 5,
+   "segurando": false,
+   "sala": "ZCLU",
+   "cartas": {
+    "1ª": "7-Espadas",
+    "2ª": "1-Bastos"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "3\tplay_card:1-Bastos",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 17
+    },
+    "2ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 12
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [
+      "p2"
+     ],
+     "table": [],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.4
+  },
+  {
+   "rodada": 5,
+   "segurando": true,
+   "sala": "JGSB",
+   "cartas": {
+    "1ª": "11-Ouros",
+    "2ª": "5-Copas"
+   },
+   "linhaAntes": "1\tgame_started",
+   "linhaDepois": "2\tplay_card:11-Ouros",
+   "acks": {
+    "1ª jogada": {
+     "r": {
+      "ok": true
+     },
+     "ms": 393
+    },
+    "2ª jogada": {
+     "r": {
+      "error": "Estado atualizado por outra instância. Tente novamente."
+     },
+     "ms": 241
+    }
+   },
+   "estadoQueOServidorDevolve": {
+    "ao 1º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "11-Ouros"
+     ],
+     "mine": 2,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    },
+    "ao 2º jogador": {
+     "turn": "p2",
+     "phase": "playing",
+     "rw": [],
+     "table": [
+      "11-Ouros"
+     ],
+     "mine": 3,
+     "score": {
+      "p1": 0,
+      "p2": 0
+     }
+    }
+   },
+   "segundos": 1.6
+  }
+ ]
+}

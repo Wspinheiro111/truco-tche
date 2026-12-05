@@ -1,0 +1,56 @@
+G1 par 5, integrado (2º lugar), passo 'online 1×1': Page.wait_for_function com tempo limite de 15 s
+Tempos em ms a partir da ação n=16 do teste (p1 joga uma carta). Só eventos que não são time_sync, de -1500 a +2600 ms.
+Resumo do estado: rw = roundWins; table = cartas na mesa; mine = cartas na mão de quem recebeu; sync = resposta a sync_game_state
+
+===== p1
+  -1229.9  tx  sync_game_state  {"arg": "TXXZ"}
+  -1229.7  tx  chat_history  {"arg": null}
+  -1225.6  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "between_hands", "hand": "p1", "vira": "2-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p1", "p2", "p1"], "table": ["6-Copas", "7-Ouros"], "mine": 0, "last": null, "recon": false, "sync": true}
+   -835.1  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p2", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": [], "table": [], "mine": 3, "last": null, "recon": false, "sync": false}
+   -487.6  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": [], "table": ["1-Copas"], "mine": 3, "last": null, "recon": false, "sync": false}
+   -417.2  tx  play_card  {"arg": "5-Ouros"}
+   -249.9  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p2", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": [], "mine": 2, "last": null, "recon": false, "sync": false}
+   -240.1  rx  round_result  {"rw": ["p2"], "res": "p2", "cards": ["1-Copas", "5-Ouros"]}
+   -239.0  tx  sync_game_state  {"arg": "TXXZ"}
+   -226.6  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p2", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": [], "mine": 2, "last": null, "recon": false, "sync": true}
+    -29.5  tx  sync_game_state  {"arg": "TXXZ"}
+    -29.4  tx  chat_history  {"arg": null}
+    -25.5  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 2, "last": null, "recon": false, "sync": true}
+     +8.9  tx  play_card  {"arg": "3-Copas"}
+   +106.5  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2", "p1"], "table": [], "mine": 1, "last": null, "recon": false, "sync": false}
+   +111.0  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 2, "last": null, "recon": false, "sync": false}
+  +1171.6  tx  sync_game_state  {"arg": "TXXZ"}
+  +1171.7  tx  chat_history  {"arg": null}
+  +1183.7  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 2, "last": null, "recon": false, "sync": true}
+  +2371.9  tx  sync_game_state  {"arg": "TXXZ"}
+  +2372.0  tx  chat_history  {"arg": null}
+  +2375.5  rx  game_state  {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 2, "last": null, "recon": false, "sync": true}
+===== p2
+  -1049.8  tx  sync_game_state  {"arg": "TXXZ"}
+  -1049.6  tx  chat_history  {"arg": null}
+  -1044.8  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "between_hands", "hand": "p1", "vira": "2-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p1", "p2", "p1"], "table": ["6-Copas", "7-Ouros"], "mine": 0, "last": null, "recon": false, "sync": true}
+   -835.0  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p2", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": [], "table": [], "mine": 3, "last": null, "recon": false, "sync": false}
+   -790.1  tx  play_card  {"arg": "1-Copas"}
+   -487.3  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": [], "table": ["1-Copas"], "mine": 2, "last": null, "recon": false, "sync": false}
+   -479.0  tx  sync_game_state  {"arg": "TXXZ"}
+   -470.4  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": [], "table": ["1-Copas"], "mine": 2, "last": null, "recon": false, "sync": true}
+   -249.8  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p2", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": [], "mine": 2, "last": null, "recon": false, "sync": false}
+   -248.4  rx  round_result  {"rw": ["p2"], "res": "p2", "cards": ["1-Copas", "5-Ouros"]}
+   -174.0  tx  play_card  {"arg": "5-Espadas"}
+   +107.8  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2", "p1"], "table": [], "mine": 1, "last": null, "recon": false, "sync": false}
+   +115.0  tx  sync_game_state  {"arg": "TXXZ"}
+   +115.1  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": false}
+   +126.0  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": true}
+   +150.6  tx  sync_game_state  {"arg": "TXXZ"}
+   +150.6  tx  chat_history  {"arg": null}
+   +154.4  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": true}
+  +1350.9  tx  sync_game_state  {"arg": "TXXZ"}
+  +1351.0  tx  chat_history  {"arg": null}
+  +1354.2  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": true}
+  +2551.3  tx  sync_game_state  {"arg": "TXXZ"}
+  +2551.5  tx  chat_history  {"arg": null}
+  +2555.6  rx  game_state  {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": true}
+
+Último estado de cada página, quando o teste desistiu (15 s depois):
+p1 {"room": "TXXZ", "role": "p1", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 2, "last": null, "recon": false, "sync": true}
+p2 {"room": "TXXZ", "role": "p2", "turn": "p1", "phase": "playing", "hand": "p2", "vira": "5-Copas", "score": {"p1": 2, "p2": 1}, "rw": ["p2"], "table": ["5-Espadas"], "mine": 1, "last": null, "recon": false, "sync": true}

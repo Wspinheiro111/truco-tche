@@ -1,0 +1,16 @@
+=== registro: início 2026-12-05T16:04:40Z
+pasta:            /tmp/arena
+comando:          /home/claude/truco-tche/auditorias/pr-20/rodada-5/ferramentas/hashes-dist.sh /tmp/arena/side-main23b /tmp/arena/side-main23 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.10 0.48 0.31
+=== saída
+[/tmp/arena/side-main23b] HEAD 24ead0433c49bc1cf19d98c05cd4c532db81613e  rastreados modificados: 0
+  dist/index.js sha256 8294230aeb5bec05792d3646593ead238e693570ddb90726ec0f2b85c14ab5b3
+  dist/public (árvore) c3c0bc0371da737e8a530dcd95ee4c77b2b175a778a5fc48c0ddcfdc45f0eb0e
+  dist/public arquivos: 54
+[/tmp/arena/side-main23] HEAD aa494d6e12c162e48c1be7b2ac81c8e5e43ffc45  rastreados modificados: 0
+  dist/index.js sha256 8294230aeb5bec05792d3646593ead238e693570ddb90726ec0f2b85c14ab5b3
+  dist/public (árvore) c3c0bc0371da737e8a530dcd95ee4c77b2b175a778a5fc48c0ddcfdc45f0eb0e
+  dist/public arquivos: 54
+=== fim 2026-12-05T16:04:41Z   duração: 1 s   código de saída: 0   resultado: PASSOU

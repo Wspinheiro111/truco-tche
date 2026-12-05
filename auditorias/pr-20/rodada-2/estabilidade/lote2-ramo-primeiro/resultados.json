@@ -1,0 +1,346 @@
+[
+ {
+  "lado": "ramo",
+  "execucao": 1,
+  "banco": "e2e_r_1",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 66.1,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "main",
+  "execucao": 1,
+  "banco": "e2e_m_1",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 61.5,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 9}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: imagem: {'label': '7 de Espadas (manilha) · valor de truco: 12', 'failed': False, 'caption': False, 'art': True}"
+  ]
+ },
+ {
+  "lado": "ramo",
+  "execucao": 2,
+  "banco": "e2e_r_2",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 53.5,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 5}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "main",
+  "execucao": 2,
+  "banco": "e2e_m_2",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 73.3,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 7, 'p2': 12}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "ramo",
+  "execucao": 3,
+  "banco": "e2e_r_3",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 56.0,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "main",
+  "execucao": 3,
+  "banco": "e2e_m_3",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 70.9,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 6, 'p2': 12}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "ramo",
+  "execucao": 4,
+  "banco": "e2e_r_4",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 64.6,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 9, 'p2': 12}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "main",
+  "execucao": 4,
+  "banco": "e2e_m_4",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 63.3,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "ramo",
+  "execucao": 5,
+  "banco": "e2e_r_5",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 61.3,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: imagem: {'label': '7 de Espadas (manilha) · valor de truco: 12', 'failed': False, 'caption': False, 'art': True}"
+  ]
+ },
+ {
+  "lado": "main",
+  "execucao": 5,
+  "banco": "e2e_m_5",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 73.0,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 8, 'p2': 12}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "ramo",
+  "execucao": 6,
+  "banco": "e2e_r_6",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 80.0,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 11, 'p2': 12}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "main",
+  "execucao": 6,
+  "banco": "e2e_m_6",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 66.0,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 9}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: imagem: {'label': '7 de Espadas (manilha) · valor de truco: 12', 'failed': False, 'caption': False, 'art': True}"
+  ]
+ },
+ {
+  "lado": "ramo",
+  "execucao": 7,
+  "banco": "e2e_r_7",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 74.9,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "main",
+  "execucao": 7,
+  "banco": "e2e_m_7",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 65.7,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 10, 'p2': 12}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "ramo",
+  "execucao": 8,
+  "banco": "e2e_r_8",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 75.7,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 9}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: Page.wait_for_function: Timeout 15000ms exceeded."
+  ]
+ },
+ {
+  "lado": "main",
+  "execucao": 8,
+  "banco": "e2e_m_8",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 61.3,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "ramo",
+  "execucao": 9,
+  "banco": "e2e_r_9",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 59.0,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 7}",
+  "passosQueFalharam": [
+   "carta sem imagem"
+  ],
+  "motivoDaFalha": [
+   "carta sem imagem — FALHOU: imagem: {'label': '7 de Espadas (manilha) · valor de truco: 12', 'failed': False, 'caption': False, 'art': True}"
+  ]
+ },
+ {
+  "lado": "main",
+  "execucao": 9,
+  "banco": "e2e_m_9",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 64.7,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 10}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "ramo",
+  "execucao": 10,
+  "banco": "e2e_r_10",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 54.8,
+  "saida": 0,
+  "passou": true,
+  "passosConcluidos": 15,
+  "ultimoPassoConcluido": "1v1 — placar final igual para os dois: {'p1': 12, 'p2': 5}",
+  "passosQueFalharam": [],
+  "motivoDaFalha": []
+ },
+ {
+  "lado": "main",
+  "execucao": 10,
+  "banco": "e2e_m_10",
+  "tabelasNoBanco": 30,
+  "linhasNoBancoAntes": "0",
+  "servidorSubiu": true,
+  "duracaoSegundos": 55.2,
+  "saida": 1,
+  "passou": false,
+  "passosConcluidos": 14,
+  "ultimoPassoConcluido": "online 1×1 — FALHOU: 1v1 p2: faltam vazas da mão no histórico: {'n': 3, 'room': 'VQSE', 'hand': 'p1', 'reloads': 0, 'tag",
+  "passosQueFalharam": [
+   "online 1×1"
+  ],
+  "motivoDaFalha": [
+   "online 1×1 — FALHOU: 1v1 p2: faltam vazas da mão no histórico: {'n': 3, 'room': 'VQSE', 'hand': 'p1', 'reloads': 0, 'tags': ['3ª vaza: tua']}"
+  ]
+ }
+]

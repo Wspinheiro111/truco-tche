@@ -1,0 +1,7 @@
+http://localhost:3200: 1 passou, 0 falhou
+http://localhost:3201: 1 passou, 0 falhou
+http://localhost:3200: 1 passou, 0 falhou
+http://localhost:3201: 1 passou, 0 falhou
+http://localhost:3200: 1 passou, 0 falhou
+falhou: Page.wait_for_function: Timeout 15000ms exceeded.
+http://localhost:3201: 0 passou, 1 falhou

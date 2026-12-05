@@ -1,0 +1,1200 @@
+{
+ "base": "http://localhost:3201",
+ "navegador": "chromium",
+ "execucoes": {
+  "visitante/celular": [
+   {
+    "onclick": "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))",
+    "rotulo": "💰0",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-register')",
+    "rotulo": "Criar conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-login')",
+    "rotulo": "Entrar",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-logged')",
+    "rotulo": "🤠 — Clique para ver perfil ▸",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openAISelection()",
+    "rotulo": "🤠 vs Personagens 8 gaudérios gaúchos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openOnlineLobby()",
+    "rotulo": "🌐 Jogar Online 1v1 · Desafio · Campeonatos 0 online",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "startTournament()",
+    "rotulo": "🏆 Torneio dos Piquetes Enfrente todos os gaudérios · Prêmio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openLegalScreen()",
+    "rotulo": "Termos e privacidade",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "legal-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tutorial-scr')",
+    "rotulo": "Tutorial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tutorial-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('rules-scr')",
+    "rotulo": "Regras",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "rules-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('profile-scr')",
+    "rotulo": "Perfil",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "profile-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('ranking-scr');renderRanking()",
+    "rotulo": "Ranking",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ranking-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('regional-scr');renderRegional()",
+    "rotulo": "Regional",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "regional-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "toast('Conquistas em breve, tchê! 🏆','info')",
+    "rotulo": "Conquistas",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('shop-scr');loadServerPurchases();renderShop()",
+    "rotulo": "Loja",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openFriendsScreen()",
+    "rotulo": "Amigos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openNotificationsCenter()",
+    "rotulo": "Abrir notificações",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "notifications-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openInPersonTableScreen()",
+    "rotulo": "Abrir Mesa Presencial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "in-person-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');renderAuthModal()",
+    "rotulo": "Conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('history-scr');renderHistory()",
+    "rotulo": "Histórico",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "history-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tournament-scr');renderTournament()",
+    "rotulo": "Torneio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openSettings()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "cycleLang()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "toggleTheme()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('admin-scr');loadAdminSponsors()",
+    "rotulo": "Admin",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   }
+  ],
+  "visitante/computador": [
+   {
+    "onclick": "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))",
+    "rotulo": "💰0",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-register')",
+    "rotulo": "Criar conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-login')",
+    "rotulo": "Entrar",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-logged')",
+    "rotulo": "🤠 — Clique para ver perfil ▸",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openAISelection()",
+    "rotulo": "🤠 vs Personagens 8 gaudérios gaúchos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openOnlineLobby()",
+    "rotulo": "🌐 Jogar Online 1v1 · Desafio · Campeonatos 0 online",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "startTournament()",
+    "rotulo": "🏆 Torneio dos Piquetes Enfrente todos os gaudérios · Prêmio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openLegalScreen()",
+    "rotulo": "Termos e privacidade",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "legal-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tutorial-scr')",
+    "rotulo": "Tutorial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tutorial-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('rules-scr')",
+    "rotulo": "Regras",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "rules-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('profile-scr')",
+    "rotulo": "Perfil",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "profile-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('ranking-scr');renderRanking()",
+    "rotulo": "Ranking",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ranking-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('regional-scr');renderRegional()",
+    "rotulo": "Regional",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "regional-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "toast('Conquistas em breve, tchê! 🏆','info')",
+    "rotulo": "Conquistas",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('shop-scr');loadServerPurchases();renderShop()",
+    "rotulo": "Loja",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openFriendsScreen()",
+    "rotulo": "Amigos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "openNotificationsCenter()",
+    "rotulo": "Abrir notificações",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "notifications-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openInPersonTableScreen()",
+    "rotulo": "Abrir Mesa Presencial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "in-person-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');renderAuthModal()",
+    "rotulo": "Conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('history-scr');renderHistory()",
+    "rotulo": "Histórico",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "history-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tournament-scr');renderTournament()",
+    "rotulo": "Torneio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openSettings()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "cycleLang()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "toggleTheme()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('admin-scr');loadAdminSponsors()",
+    "rotulo": "Admin",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   }
+  ],
+  "jogador/celular": [
+   {
+    "onclick": "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))",
+    "rotulo": "💰0",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-register')",
+    "rotulo": "Criar conta",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-login')",
+    "rotulo": "Entrar",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-logged')",
+    "rotulo": "🤠 Atalhos 6ca28e451341447da56c38778cbf0a48@test.local ▸",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openAISelection()",
+    "rotulo": "🤠 vs Personagens 8 gaudérios gaúchos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ai-selection"
+     ],
+     "modais": [],
+     "ativo": "ai-selection-title"
+    }
+   },
+   {
+    "onclick": "openOnlineLobby()",
+    "rotulo": "🌐 Jogar Online 1v1 · Desafio · Campeonatos 1 online",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "online-lobby"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "startTournament()",
+    "rotulo": "🏆 Torneio dos Piquetes Enfrente todos os gaudérios · Prêmio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openLegalScreen()",
+    "rotulo": "Termos e privacidade",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "legal-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tutorial-scr')",
+    "rotulo": "Tutorial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tutorial-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('rules-scr')",
+    "rotulo": "Regras",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "rules-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('profile-scr')",
+    "rotulo": "Perfil",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "profile-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('ranking-scr');renderRanking()",
+    "rotulo": "Ranking",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ranking-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('regional-scr');renderRegional()",
+    "rotulo": "Regional",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "regional-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "toast('Conquistas em breve, tchê! 🏆','info')",
+    "rotulo": "Conquistas",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('shop-scr');loadServerPurchases();renderShop()",
+    "rotulo": "Loja",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openFriendsScreen()",
+    "rotulo": "Amigos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "friends-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openNotificationsCenter()",
+    "rotulo": "Abrir notificações",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "notifications-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openInPersonTableScreen()",
+    "rotulo": "Abrir Mesa Presencial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "in-person-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');renderAuthModal()",
+    "rotulo": "Conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('history-scr');renderHistory()",
+    "rotulo": "Histórico",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "history-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tournament-scr');renderTournament()",
+    "rotulo": "Torneio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openSettings()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "cycleLang()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "toggleTheme()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('admin-scr');loadAdminSponsors()",
+    "rotulo": "Admin",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   }
+  ],
+  "jogador/computador": [
+   {
+    "onclick": "show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))",
+    "rotulo": "💰0",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-register')",
+    "rotulo": "Criar conta",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-login')",
+    "rotulo": "Entrar",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   },
+   {
+    "onclick": "openModal('m-auth');laShowScreen('la-logged')",
+    "rotulo": "🤠 Atalhos abcbf8b852ba4fdfb39cf98f5d178e69@test.local ▸",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openAISelection()",
+    "rotulo": "🤠 vs Personagens 8 gaudérios gaúchos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ai-selection"
+     ],
+     "modais": [],
+     "ativo": "ai-selection-title"
+    }
+   },
+   {
+    "onclick": "openOnlineLobby()",
+    "rotulo": "🌐 Jogar Online 1v1 · Desafio · Campeonatos 1 online",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "online-lobby"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "startTournament()",
+    "rotulo": "🏆 Torneio dos Piquetes Enfrente todos os gaudérios · Prêmio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openLegalScreen()",
+    "rotulo": "Termos e privacidade",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "legal-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tutorial-scr')",
+    "rotulo": "Tutorial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tutorial-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('rules-scr')",
+    "rotulo": "Regras",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "rules-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('profile-scr')",
+    "rotulo": "Perfil",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "profile-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('ranking-scr');renderRanking()",
+    "rotulo": "Ranking",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "ranking-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('regional-scr');renderRegional()",
+    "rotulo": "Regional",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "regional-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "toast('Conquistas em breve, tchê! 🏆','info')",
+    "rotulo": "Conquistas",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('shop-scr');loadServerPurchases();renderShop()",
+    "rotulo": "Loja",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "shop-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openFriendsScreen()",
+    "rotulo": "Amigos",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "friends-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openNotificationsCenter()",
+    "rotulo": "Abrir notificações",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "notifications-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openInPersonTableScreen()",
+    "rotulo": "Abrir Mesa Presencial",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "in-person-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openModal('m-auth');renderAuthModal()",
+    "rotulo": "Conta",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [
+      "m-auth"
+     ],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('history-scr');renderHistory()",
+    "rotulo": "Histórico",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "history-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "show('tournament-scr');renderTournament()",
+    "rotulo": "Torneio",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "tournament-scr"
+     ],
+     "modais": [],
+     "ativo": "BODY"
+    }
+   },
+   {
+    "onclick": "openSettings()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "cycleLang()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "toggleTheme()",
+    "rotulo": "",
+    "visivel": true,
+    "destino": {
+     "tela": [
+      "home"
+     ],
+     "modais": [],
+     "ativo": "BUTTON"
+    }
+   },
+   {
+    "onclick": "show('admin-scr');loadAdminSponsors()",
+    "rotulo": "Admin",
+    "visivel": false,
+    "destino": null,
+    "motivo": "não clicado: invisível"
+   }
+  ]
+ }
+}

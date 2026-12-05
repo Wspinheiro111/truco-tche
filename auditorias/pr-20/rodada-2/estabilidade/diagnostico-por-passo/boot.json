@@ -1,0 +1,130 @@
+[
+ {
+  "lado": "main",
+  "n": 1,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.3,
+  "motivo": "[{\"ate_ready_ms\": 431, \"TaskDuration\": 0.117, \"ScriptDuration\": 0.018, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.025, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 96]]}, {\"ate_ready_ms\": 436, \"TaskDuration\": 0.007, \"ScriptDuration\": 0.002, \"LayoutDuration\": 0.001, \"RecalcStyleDuration\": -0.0, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 80]]}, {\"ate_ready_ms\": 432, \"TaskDuration\": 0.009, \"ScriptDuration\": 0.001, \"LayoutDuration\": 0.003, \"RecalcStyleDuration\": 0.001, \"pintura\": [[\"first-paint\", 80], [\"first-contentful-paint\", 100]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 1,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.3,
+  "motivo": "[{\"ate_ready_ms\": 445, \"TaskDuration\": 0.152, \"ScriptDuration\": 0.02, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.039, \"pintura\": [[\"first-paint\", 80], [\"first-contentful-paint\", 100]]}, {\"ate_ready_ms\": 464, \"TaskDuration\": -0.006, \"ScriptDuration\": 0.001, \"LayoutDuration\": 0.001, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 108]]}, {\"ate_ready_ms\": 463, \"TaskDuration\": 0.014, \"ScriptDuration\": 0.003, \"LayoutDuration\": -0.002, \"RecalcStyleDuration\": -0.002, \"pintura\": [[\"first-paint\", 96], [\"first-contentful-paint\", 120]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 2,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.3,
+  "motivo": "[{\"ate_ready_ms\": 504, \"TaskDuration\": 0.157, \"ScriptDuration\": 0.023, \"LayoutDuration\": 0.005, \"RecalcStyleDuration\": 0.039, \"pintura\": [[\"first-paint\", 124], [\"first-contentful-paint\", 140]]}, {\"ate_ready_ms\": 432, \"TaskDuration\": -0.001, \"ScriptDuration\": -0.001, \"LayoutDuration\": -0.001, \"RecalcStyleDuration\": -0.005, \"pintura\": [[\"first-paint\", 68], [\"first-contentful-paint\", 84]]}, {\"ate_ready_ms\": 471, \"TaskDuration\": 0.013, \"ScriptDuration\": 0.007, \"LayoutDuration\": 0.002, \"RecalcStyleDuration\": 0.006, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 100]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 2,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.4,
+  "motivo": "[{\"ate_ready_ms\": 493, \"TaskDuration\": 0.13, \"ScriptDuration\": 0.021, \"LayoutDuration\": 0.007, \"RecalcStyleDuration\": 0.026, \"pintura\": [[\"first-paint\", 140], [\"first-contentful-paint\", 156]]}, {\"ate_ready_ms\": 455, \"TaskDuration\": -0.011, \"ScriptDuration\": -0.002, \"LayoutDuration\": -0.001, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 116], [\"first-contentful-paint\", 132]]}, {\"ate_ready_ms\": 512, \"TaskDuration\": 0.028, \"ScriptDuration\": 0.002, \"LayoutDuration\": 0.0, \"RecalcStyleDuration\": 0.008, \"pintura\": [[\"first-paint\", 156], [\"first-contentful-paint\", 180]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 3,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.0,
+  "motivo": "[{\"ate_ready_ms\": 410, \"TaskDuration\": 0.112, \"ScriptDuration\": 0.018, \"LayoutDuration\": 0.005, \"RecalcStyleDuration\": 0.024, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 96]]}, {\"ate_ready_ms\": 416, \"TaskDuration\": 0.001, \"ScriptDuration\": 0.005, \"LayoutDuration\": -0.001, \"RecalcStyleDuration\": -0.001, \"pintura\": [[\"first-paint\", 68], [\"first-contentful-paint\", 84]]}, {\"ate_ready_ms\": 416, \"TaskDuration\": 0.012, \"ScriptDuration\": 0.001, \"LayoutDuration\": 0.002, \"RecalcStyleDuration\": 0.002, \"pintura\": [[\"first-paint\", 68], [\"first-contentful-paint\", 88]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 3,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.2,
+  "motivo": "[{\"ate_ready_ms\": 455, \"TaskDuration\": 0.164, \"ScriptDuration\": 0.023, \"LayoutDuration\": 0.007, \"RecalcStyleDuration\": 0.041, \"pintura\": [[\"first-paint\", 84], [\"first-contentful-paint\", 104]]}, {\"ate_ready_ms\": 433, \"TaskDuration\": -0.004, \"ScriptDuration\": 0.0, \"LayoutDuration\": -0.003, \"RecalcStyleDuration\": 0.001, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 92]]}, {\"ate_ready_ms\": 443, \"TaskDuration\": 0.004, \"ScriptDuration\": 0.002, \"LayoutDuration\": 0.001, \"RecalcStyleDuration\": 0.001, \"pintura\": [[\"first-paint\", 84], [\"first-contentful-paint\", 96]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 4,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.3,
+  "motivo": "[{\"ate_ready_ms\": 443, \"TaskDuration\": 0.141, \"ScriptDuration\": 0.02, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.036, \"pintura\": [[\"first-paint\", 92], [\"first-contentful-paint\", 112]]}, {\"ate_ready_ms\": 450, \"TaskDuration\": -0.002, \"ScriptDuration\": 0.002, \"LayoutDuration\": -0.0, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 108], [\"first-contentful-paint\", 124]]}, {\"ate_ready_ms\": 450, \"TaskDuration\": -0.008, \"ScriptDuration\": -0.005, \"LayoutDuration\": 0.001, \"RecalcStyleDuration\": -0.007, \"pintura\": [[\"first-paint\", 100], [\"first-contentful-paint\", 116]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 4,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.0,
+  "motivo": "[{\"ate_ready_ms\": 427, \"TaskDuration\": 0.134, \"ScriptDuration\": 0.02, \"LayoutDuration\": 0.008, \"RecalcStyleDuration\": 0.027, \"pintura\": [[\"first-paint\", 80], [\"first-contentful-paint\", 92]]}, {\"ate_ready_ms\": 420, \"TaskDuration\": -0.018, \"ScriptDuration\": 0.001, \"LayoutDuration\": -0.003, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 92]]}, {\"ate_ready_ms\": 422, \"TaskDuration\": -0.009, \"ScriptDuration\": -0.004, \"LayoutDuration\": -0.001, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 108]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 5,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.0,
+  "motivo": "[{\"ate_ready_ms\": 414, \"TaskDuration\": 0.129, \"ScriptDuration\": 0.022, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.026, \"pintura\": [[\"first-paint\", 68], [\"first-contentful-paint\", 92]]}, {\"ate_ready_ms\": 398, \"TaskDuration\": -0.024, \"ScriptDuration\": -0.005, \"LayoutDuration\": 0.0, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 60], [\"first-contentful-paint\", 64]]}, {\"ate_ready_ms\": 416, \"TaskDuration\": 0.004, \"ScriptDuration\": 0.002, \"LayoutDuration\": -0.001, \"RecalcStyleDuration\": -0.001, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 76]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 5,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.2,
+  "motivo": "[{\"ate_ready_ms\": 445, \"TaskDuration\": 0.14, \"ScriptDuration\": 0.023, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.026, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 84]]}, {\"ate_ready_ms\": 443, \"TaskDuration\": 0.009, \"ScriptDuration\": 0.004, \"LayoutDuration\": 0.002, \"RecalcStyleDuration\": 0.015, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 80]]}, {\"ate_ready_ms\": 473, \"TaskDuration\": 0.039, \"ScriptDuration\": 0.008, \"LayoutDuration\": -0.002, \"RecalcStyleDuration\": 0.007, \"pintura\": [[\"first-paint\", 96], [\"first-contentful-paint\", 124]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 6,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.3,
+  "motivo": "[{\"ate_ready_ms\": 466, \"TaskDuration\": 0.182, \"ScriptDuration\": 0.029, \"LayoutDuration\": 0.008, \"RecalcStyleDuration\": 0.039, \"pintura\": [[\"first-paint\", 92], [\"first-contentful-paint\", 116]]}, {\"ate_ready_ms\": 511, \"TaskDuration\": 0.052, \"ScriptDuration\": 0.012, \"LayoutDuration\": 0.002, \"RecalcStyleDuration\": 0.01, \"pintura\": [[\"first-paint\", 132], [\"first-contentful-paint\", 152]]}, {\"ate_ready_ms\": 450, \"TaskDuration\": -0.053, \"ScriptDuration\": -0.015, \"LayoutDuration\": -0.005, \"RecalcStyleDuration\": -0.001, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 96]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 6,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.2,
+  "motivo": "[{\"ate_ready_ms\": 436, \"TaskDuration\": 0.164, \"ScriptDuration\": 0.023, \"LayoutDuration\": 0.011, \"RecalcStyleDuration\": 0.035, \"pintura\": [[\"first-paint\", 72], [\"first-contentful-paint\", 96]]}, {\"ate_ready_ms\": 442, \"TaskDuration\": 0.001, \"ScriptDuration\": 0.002, \"LayoutDuration\": -0.004, \"RecalcStyleDuration\": 0.001, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 112]]}, {\"ate_ready_ms\": 420, \"TaskDuration\": -0.052, \"ScriptDuration\": -0.006, \"LayoutDuration\": -0.002, \"RecalcStyleDuration\": -0.015, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 84]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 7,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.2,
+  "motivo": "[{\"ate_ready_ms\": 425, \"TaskDuration\": 0.138, \"ScriptDuration\": 0.022, \"LayoutDuration\": 0.006, \"RecalcStyleDuration\": 0.024, \"pintura\": [[\"first-paint\", 80], [\"first-contentful-paint\", 100]]}, {\"ate_ready_ms\": 449, \"TaskDuration\": 0.016, \"ScriptDuration\": 0.003, \"LayoutDuration\": 0.002, \"RecalcStyleDuration\": 0.009, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 100]]}, {\"ate_ready_ms\": 452, \"TaskDuration\": -0.003, \"ScriptDuration\": 0.001, \"LayoutDuration\": -0.003, \"RecalcStyleDuration\": -0.003, \"pintura\": [[\"first-paint\", 112], [\"first-contentful-paint\", 128]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 7,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.2,
+  "motivo": "[{\"ate_ready_ms\": 439, \"TaskDuration\": 0.165, \"ScriptDuration\": 0.024, \"LayoutDuration\": 0.007, \"RecalcStyleDuration\": 0.04, \"pintura\": [[\"first-paint\", 80], [\"first-contentful-paint\", 100]]}, {\"ate_ready_ms\": 458, \"TaskDuration\": 0.03, \"ScriptDuration\": 0.004, \"LayoutDuration\": 0.0, \"RecalcStyleDuration\": 0.008, \"pintura\": [[\"first-paint\", 92], [\"first-contentful-paint\", 116]]}, {\"ate_ready_ms\": 452, \"TaskDuration\": -0.032, \"ScriptDuration\": -0.004, \"LayoutDuration\": -0.002, \"RecalcStyleDuration\": -0.007, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 104]]}]"
+ },
+ {
+  "lado": "ramo",
+  "n": 8,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 7.5,
+  "motivo": "[{\"ate_ready_ms\": 487, \"TaskDuration\": 0.218, \"ScriptDuration\": 0.028, \"LayoutDuration\": 0.01, \"RecalcStyleDuration\": 0.053, \"pintura\": [[\"first-paint\", 100], [\"first-contentful-paint\", 116]]}, {\"ate_ready_ms\": 475, \"TaskDuration\": -0.051, \"ScriptDuration\": -0.002, \"LayoutDuration\": -0.006, \"RecalcStyleDuration\": -0.019, \"pintura\": [[\"first-paint\", 100], [\"first-contentful-paint\", 108]]}, {\"ate_ready_ms\": 467, \"TaskDuration\": -0.009, \"ScriptDuration\": -0.004, \"LayoutDuration\": 0.0, \"RecalcStyleDuration\": -0.0, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 92]]}]"
+ },
+ {
+  "lado": "main",
+  "n": 8,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 7.1,
+  "motivo": "[{\"ate_ready_ms\": 435, \"TaskDuration\": 0.127, \"ScriptDuration\": 0.02, \"LayoutDuration\": 0.005, \"RecalcStyleDuration\": 0.026, \"pintura\": [[\"first-paint\", 84], [\"first-contentful-paint\", 108]]}, {\"ate_ready_ms\": 442, \"TaskDuration\": 0.036, \"ScriptDuration\": 0.005, \"LayoutDuration\": 0.004, \"RecalcStyleDuration\": 0.014, \"pintura\": [[\"first-paint\", 88], [\"first-contentful-paint\", 92]]}, {\"ate_ready_ms\": 439, \"TaskDuration\": -0.032, \"ScriptDuration\": -0.001, \"LayoutDuration\": -0.003, \"RecalcStyleDuration\": -0.007, \"pintura\": [[\"first-paint\", 76], [\"first-contentful-paint\", 88]]}]"
+ }
+]

@@ -1,0 +1,98 @@
+=== registro: início 2026-12-05T16:15:21Z
+pasta:            .
+HEAD:             c8b7d538d57359af0fbfbec30f03e8e5e5849cdd  (Rodada 5 (PR #20): protocolo de encerramento e registrador de logs, gravados antes de rodar)
+árvore suja:      1 arquivo(s) rastreado(s) modificado(s)
+                   M client/src/game/homeLive.test.ts
+comando:          npx vitest run --reporter=verbose client/src/game/homeLive.test.ts 
+node:             v22.23.5   pnpm: 10.4.1   python: 3.13.18
+mysql (servidor): 8.4.13
+sistema:          Linux 6.18.44-fc-v1252   CPUs: 4   carga 1/5/15: 0.26 0.19 0.20
+=== saída
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo nos limites
+ ✓ client/src/game/homeLive.test.ts > nível e XP > dá o mesmo nível que o jogo em toda a faixa de XP plausível
+ ✓ client/src/game/homeLive.test.ts > nível e XP > não trava nem inventa nível com XP absurdo
+ ✓ client/src/game/homeLive.test.ts > nível e XP > calcula quanto do nível já foi andado
+ ✓ client/src/game/homeLive.test.ts > nível e XP > a barra arredonda para o inteiro mais perto (nem sempre para cima, nem sempre para baixo)
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > sem nada guardado, vale o perfil inicial do jogo
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > lê os números que o jogo grava
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa qualquer coisa fora do esperado
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > campo que existe e não é número é recusado, mesmo quando 'vale falso' (texto vazio, false)
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > o teto de 1 bilhão vale em cada campo: no limite passa, um acima não
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > recusa perfil que se contradiz: o jogo nunca grava assim
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aceita todo perfil que o jogo grava, inclusive nos limites
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas
+ ✓ client/src/game/homeLive.test.ts > perfil guardado no aparelho > aproveitamento só existe quando a conta fecha
+ ✓ client/src/game/homeLive.test.ts > última partida > lê a entrada mais nova do histórico
+ ✓ client/src/game/homeLive.test.ts > última partida > usa o avatar padrão quando o guardado não serve
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa histórico vazio, quebrado ou adulterado
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa placar e resultado que se contradizem
+ ✓ client/src/game/homeLive.test.ts > última partida > nome, avatar e horário: cada limite, de um lado e do outro
+ ✓ client/src/game/homeLive.test.ts > última partida > recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo
+ ✓ client/src/game/homeLive.test.ts > última partida > nome só com espaços não vale, e os espaços das pontas saem do nome
+ ✓ client/src/game/homeLive.test.ts > última partida > devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações
+ ✓ client/src/game/homeLive.test.ts > última partida > os personagens do jogo cabem na regra: nome de 1 a 40 unidades e avatar de 1 a 12 unidades chegam à tela sem troca
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que o parecer apontou, nos dois sentidos
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > aceita o que o jogo grava de verdade, com excesso sobre a meta, em cada ponta de cada meta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que cai logo fora de cada ponta, e o que mistura as duas metas
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > recusa o que não é número inteiro
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > lê só o formato que o jogo grava: dois inteiros sem zero à esquerda, ligados por ×, sem nada em volta
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > só aceita o resultado que o jogo grava ('win' ou 'lose'), qualquer que seja o placar
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > devolve só o que a Home usa: nenhum outro campo guardado vaza (duração, replay, extras)
+ ✓ client/src/game/homeLive.test.ts > última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > confere com o modelo de todas as partidas possíveis (meta fixa de 12 ou de 15), placar por placar
+ ✓ client/src/game/homeLive.test.ts > última partida > diz há quantos dias foi, pelo calendário
+ ✓ client/src/game/homeLive.test.ts > data da última partida > até 30 dias atrás ainda conta; com 31 a data some
+ ✓ client/src/game/homeLive.test.ts > data da última partida > conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão
+ ✓ client/src/game/homeLive.test.ts > data da última partida > o dia é o do calendário local do aparelho, não o de Greenwich (fusos a oeste e a leste)
+ ✓ client/src/game/homeLive.test.ts > data da última partida > diz quanto falta para a virada do dia, nunca menos de um segundo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo
+ ✓ client/src/game/homeLive.test.ts > data da última partida > horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'
+ ✓ client/src/game/homeLive.test.ts > data da última partida > a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro
+ ✓ client/src/game/homeLive.test.ts > data da última partida > partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante vê só o resumo do aparelho, sem cartão de perfil nem partida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > visitante em aparelho sem partida, ou com perfil que não bate, não vê resumo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou não vê o resumo de visitante
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > quem entrou vê os números reais do aparelho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > conta nova mostra zeros, sem partida inventada
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > esconde tudo quando o guardado não bate com o que o jogo escreveu na tela
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > espaço em volta do que o jogo escreveu na tela não muda nada, e texto diferente esconde
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > escreve os números grandes com ponto e o singular certo
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > o ponto de milhar entra de três em três, em todos os grupos (999, 1.000, 12.345, 1.234.567)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > concorda no singular: 1 vitória e 1 seguida
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > cumprimenta pelo primeiro nome e não quebra com nome estranho
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > não corta um emoji pela metade ao encurtar o nome
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida antiga aparece sem a data
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > uma última partida que o jogo não consegue produzir não aparece, e o resto do resumo continua (pelo modelo inteiro)
+ ✓ client/src/game/homeLive.test.ts > o que a Home pode mostrar > partida com data impossível não aparece
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > mostra os blocos de quem entrou
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > esconde de novo quando a pessoa sai da conta
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > marca a derrota
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > não mostra bloco pela metade nem quebra quando falta nó
+ ✓ client/src/game/homeLive.test.ts > escrever na tela > falta qualquer nó que o bloco precisa: o bloco inteiro some e nada dele é escrito pela metade
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não lança erro sem raiz, sem navegador ou sem a Home
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > começa como visitante e mostra os números quando o jogo marca que alguém entrou
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > cada número vai para o seu próprio elemento, com valores todos diferentes
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > lê o aparelho de novo a cada desenho: a última partida e o perfil de agora, não os da instalação
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > ao voltar a aparecer, redesenha para o dia da última partida não ficar velho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > depois de desligado não desenha mais nada
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > segue de pé e não mostra número quando o navegador bloqueia o armazenamento
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > nada guardado, com o navegador deixando ler, mostra o perfil inicial
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > leitura que passa a falhar depois esconde de novo o que estava na tela
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho
+ ✓ client/src/game/homeLive.test.ts > ligar na Home montada > não grava, não fala com a rede e não mexe no navegador em caminho nenhum, nem quando a última partida é escondida
+
+ Test Files  1 passed (1)
+      Tests  78 passed (78)
+   Start at  16:15:22
+   Duration  971ms (transform 121ms, setup 0ms, collect 138ms, tests 670ms, environment 0ms, prepare 37ms)
+
+=== fim 2026-12-05T16:15:23Z   duração: 2 s   código de saída: 0   resultado: PASSOU

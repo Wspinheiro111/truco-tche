@@ -1,0 +1,12 @@
+6,10d5
+<   <div class="hm-pills">
+<     <span class="hm-pill" title="Moedas"><span class="hm-sr">Moedas: </span><span id="pb-coins">🪙0</span></span>
+<     <span class="hm-pill hm-pill-gold hm-pill-btn" role="button" tabindex="0" title="Pilas" onclick="show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"><span class="hm-ic hm-ic-pilas" aria-hidden="true"></span><span class="hm-sr">Pilas: </span><span class="pilas-balance-display" id="pb-pilas">0</span></span>
+<   </div>
+<   <p class="hm-hello"><b>Buenas, <span id="hm-hello-name">vivente</span>!</b> <span class="hm-hello-sub">O mate tá pronto e a roda te espera.</span></p>
+17a13,17
+>   <div class="hm-pills">
+>     <span class="hm-pill" title="Moedas"><span class="hm-sr">Moedas: </span><span id="pb-coins">🪙0</span></span>
+>     <span class="hm-pill hm-pill-gold hm-pill-btn" role="button" tabindex="0" title="Pilas" onclick="show('shop-scr');shopTab('pilas',document.querySelector('[onclick*=pilas]'))" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}"><span class="hm-ic hm-ic-pilas" aria-hidden="true"></span><span class="hm-sr">Pilas: </span><span class="pilas-balance-display" id="pb-pilas">0</span></span>
+>   </div>
+>   <p class="hm-hello"><b>Buenas, <span id="hm-hello-name">vivente</span>!</b> <span class="hm-hello-sub">O mate tá pronto e a roda te espera.</span></p>

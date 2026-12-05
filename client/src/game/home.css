@@ -1,0 +1,329 @@
+/* ══════════════════════════════════════════════════════════════
+   INÍCIO NOVO — "galpão à noite"
+   Mesma família visual da mesa (#game.g2). Todo seletor começa por
+   #home.hm, então nada aqui alcança outra tela. As classes antigas da
+   Home (.hero, .mc, .profile-bar, .home-footer) saíram da marcação e
+   por isso as regras antigas delas deixam de valer sem precisar brigar.
+   Não declare `display` em #home.hm: quem mostra e esconde a tela é
+   .scr / .scr.on.
+   ══════════════════════════════════════════════════════════════ */
+#home.hm{
+  --hm-cream:#fbf1dc;--hm-gold:#f2b938;--hm-gold2:#ffd977;--hm-ink:#2a1a0e;--hm-muted:#d9c4a1;
+  --hm-felt:#2f7a4f;--hm-felt2:#123c25;--hm-green:#4fd18b;--hm-bg:#1a0f08;
+  --hm-line:rgba(160,118,64,.55);
+  height:100vh;height:100dvh;
+  overflow-x:hidden;
+  background:var(--hm-bg);
+  color:var(--hm-cream);
+  color-scheme:dark;
+  font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  line-height:1.3;
+  /* Ao focar com Tab para trás o navegador alinha o elemento à borda de cima: sem folga o anel de foco (3px + 2px de
+     afastamento) perderia o lado de cima. */
+  scroll-padding-top:8px;
+}
+#home.hm [hidden]{display:none!important}
+#home.hm :is(h1,h2,h3){font-family:Georgia,'Times New Roman',serif;font-weight:900;font-style:normal;letter-spacing:normal;color:inherit;text-shadow:none;animation:none;padding:0}
+#home.hm :is(button,select){font:inherit;color:inherit}
+#home.hm :focus-visible{outline:3px solid var(--hm-gold2);outline-offset:2px}
+#home.hm .hm-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+#home.hm .hm-muted{color:var(--hm-muted)}
+#home.hm .hm-eyebrow{font-size:.75rem;font-weight:800;letter-spacing:.12em;text-transform:uppercase;color:var(--hm-gold)}
+
+/* ── Fundo e moldura ── */
+#home.hm .hm-app{
+  position:relative;isolation:isolate;flex:1 0 auto;
+  /* O Tab segue a ordem que se vê na tela, não a ordem do HTML (navegadores sem suporte ignoram). */
+  reading-flow:grid-rows;
+  display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:auto auto 1fr auto;
+  grid-template-areas:"logo pills" "hello hello" "body body" "nav nav";
+  background:
+    linear-gradient(180deg,rgba(20,10,4,.5) 0,rgba(20,10,4,.8) 330px,var(--hm-bg) 640px),
+    url('/arte/home/galpao.webp') 33% 0/auto 640px no-repeat,
+    var(--hm-bg);
+}
+#home.hm .hm-app::before{
+  content:"";position:absolute;inset:0 0 auto;height:300px;z-index:-1;pointer-events:none;opacity:.8;
+  background-image:
+    radial-gradient(2px 2px at 12% 30%,#ffb347,transparent),radial-gradient(2px 2px at 22% 18%,#ff8c32,transparent),
+    radial-gradient(1.5px 1.5px at 35% 26%,#ffd27a,transparent),radial-gradient(2px 2px at 48% 12%,#ff9a3c,transparent),
+    radial-gradient(1.5px 1.5px at 62% 22%,#ffcf70,transparent),radial-gradient(2px 2px at 78% 9%,#ffb347,transparent),
+    radial-gradient(1.5px 1.5px at 90% 28%,#ff8c32,transparent);
+}
+#home.hm .hm-flag{position:absolute;top:0;right:0;width:96px;height:96px;overflow:hidden;pointer-events:none}
+#home.hm .hm-flag i{position:absolute;width:220px;height:9px;right:-70px;transform:rotate(45deg)}
+#home.hm .hm-flag i:nth-child(1){top:14px;background:#1f7a3a}
+#home.hm .hm-flag i:nth-child(2){top:23px;background:#d8262e}
+#home.hm .hm-flag i:nth-child(3){top:32px;background:#f2c230}
+
+/* ── Arte (sempre fundo de um span decorativo: se o arquivo faltar, sobra a cor) ── */
+#home.hm .hm-art{display:block;flex:none;border-radius:50%;border:2.5px solid var(--hm-gold);background-color:#2b1a0f;background-size:cover;background-position:center}
+#home.hm .hm-art-gauchao{background-image:url('/arte/home/av-gauchao.webp')}
+#home.hm .hm-art-peao{background-image:url('/arte/home/av-peao.webp')}
+#home.hm .hm-art-prenda{background-image:url('/arte/home/av-prenda.webp')}
+#home.hm .hm-art-negra{background-image:url('/arte/home/av-negra.webp')}
+#home.hm .hm-art-negro{background-image:url('/arte/home/av-negro.webp')}
+#home.hm .hm-art-oculos-h{background-image:url('/arte/home/av-oculos-h.webp')}
+#home.hm .hm-ic{display:block;flex:none;background-size:contain;background-repeat:no-repeat;background-position:center}
+#home.hm .hm-ic-pilas{width:24px;height:24px;background-image:url('/arte/home/ic-pilas.webp')}
+#home.hm .hm-ic-ferradura{width:20px;height:20px;background-image:url('/arte/home/ic-ferradura.webp')}
+#home.hm .hm-ic-trofeu{width:72px;height:72px;margin:-6px -4px -6px -6px;background-image:url('/arte/home/trofeu.webp')}
+
+/* ── Topo ── */
+#home.hm .hm-logo{grid-area:logo;display:flex;align-items:center;gap:8px;padding:14px 0 6px 14px;min-width:0}
+#home.hm .hm-logo .hm-art{width:32px;height:32px;border-width:2px}
+#home.hm .hm-logo h1{font-size:1.12rem;color:var(--hm-gold);text-shadow:0 2px 8px rgba(0,0,0,.6);white-space:nowrap}
+#home.hm .hm-pills{grid-area:pills;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding:12px 62px 6px 8px;min-width:0}
+#home.hm .hm-pill{display:inline-flex;align-items:center;gap:5px;min-height:32px;background:rgba(26,14,6,.82);border:1.5px solid rgba(242,185,56,.55);border-radius:999px;padding:3px 11px;font-weight:800;font-size:.88rem;white-space:nowrap}
+#home.hm .hm-pill-gold{color:var(--hm-gold);padding-left:5px}
+#home.hm .hm-pill-btn{cursor:pointer}
+#home.hm .hm-hello{grid-area:hello;padding:4px 16px 6px;text-shadow:0 2px 10px rgba(0,0,0,.7);min-width:0}
+#home.hm .hm-hello b{display:block;font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.45rem;overflow-wrap:anywhere}
+#home.hm .hm-hello-sub{display:block;font-size:.82rem;color:var(--hm-muted);margin-top:2px}
+
+/* ── Corpo ── */
+#home.hm .hm-body{grid-area:body;display:flex;flex-direction:column;gap:12px;width:100%;max-width:560px;margin:0 auto;padding:6px 14px 18px}
+#home.hm .hm-col{display:flex;flex-direction:column;gap:12px;min-width:0}
+#home.hm .hm-panel{position:relative;background:linear-gradient(180deg,rgba(58,34,18,.92),rgba(36,21,10,.94));border:1.5px solid var(--hm-line);border-radius:20px;box-shadow:0 10px 30px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,220,150,.12)}
+#home.hm .hm-hero{overflow:hidden;border:2px solid rgba(242,185,56,.75);background:radial-gradient(ellipse at 82% 12%,rgba(255,190,80,.26),transparent 55%),linear-gradient(180deg,rgba(74,42,18,.94),rgba(34,19,8,.96));box-shadow:0 0 0 4px rgba(242,185,56,.08),0 16px 40px rgba(0,0,0,.55),0 0 60px rgba(242,185,56,.12)}
+#home.hm .hm-hero > *{position:relative}
+#home.hm .hm-hero > .hm-rays{position:absolute;right:-90px;top:-110px;width:320px;height:320px;border-radius:50%;pointer-events:none;background:repeating-conic-gradient(from 0deg,transparent 0 10deg,rgba(255,215,120,.1) 10deg 20deg,transparent 20deg 30deg);-webkit-mask:radial-gradient(circle,#000 30%,transparent 70%);mask:radial-gradient(circle,#000 30%,transparent 70%)}
+
+/* ── Botões ── */
+#home.hm .hm-btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:44px;padding:11px 16px;border:0;border-radius:14px;font-weight:900;font-size:1rem;line-height:1.1;cursor:pointer;text-align:center}
+#home.hm .hm-btn-sm{min-height:40px;padding:9px 12px;font-size:.84rem;flex:none}
+#home.hm .hm-btn-gold{background:linear-gradient(180deg,#ffd76a,#e9a826);color:#3a2606;box-shadow:0 5px 0 #8a5f12,0 12px 24px rgba(242,185,56,.28)}
+#home.hm .hm-btn-green{background:linear-gradient(180deg,#2f7044,#22553a);color:var(--hm-cream);box-shadow:0 4px 0 #173d26}
+#home.hm .hm-btn-ghost{background:rgba(0,0,0,.35);color:var(--hm-cream);border:1.5px solid rgba(160,118,64,.7)}
+
+/* ── Convite para quem ainda não entrou ── */
+#home.hm .hm-guest{padding:18px 16px 16px}
+#home.hm .hm-guest-av{position:absolute;right:14px;top:14px;width:64px;height:64px;box-shadow:0 0 18px rgba(255,215,120,.35)}
+#home.hm .hm-guest h2{font-size:1.5rem;line-height:1.05;color:var(--hm-gold2);text-shadow:0 3px 0 #6b4308,0 6px 18px rgba(0,0,0,.6);max-width:calc(100% - 84px);margin-bottom:6px}
+#home.hm .hm-guest p{font-size:.84rem;max-width:calc(100% - 84px)}
+#home.hm .hm-guest .hm-cap{max-width:none;margin-top:12px;font-size:.75rem}
+#home.hm .hm-row{display:flex;gap:8px;margin-top:16px}
+#home.hm .hm-row .hm-btn-gold{flex:1}
+
+/* ── Perfil ── */
+#home.hm .hm-prof{padding:14px;container-type:inline-size}
+#home.hm .hm-prof-id{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;padding:0 calc(.7rem + 8px) 0 0;background:none;border:0;border-radius:14px;text-align:left;cursor:pointer}
+#home.hm .hm-prof-av{position:relative;flex:none}
+#home.hm .hm-prof-av .hm-art{width:68px;height:68px;border-width:3px;box-shadow:0 0 18px rgba(255,215,120,.35)}
+#home.hm .hm-lv{position:absolute;right:-6px;bottom:-4px;min-width:26px;height:26px;padding:0 5px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(180deg,#ffd76a,#e9a826);color:#3a2606;font-weight:900;font-size:.8rem;border:2px solid #2b1a0f}
+#home.hm .hm-prof-tx{flex:1 1 9rem;min-width:0;display:flex;flex-direction:column;gap:2px}
+#home.hm .hm-prof-name{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.35rem;line-height:1.1;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#home.hm .hm-prof-info{font-size:.78rem;color:var(--hm-muted);overflow-wrap:anywhere}
+/* A seta fica presa ao canto do botão (o texto deixa lugar para ela), então nunca cai sozinha numa linha de baixo. */
+#home.hm .hm-chev{position:absolute;right:0;top:50%;transform:translateY(-50%);font-size:1.1rem;line-height:1;color:var(--hm-gold)}
+/* Quando a linha não comporta foto + texto + seta (letra grande ou tela estreita), o texto desce para baixo da foto: a
+   linha de cima só tem a foto, então a seta sobe para lá e o nome ganha a linha de baixo inteira. O corte é a conta
+   do próprio cartão: foto 68px + folga 12px + base de 9rem do texto + a reserva da seta (.7rem + 8px). Abaixo dele o
+   texto SEMPRE desce (base 100%), então não existe faixa em que o texto fique na linha da foto com a seta por cima.
+   Onde o navegador não entende @container, vale a regra de cima, que só custa um pouco de largura. */
+@container (max-width: calc(88px + 9.7rem - .02px)){
+  #home.hm .hm-prof-id{padding-right:0}
+  #home.hm .hm-prof-tx{flex-basis:100%}
+  #home.hm .hm-chev{top:34px}
+}
+#home.hm .hm-xp{margin-top:12px}
+#home.hm .hm-bar{height:9px;border-radius:6px;background:rgba(0,0,0,.45);overflow:hidden;border:1px solid rgba(242,185,56,.25)}
+#home.hm .hm-bar span{display:block;width:0;height:100%;border-radius:6px;background:linear-gradient(90deg,#e9a826,#ffd76a)}
+#home.hm .hm-xp p{font-size:.75rem;margin-top:5px}
+#home.hm .hm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(4.6rem,1fr));gap:8px;margin-top:12px}
+#home.hm .hm-stat{background:rgba(0,0,0,.35);border:1px solid rgba(242,185,56,.18);border-radius:12px;padding:7px 4px;text-align:center;min-width:0}
+#home.hm .hm-stat b{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 4px;font-family:Georgia,'Times New Roman',serif;font-size:1.2rem;color:var(--hm-gold2);overflow-wrap:anywhere}
+#home.hm .hm-stat > span{display:block;font-size:.75rem;color:var(--hm-muted);overflow-wrap:anywhere}
+#home.hm .hm-cap{font-size:.75rem;color:var(--hm-muted);text-align:center;margin-top:8px}
+
+/* ── Escolhe tua mesa ── */
+#home.hm .hm-modes{padding:16px 14px 6px}
+#home.hm .hm-sect-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 10px}
+#home.hm .hm-sect-h h2{font-size:1.5rem;line-height:1.05;color:var(--hm-gold2);text-shadow:0 3px 0 #6b4308,0 6px 18px rgba(0,0,0,.6)}
+#home.hm .hm-online{font-size:.78rem;font-weight:800;color:#a8f6b3;white-space:nowrap}
+#home.hm .hm-online:empty{display:none}
+#home.hm .hm-mode-list{display:flex;flex-direction:column;margin-top:4px}
+#home.hm .hm-mode{display:flex;flex-wrap:wrap;align-items:center;gap:20px 20px;width:100%;padding:18px 2px 16px 12px;background:none;border:0;border-top:1px dashed rgba(160,118,64,.4);border-radius:0;text-align:left;cursor:pointer}
+#home.hm .hm-mode:first-child{border-top:0}
+#home.hm .hm-mode-tx{flex:1 1 7.7rem;min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:break-word}
+#home.hm .hm-mode-tx b{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.08rem;line-height:1.1}
+#home.hm .hm-mode-tx span{font-size:.78rem;color:var(--hm-muted)}
+#home.hm .hm-mode-tx .hm-live{font-weight:800;color:var(--hm-green)}
+#home.hm .hm-mode-go{min-height:38px;padding:9px 14px;font-size:.88rem;flex:none;margin-left:auto}
+#home.hm .hm-mini{position:relative;flex:none;width:74px;height:56px;border-radius:28px;background:radial-gradient(ellipse at 50% 40%,var(--hm-felt),var(--hm-felt2));box-shadow:0 0 0 4px #6b3f22,0 0 0 5.5px #8a5a33,0 6px 12px rgba(0,0,0,.5)}
+#home.hm .hm-seat{position:absolute;width:26px;height:26px;border-width:2px;transform:translate(-50%,-50%)}
+#home.hm .hm-seat-t{left:50%;top:-2%}
+#home.hm .hm-seat-b{left:50%;top:102%}
+#home.hm .hm-seat-l{left:-4%;top:50%}
+#home.hm .hm-seat-r{left:104%;top:50%}
+#home.hm .hm-seat-free{display:grid;place-items:center;border-radius:50%;border:2px dashed var(--hm-gold2);background:rgba(242,185,56,.18);box-shadow:0 0 10px rgba(255,215,120,.7);color:var(--hm-gold2);font-size:.8rem;font-weight:900;line-height:1}
+
+/* ── Salas abertas (as linhas vêm prontas do jogo, com estilo embutido) ── */
+#home.hm .hm-rooms{padding:14px}
+#home.hm .hm-rooms-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 10px}
+#home.hm .hm-rooms-h > div{flex:1 1 9rem;min-width:0}
+#home.hm .hm-rooms-h h2{font-size:1.05rem}
+#home.hm .hm-rooms-h .hm-muted{font-size:.78rem;margin-top:2px}
+#home.hm .hm-filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
+#home.hm .hm-filters select{flex:1 1 7.5rem;min-width:0;min-height:40px;padding:8px 2px 8px 6px;background:#24150a;border:1px solid var(--hm-line);border-radius:10px;color:var(--hm-cream);font-size:.75rem}
+#home.hm .hm-filters option{background:#24150a;color:var(--hm-cream)}
+#home.hm #home-active-rooms-list > div{font-size:.8rem!important;color:var(--hm-muted)!important}
+#home.hm #home-active-rooms-list > div{flex-wrap:wrap}
+#home.hm #home-active-rooms-list > div > span{font-size:.84rem!important}
+#home.hm #home-active-rooms-list > div > span:nth-child(2){flex:1 1 7rem!important}
+#home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}
+#home.hm #home-active-rooms-list > div > span > span{color:var(--hm-muted)!important}
+#home.hm #home-active-rooms-list button{min-height:40px;padding:9px 14px!important;background:linear-gradient(180deg,#ffd76a,#e9a826)!important;border:0!important;border-radius:12px!important;color:#3a2606!important;font-size:.84rem!important;box-shadow:0 3px 0 #8a5f12}
+
+/* ── Torneio, última partida e treino ── */
+#home.hm .hm-copa{display:flex;flex-wrap:wrap;align-items:center;gap:10px;width:100%;padding:10px 12px;text-align:left;cursor:pointer;border-color:rgba(242,185,56,.6);background:radial-gradient(ellipse at 8% 50%,rgba(255,190,80,.25),transparent 55%),linear-gradient(180deg,rgba(74,42,18,.94),rgba(34,19,8,.96))}
+#home.hm .hm-copa-tx{flex:1 1 4.7rem;min-width:0;display:flex;flex-direction:column;gap:1px}
+#home.hm .hm-copa-tx b{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.05rem;color:var(--hm-gold2)}
+#home.hm .hm-copa-tx .hm-muted{font-size:.78rem}
+#home.hm .hm-last{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:10px 12px}
+#home.hm .hm-last-when{flex:0 0 100%}
+#home.hm .hm-last > .hm-btn{margin-left:auto}
+#home.hm .hm-last-av{flex:none;display:grid;place-items:center;width:50px;height:50px;border-radius:50%;border:2.5px solid var(--hm-gold);background:#2b1a0f;font-size:1.5rem;line-height:1}
+#home.hm .hm-last-tx{flex:1 1 6rem;min-width:0;display:flex;flex-direction:column;gap:1px}
+#home.hm .hm-last-tx .hm-muted{font-size:.78rem;overflow-wrap:anywhere}
+#home.hm .hm-last-sc b{font-family:Georgia,'Times New Roman',serif;font-size:1.4rem;color:var(--hm-gold2)}
+#home.hm .hm-tag{display:inline-block;vertical-align:middle;margin-left:8px;padding:2px 8px;border-radius:999px;background:#22553a;color:var(--hm-cream);font-size:.75rem;font-weight:900}
+#home.hm .hm-tag[data-res="lose"]{background:#7a2a22}
+#home.hm .hm-train{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;background:linear-gradient(90deg,rgba(31,90,56,.92),rgba(18,60,37,.92));border-color:rgba(79,209,139,.45)}
+#home.hm .hm-train-av{width:54px;height:54px}
+/* Com letra grande o botão desce para a linha de baixo em vez de cobrir o fim do texto. */
+#home.hm .hm-train-tx{flex:1 1 4rem;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:.8rem;color:#d4ead9}
+#home.hm .hm-train > .hm-btn{margin-left:auto}
+#home.hm .hm-train-tx b{font-family:Georgia,'Times New Roman',serif;font-size:1rem;color:var(--hm-cream)}
+#home.hm .hm-bub{margin-top:3px;padding:3px 8px;border-radius:10px;background:var(--hm-cream);color:var(--hm-ink);font-size:.78rem;font-weight:800}
+
+/* ── Mais do Pago ── */
+#home.hm .hm-more{padding:14px}
+#home.hm .hm-more h2{font-size:1.05rem}
+#home.hm .hm-tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(4.75rem,1fr));gap:8px;margin-top:10px}
+#home.hm .hm-tile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-width:0;min-height:58px;padding:8px 2px;background:rgba(0,0,0,.3);border:1.5px solid rgba(160,118,64,.5);border-radius:14px;color:var(--hm-cream);font-size:.75rem;font-weight:700;line-height:1.15;text-align:center;cursor:pointer;overflow-wrap:break-word}
+#home.hm .hm-tile svg{flex:none;color:var(--hm-gold2)}
+#home.hm .hm-tile-em{font-size:1.05rem;line-height:1}
+#home.hm .hm-tile-wide{grid-column:1 / -1;flex-direction:row;gap:8px;min-height:44px}
+#home.hm .hm-tile-admin{background:rgba(233,69,96,.22);border-color:#e94560}
+/* Botão que o jogo acrescenta para quem é admin: chega com a classe antiga. */
+#home.hm .hm-tiles > .hfb{min-height:58px;padding:8px 2px!important;background:rgba(36,110,94,.55)!important;border:1.5px solid #62bda8!important;border-radius:14px!important;color:var(--hm-cream)!important;font-size:.75rem!important;font-weight:700;cursor:pointer;box-shadow:none!important;transition:none!important}
+
+/* ── Atalhos ── */
+#home.hm .hm-nav{grid-area:nav;display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(26,14,6,.94),#140a04);border-top:1.5px solid rgba(160,118,64,.45);z-index:2}
+#home.hm .hm-nav-it{flex:1 1 0px;min-width:max-content;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;padding:6px 0;background:none;border:0;border-radius:12px;color:var(--hm-muted);font-size:.75rem;font-weight:700;cursor:pointer}
+#home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);color:var(--hm-cream);box-shadow:0 3px 0 #173d26;cursor:default}
+@supports (height:100dvh){
+  #home.hm .hm-nav{position:sticky;bottom:0}
+  /* O espaço que a barra fixa de baixo cobre acompanha a letra (a barra cresce com ela). */
+  #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}
+}
+/* Onde a barra deixa de ser fixa (celular deitado aqui; computador mais abaixo) o espaço some NO MESMO LUGAR em que a
+   barra solta: é a mesma condição, então os dois nunca discordam (um par max/min de valores diferentes discordava
+   em exatamente 520px, porque o navegador arredonda o .01). Reservar espaço para uma barra que não cobre nada
+   empurraria o cartão focado para fora do topo com letra grande. */
+@media (max-height:520px){
+  #home.hm .hm-nav{position:static}
+  #home.hm{scroll-padding-bottom:auto}
+}
+
+/* Abaixo de 400px o título da mesa precisa de mais lugar: letra, folgas e assentos menores. */
+@media (max-width:399px){
+  #home.hm .hm-mode{gap:20px 14px}
+  #home.hm .hm-mode-tx{flex-basis:7.2rem}
+  #home.hm .hm-mode-tx b{font-size:1rem}
+  #home.hm .hm-mode-go{padding:9px 11px}
+  #home.hm .hm-seat{width:22px;height:22px}
+  #home.hm .hm-seat-l{left:0}
+  #home.hm .hm-seat-r{left:100%}
+}
+/* ── Telas bem estreitas ── */
+/* Logo e moedas só ficam lado a lado onde cabem. A conta é em em (22.4375em = 359px com a letra padrão),
+   então acompanha o tamanho da letra: com letra grande a pílula não passa por cima do título. */
+@media (max-width:22.4375em){
+  #home.hm .hm-app{grid-template-areas:"logo logo" "pills pills" "hello hello" "body body" "nav nav";grid-template-rows:auto auto auto 1fr auto}
+  #home.hm .hm-pills{justify-content:flex-start;padding:0 62px 4px 14px}
+}
+@media (max-width:359px){
+  #home.hm .hm-mode{padding-left:8px}
+  #home.hm .hm-mode-tx{flex-basis:6.2rem}
+  #home.hm .hm-mode-tx b{font-size:.86rem}
+  #home.hm .hm-mode-go{padding:9px 8px}
+  #home.hm .hm-mini{width:62px;height:48px;border-radius:24px}
+}
+
+/* ── Computador ── */
+@media (min-width:1024px){
+  #home.hm .hm-app{
+    grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto auto 1fr;column-gap:16px;padding-bottom:28px;
+    grid-template-areas:"logo nav pills" "hello hello hello" "body body body";
+    background:
+      radial-gradient(ellipse at 30% 35%,rgba(255,150,50,.1),transparent 60%),
+      linear-gradient(180deg,rgba(20,10,4,.58) 0%,rgba(20,10,4,.74) 40%,rgba(18,9,3,.93) 100%),
+      url('/arte/home/galpao.webp') center top/cover no-repeat,
+      var(--hm-bg);
+  }
+  #home.hm .hm-flag{width:110px;height:110px}
+  #home.hm .hm-flag i{right:-62px}
+  #home.hm .hm-flag i:nth-child(1){top:20px}
+  #home.hm .hm-flag i:nth-child(2){top:29px}
+  #home.hm .hm-flag i:nth-child(3){top:38px}
+  #home.hm .hm-logo{padding:20px 0 12px 36px}
+  #home.hm .hm-logo .hm-art{width:44px;height:44px}
+  #home.hm .hm-logo h1{font-size:1.6rem}
+  #home.hm .hm-pills{padding:20px 86px 12px 0;flex-wrap:nowrap}
+  #home.hm .hm-hello{padding:2px 36px 8px}
+  #home.hm .hm-hello b{display:inline;font-size:1.25rem}
+  #home.hm .hm-hello-sub{display:inline;margin-left:6px;font-size:.95rem}
+  #home.hm{scroll-padding-bottom:auto}
+  #home.hm .hm-nav{position:static;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding:20px 0 12px;background:none;border:0}
+  #home.hm .hm-nav-it{flex:none;flex-direction:row;gap:6px;min-height:40px;padding:8px 13px;background:rgba(0,0,0,.3);font-size:.9rem}
+  #home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);box-shadow:none}
+  /* Duas colunas: perfil e "Mais do Pago" à esquerda, mesas e o resto à direita.
+     A linha do meio é 1fr para cada coluna crescer sem abrir buraco na outra.
+     reading-flow: o Tab desce uma coluna e passa para a próxima, como se lê na tela
+     (homeFocusOrder.ts faz o mesmo onde o navegador não entende a regra). */
+  #home.hm .hm-body{reading-flow:grid-columns;display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:20px;max-width:none;margin:0;padding:8px 36px 0;align-items:start}
+  #home.hm .hm-col{gap:20px}
+  #home.hm .hm-col-a{grid-column:1;grid-row:1}
+  #home.hm .hm-col-b{grid-column:2;grid-row:1 / span 2}
+  #home.hm .hm-col-c{grid-column:2;grid-row:3}
+  #home.hm .hm-col-d{grid-column:1;grid-row:2 / span 2}
+  #home.hm .hm-modes{padding:22px 22px 18px}
+  #home.hm .hm-sect-h h2{font-size:2rem}
+  #home.hm .hm-hero > .hm-rays{width:460px;height:460px;right:-120px;top:-170px}
+}
+/* Três colunas quando cabe. */
+@media (min-width:1200px){
+  #home.hm .hm-body{grid-template-columns:minmax(280px,340px) minmax(0,1.3fr) minmax(280px,1fr);grid-template-rows:auto 1fr}
+  #home.hm .hm-col-c{grid-column:3;grid-row:1 / span 2}
+  #home.hm .hm-col-d{grid-row:2}
+}
+/* Três cartões de mesa lado a lado só quando o título cabe inteiro em cada um. Em em (92.5em = 1480px com a letra
+   padrão): com a letra grande o título ocupa mais, então o corte anda junto e os cartões voltam a ficar em fila. */
+@media (min-width:92.5em){
+  #home.hm .hm-mode-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+  #home.hm .hm-mode,#home.hm .hm-mode:first-child{flex-direction:column;flex-wrap:nowrap;gap:10px;padding:34px 12px 14px;text-align:center;background:rgba(0,0,0,.28);border:1.5px solid var(--hm-line);border-radius:18px}
+  #home.hm .hm-mode-tx{flex:1 1 auto;align-items:center;gap:4px;margin-top:14px}
+  #home.hm .hm-mode-tx b{font-size:1.2rem}
+  #home.hm .hm-mode .hm-mode-go{width:100%;min-height:44px;margin-left:0;font-size:1rem}
+  #home.hm .hm-mini{width:104px;height:72px;border-radius:36px}
+  #home.hm .hm-seat{width:32px;height:32px}
+}
+/* Quatro faixas no topo (logo, saudação, atalhos, moedas): 100em = 1600px com a letra padrão. Em em, para que
+   a letra grande não espreme a saudação numa coluna estreita; com ela vale o topo de 1024px, que já aguenta. */
+@media (min-width:100em){
+  #home.hm .hm-app{grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-rows:auto 1fr;grid-template-areas:"logo hello nav pills" "body body body body"}
+  #home.hm .hm-hello{padding:20px 0 12px 10px}
+}
+
+/* ── Movimento só para quem não pediu menos movimento ── */
+@media (prefers-reduced-motion:no-preference){
+  #home.hm :is(.hm-btn,.hm-tile,.hm-nav-it,.hm-mode,.hm-copa){transition:transform .15s ease,filter .15s ease,border-color .15s ease}
+  #home.hm :is(.hm-btn,.hm-tile,.hm-mode,.hm-copa):active{transform:translateY(2px)}
+}
+@media (hover:hover){
+  #home.hm :is(button.hm-btn,.hm-tile,.hm-pill-btn):hover{filter:brightness(1.08)}
+  #home.hm :is(.hm-mode,.hm-copa):hover .hm-mode-go{filter:brightness(1.08)}
+  #home.hm .hm-tile:hover,#home.hm button.hm-nav-it:hover{border-color:var(--hm-gold);color:var(--hm-gold2)}
+}

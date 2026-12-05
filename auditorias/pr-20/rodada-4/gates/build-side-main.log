@@ -1,0 +1,22 @@
+
+> truco-tche-manus@1.0.0 build /tmp/arena/side-main
+> vite build && esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist
+
+vite v7.1.9 building for production...
+transforming...
+✓ 1677 modules transformed.
+rendering chunks...
+computing gzip size...
+../dist/public/index.html                   368.53 kB │ gzip: 105.73 kB
+../dist/public/assets/index-BHyN1805.css    118.01 kB │ gzip:  18.31 kB
+../dist/public/assets/GameApp-BICZ9ovJ.css  120.48 kB │ gzip:  23.89 kB
+../dist/public/assets/ui-DI0-AMNm.js          2.25 kB │ gzip:   0.84 kB
+../dist/public/assets/index-cVRcfZRl.js      29.85 kB │ gzip:  10.08 kB
+../dist/public/assets/trpc-D0tW6WxH.js       98.89 kB │ gzip:  27.56 kB
+../dist/public/assets/GameApp-D_5ASScO.js   125.81 kB │ gzip:  31.92 kB
+../dist/public/assets/react-DDaUdv_m.js     193.01 kB │ gzip:  60.34 kB
+✓ built in 2.06s
+
+  dist/index.js  484.7kb
+
+⚡ Done in 21ms

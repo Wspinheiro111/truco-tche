@@ -2659,3 +2659,13 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 
 /* Ícones gaúchos (SVG em /icones) no lugar dos emojis; o tamanho acompanha o font-size de quem os contém. */
 .tt-av-ico{width:1.15em;height:1.15em;display:inline-block;vertical-align:middle;object-fit:contain;flex:none;-webkit-user-drag:none;user-select:none}
+/* Última partida da home nova: o texto segue sendo o emoji salvo; com data-ico o CSS mostra o ícone gaúcho. */
+#home.hm .hm-last-av[data-ico]:not([data-ico=""]){color:transparent;font-size:0;background-color:#f6e9cc;background-repeat:no-repeat;background-position:center;background-size:80%}
+#home.hm .hm-last-av[data-ico="gauderio"]{background-image:url('/icones/gauderio.svg')}
+#home.hm .hm-last-av[data-ico="prenda"]{background-image:url('/icones/prenda.svg')}
+#home.hm .hm-last-av[data-ico="peao"]{background-image:url('/icones/peao.svg')}
+#home.hm .hm-last-av[data-ico="missioneiro"]{background-image:url('/icones/missioneiro.svg')}
+#home.hm .hm-last-av[data-ico="farroupilha"]{background-image:url('/icones/farroupilha.svg')}
+#home.hm .hm-last-av[data-ico="serrana"]{background-image:url('/icones/serrana.svg')}
+#home.hm .hm-last-av[data-ico="pampeano"]{background-image:url('/icones/pampeano.svg')}
+#home.hm .hm-last-av[data-ico="pescador"]{background-image:url('/icones/pescador.svg')}
