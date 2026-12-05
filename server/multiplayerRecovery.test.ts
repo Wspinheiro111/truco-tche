@@ -55,8 +55,13 @@ describe("multiplayer recovery client contract", () => {
     const disconnectHandler = server.slice(disconnectStart);
     expect(server).toContain("player1ReconnectedAt");
     expect(server).toContain("player2ReconnectedAt");
-    expect(disconnectHandler).toContain("const disconnectedAt = Date.now()");
-    expect(disconnectHandler).toContain('player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt');
-    expect(disconnectHandler).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
+    // O prazo de reconexão é armado por armWalkover (rodada 3): a queda marca o instante e o prazo
+    // confere a retomada gravada por outra instância contra esse instante.
+    expect(disconnectHandler).toContain("armWalkover(io, room, player, userId, userName, Date.now())");
+    const walkoverStart = server.indexOf("function armWalkover(");
+    const walkoverHandler = server.slice(walkoverStart, server.indexOf("async function endOnlineGame", walkoverStart));
+    expect(walkoverStart).toBeGreaterThan(-1);
+    expect(walkoverHandler).toContain('player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt');
+    expect(walkoverHandler).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
   });
 });
