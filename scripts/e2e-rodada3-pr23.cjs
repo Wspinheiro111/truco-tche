@@ -156,6 +156,30 @@ async function florTresCaminhos(browser) {
   await context.close();
 }
 
+async function florNaRespostaAoTruco(browser) {
+  // Regra existente (main): com Flor na mão, a tecla F canta a Flor em resposta ao Truco da máquina; a
+  // Flor se resolve e a pergunta do Truco volta. O fechamento da rodada 3 a tinha tirado sem querer.
+  const { context, page } = await aiGame(browser, 'flor-truco');
+  await setHand(page, { patch: { score: { hu: 2, ai: 2 }, envPts: { ai: 20, hu: 33 }, hFlor: { ai: false, hu: true } } });
+  const before = await G(page);
+  await page.evaluate(() => aiCallTruco());
+  const asked = await page.evaluate(() => ({ phase: TT_G.phase, turn: TT_G.turn, call: !document.getElementById('g2-call').classList.contains('hidden') }));
+  check('Flor no Truco: a máquina canta Truco e a resposta é do jogador', asked.phase === 'truco_neg' && asked.turn === 'hu' && asked.call, JSON.stringify(asked));
+  await page.keyboard.press('f'); await page.keyboard.press('F'); // repetida: vale uma vez
+  await page.waitForTimeout(3500);
+  const mid = await G(page);
+  check('Flor no Truco: F canta a Flor, ela se resolve uma vez (pontos da Flor para o jogador)', mid.score.hu > before.score.hu && mid.score.ai === before.score.ai && mid.score.hu - before.score.hu === 3,
+    `${JSON.stringify(before.score)} → ${JSON.stringify(mid.score)}`);
+  const back = await page.evaluate(() => ({ call: !document.getElementById('g2-call').classList.contains('hidden'), answer: trucoAnswerOpen() }));
+  check('Flor no Truco: volta à resposta do Truco (mesmo nível, vez do jogador, pergunta de novo na tela)', mid.phase === 'truco_neg' && mid.turn === 'hu' && mid.truLvl === before.truLvl + 1 && back.call && back.answer,
+    `fase ${mid.phase}, vez ${mid.turn}, nível ${before.truLvl} → ${mid.truLvl}, ${JSON.stringify(back)}`);
+  await page.keyboard.press('Enter'); // aceita o Truco
+  await page.waitForTimeout(600);
+  const after = await G(page);
+  check('Flor no Truco: aceitar o Truco depois segue a mão sem somar de novo', after.phase === 'playing' && after.score.hu === mid.score.hu && after.score.ai === mid.score.ai, `fase ${after.phase}, ${JSON.stringify(after.score)}`);
+  await context.close();
+}
+
 async function correrRepetido(browser) {
   const { context, page } = await aiGame(browser, 'correr');
   await setHand(page, { patch: { score: { hu: 4, ai: 4 }, rw: ['hu'], pfirst: { ai: true, hu: true } }, hu: 2, ai: 2 });
@@ -424,7 +448,7 @@ async function onlineReconexaoETrocaDeMesa(browser) {
 (async () => {
   const browser = await chromium.launch();
   const cases = [
-    ['envido', envidoEnterRepetido], ['flor', florTresCaminhos], ['correr', correrRepetido], ['fim', fimUnicoComFEDesistencia],
+    ['envido', envidoEnterRepetido], ['flor', florTresCaminhos], ['flor-truco', florNaRespostaAoTruco], ['correr', correrRepetido], ['fim', fimUnicoComFEDesistencia],
     ['troca', trocaDePartidaComIaPensando], ['animacao', maoMudaDuranteAnimacao], ['restaurar', restaurar],
     ['negociacao', negociacaoMudaNaMesmaMao], ['campeonato', campeonatoUmResultado], ['online', onlineReconexaoETrocaDeMesa],
     ['positivo', fluxoPositivo],
