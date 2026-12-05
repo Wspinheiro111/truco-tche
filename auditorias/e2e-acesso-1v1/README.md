@@ -352,6 +352,11 @@ também não pinta esse meio-termo, então o jogador não o vê.
 | C17 (adendo `53ac054`) | controle da própria conferência: 7 defeitos de instrumento montados à mão | **os 7 acusados**, o carregamento sadio não | `c17-adendo-autoteste.log` |
 | C17 (adendo) | 1 par sem falso alarme, agora imprimindo os números comparados | **2 de 2 passaram**; em todo carregamento (5 na `main`, 5 no integrado) o monitor entrou com o documento em `loading` e 0 scripts, ligou 1 socket antes de ele conectar, e viu **exatamente** os mesmos `game_state` e `round_result` que o gravador (ex.: 227/227 e 56/56) | `c17-adendo-par-com-numeros.log`, `c17-adendo-numeros-extraidos.log` |
 
+O `c16-autoteste-pagina-em-branco.log` rodou com a **árvore suja** (HEAD `8e1f3cf`, o script ainda não commitado; o commit
+`177480b` veio 37 s depois) e não guardou o sha256 do script, então não prova sozinho qual código rodou. O autoteste rodou de
+novo com a árvore limpa em `53ac054` (que só acrescenta Python ao `177480b`, o monitor é o mesmo), com o mesmo resultado, 11 de
+11: `c17-adendo-autoteste.log`.
+
 Carga de 1 minuto ao iniciar: de 2,85 a 5,98 (máquina **não quieta**; parte da carga era a mutação do PR #20 rodando ao
 mesmo tempo). Nada falhou, mas não se afirma nada sobre temporização a partir disso.
 
