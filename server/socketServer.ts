@@ -127,8 +127,17 @@ const socketToRoom = new Map<string, string>(); // socketId -> roomCode
  * manipulador e solta quando a ação terminou, com a gravação e a emissão. O código da sala é
  * lido na chegada da ação; o estado da sala, só depois de a trava ser obtida.
  */
-function inRoom<T>(socketId: string, operation: () => Promise<T>): Promise<T> {
-  return withRoomLock(socketToRoom.get(socketId), operation);
+function inRoom<T>(socketId: string, cb: ((response: unknown) => void) | undefined, operation: () => Promise<T>): Promise<T | undefined> {
+  // O vínculo da sala é lido na chegada (define a fila) e conferido de novo ao entrar na trava:
+  // se o socket mudou de mesa enquanto esperava, a ação de outra mesa não roda sob esta trava.
+  const code = socketToRoom.get(socketId);
+  return withRoomLock(code, async () => {
+    if (socketToRoom.get(socketId) !== code) {
+      cb?.({ error: "A mesa mudou antes desta ação; ela foi cancelada" });
+      return undefined;
+    }
+    return operation();
+  });
 }
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
@@ -1339,7 +1348,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       scheduleNextTeamHandFor(io, room, eventId);
     }
 
-    socket.on("team_play_card", (data: { cardId: string }, cb) => inRoom(socket.id, async () => {
+    socket.on("team_play_card", (data: { cardId: string }, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const room = code ? teamRooms.get(code) : null;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
@@ -1360,29 +1369,34 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (error) { throw asSocketError(error); }
     }));
 
-    socket.on("team_action", (data: { type: string; action?: string }, cb) => inRoom(socket.id, async () => {
+    socket.on("team_action", (data: { type: string; action?: string }, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const room = code ? teamRooms.get(code) : null;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
       if (!room || !room.state || !player) return cb?.({ error: "No team game" });
       try {
         let result: { state: TeamGameState; handWinner?: Team; gameWinner?: Team; envidoWinner?: Team; florWinner?: Team; points?: number } | null = null;
+        // Os anúncios da negociação só saem depois que a transição foi gravada: se a gravação falhar
+        // (outra instância venceu a versão, ou o banco falhou), nenhum jogador vê um Truco ou resultado
+        // que não existe no estado persistido.
+        let announce: () => void = () => {};
         switch (data.type) {
           case "call_truco": room.state = callTeamTruco(room.state, player); break;
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
-          case "accept_truco": room.state = acceptTeamTruco(room.state, player); io.to(room.code).emit("truco_accepted", { level: room.state.trucoLevel }); break;
-          case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; io.to(room.code).emit("truco_refused", { winnerName: `Equipe ${result.handWinner}` }); break;
-          case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); emitTeamToPlayer(io, room, room.state.turn, "envido_called", { action: data.action, bet: room.state.envidoBet, callerName: room.participants.get(player)?.userName }); break;
-          case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; io.to(room.code).emit("envido_resolved", { accepted: true, winnerName: `Equipe ${result.envidoWinner}`, points: result.points, teamGame: true }); break;
-          case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; io.to(room.code).emit("envido_resolved", { accepted: false, points: result.points, teamGame: true }); break;
-          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); emitTeamToPlayer(io, room, room.state.turn, "flor_called", { action: data.action, bet: room.state.florBet, callerName: room.participants.get(player)?.userName }); break;
-          case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: true, winnerName: `Equipe ${result.florWinner}`, points: result.points, teamGame: true }); break;
-          case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; io.to(room.code).emit("flor_resolved", { accepted: false, points: result.points, teamGame: true }); break;
+          case "accept_truco": room.state = acceptTeamTruco(room.state, player); { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_accepted", { level: st0.trucoLevel }); } break;
+          case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_refused", { winnerName: `Equipe ${r0!.handWinner}` }); } break;
+          case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, teamGame: true }); } break;
+          case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { accepted: false, points: r0!.points, teamGame: true }); } break;
+          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "flor_called", { action: data.action, bet: st0.florBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
+          case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { accepted: false, points: r0!.points, teamGame: true }); } break;
           default: throw new SocketRequestError("Ação de equipe inválida");
         }
         const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
         if (!await persistTeamRoomState(room, eventId)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         emitTeamGameState(io, room);
+        announce();
         if (data.type === "call_truco" || data.type === "raise_truco") {
           emitTeamToPlayer(io, room, room.state.turn, "truco_called", {
             level: room.state.trucoLevel,
@@ -1398,7 +1412,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
     }));
 
     // ── Game Actions ──
-    socket.on("play_card", (data: { cardId: string }, cb) => inRoom(socket.id, async () => {
+    socket.on("play_card", (data: { cardId: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1439,7 +1453,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       }
     }));
 
-    socket.on("call_truco", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("call_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1456,7 +1470,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("accept_truco", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("accept_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1469,7 +1483,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("refuse_truco", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("refuse_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1490,7 +1504,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("raise_truco", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("raise_truco", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1507,7 +1521,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("call_envido", (data: { action: string }, cb) => inRoom(socket.id, async () => {
+    socket.on("call_envido", (data: { action: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1524,7 +1538,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("accept_envido", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("accept_envido", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1544,7 +1558,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("refuse_envido", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("refuse_envido", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1561,7 +1575,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("call_flor", (data: { action: string }, cb) => inRoom(socket.id, async () => {
+    socket.on("call_flor", (data: { action: string }, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1577,7 +1591,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("accept_flor", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("accept_flor", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1596,7 +1610,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("refuse_flor", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("refuse_flor", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1611,7 +1625,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("fold_hand", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("fold_hand", (_data, cb) => inRoom(socket.id, cb, async () => {
       const room = getRoomForSocket(socket.id);
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
@@ -1633,7 +1647,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("leave_match", (_data, cb) => inRoom(socket.id, async () => {
+    socket.on("leave_match", (_data, cb) => inRoom(socket.id, cb, async () => {
       const code = socketToRoom.get(socket.id);
       const user = socketToUser.get(socket.id);
       if (!code || !user) return cb?.({ error: "Partida indisponível" });
@@ -2184,9 +2198,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           const snapshot = await snapshotForUser(userId);
           if (!snapshot || snapshot.status !== "active") return cb?.({ error: "No active game found" });
           if (JSON.parse(snapshot.stateJson).kind === "team") {
-            const role = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
-            if (!role) return cb?.({ error: "Partida por equipes indisponível" });
-            return cb?.({ success: true, roomCode: snapshot.roomCode, role, teamGame: true, reconnected: true });
+            const seat = await restoreTeamSeat(io, socket, userId, snapshot, "reconnected");
+            if (!seat) return cb?.({ error: "Partida por equipes indisponível" });
+            return cb?.({ success: true, roomCode: snapshot.roomCode, role: seat.role, teamGame: true, reconnected: true, version: seat.version });
           }
           roomCode = snapshot.roomCode;
           const alreadyHydrated = rooms.get(roomCode);
@@ -2333,8 +2347,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
 
       if (JSON.parse(snapshot.stateJson).kind === "team") {
-        const role = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
-        return cb?.(role ? { ok: true, version: snapshot.version } : { error: "Partida por equipes indisponível" });
+        const seat = await restoreTeamSeat(io, socket, user.userId, snapshot, "synchronized");
+        return cb?.(seat ? { ok: true, version: seat.version } : { error: "Partida por equipes indisponível" });
       }
 
       let room = rooms.get(snapshot.roomCode);
@@ -2749,7 +2763,7 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
   snapshot: NonNullable<Awaited<ReturnType<typeof getActiveOnlineGameByRoom>>>,
-  event: "reconnected" | "synchronized") {
+  event: "reconnected" | "synchronized"): Promise<{ role: TeamPlayer; version: number | null } | null> {
   let room = teamRooms.get(snapshot.roomCode);
   if (!room) {
     const restored = await teamRoomFromSnapshot(snapshot);
@@ -2757,11 +2771,8 @@ async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
     room = teamRooms.get(snapshot.roomCode) ?? restored;
     teamRooms.set(room.code, room);
   }
-  const persistedState = JSON.parse(snapshot.stateJson) as TeamGameState;
-  if (snapshot.version > (room.snapshotVersion ?? 0)) {
-    room.state = persistedState;
-    room.snapshotVersion = snapshot.version;
-  }
+  // Adoção monotônica: a memória só recebe o snapshot se ele for mais novo (nunca regride).
+  adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as TeamGameState, version: snapshot.version });
   const seat = Array.from(room.participants).find(([, participant]) => participant.userId === userId);
   if (!seat || !room.state || room.state.phase === "game_over" || !socket.connected) return null;
   const [role, participant] = seat;
@@ -2769,9 +2780,10 @@ async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
   socketToRoom.set(socket.id, room.code);
   userToRoom.set(userId, room.code);
   socket.join(room.code);
-  // O estado em memória pode conter uma jogada aguardando o commit do banco.
-  emitTeamGameState(io, { ...room, state: persistedState, snapshotVersion: snapshot.version }, { role, event });
-  return role;
+  // Emite o estado autoritativo da memória e a versão efetivamente enviada (nunca a do snapshot
+  // lido, que pode ser mais antiga que a da sala).
+  emitTeamGameState(io, room, { role, event });
+  return { role, version: room.snapshotVersion };
 }
 
 function emitTeamGameState(io: Server, room: TeamRoomData,

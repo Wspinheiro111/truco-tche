@@ -180,10 +180,13 @@ function humanTruco(){
 // jogo já for outro (partida nova, outra mão), a ação não acontece. Sem isto, a revelação
 // do envido, a próxima mão e a vez da máquina marcadas por uma mão ou partida anterior
 // agiam sobre a seguinte (pontos somados na mão errada, mão distribuída duas vezes).
+// Cada partida, mão e restauração recebe uma geração nova (TT_G._gen). Um temporizador só age
+// se ainda for a mesma geração: mesmo que o objeto e o número da mão coincidam (partida
+// restaurada com Object.assign), o callback de antes não executa na partida atual.
 function guardedTimeout(fn,ms){
-  const G=TT_G,hand=G.handNo;
+  const G=TT_G,hand=G.handNo,gen=G._gen;
   return setTimeout(()=>{
-    if(TT_G!==G||TT_G.handNo!==hand)return;
+    if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;
     fn();
   },ms);
 }
@@ -676,7 +679,7 @@ function deal(){
     target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
-    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,
+    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_gen:Symbol('mao'),
     envPts:{ai:ac.pts,hu:pc.pts},
     hFlor:{ai:ac.hasFlor,hu:pc.hasFlor},
     florChain:[],flBet:0,florChal:null,
@@ -692,8 +695,8 @@ function deal(){
   renderAll();updateManoIndicator();
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
   if(thisMano==='hu')startTimer();
-  // Card deal animation then trigger AI if needed
-  setTimeout(()=>{
+  // Card deal animation then trigger AI if needed (protegido: uma mão posterior não herda este passo)
+  guardedTimeout(()=>{
     if(document.getElementById('game').classList.contains('on')){
       animateDeal(()=>{renderHand();renderAICards();});
     }
@@ -1710,6 +1713,10 @@ function showFlorChallenge(){
 }
 
 function resolveFlor(accept){
+  // P2-23-04: a Flor se resolve uma vez, só com uma Flor pendente, e nunca depois do fim da
+  // partida: a pontuação não muda por uma segunda chamada (clique repetido, callback atrasado).
+  if(TT_G._ended||TT_G._florResolving||TT_G.florChal===null||!['flor_neg','truco_neg','playing'].includes(TT_G.phase))return;
+  TT_G._florResolving=true;
   closeModal('m-flor');
   const nextPhase=TT_G.trucoPendEnv?'truco_neg':'playing';
   let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
@@ -1831,7 +1838,7 @@ function aiTurn(){
     TT_G.turn='hu';renderAll();setPh('▶ Sua vez','ph-play');startTimer();return;
   }
   bubbleSay('',true);
-  setTimeout(()=>{
+  guardedTimeout(()=>{
     if(TT_G.phase!=='playing'||TT_G.turn!=='ai')return;
     const ch=TT_G.char;
     // REGRA: Se o jogador já jogou carta nesta rodada, IA DEVE jogar também (sem cantar)
@@ -1962,6 +1969,8 @@ function aiCallFlor(){
 }
 
 function aiRespondFlor(){
+  // Só responde a uma Flor cantada pelo jogador, com a partida ainda em andamento.
+  if(TT_G._ended||TT_G._florResolving||TT_G.phase!=='flor_neg'||TT_G.turn!=='ai')return;
   bubbleSay(slang());closeModal('m-flor');
   if(TT_G.hFlor.ai){
     if(TT_G.envPts.ai>34&&Math.random()<.4){
@@ -2199,7 +2208,7 @@ function checkSavedGame(){
     if(Date.now()-ts>3600000){clearGameSave();return false;} // expire after 1h
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
-      TT_G._ended=false;TT_G._envResolving=false;
+      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._gen=Symbol('restaurada');
       // Reload char from CHARS array
       const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;
       TT_G.char=ch;
@@ -2212,7 +2221,7 @@ function checkSavedGame(){
       show('game');
       renderAll();updateManoIndicator();
       setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
-      if(TT_G.turn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(1100));
+      if(TT_G.turn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(1100));
       return true;
     }
     clearGameSave();
@@ -6277,10 +6286,11 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
-    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
-    // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta. Os dois
-    // lados precisam trazer versão numérica; sem versão (servidor antigo) nada é descartado.
+    // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta antes de
+    // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
+    // numérica; sem versão (servidor antigo) nada é descartado.
     if (sioGameState && data && sioGameState.roomCode === data.roomCode && typeof data.version === 'number' && typeof sioGameState.version === 'number' && data.version < sioGameState.version) return;
+    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
       if (document.getElementById('online-game') && !document.getElementById('online-game').classList.contains('on')) show('online-game');

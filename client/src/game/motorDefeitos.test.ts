@@ -303,3 +303,76 @@ describe("defeito 3 (proteção): temporizadores de mãos e partidas anteriores"
     expect(dealt).toHaveLength(1);
   });
 });
+
+// Rodada 2 da auditoria (PR #23): temporizadores internos e Flor idempotente.
+const FLOR_NAMES = ["resolveFlor", "aiRespondFlor", "guardedTimeout"];
+const florOverrides = (extra: Record<string, unknown> = {}) => ({
+  TT_G: hand({ phase: "flor_neg", turn: "ai", florChal: "hu", florChain: ["flor"], flBet: 3, trucoPendEnv: false, score: { hu: 5, ai: 4 }, target: 12, envRes: false, _gen: Symbol("mao") }),
+  TT_P: player(), closeModal: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
+  florRefusePts: () => 3, renderAll: () => {}, setPh: () => {}, startTimer: () => {}, aiName: () => "Gauchão",
+  aiNameHtml: () => "Gauchão", showTrucoModal: () => {}, bubbleSay: () => {}, slang: () => "", aiTurn: () => {}, aiDelay: () => 900,
+  endGame: () => {}, ...extra,
+});
+
+describe("auditoria rodada 2: Flor idempotente e temporizadores internos da IA", () => {
+  it("P2-23-04: a Flor aceita uma vez só, e nada muda a pontuação depois do fim da partida", () => {
+    const endings: string[] = [];
+    const w = loadWorld(FLOR_NAMES, florOverrides({ endGame: (winner: string) => endings.push(winner) }));
+    w.resolveFlor(false);
+    const after = { ...w.TT_G.score };
+    w.resolveFlor(false);
+    w.resolveFlor(true);
+    expect(w.TT_G.score).toEqual(after);
+    expect(endings.length).toBeLessThanOrEqual(1);
+  });
+
+  it("P2-23-04: depois do fim, nem a Flor nem a resposta da IA mexem na pontuação", () => {
+    const w = loadWorld(FLOR_NAMES, florOverrides());
+    w.TT_G._ended = true;
+    const before = { ...w.TT_G.score };
+    w.resolveFlor(true);
+    w.aiRespondFlor();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual(before);
+  });
+
+  it("P2-23-04: a resposta da IA só vale na fase de Flor, com a vez da IA", () => {
+    const w = loadWorld(FLOR_NAMES, florOverrides({ TT_G: hand({ phase: "playing", turn: "hu", florChal: "hu", score: { hu: 5, ai: 4 }, target: 12, _gen: Symbol("mao") }) }));
+    const before = { ...w.TT_G.score };
+    w.aiRespondFlor();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual(before);
+  });
+
+  it("P2-23-06: a jogada da IA agendada numa mão não age sobre a mão seguinte", () => {
+    const played: unknown[] = [];
+    const w = loadWorld(["aiTurn", "guardedTimeout"], {
+      TT_G: hand({ phase: "playing", turn: "ai", handNo: 1, aiHand: [{ id: "a" }], table: [], _gen: Symbol("mao1") }),
+      TT_P: player(), bubbleSay: () => {}, slang: () => "", aiDelay: () => 900,
+      aiPlay: (card: unknown) => played.push(card), pickCard: () => ({ id: "x" }),
+      aiCallTruco: () => played.push("truco"), aiCallEnvido: () => played.push("envido"), aiCallFlor: () => played.push("flor"),
+      aiAdaptiveAggression: () => 0.5, renderAll: () => {}, setPh: () => {}, startTimer: () => {},
+    });
+    w.aiTurn();
+    // Antes de o temporizador vencer, a mão termina e começa outra, em que a IA também joga primeiro.
+    w.TT_G.handNo = 2; w.TT_G._gen = Symbol("mao2"); w.TT_G.table = [];
+    w.clock.advance(5_000);
+    expect(played).toEqual([]);
+  });
+
+  it("P2-23-06: a jogada da IA agendada antes de restaurar a partida não age sobre a partida restaurada", () => {
+    const played: unknown[] = [];
+    const w = loadWorld(["aiTurn", "guardedTimeout"], {
+      TT_G: hand({ phase: "playing", turn: "ai", handNo: 3, aiHand: [{ id: "a" }], table: [], _gen: Symbol("antes") }),
+      TT_P: player(), bubbleSay: () => {}, slang: () => "", aiDelay: () => 900,
+      aiPlay: (card: unknown) => played.push(card), pickCard: () => ({ id: "x" }),
+      aiCallTruco: () => {}, aiCallEnvido: () => {}, aiCallFlor: () => {}, aiAdaptiveAggression: () => 0.5,
+      renderAll: () => {}, setPh: () => {}, startTimer: () => {},
+    });
+    w.aiTurn();
+    // Restauração: mesmo objeto e mesmo número de mão, outra geração.
+    w.TT_G._gen = Symbol("restaurada");
+    w.clock.advance(5_000);
+    expect(played).toEqual([]);
+  });
+});
