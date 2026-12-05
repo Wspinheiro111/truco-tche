@@ -195,7 +195,8 @@ function resolveEnvido(accept){
   closeModal('m-envido');
   // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
   // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
-  if(TT_G.envRes||TT_G._envResolving)return;
+  // Nada mexe no envido de uma partida encerrada, nem depois de resolvido (validação antes de qualquer efeito).
+  if(TT_G._ended||TT_G.phase==='game_over'||TT_G.envRes||TT_G._envResolving)return;
   TT_G._envResolving=true;
   // Track stats
   trackStat('envidoCalled');
@@ -679,7 +680,7 @@ function deal(){
     target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
-    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_gen:Symbol('mao'),
+    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
     envPts:{ai:ac.pts,hu:pc.pts},
     hFlor:{ai:ac.hasFlor,hu:pc.hasFlor},
     florChain:[],flBet:0,florChal:null,
@@ -1525,8 +1526,11 @@ function humanFlor(action){
 }
 
 function humanFold(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||TT_G._ended||TT_G._handEnding)return;
   if(!confirm('Correr da mão? '+aiName()+' leva 1 ponto.'))return;
+  if(TT_G._handEnding)return;
+  TT_G._handEnding=true;
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');

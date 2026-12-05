@@ -376,3 +376,36 @@ describe("auditoria rodada 2: Flor idempotente e temporizadores internos da IA",
     expect(played).toEqual([]);
   });
 });
+
+describe("auditoria rodada 3: desistência única e Envido depois do fim", () => {
+  const FOLD_NAMES = ["humanFold", "guardedTimeout"];
+  const foldWorld = (extra: Record<string, unknown> = {}) => loadWorld(FOLD_NAMES, {
+    TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+    TT_P: player(), confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
+    aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", endGame: () => {}, deal: () => { deals.push(1); },
+    ...extra,
+  });
+  const deals: number[] = [];
+
+  it("P2-23-11: clique repetido na desistência soma 1 ponto e agenda uma única distribuição", () => {
+    deals.length = 0;
+    const w = foldWorld();
+    w.humanFold(); w.humanFold(); w.humanFold();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
+    expect(deals).toHaveLength(1);
+  });
+
+  it("P2-23-12: o Envido de uma partida encerrada não altera pontos nem estatísticas", () => {
+    const stats: string[] = [];
+    const w = loadWorld(["resolveEnvido", "afterEnvido", "guardedTimeout"], {
+      TT_G: hand({ _ended: true }), TT_P: player(), trackStat: (name: string) => stats.push(name),
+      envRefusePts: () => 1, endGame: () => {}, aiName: () => "Gauchão", aiNameHtml: () => "Gauchão",
+    });
+    const before = { ...w.TT_G.score };
+    w.resolveEnvido(true);
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual(before);
+    expect(stats).toEqual([]);
+  });
+});

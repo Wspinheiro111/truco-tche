@@ -2740,14 +2740,22 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
       tournamentId: null,
       score: room.state!.score,
   }));
-  const persisted = await updateActiveOnlineGame(room.code, expectedVersion, {
-    stateJson: final.json,
-    turnDeadline: getTurnDeadline(room.state),
-    lastEventId: eventId,
-    player1ReconnectedAt: undefined,
-    player2ReconnectedAt: undefined,
-    status: room.state.phase === "game_over" ? "finished" : "active",
-  });
+  let persisted: boolean;
+  try {
+    persisted = await updateActiveOnlineGame(room.code, expectedVersion, {
+      stateJson: final.json,
+      turnDeadline: getTurnDeadline(room.state),
+      lastEventId: eventId,
+      player1ReconnectedAt: undefined,
+      player2ReconnectedAt: undefined,
+      status: room.state.phase === "game_over" ? "finished" : "active",
+    });
+  } catch (error) {
+    // Resultado indeterminado (erro ou resposta perdida): nunca mantém na memória uma transição que
+    // pode não ter sido confirmada. A memória volta ao que o banco guarda.
+    await reloadTeamRoomFromStore(room).catch(() => undefined);
+    throw error;
+  }
   if (persisted) {
     room.snapshotVersion = Math.max(room.snapshotVersion, expectedVersion + 1);
     if (final.obligation) room.resultObligation = final.obligation;
@@ -2759,6 +2767,15 @@ async function persistTeamRoomState(room: TeamRoomData, eventId: string): Promis
     return false;
   }
   return adoptPersistedFinish(room, latest);
+}
+
+/** Recarrega a sala por equipes do que o banco guarda, quando a sala ainda está ativa. */
+async function reloadTeamRoomFromStore(room: TeamRoomData): Promise<void> {
+  const latest = await snapshotByRoom(room.code);
+  if (latest?.status === "active") {
+    room.state = JSON.parse(latest.stateJson) as TeamGameState;
+    room.snapshotVersion = latest.version;
+  }
 }
 
 async function restoreTeamSeat(io: Server, socket: Socket, userId: number,
