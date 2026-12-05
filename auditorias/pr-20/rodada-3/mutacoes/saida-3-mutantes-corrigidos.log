@@ -1,0 +1,6 @@
+base na cópia: 0 falhas
+MORTO      motor: nova mão com placar  (2 falhas) ['última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > o modelo parte do que o jogo faz: onde ele soma placar, e quanto cada jogada soma, no máximo', 'última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > nenhuma outra porta muda o placar: sem acesso por colchetes ao jogo, sem apelido, sem desestruturar, sem nova mão com placar']
+MORTO      motor: nova mão com campo a mais  (2 falhas) ['última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > o modelo parte do que o jogo faz: onde ele soma placar, e quanto cada jogada soma, no máximo', 'última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > nenhuma outra porta muda o placar: sem acesso por colchetes ao jogo, sem apelido, sem desestruturar, sem nova mão com placar']
+MORTO      motor: abertura com placar 1x0  (1 falhas) ['última partida > placar que o jogo não consegue produzir (parecer da rodada 2: 16×15 e 99×98) > nenhuma outra porta muda o placar: sem acesso por colchetes ao jogo, sem apelido, sem desestruturar, sem nova mão com placar']
+
+mortos: 3 | equivalentes ok: 0 | sobreviveram: [] | quebraram sem dever: [] | obsoletos: []

@@ -1,0 +1,17 @@
+Estabilidade de dois passos do scripts/e2e-acesso-1v1.py (mesmo banco local, mesma máquina)
+
+Os dois passos abaixo não passam pela Home: "carta sem imagem" (usa a mesa contra o Gauchão) e a conferência de vazas do histórico no 1 contra 1.
+
+Passo "carta sem imagem" repetido sozinho (imagem-loop.py, 8 vezes por lado):
+  ramo (Home nova): 8 passaram, 0 falharam
+  main 48706f1:     3 passaram, 5 falharam   (Page.wait_for_function: Timeout 15000ms exceeded, o mesmo erro visto no ramo)
+
+Passo online 1 contra 1 repetido sozinho, alternando os lados (online-loop.py, 3 vezes por lado):
+  ramo (Home nova): 3 passaram, 0 falharam
+  main 48706f1:     2 passaram, 1 falhou     (Page.wait_for_function: Timeout 15000ms exceeded)
+
+Script inteiro:
+  ramo: passou na primeira vez (e2e-acesso-1v1-head.log); depois falhou em três execuções seguidas, uma em "carta sem imagem" duas vezes e uma na conferência de vazas do 1 contra 1 (e2e-acesso-1v1-head-rodada2-falha-*.log).
+  main: passou 3 de 3 (e2e-acesso-1v1-base-*.log).
+
+Leitura: os dois passos oscilam também na main quando rodados sozinhos, e o passo "carta sem imagem" oscila mais na main do que no ramo. Os números do script inteiro no ramo (1 de 4) não bastam para afirmar o contrário, e eu não achei no código nada da Home que toque nesses passos. Quem quiser tirar a dúvida pode rodar os dois .py acima nos dois lados.

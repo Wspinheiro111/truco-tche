@@ -10,6 +10,9 @@ import { mountLegacyScreens, registerPwa } from "./screens";
 import { ensureInPersonQrLibraries, prepareSocketIo } from "./socket";
 import { startLegacySponsorHooks } from "./sponsors";
 import "./game.css";
+import "./home.css";
+import { installHomeFocusOrder } from "./homeFocusOrder";
+import { installHomeLive } from "./homeLive";
 import { bootLegacyRuntime } from "./legacyRuntime";
 
 const offlineGame = {
@@ -41,13 +44,19 @@ export default function GameApp() {
     window.__TRUCO_CARD_IMGS = CARD_IMGS;
     window.__TRUCO_OFFLINE_GAME = offlineGame;
     mountLegacyScreens(hostRef.current);
+    const stopHomeLive = installHomeLive(hostRef.current);
+    const stopHomeFocusOrder = installHomeFocusOrder(hostRef.current);
     registerPwa();
     window.__trucoEnsureQrLibraries = ensureInPersonQrLibraries;
     prepareSocketIo()
       .then(() => bootLegacyRuntime())
       .then(startLegacySponsorHooks)
       .catch(error => console.warn("[Runtime do jogo]", error));
-    return () => { hostRef.current?.replaceChildren(); };
+    return () => {
+      stopHomeLive();
+      stopHomeFocusOrder();
+      hostRef.current?.replaceChildren();
+    };
   }, []);
 
   return <div ref={hostRef} id="truco-game-root" />;

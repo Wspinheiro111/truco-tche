@@ -1,0 +1,5 @@
+4ca2d5f2ae45e25aa13cb6ebfe372cdf34a9843d Testa as portas do jogo que a regra do placar não enxerga (censo pela árvore do analisador)
+21ac810259171db6df4b01ed7f7bae0908bd6e31 Rodada 3 (PR #20): testes pela árvore do analisador, 62 mutantes de desvio e limites ditos nos títulos
+39004bdffd18b4cb29e77bb2c2d279f7e6567268 Rodada 3 (PR #20): testes que leem o jogo agora leem como código (texto, regex e comentário)
+0b107bd407d02f7d43a9c3268661140c2abbd5d4 Rodada 3 (PR #20): regra exata do placar possível (126 placares) e travas do motor mais fortes
+5aaea1a6fdaf2b1c74570baafb41175c286f2d9e Rodada 3 (PR #20): a Home só mostra placar que o jogo consegue produzir

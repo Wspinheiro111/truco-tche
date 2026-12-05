@@ -1,0 +1,16 @@
+base na cópia: 0 falhas
+MORTO                  Home guarda a leitura do histórico na instalação e mostra a última partida velha
+MORTO                  isCount sem teto: perfil com 1e21 vitórias aparece como '1e+21 vitórias'
+MORTO                  Contador de sequência ligado ao nó das vitórias: 'vitórias' mostra o número da sequência
+MORTO                  Placar escrito no nó do resultado: o '12 × 8' some e fica só 'Vitória'
+MORTO                  parseProfile troca `??` por `||` no xp: texto vazio ou false vira 0 em vez de recusar o perfil
+MORTO                  startOfDay conta o dia em UTC em vez do dia local do aparelho
+MORTO                  xpProgress arredonda o percentual da barra para cima (Math.ceil)
+MORTO                  paint mostra o bloco de números 'pela metade' quando faltam #hm-rate ou #hm-streak
+MORTO                  thousands só separa o último grupo de três algarismos
+MORTO                  characters.ts: nome do Gauchão com 49 caracteres e a Home esconde a última partida contra ele
+MORTO                  parseLastMatch passa a exibir placar cortado só no retorno (a regra aceita o valor real, a tela mostra outro)
+MORTO                  Teto de contagem MAX_COUNT vira inócuo (Number.MAX_SAFE_INTEGER)
+MORTO                  Seletor da Home trocado de #id para .id (a Home nunca monta no navegador real, os testes passam)
+MORTO                  Nome do personagem acima de 40 caracteres: a Home esconde toda partida contra ele
+{'MORTO': 14}

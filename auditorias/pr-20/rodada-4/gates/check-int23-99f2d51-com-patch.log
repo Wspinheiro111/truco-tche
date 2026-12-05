@@ -1,0 +1,6 @@
+pnpm check (tsc --noEmit) em side-int23, 99f2d51f05b275da5b06752388c7fa6354dd3eda, 2026-12-05T06:10:17Z; árvore:  M client/src/game/homeLive.test.ts 
+
+> truco-tche-manus@1.0.0 check /tmp/arena/side-int23
+> tsc --noEmit
+
+saída 0

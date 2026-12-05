@@ -1,0 +1,24 @@
+lado=int pasta=/tmp/arena/side-int porta=3406 banco=e2e_rot_int_3406 tabelas=33 servidorSubiu=sim início=2026-12-05T03:25:51Z carga1min=0.05
+comando: env COMPARAR=/tmp/arena/r4/p8/contraste-base-main.json node /home/claude/truco-tche/scripts/e2e-contraste-mensagens.cjs
+node:fs:440
+    return binding.readFileUtf8(path, stringToFlags(options.flag));
+                   ^
+
+Error: ENOENT: no such file or directory, open '/tmp/arena/r4/p8/contraste-base-main.json'
+    at Object.readFileSync (node:fs:440:20)
+    at Object.<anonymous> (/home/claude/truco-tche/scripts/e2e-contraste-mensagens.cjs:35:55)
+    at Module.<anonymous> (node:internal/modules/cjs/loader:1781:14)
+    at Object..js (node:internal/modules/cjs/loader:1913:10)
+    at Module.load (node:internal/modules/cjs/loader:1505:32)
+    at Function._load (node:internal/modules/cjs/loader:1309:12)
+    at wrapModuleLoad (node:internal/modules/cjs/loader:254:19)
+    at Function.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+    at node:internal/main/run_main_module:36:49 {
+  errno: -2,
+  code: 'ENOENT',
+  syscall: 'open',
+  path: '/tmp/arena/r4/p8/contraste-base-main.json'
+}
+
+Node.js v22.23.5
+saída=1 fim=2026-12-05T03:25:51Z

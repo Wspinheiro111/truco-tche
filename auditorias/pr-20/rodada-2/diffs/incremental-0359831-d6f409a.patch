@@ -1,0 +1,2091 @@
+diff --git a/client/src/game/GameApp.tsx b/client/src/game/GameApp.tsx
+index 40f64c1..0994291 100644
+--- a/client/src/game/GameApp.tsx
++++ b/client/src/game/GameApp.tsx
+@@ -11,6 +11,7 @@ import { ensureInPersonQrLibraries, prepareSocketIo } from "./socket";
+ import { startLegacySponsorHooks } from "./sponsors";
+ import "./game.css";
+ import "./home.css";
++import { installHomeFocusOrder } from "./homeFocusOrder";
+ import { installHomeLive } from "./homeLive";
+ import { bootLegacyRuntime } from "./legacyRuntime";
+ 
+@@ -44,6 +45,7 @@ export default function GameApp() {
+     window.__TRUCO_OFFLINE_GAME = offlineGame;
+     mountLegacyScreens(hostRef.current);
+     const stopHomeLive = installHomeLive(hostRef.current);
++    const stopHomeFocusOrder = installHomeFocusOrder(hostRef.current);
+     registerPwa();
+     window.__trucoEnsureQrLibraries = ensureInPersonQrLibraries;
+     prepareSocketIo()
+@@ -52,6 +54,7 @@ export default function GameApp() {
+       .catch(error => console.warn("[Runtime do jogo]", error));
+     return () => {
+       stopHomeLive();
++      stopHomeFocusOrder();
+       hostRef.current?.replaceChildren();
+     };
+   }, []);
+diff --git a/client/src/game/home.css b/client/src/game/home.css
+index 260e877..b6297d2 100644
+--- a/client/src/game/home.css
++++ b/client/src/game/home.css
+@@ -13,12 +13,14 @@
+   --hm-line:rgba(160,118,64,.55);
+   height:100vh;height:100dvh;
+   overflow-x:hidden;
+-  scroll-padding-bottom:84px;
+   background:var(--hm-bg);
+   color:var(--hm-cream);
+   color-scheme:dark;
+   font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+   line-height:1.3;
++  /* Ao focar com Tab para trás o navegador alinha o elemento à borda de cima: sem folga o anel de foco (3px + 2px de
++     afastamento) perderia o lado de cima. */
++  scroll-padding-top:8px;
+ }
+ #home.hm [hidden]{display:none!important}
+ #home.hm :is(h1,h2,h3){font-family:Georgia,'Times New Roman',serif;font-weight:900;font-style:normal;letter-spacing:normal;color:inherit;text-shadow:none;animation:none;padding:0}
+@@ -104,22 +106,33 @@
+ #home.hm .hm-row .hm-btn-gold{flex:1}
+ 
+ /* ── Perfil ── */
+-#home.hm .hm-prof{padding:14px}
+-#home.hm .hm-prof-id{display:flex;align-items:center;gap:12px;width:100%;padding:0;background:none;border:0;border-radius:14px;text-align:left;cursor:pointer}
++#home.hm .hm-prof{padding:14px;container-type:inline-size}
++#home.hm .hm-prof-id{position:relative;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;width:100%;padding:0 calc(.7rem + 8px) 0 0;background:none;border:0;border-radius:14px;text-align:left;cursor:pointer}
+ #home.hm .hm-prof-av{position:relative;flex:none}
+ #home.hm .hm-prof-av .hm-art{width:68px;height:68px;border-width:3px;box-shadow:0 0 18px rgba(255,215,120,.35)}
+ #home.hm .hm-lv{position:absolute;right:-6px;bottom:-4px;min-width:26px;height:26px;padding:0 5px;border-radius:13px;display:grid;place-items:center;background:linear-gradient(180deg,#ffd76a,#e9a826);color:#3a2606;font-weight:900;font-size:.8rem;border:2px solid #2b1a0f}
+-#home.hm .hm-prof-tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
++#home.hm .hm-prof-tx{flex:1 1 9rem;min-width:0;display:flex;flex-direction:column;gap:2px}
+ #home.hm .hm-prof-name{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.35rem;line-height:1.1;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+-#home.hm .hm-prof-info{font-size:.78rem;color:var(--hm-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+-#home.hm .hm-chev{flex:none;font-size:1.1rem;color:var(--hm-gold)}
++#home.hm .hm-prof-info{font-size:.78rem;color:var(--hm-muted);overflow-wrap:anywhere}
++/* A seta fica presa ao canto do botão (o texto deixa lugar para ela), então nunca cai sozinha numa linha de baixo. */
++#home.hm .hm-chev{position:absolute;right:0;top:50%;transform:translateY(-50%);font-size:1.1rem;line-height:1;color:var(--hm-gold)}
++/* Quando a linha não comporta foto + texto + seta (letra grande ou tela estreita), o texto desce para baixo da foto: a
++   linha de cima só tem a foto, então a seta sobe para lá e o nome ganha a linha de baixo inteira. O corte é a conta
++   do próprio cartão: foto 68px + folga 12px + base de 9rem do texto + a reserva da seta (.7rem + 8px). Abaixo dele o
++   texto SEMPRE desce (base 100%), então não existe faixa em que o texto fique na linha da foto com a seta por cima.
++   Onde o navegador não entende @container, vale a regra de cima, que só custa um pouco de largura. */
++@container (max-width: calc(88px + 9.7rem - .02px)){
++  #home.hm .hm-prof-id{padding-right:0}
++  #home.hm .hm-prof-tx{flex-basis:100%}
++  #home.hm .hm-chev{top:34px}
++}
+ #home.hm .hm-xp{margin-top:12px}
+ #home.hm .hm-bar{height:9px;border-radius:6px;background:rgba(0,0,0,.45);overflow:hidden;border:1px solid rgba(242,185,56,.25)}
+ #home.hm .hm-bar span{display:block;width:0;height:100%;border-radius:6px;background:linear-gradient(90deg,#e9a826,#ffd76a)}
+ #home.hm .hm-xp p{font-size:.75rem;margin-top:5px}
+-#home.hm .hm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(3.7rem,1fr));gap:8px;margin-top:12px}
++#home.hm .hm-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(4.6rem,1fr));gap:8px;margin-top:12px}
+ #home.hm .hm-stat{background:rgba(0,0,0,.35);border:1px solid rgba(242,185,56,.18);border-radius:12px;padding:7px 4px;text-align:center;min-width:0}
+-#home.hm .hm-stat b{display:flex;align-items:center;justify-content:center;gap:4px;font-family:Georgia,'Times New Roman',serif;font-size:1.2rem;color:var(--hm-gold2);overflow-wrap:anywhere}
++#home.hm .hm-stat b{display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:0 4px;font-family:Georgia,'Times New Roman',serif;font-size:1.2rem;color:var(--hm-gold2);overflow-wrap:anywhere}
+ #home.hm .hm-stat > span{display:block;font-size:.75rem;color:var(--hm-muted);overflow-wrap:anywhere}
+ #home.hm .hm-cap{font-size:.75rem;color:var(--hm-muted);text-align:center;margin-top:8px}
+ 
+@@ -130,7 +143,7 @@
+ #home.hm .hm-online{font-size:.78rem;font-weight:800;color:#a8f6b3;white-space:nowrap}
+ #home.hm .hm-online:empty{display:none}
+ #home.hm .hm-mode-list{display:flex;flex-direction:column;margin-top:4px}
+-#home.hm .hm-mode{display:flex;flex-wrap:wrap;align-items:center;gap:10px 20px;width:100%;padding:18px 2px 16px 12px;background:none;border:0;border-top:1px dashed rgba(160,118,64,.4);border-radius:0;text-align:left;cursor:pointer}
++#home.hm .hm-mode{display:flex;flex-wrap:wrap;align-items:center;gap:20px 20px;width:100%;padding:18px 2px 16px 12px;background:none;border:0;border-top:1px dashed rgba(160,118,64,.4);border-radius:0;text-align:left;cursor:pointer}
+ #home.hm .hm-mode:first-child{border-top:0}
+ #home.hm .hm-mode-tx{flex:1 1 7.7rem;min-width:0;display:flex;flex-direction:column;gap:2px;overflow-wrap:break-word}
+ #home.hm .hm-mode-tx b{font-family:Georgia,'Times New Roman',serif;font-weight:900;font-size:1.08rem;line-height:1.1}
+@@ -147,14 +160,17 @@
+ 
+ /* ── Salas abertas (as linhas vêm prontas do jogo, com estilo embutido) ── */
+ #home.hm .hm-rooms{padding:14px}
+-#home.hm .hm-rooms-h{display:flex;align-items:center;justify-content:space-between;gap:10px}
++#home.hm .hm-rooms-h{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 10px}
++#home.hm .hm-rooms-h > div{flex:1 1 9rem;min-width:0}
+ #home.hm .hm-rooms-h h2{font-size:1.05rem}
+ #home.hm .hm-rooms-h .hm-muted{font-size:.78rem;margin-top:2px}
+ #home.hm .hm-filters{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 8px}
+ #home.hm .hm-filters select{flex:1 1 7.5rem;min-width:0;min-height:40px;padding:8px 2px 8px 6px;background:#24150a;border:1px solid var(--hm-line);border-radius:10px;color:var(--hm-cream);font-size:.75rem}
+ #home.hm .hm-filters option{background:#24150a;color:var(--hm-cream)}
+ #home.hm #home-active-rooms-list > div{font-size:.8rem!important;color:var(--hm-muted)!important}
++#home.hm #home-active-rooms-list > div{flex-wrap:wrap}
+ #home.hm #home-active-rooms-list > div > span{font-size:.84rem!important}
++#home.hm #home-active-rooms-list > div > span:nth-child(2){flex:1 1 7rem!important}
+ #home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}
+ #home.hm #home-active-rooms-list > div > span > span{color:var(--hm-muted)!important}
+ #home.hm #home-active-rooms-list button{min-height:40px;padding:9px 14px!important;background:linear-gradient(180deg,#ffd76a,#e9a826)!important;border:0!important;border-radius:12px!important;color:#3a2606!important;font-size:.84rem!important;box-shadow:0 3px 0 #8a5f12}
+@@ -173,9 +189,11 @@
+ #home.hm .hm-last-sc b{font-family:Georgia,'Times New Roman',serif;font-size:1.4rem;color:var(--hm-gold2)}
+ #home.hm .hm-tag{display:inline-block;vertical-align:middle;margin-left:8px;padding:2px 8px;border-radius:999px;background:#22553a;color:var(--hm-cream);font-size:.75rem;font-weight:900}
+ #home.hm .hm-tag[data-res="lose"]{background:#7a2a22}
+-#home.hm .hm-train{display:flex;align-items:center;gap:12px;padding:10px 12px;background:linear-gradient(90deg,rgba(31,90,56,.92),rgba(18,60,37,.92));border-color:rgba(79,209,139,.45)}
++#home.hm .hm-train{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:10px 12px;background:linear-gradient(90deg,rgba(31,90,56,.92),rgba(18,60,37,.92));border-color:rgba(79,209,139,.45)}
+ #home.hm .hm-train-av{width:54px;height:54px}
+-#home.hm .hm-train-tx{flex:1;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:.8rem;color:#d4ead9}
++/* Com letra grande o botão desce para a linha de baixo em vez de cobrir o fim do texto. */
++#home.hm .hm-train-tx{flex:1 1 4rem;min-width:0;display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:.8rem;color:#d4ead9}
++#home.hm .hm-train > .hm-btn{margin-left:auto}
+ #home.hm .hm-train-tx b{font-family:Georgia,'Times New Roman',serif;font-size:1rem;color:var(--hm-cream)}
+ #home.hm .hm-bub{margin-top:3px;padding:3px 8px;border-radius:10px;background:var(--hm-cream);color:var(--hm-ink);font-size:.78rem;font-weight:800}
+ 
+@@ -192,19 +210,26 @@
+ #home.hm .hm-tiles > .hfb{min-height:58px;padding:8px 2px!important;background:rgba(36,110,94,.55)!important;border:1.5px solid #62bda8!important;border-radius:14px!important;color:var(--hm-cream)!important;font-size:.75rem!important;font-weight:700;cursor:pointer;box-shadow:none!important;transition:none!important}
+ 
+ /* ── Atalhos ── */
+-#home.hm .hm-nav{grid-area:nav;display:flex;gap:4px;padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(26,14,6,.94),#140a04);border-top:1.5px solid rgba(160,118,64,.45);z-index:2}
+-#home.hm .hm-nav-it{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;padding:6px 0;background:none;border:0;border-radius:12px;color:var(--hm-muted);font-size:.75rem;font-weight:700;cursor:pointer}
++#home.hm .hm-nav{grid-area:nav;display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px calc(10px + env(safe-area-inset-bottom,0px));background:linear-gradient(180deg,rgba(26,14,6,.94),#140a04);border-top:1.5px solid rgba(160,118,64,.45);z-index:2}
++#home.hm .hm-nav-it{flex:1 1 0px;min-width:max-content;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;padding:6px 0;background:none;border:0;border-radius:12px;color:var(--hm-muted);font-size:.75rem;font-weight:700;cursor:pointer}
+ #home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);color:var(--hm-cream);box-shadow:0 3px 0 #173d26;cursor:default}
+ @supports (height:100dvh){
+   #home.hm .hm-nav{position:sticky;bottom:0}
++  /* O espaço que a barra fixa de baixo cobre acompanha a letra (a barra cresce com ela). */
++  #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}
+ }
++/* Onde a barra deixa de ser fixa (celular deitado aqui; computador mais abaixo) o espaço some NO MESMO LUGAR em que a
++   barra solta: é a mesma condição, então os dois nunca discordam (um par max/min de valores diferentes discordava
++   em exatamente 520px, porque o navegador arredonda o .01). Reservar espaço para uma barra que não cobre nada
++   empurraria o cartão focado para fora do topo com letra grande. */
+ @media (max-height:520px){
+   #home.hm .hm-nav{position:static}
++  #home.hm{scroll-padding-bottom:auto}
+ }
+ 
+ /* Abaixo de 400px o título da mesa precisa de mais lugar: letra, folgas e assentos menores. */
+ @media (max-width:399px){
+-  #home.hm .hm-mode{gap:10px 14px}
++  #home.hm .hm-mode{gap:20px 14px}
+   #home.hm .hm-mode-tx{flex-basis:7.2rem}
+   #home.hm .hm-mode-tx b{font-size:1rem}
+   #home.hm .hm-mode-go{padding:9px 11px}
+@@ -213,10 +238,13 @@
+   #home.hm .hm-seat-r{left:100%}
+ }
+ /* ── Telas bem estreitas ── */
+-@media (max-width:359px){
++/* Logo e moedas só ficam lado a lado onde cabem. A conta é em em (22.4375em = 359px com a letra padrão),
++   então acompanha o tamanho da letra: com letra grande a pílula não passa por cima do título. */
++@media (max-width:22.4375em){
+   #home.hm .hm-app{grid-template-areas:"logo logo" "pills pills" "hello hello" "body body" "nav nav";grid-template-rows:auto auto auto 1fr auto}
+   #home.hm .hm-pills{justify-content:flex-start;padding:0 62px 4px 14px}
+-  #home.hm .hm-nav-it{flex:1 1 auto}
++}
++@media (max-width:359px){
+   #home.hm .hm-mode{padding-left:8px}
+   #home.hm .hm-mode-tx{flex-basis:6.2rem}
+   #home.hm .hm-mode-tx b{font-size:.86rem}
+@@ -247,12 +275,15 @@
+   #home.hm .hm-hello{padding:2px 36px 8px}
+   #home.hm .hm-hello b{display:inline;font-size:1.25rem}
+   #home.hm .hm-hello-sub{display:inline;margin-left:6px;font-size:.95rem}
++  #home.hm{scroll-padding-bottom:auto}
+   #home.hm .hm-nav{position:static;flex-wrap:wrap;justify-content:flex-end;gap:6px;padding:20px 0 12px;background:none;border:0}
+   #home.hm .hm-nav-it{flex:none;flex-direction:row;gap:6px;min-height:40px;padding:8px 13px;background:rgba(0,0,0,.3);font-size:.9rem}
+   #home.hm .hm-nav-here{background:linear-gradient(180deg,#2f7044,#22553a);box-shadow:none}
+   /* Duas colunas: perfil e "Mais do Pago" à esquerda, mesas e o resto à direita.
+-     A linha do meio é 1fr para cada coluna crescer sem abrir buraco na outra. */
+-  #home.hm .hm-body{display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:20px;max-width:none;margin:0;padding:8px 36px 0;align-items:start}
++     A linha do meio é 1fr para cada coluna crescer sem abrir buraco na outra.
++     reading-flow: o Tab desce uma coluna e passa para a próxima, como se lê na tela
++     (homeFocusOrder.ts faz o mesmo onde o navegador não entende a regra). */
++  #home.hm .hm-body{reading-flow:grid-columns;display:grid;grid-template-columns:minmax(280px,340px) minmax(0,1fr);grid-template-rows:auto 1fr auto;gap:20px;max-width:none;margin:0;padding:8px 36px 0;align-items:start}
+   #home.hm .hm-col{gap:20px}
+   #home.hm .hm-col-a{grid-column:1;grid-row:1}
+   #home.hm .hm-col-b{grid-column:2;grid-row:1 / span 2}
+@@ -268,8 +299,9 @@
+   #home.hm .hm-col-c{grid-column:3;grid-row:1 / span 2}
+   #home.hm .hm-col-d{grid-row:2}
+ }
+-/* Três cartões de mesa lado a lado só quando o título cabe inteiro em cada um. */
+-@media (min-width:1480px){
++/* Três cartões de mesa lado a lado só quando o título cabe inteiro em cada um. Em em (92.5em = 1480px com a letra
++   padrão): com a letra grande o título ocupa mais, então o corte anda junto e os cartões voltam a ficar em fila. */
++@media (min-width:92.5em){
+   #home.hm .hm-mode-list{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-top:16px}
+   #home.hm .hm-mode,#home.hm .hm-mode:first-child{flex-direction:column;flex-wrap:nowrap;gap:10px;padding:34px 12px 14px;text-align:center;background:rgba(0,0,0,.28);border:1.5px solid var(--hm-line);border-radius:18px}
+   #home.hm .hm-mode-tx{flex:1 1 auto;align-items:center;gap:4px;margin-top:14px}
+@@ -278,9 +310,11 @@
+   #home.hm .hm-mini{width:104px;height:72px;border-radius:36px}
+   #home.hm .hm-seat{width:32px;height:32px}
+ }
+-@media (min-width:1600px){
++/* Quatro faixas no topo (logo, saudação, atalhos, moedas): 100em = 1600px com a letra padrão. Em em, para que
++   a letra grande não espreme a saudação numa coluna estreita; com ela vale o topo de 1024px, que já aguenta. */
++@media (min-width:100em){
+   #home.hm .hm-app{grid-template-columns:auto minmax(0,1fr) auto auto;grid-template-rows:auto 1fr;grid-template-areas:"logo hello nav pills" "body body body body"}
+-  #home.hm .hm-hello{padding:20px 0 12px 10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
++  #home.hm .hm-hello{padding:20px 0 12px 10px}
+ }
+ 
+ /* ── Movimento só para quem não pediu menos movimento ── */
+diff --git a/client/src/game/homeFocusOrder.test.ts b/client/src/game/homeFocusOrder.test.ts
+new file mode 100644
+index 0000000..ede3169
+--- /dev/null
++++ b/client/src/game/homeFocusOrder.test.ts
+@@ -0,0 +1,413 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { afterEach, describe, expect, it, vi } from "vitest";
++import {
++  DESKTOP_QUERY,
++  detectReadingFlow,
++  installHomeFocusOrder,
++  navPlacement,
++  tilesPlacement,
++  type MediaListLike,
++} from "./homeFocusOrder";
++
++/** Uma árvore mínima: o bastante para ver quem vem antes de quem. */
++class FakeEl {
++  /** No navegador, mudar de lugar um nó que tem o foco tira o foco dele; os testes de foco ligam isto. */
++  static onDetach: ((node: FakeEl) => void) | null = null;
++  children: FakeEl[] = [];
++  parentElement: FakeEl | null = null;
++  constructor(readonly name: string) {}
++
++  add(...nodes: FakeEl[]): this {
++    for (const node of nodes) {
++      node.parentElement = this;
++      this.children.push(node);
++    }
++    return this;
++  }
++  get nextElementSibling(): FakeEl | null {
++    const list = this.parentElement?.children ?? [];
++    return list[list.indexOf(this) + 1] ?? null;
++  }
++  private detach(node: FakeEl): void {
++    FakeEl.onDetach?.(node);
++    const list = node.parentElement?.children;
++    if (list) list.splice(list.indexOf(node), 1);
++    node.parentElement = null;
++  }
++  insertBefore(node: FakeEl, ref: FakeEl): FakeEl {
++    this.detach(node);
++    this.children.splice(this.children.indexOf(ref), 0, node);
++    node.parentElement = this;
++    return node;
++  }
++  appendChild(node: FakeEl): FakeEl {
++    this.detach(node);
++    this.children.push(node);
++    node.parentElement = this;
++    return node;
++  }
++  contains(other: FakeEl | null): boolean {
++    return !!other && (other === this || this.children.some(child => child.contains(other)));
++  }
++}
++
++function fakeHome(options: { withBody?: boolean } = {}) {
++  const withBody = options.withBody ?? true;
++  const app = new FakeEl("app");
++  const flag = new FakeEl("flag");
++  const logo = new FakeEl("logo");
++  const nav = new FakeEl("nav");
++  const online = new FakeEl("nav-online");
++  nav.add(online);
++  const pills = new FakeEl("pills");
++  const hello = new FakeEl("hello");
++  const body = new FakeEl("body");
++  // O corpo: perfil, mesas, torneio e "Mais do Pago", nessa ordem no HTML.
++  const colA = new FakeEl("col-a");
++  const colB = new FakeEl("col-b");
++  const colC = new FakeEl("col-c");
++  const colD = new FakeEl("col-d");
++  const regras = new FakeEl("regras");
++  colD.add(regras);
++  body.add(colA, colB, colC, colD);
++  // O HTML nasce na ordem do computador para a barra e na ordem do celular para o corpo.
++  app.add(flag, logo, nav, pills, hello, body);
++  const found: Record<string, FakeEl> = { "#home .hm-app > .hm-nav": nav, "#home .hm-app > .hm-pills": pills };
++  if (withBody) {
++    found["#home .hm-body > .hm-col-a"] = colA;
++    found["#home .hm-body > .hm-col-d"] = colD;
++  }
++  const root = { querySelector: (selector: string) => found[selector] ?? null } as unknown as ParentNode;
++  const order = () => app.children.map(child => child.name);
++  const bodyOrder = () => body.children.map(child => child.name);
++  return { app, nav, online, pills, root, order, body, colA, colD, regras, bodyOrder };
++}
++
++function fakeMedia(matches: boolean) {
++  const listeners: Array<() => void> = [];
++  const media: MediaListLike & { matches: boolean } = {
++    matches,
++    addEventListener: (_type, fn) => listeners.push(fn),
++    removeEventListener: (_type, fn) => {
++      const at = listeners.indexOf(fn);
++      if (at >= 0) listeners.splice(at, 1);
++    },
++  };
++  return {
++    media,
++    listeners,
++    set(next: boolean) {
++      media.matches = next;
++      [...listeners].forEach(fn => fn());
++    },
++  };
++}
++
++const DESKTOP_ORDER = ["flag", "logo", "nav", "pills", "hello", "body"];
++const MOBILE_ORDER = ["flag", "logo", "pills", "hello", "body", "nav"];
++// Corpo: no celular a ordem do HTML; no computador o "Mais do Pago" sobe para baixo do perfil.
++const BODY_MOBILE = ["col-a", "col-b", "col-c", "col-d"];
++const BODY_DESKTOP = ["col-a", "col-d", "col-b", "col-c"];
++const unsupported = () => false;
++
++/** Um `document` em que o foco some quando o nó que o tem muda de lugar, como no navegador. */
++function stubFocus(initial: FakeEl) {
++  const doc = { activeElement: initial as FakeEl | null };
++  FakeEl.onDetach = node => {
++    if (node.contains(doc.activeElement)) doc.activeElement = null;
++  };
++  vi.stubGlobal("document", doc);
++  return doc;
++}
++
++describe("ordem do Tab sem reading-flow", () => {
++  afterEach(() => {
++    FakeEl.onDetach = null;
++    vi.unstubAllGlobals();
++  });
++
++  it("onde reading-flow funciona, não mexe em nada nem escuta nada", () => {
++    const { root, order } = fakeHome();
++    const { media, listeners } = fakeMedia(false);
++    const matchMedia = vi.fn(() => media);
++    const stop = installHomeFocusOrder(root, { supportsReadingFlow: () => true, matchMedia });
++    expect(order()).toEqual(DESKTOP_ORDER);
++    expect(matchMedia).not.toHaveBeenCalled();
++    expect(listeners).toHaveLength(0);
++    stop();
++    expect(order()).toEqual(DESKTOP_ORDER);
++  });
++
++  it("no celular, a barra vai para depois do corpo, como se vê na tela", () => {
++    const { root, order } = fakeHome();
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => fakeMedia(false).media });
++    expect(order()).toEqual(MOBILE_ORDER);
++  });
++
++  it("no computador, a barra fica antes do Pilas, como se vê na tela", () => {
++    const { root, order } = fakeHome();
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => fakeMedia(true).media });
++    expect(order()).toEqual(DESKTOP_ORDER);
++  });
++
++  it("acompanha a largura da tela, sem copiar nem perder nada", () => {
++    const { root, order, nav, online, app } = fakeHome();
++    const { media, set } = fakeMedia(true);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    for (const desktop of [false, true, false, false, true, true, false]) {
++      set(desktop);
++      expect(order()).toEqual(desktop ? DESKTOP_ORDER : MOBILE_ORDER);
++      expect(app.children).toHaveLength(6);
++      expect(new Set(app.children).size).toBe(6);
++      expect(nav.children).toEqual([online]);
++      expect(nav.parentElement).toBe(app);
++    }
++  });
++
++  it("ao desligar, tira o ouvinte e devolve a barra ao lugar do HTML", () => {
++    const { root, order } = fakeHome();
++    const { media, listeners, set } = fakeMedia(false);
++    const stop = installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(order()).toEqual(MOBILE_ORDER);
++    expect(listeners).toHaveLength(1);
++    stop();
++    expect(listeners).toHaveLength(0);
++    expect(order()).toEqual(DESKTOP_ORDER);
++    set(false);
++    expect(order()).toEqual(DESKTOP_ORDER);
++  });
++
++  it("quem estava com o foco na barra continua com ele depois da mudança de lugar", () => {
++    const { root, nav, online } = fakeHome();
++    const doc = stubFocus(online);
++    const focus = vi.fn(() => {
++      doc.activeElement = online;
++    });
++    (online as unknown as { focus: unknown }).focus = focus;
++    const { media, set } = fakeMedia(true);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(focus).not.toHaveBeenCalled();
++    expect(doc.activeElement).toBe(online);
++    // Mudar a barra de lugar tira o foco dela (como no navegador); o módulo o devolve.
++    set(false);
++    expect(focus).toHaveBeenCalledTimes(1);
++    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
++    expect(doc.activeElement).toBe(online);
++    // Foco fora da barra: ninguém é mexido.
++    doc.activeElement = nav.parentElement;
++    set(true);
++    expect(focus).toHaveBeenCalledTimes(1);
++    expect(doc.activeElement).toBe(nav.parentElement);
++  });
++
++  it("navegadores antigos, que só têm addListener, também funcionam", () => {
++    const { root, order } = fakeHome();
++    const fns: Array<() => void> = [];
++    const media: MediaListLike = {
++      matches: false,
++      addListener: fn => fns.push(fn),
++      removeListener: fn => fns.splice(fns.indexOf(fn), 1),
++    };
++    const stop = installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(order()).toEqual(MOBILE_ORDER);
++    expect(fns).toHaveLength(1);
++    media.matches = true;
++    fns[0]();
++    expect(order()).toEqual(DESKTOP_ORDER);
++    stop();
++    expect(fns).toHaveLength(0);
++  });
++
++  it("não lança erro sem raiz, sem matchMedia, sem a Home ou com a Home pela metade", () => {
++    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++    const media = fakeMedia(false).media;
++    expect(() => installHomeFocusOrder(null)()).not.toThrow();
++    expect(() => installHomeFocusOrder(undefined, { supportsReadingFlow: unsupported })()).not.toThrow();
++    const home = fakeHome();
++    expect(() => installHomeFocusOrder(home.root, { supportsReadingFlow: unsupported, matchMedia: () => null })()).not.toThrow();
++    expect(home.order()).toEqual(DESKTOP_ORDER);
++    const empty = { querySelector: () => null } as unknown as ParentNode;
++    expect(() => installHomeFocusOrder(empty, { supportsReadingFlow: unsupported, matchMedia: () => media })()).not.toThrow();
++    const throwing = () => {
++      throw new Error("sem matchMedia");
++    };
++    expect(() => installHomeFocusOrder(home.root, { supportsReadingFlow: unsupported, matchMedia: throwing })()).not.toThrow();
++    expect(() => installHomeFocusOrder(home.root, { supportsReadingFlow: throwing })()).not.toThrow();
++    expect(home.order()).toEqual(DESKTOP_ORDER);
++    warn.mockRestore();
++  });
++
++  it("detecta reading-flow pelo CSS.supports e trata falha como sem suporte", () => {
++    const supports = vi.fn((property: string, value: string) => property === "reading-flow" && value === "grid-rows");
++    vi.stubGlobal("CSS", { supports });
++    expect(detectReadingFlow()).toBe(true);
++    expect(supports).toHaveBeenCalledWith("reading-flow", "grid-rows");
++    vi.stubGlobal("CSS", { supports: () => false });
++    expect(detectReadingFlow()).toBe(false);
++    vi.stubGlobal("CSS", {
++      supports: () => {
++        throw new Error("não suporta");
++      },
++    });
++    expect(detectReadingFlow()).toBe(false);
++    vi.stubGlobal("CSS", undefined);
++    expect(detectReadingFlow()).toBe(false);
++  });
++
++  it("a largura de corte é a mesma do CSS do computador", () => {
++    const css = readFileSync(resolve(process.cwd(), "client/src/game/home.css"), "utf8");
++    const px = /\(min-width:\s*(\d+)px\)/.exec(DESKTOP_QUERY)?.[1];
++    expect(px).toBe("1024");
++    // A barra vai para o topo (grid "logo nav pills") exatamente nesse corte.
++    expect(css).toContain(`@media (min-width:${px}px){`);
++    expect(css).toMatch(/@media \(min-width:1024px\)\{[\s\S]*grid-template-areas:"logo nav pills" "hello hello hello" "body body body"/);
++    expect(navPlacement(true)).toBe("before-pills");
++    expect(navPlacement(false)).toBe("after-body");
++  });
++
++  it("a ordem esperada pelos testes é a das áreas do CSS, no celular, no celular estreito, no computador e na tela larga", () => {
++    const css = readFileSync(resolve(process.cwd(), "client/src/game/home.css"), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
++    /** Nomes das áreas na ordem em que a grade as lê (linha a linha), sem repetir. */
++    const areas = (text: string): string[] => {
++      const list = /#home\.hm \.hm-app\{[^}]*?grid-template-areas:([^;}]+)/.exec(text)?.[1] ?? "";
++      return [...new Set(list.match(/[a-z]+/g) ?? [])];
++    };
++    /** O texto do bloco @media que começa em `opening`, até a chave que o fecha. */
++    const block = (opening: string): string => {
++      const start = css.indexOf(opening);
++      expect(start, opening).toBeGreaterThan(-1);
++      let depth = 0;
++      for (let index = start + opening.length - 1; index < css.length; index++) {
++        if (css[index] === "{") depth++;
++        if (css[index] === "}" && --depth === 0) return css.slice(start, index + 1);
++      }
++      throw new Error(`bloco sem fim: ${opening}`);
++    };
++    const withoutFlag = (order: string[]) => order.filter(name => name !== "flag");
++    // Celular: a regra da própria Home, antes de qualquer @media.
++    expect(areas(css.slice(0, css.indexOf("@media")))).toEqual(withoutFlag(MOBILE_ORDER));
++    // Celular estreito (empilha logo e moedas): a mesma ordem de leitura.
++    expect(areas(block("@media (max-width:22.4375em){"))).toEqual(withoutFlag(MOBILE_ORDER));
++    // Computador.
++    expect(areas(block("@media (min-width:1024px){"))).toEqual(withoutFlag(DESKTOP_ORDER));
++    // Tela larga: a saudação sobe para entre o logo e os atalhos (único ponto fora da ordem do HTML; veja o módulo).
++    expect(areas(block("@media (min-width:100em){"))).toEqual(["logo", "hello", "nav", "pills", "body"]);
++  });
++
++  it('o "Mais do Pago" sobe para baixo do perfil no computador e volta ao fim no celular', () => {
++    const { root, bodyOrder } = fakeHome();
++    const { media, set } = fakeMedia(true);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(bodyOrder()).toEqual(BODY_DESKTOP);
++    set(false);
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++    set(true);
++    expect(bodyOrder()).toEqual(BODY_DESKTOP);
++  });
++
++  it("no celular o corpo fica como no HTML e a barra vai para o fim", () => {
++    const { root, order, bodyOrder } = fakeHome();
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => fakeMedia(false).media });
++    expect(order()).toEqual(MOBILE_ORDER);
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++  });
++
++  it("cruzar 1024px várias vezes não copia nem perde nenhum nó", () => {
++    const { root, body, colD, regras, app, nav } = fakeHome();
++    const { media, set } = fakeMedia(false);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    for (const desktop of [true, false, false, true, true, false, true, false]) {
++      set(desktop);
++      expect(body.children).toHaveLength(4);
++      expect(new Set(body.children).size).toBe(4);
++      expect(colD.children).toEqual([regras]);
++      expect(colD.parentElement).toBe(body);
++      expect(nav.parentElement).toBe(app);
++      expect(app.children).toHaveLength(6);
++    }
++  });
++
++  it("onde reading-flow funciona o corpo também fica como está", () => {
++    const { root, bodyOrder } = fakeHome();
++    const { media, listeners } = fakeMedia(true);
++    installHomeFocusOrder(root, { supportsReadingFlow: () => true, matchMedia: () => media });
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++    expect(listeners).toHaveLength(0);
++  });
++
++  it("ao desligar, o corpo volta à ordem do HTML e a barra ao lugar do computador", () => {
++    const { root, order, bodyOrder } = fakeHome();
++    const { media, set } = fakeMedia(true);
++    const stop = installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(bodyOrder()).toEqual(BODY_DESKTOP);
++    stop();
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++    expect(order()).toEqual(DESKTOP_ORDER);
++    set(false);
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++  });
++
++  it('quem estava com o foco no "Mais do Pago" continua com ele depois da mudança de lugar', () => {
++    const { root, regras } = fakeHome();
++    const doc = stubFocus(regras);
++    const focus = vi.fn(() => {
++      doc.activeElement = regras;
++    });
++    (regras as unknown as { focus: unknown }).focus = focus;
++    // O corpo nasce na ordem do celular: começar nela não move nada.
++    const { media, set } = fakeMedia(false);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(focus).not.toHaveBeenCalled();
++    set(true);
++    expect(focus).toHaveBeenCalledTimes(1);
++    expect(focus).toHaveBeenCalledWith({ preventScroll: true });
++    expect(doc.activeElement).toBe(regras);
++    set(false);
++    expect(focus).toHaveBeenCalledTimes(2);
++    expect(doc.activeElement).toBe(regras);
++  });
++
++  it('sem o "Mais do Pago" na Home, só a barra de atalhos muda de lugar', () => {
++    const { root, order, bodyOrder } = fakeHome({ withBody: false });
++    const { media, set } = fakeMedia(false);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    expect(order()).toEqual(MOBILE_ORDER);
++    set(true);
++    expect(order()).toEqual(DESKTOP_ORDER);
++    expect(bodyOrder()).toEqual(BODY_MOBILE);
++  });
++
++  it("um bloco que falha não impede o outro de ser reposicionado", () => {
++    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
++    const { root, order, body } = fakeHome();
++    body.insertBefore = () => {
++      throw new Error("falhou");
++    };
++    const { media, set } = fakeMedia(false);
++    installHomeFocusOrder(root, { supportsReadingFlow: unsupported, matchMedia: () => media });
++    set(true);
++    expect(order()).toEqual(DESKTOP_ORDER);
++    expect(warn).toHaveBeenCalled();
++    warn.mockRestore();
++  });
++
++  it("o CSS do computador lê o corpo por colunas, como o módulo reposiciona", () => {
++    const css = readFileSync(resolve(process.cwd(), "client/src/game/home.css"), "utf8");
++    const desktop = css.slice(css.indexOf("@media (min-width:1024px){"));
++    expect(desktop).toMatch(/#home\.hm \.hm-body\{reading-flow:grid-columns;display:grid;/);
++    // O perfil e o "Mais do Pago" dividem a coluna 1 nos dois cortes de largura (2 e 3 colunas).
++    expect(css).toMatch(/\.hm-col-a\{grid-column:1;grid-row:1\}/);
++    expect(css).toMatch(/\.hm-col-d\{grid-column:1;grid-row:2 \/ span 2\}/);
++    expect(tilesPlacement(true)).toBe("after-profile");
++    expect(tilesPlacement(false)).toBe("last");
++  });
++
++  it("o módulo não usa tabindex nem cria elemento", () => {
++    const source = readFileSync(resolve(process.cwd(), "client/src/game/homeFocusOrder.ts"), "utf8")
++      .split("\n")
++      .filter(line => !line.trimStart().startsWith("//"))
++      .join("\n");
++    expect(source).not.toMatch(/tabindex|tabIndex|createElement|cloneNode|innerHTML|outerHTML|insertAdjacent/i);
++  });
++});
+diff --git a/client/src/game/homeFocusOrder.ts b/client/src/game/homeFocusOrder.ts
+new file mode 100644
+index 0000000..4794db9
+--- /dev/null
++++ b/client/src/game/homeFocusOrder.ts
+@@ -0,0 +1,148 @@
++// Ordem do Tab da Home nos navegadores que ainda não entendem `reading-flow`.
++//
++// Dois blocos aparecem em lugares diferentes conforme a largura da tela, mas o
++// HTML só tem um lugar para cada um. Onde o CSS `reading-flow` existe (veja
++// home.css), o Tab e o leitor de tela já seguem o que se vê. Onde não existe,
++// eles seguem a ordem do HTML. Aqui o MESMO nó muda de lugar no HTML conforme a
++// largura da tela, para as duas ordens coincidirem:
++//
++//   1. A barra de atalhos (.hm-nav)
++//      computador (>= 1024px): logo, atalhos, Pilas e moedas, saudação, corpo
++//      celular    (<  1024px): logo, Pilas e moedas, saudação, corpo, atalhos
++//      Limite conhecido: só em tela larga de verdade (>= 100em, 1600px com a letra padrão) o CSS desenha a
++//      saudação entre o logo e os atalhos. Ela é só texto, não recebe foco, então o Tab não muda; sem
++//      reading-flow, um leitor de tela ainda a lê depois dos atalhos e das moedas.
++//
++//   2. "Mais do Pago" (.hm-col-d), dentro do corpo
++//      computador (>= 1024px): fica na coluna da esquerda, embaixo do perfil
++//                              (.hm-col-a), antes das mesas e do torneio
++//      celular    (<  1024px): fica no fim, depois do torneio
++//
++// Não cria cópia de botão, id, manipulador nem tabindex: só reposiciona o nó.
++// Onde `reading-flow` funciona, não faz nada. Nunca lança erro; se algo faltar
++// na Home, a ordem do HTML continua valendo.
++
++/** Mesma largura em que home.css passa para o desenho de computador. */
++export const DESKTOP_QUERY = "(min-width: 1024px)";
++
++/** Só o que este módulo usa de uma lista de media query. */
++export interface MediaListLike {
++  matches: boolean;
++  addEventListener?: (type: "change", listener: () => void) => void;
++  removeEventListener?: (type: "change", listener: () => void) => void;
++  addListener?: (listener: () => void) => void;
++  removeListener?: (listener: () => void) => void;
++}
++
++export interface FocusOrderEnv {
++  /** O navegador entende `reading-flow`? Padrão: pergunta a `CSS.supports`. */
++  supportsReadingFlow?: () => boolean;
++  /** Padrão: `window.matchMedia`. */
++  matchMedia?: (query: string) => MediaListLike | null | undefined;
++}
++
++const noop = (): void => {};
++
++export function detectReadingFlow(): boolean {
++  try {
++    return typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("reading-flow", "grid-rows");
++  } catch {
++    return false;
++  }
++}
++
++/** Onde a barra de atalhos fica no HTML para uma tela de computador ou de celular. */
++export function navPlacement(desktop: boolean): "before-pills" | "after-body" {
++  return desktop ? "before-pills" : "after-body";
++}
++
++/** Onde o "Mais do Pago" fica no HTML para uma tela de computador ou de celular. */
++export function tilesPlacement(desktop: boolean): "after-profile" | "last" {
++  return desktop ? "after-profile" : "last";
++}
++
++/** Move `node` e, se o foco estava dentro dele, devolve o foco (mudar de lugar o tira). */
++function moveKeepingFocus(node: HTMLElement, move: () => void): void {
++  const active = typeof document === "undefined" ? null : (document.activeElement as HTMLElement | null);
++  const hadFocus = !!active && node.contains(active);
++  move();
++  if (hadFocus) active?.focus?.({ preventScroll: true });
++}
++
++/**
++ * Liga o módulo à Home já montada. Devolve a função que desliga e devolve os
++ * blocos ao lugar de origem no HTML.
++ */
++export function installHomeFocusOrder(root: ParentNode | null | undefined, env: FocusOrderEnv = {}): () => void {
++  try {
++    if (!root) return noop;
++    if ((env.supportsReadingFlow ?? detectReadingFlow)()) return noop;
++    const matchMedia = env.matchMedia ?? (typeof window === "undefined" ? undefined : window.matchMedia?.bind(window));
++    const media = matchMedia?.(DESKTOP_QUERY);
++    if (!media) return noop;
++
++    const nav = root.querySelector<HTMLElement>("#home .hm-app > .hm-nav");
++    const app = nav?.parentElement;
++    const pills = root.querySelector<HTMLElement>("#home .hm-app > .hm-pills");
++    if (!nav || !app || !pills || pills.parentElement !== app) return noop;
++
++    // O "Mais do Pago" é opcional: sem ele, só a barra de atalhos muda de lugar.
++    const profile = root.querySelector<HTMLElement>("#home .hm-body > .hm-col-a");
++    const tiles = root.querySelector<HTMLElement>("#home .hm-body > .hm-col-d");
++    const body = tiles?.parentElement;
++    const tilesMovable = !!profile && !!tiles && !!body && profile.parentElement === body;
++
++    const placeNav = (desktop: boolean): void => {
++      const toTop = navPlacement(desktop) === "before-pills";
++      const inPlace = toTop ? nav.nextElementSibling === pills : nav.nextElementSibling === null;
++      if (inPlace) return;
++      moveKeepingFocus(nav, () => (toTop ? app.insertBefore(nav, pills) : app.appendChild(nav)));
++    };
++
++    const placeTiles = (desktop: boolean): void => {
++      if (!tilesMovable || !profile || !tiles || !body) return;
++      const besideProfile = tilesPlacement(desktop) === "after-profile";
++      const inPlace = besideProfile ? profile.nextElementSibling === tiles : tiles.nextElementSibling === null;
++      if (inPlace) return;
++      moveKeepingFocus(tiles, () => {
++        if (besideProfile) body.insertBefore(tiles, profile.nextElementSibling);
++        else body.appendChild(tiles);
++      });
++    };
++
++    const place = (desktop: boolean): void => {
++      // Um bloco com problema não impede o outro.
++      for (const step of [placeNav, placeTiles]) {
++        try {
++          step(desktop);
++        } catch (error) {
++          console.warn("[Início]", error);
++        }
++      }
++    };
++    const onChange = (): void => place(media.matches);
++
++    place(media.matches);
++    if (media.addEventListener) media.addEventListener("change", onChange);
++    else media.addListener?.(onChange);
++
++    return () => {
++      if (media.removeEventListener) media.removeEventListener("change", onChange);
++      else media.removeListener?.(onChange);
++      // Ordem do HTML de origem: barra no lugar do computador, "Mais do Pago" no fim.
++      try {
++        placeNav(true);
++      } catch (error) {
++        console.warn("[Início]", error);
++      }
++      try {
++        placeTiles(false);
++      } catch (error) {
++        console.warn("[Início]", error);
++      }
++    };
++  } catch (error) {
++    console.warn("[Início]", error);
++    return noop;
++  }
++}
+diff --git a/client/src/game/homeLive.test.ts b/client/src/game/homeLive.test.ts
+index 5012b6f..3058f53 100644
+--- a/client/src/game/homeLive.test.ts
++++ b/client/src/game/homeLive.test.ts
+@@ -1,11 +1,13 @@
+ import { readFileSync } from "node:fs";
+ import { resolve } from "node:path";
+-import { afterEach, describe, expect, it, vi } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { TARGET_1V1 } from "@shared/gameEngine";
+ import {
+   dayLabel,
+   homeModel,
+   installHomeLive,
+   levelOf,
++  msUntilNextDay,
+   paint,
+   parseLastMatch,
+   parseProfile,
+@@ -14,6 +16,7 @@ import {
+   type HomeInput,
+   type HomeNodes,
+   type Paintable,
++  type StoredRead,
+ } from "./homeLive";
+ 
+ const runtime = readFileSync(resolve(process.cwd(), "client/public/game-runtime.js"), "utf8");
+@@ -62,18 +65,31 @@ function allNodes() {
+ 
+ const NOON = new Date(2026, 10, 20, 12, 0, 0).getTime();
+ 
+-function input(over: Partial<HomeInput> = {}): HomeInput {
++/** Leitura que deu certo; `null` é "nada guardado neste aparelho". */
++const stored = (raw: string | null): StoredRead => ({ readable: true, raw });
++/** O navegador não deixou ler. */
++const UNREADABLE: StoredRead = { readable: false };
++
++const PROFILE = JSON.stringify({ name: "Peão", xp: 750, wins: 7, games: 10, streak: 3 });
++const HISTORY = JSON.stringify([
++  { ts: NOON - 3_600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win", duration: 300 },
++]);
++
++/**
++ * `profileRaw` e `historyRaw` são só atalho dos testes para uma leitura que
++ * deu certo; o módulo recebe `profile` e `history`.
++ */
++function input(over: Partial<HomeInput> & { profileRaw?: string | null; historyRaw?: string | null } = {}): HomeInput {
++  const { profileRaw, historyRaw, ...rest } = over;
+   return {
+     logged: true,
+     accountName: "Maria da Silva",
+     levelText: "2",
+     winsText: "7v",
+-    profileRaw: JSON.stringify({ name: "Peão", xp: 750, wins: 7, games: 10, streak: 3 }),
+-    historyRaw: JSON.stringify([
+-      { ts: NOON - 3_600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win", duration: 300 },
+-    ]),
++    profile: stored(profileRaw === undefined ? PROFILE : profileRaw),
++    history: stored(historyRaw === undefined ? HISTORY : historyRaw),
+     now: NOON,
+-    ...over,
++    ...rest,
+   };
+ }
+ 
+@@ -152,10 +168,95 @@ describe("perfil guardado no aparelho", () => {
+     expect(parseProfile(JSON.stringify({ xp: -1 }))).toBeNull();
+     expect(parseProfile(JSON.stringify({ xp: 1.5 }))).toBeNull();
+     expect(parseProfile(JSON.stringify({ wins: "7" }))).toBeNull();
+-    expect(parseProfile(JSON.stringify({ games: null, wins: 1 }))).toEqual({ xp: 0, wins: 1, games: 0, streak: 0 });
++    expect(parseProfile(JSON.stringify({ games: null, wins: 0 }))).toEqual({ xp: 0, wins: 0, games: 0, streak: 0 });
+     expect(parseProfile(JSON.stringify({ streak: 1e12 }))).toBeNull();
+   });
+ 
++  it("recusa perfil que se contradiz: o jogo nunca grava assim", () => {
++    // O exemplo do parecer: 50 vitórias seguidas sem nenhuma vitória.
++    expect(parseProfile(JSON.stringify({ xp: 0, wins: 0, games: 2, streak: 50 }))).toBeNull();
++    // Mais vitórias do que partidas.
++    expect(parseProfile(JSON.stringify({ xp: 600, wins: 5, games: 4, streak: 0 }))).toBeNull();
++    expect(parseProfile(JSON.stringify({ wins: 1 }))).toBeNull();
++    expect(parseProfile(JSON.stringify({ xp: 120, wins: 1, games: 1, streak: 2 }))).toBeNull();
++    // Sequência acima das vitórias.
++    expect(parseProfile(JSON.stringify({ xp: 540, wins: 3, games: 5, streak: 4 }))).toBeNull();
++    // Sequência positiva sem vitória, mesmo sem partida nenhuma.
++    expect(parseProfile(JSON.stringify({ streak: 1 }))).toBeNull();
++    expect(parseProfile(JSON.stringify({ xp: 30, wins: 0, games: 1, streak: 1 }))).toBeNull();
++    // Vitórias mais derrotas acima das partidas, ou derrotas que não são número.
++    expect(parseProfile(JSON.stringify({ xp: 300, wins: 2, losses: 3, games: 4, streak: 0 }))).toBeNull();
++    expect(parseProfile(JSON.stringify({ wins: 0, losses: -1, games: 4 }))).toBeNull();
++    expect(parseProfile(JSON.stringify({ wins: 0, losses: "2", games: 4 }))).toBeNull();
++  });
++
++  it("aceita todo perfil que o jogo grava, inclusive nos limites", () => {
++    // Aparelho novo e perfil inicial gravado pelo jogo (com os campos extras dele).
++    expect(parseProfile(JSON.stringify({ name: "Peão", wins: 0, losses: 0, games: 0, xp: 0, coins: 0, streak: 0, bestStreak: 0 }))).toEqual({
++      xp: 0,
++      wins: 0,
++      games: 0,
++      streak: 0,
++    });
++    // Só derrotas; só vitórias; vitórias e derrotas somando as partidas; sequência igual às vitórias.
++    expect(parseProfile(JSON.stringify({ xp: 90, wins: 0, losses: 3, games: 3, streak: 0 }))).not.toBeNull();
++    expect(parseProfile(JSON.stringify({ xp: 360, wins: 3, losses: 0, games: 3, streak: 3 }))).not.toBeNull();
++    expect(parseProfile(JSON.stringify({ xp: 570, wins: 4, losses: 3, games: 7, streak: 1, bestStreak: 4 }))).not.toBeNull();
++    // Perfil antigo, sem o campo de derrotas e sem o de melhor sequência.
++    expect(parseProfile(JSON.stringify({ xp: 240, wins: 2, games: 2, streak: 2 }))).not.toBeNull();
++  });
++
++  it("todo perfil que a conta do jogo produz passa, em qualquer sequência de partidas", () => {
++    // A mesma conta do endGame do jogo, repetida para sequências variadas de vitórias e derrotas.
++    let seed = 12345;
++    const next = () => {
++      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
++      return seed / 0x7fffffff;
++    };
++    for (let run = 0; run < 300; run++) {
++      const profile = { xp: 0, wins: 0, losses: 0, games: 0, streak: 0, bestStreak: 0, coins: 0 };
++      const hasPass = next() < 0.3;
++      const rounds = Math.floor(next() * 120);
++      for (let round = 0; round < rounds; round++) {
++        const won = next() < 0.55;
++        profile.games++;
++        if (won) {
++          profile.wins++;
++          profile.streak++;
++          profile.bestStreak = Math.max(profile.bestStreak, profile.streak);
++        } else {
++          profile.losses++;
++          profile.streak = 0;
++        }
++        profile.xp += won ? 120 + (hasPass ? 60 : 0) : 30;
++        const read = parseProfile(JSON.stringify(profile));
++        expect(read, JSON.stringify(profile)).toEqual({
++          xp: profile.xp,
++          wins: profile.wins,
++          games: profile.games,
++          streak: profile.streak,
++        });
++      }
++    }
++  });
++
++  it("o jogo continua contando partidas, vitórias e sequência do jeito que estas regras supõem", () => {
++    expect(runtime).toContain("TT_P.games++;");
++    expect(runtime).toContain("if(hw){TT_P.wins++;TT_P.streak++;TT_P.bestStreak=Math.max(TT_P.bestStreak||0,TT_P.streak);}");
++    expect(runtime).toContain("else{TT_P.losses++;TT_P.streak=0;}");
++    // Nenhum outro lugar mexe nesses contadores.
++    expect(runtime.match(/TT_P\.(games|wins|losses|streak)\s*(\+\+|--|\+=|-=|=[^=])/g)).toEqual([
++      "TT_P.games++",
++      "TT_P.wins++",
++      "TT_P.streak++",
++      "TT_P.losses++",
++      "TT_P.streak=0",
++    ]);
++    // Perfil gravado inteiro e lido por cima do inicial: campo que falta vale o do perfil inicial.
++    expect(runtime).toContain("TT_P={...DEFAULT_P,...JSON.parse(s)}");
++    expect(runtime).toContain("const DEFAULT_P = {name:'Peão',wins:0,losses:0,games:0,xp:0,coins:0");
++  });
++
+   it("aproveitamento só existe quando a conta fecha", () => {
+     expect(winRate(7, 10)).toBe(70);
+     expect(winRate(1, 3)).toBe(33);
+@@ -204,12 +305,89 @@ describe("última partida", () => {
+     expect(parseLastMatch(JSON.stringify([{ ...ok, ts: 8.64e15 }]))).not.toBeNull();
+   });
+ 
++  it("recusa placar e resultado que se contradizem", () => {
++    const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
++    // O exemplo do parecer: 0×12 gravado como vitória.
++    expect(parseLastMatch(entry("0×12", "win"))).toBeNull();
++    expect(parseLastMatch(entry("12×0", "lose"))).toBeNull();
++    // Quem venceu precisa ter mais pontos que o outro.
++    expect(parseLastMatch(entry("8×12", "win"))).toBeNull();
++    expect(parseLastMatch(entry("12×8", "lose"))).toBeNull();
++    expect(parseLastMatch(entry("12×12", "win"))).toBeNull();
++    expect(parseLastMatch(entry("12×12", "lose"))).toBeNull();
++    // E a meta do jogo é 12: abaixo disso ninguém ganha.
++    expect(parseLastMatch(entry("11×4", "win"))).toBeNull();
++    expect(parseLastMatch(entry("4×11", "lose"))).toBeNull();
++    expect(parseLastMatch(entry("0×0", "win"))).toBeNull();
++  });
++
++  it("recusa horário que não é um instante de verdade e aceita o primeiro registro bom depois de lixo", () => {
++    const entry = (extra: object) => JSON.stringify([{ ...ok, ...extra }]);
++    expect(parseLastMatch(entry({ ts: 0 }))).toBeNull();
++    expect(parseLastMatch(entry({ ts: -1 }))).toBeNull();
++    expect(parseLastMatch(entry({ ts: 1 }))).not.toBeNull();
++    // O jogo ignora o que não é registro ao ler o histórico; este módulo também.
++    expect(parseLastMatch(JSON.stringify([null, ok]))?.charName).toBe("Gauchão");
++    expect(parseLastMatch(JSON.stringify([7, "x", [1], ok]))?.charName).toBe("Gauchão");
++    // O primeiro registro de verdade é quem manda: se ele não serve, a Home não procura um melhor mais atrás.
++    expect(parseLastMatch(JSON.stringify([{}, ok]))).toBeNull();
++  });
++
++  it("nome só com espaços não vale, e os espaços das pontas saem do nome", () => {
++    expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "   " }]))).toBeNull();
++    expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "  Dona Bernardina  " }]))?.charName).toBe("Dona Bernardina");
++  });
++
++  it("aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta", () => {
++    const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
++    expect(TARGET_1V1).toBe(12);
++    for (const [score, result] of [
++      ["12×0", "win"],
++      ["12×11", "win"],
++      ["14×10", "win"],
++      ["15×13", "win"],
++      ["15×0", "win"],
++      ["0×12", "lose"],
++      ["11×12", "lose"],
++      ["10×14", "lose"],
++      ["13×15", "lose"],
++      ["0×15", "lose"],
++    ] as const) {
++      expect(parseLastMatch(entry(score, result)), `${score} ${result}`).not.toBeNull();
++    }
++    // O jogo só fecha quando alguém chega à meta e o recuo (correr da mão) nunca passa dela.
++    expect(runtime).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
++    expect(runtime).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);");
++    expect(runtime).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
++    expect(runtime).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
++    expect(runtime).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
++  });
++
++  it("o jogo só chama o fim de partida depois de alguém chegar à meta, e só ali grava o histórico", () => {
++    const lines = runtime.split("\n").filter(line => !line.trimStart().startsWith("//"));
++    const calls: string[] = [];
++    for (const line of lines) {
++      for (const match of line.matchAll(/endGame\(/g)) {
++        if (line.slice(Math.max(0, match.index - 9), match.index) === "function ") continue;
++        // Cada chamada vem logo depois do teste "a pontuação chegou à meta".
++        expect(line.slice(0, match.index), line.trim()).toMatch(/if\(TT_G\.score(\.[a-z]+|\[[a-zA-Z]+\])>=TT_G\.target\)\{$/);
++        calls.push(line.trim());
++      }
++    }
++    // Hoje são nove pontos. Um décimo (um W.O. local, por exemplo) gravaria placar parcial e a Home o esconderia:
++    // quem criar esse caminho precisa mexer aqui de propósito.
++    expect(calls).toHaveLength(9);
++    const saves = lines.join("\n").match(/saveMatchHistory\(/g) ?? [];
++    expect(saves).toHaveLength(2); // a definição e a única chamada, dentro de endGame
++  });
++
+   it("diz há quantos dias foi, pelo calendário", () => {
+     expect(dayLabel(NOON - 60_000, NOON)).toBe("hoje");
+     expect(dayLabel(new Date(2026, 10, 19, 23, 59).getTime(), new Date(2026, 10, 20, 0, 1).getTime())).toBe("ontem");
+     expect(dayLabel(new Date(2026, 10, 15, 9, 0).getTime(), NOON)).toBe("há 5 dias");
+     expect(dayLabel(new Date(2026, 9, 1, 9, 0).getTime(), NOON)).toBe("");
+     expect(dayLabel(NOON + 3 * 86_400_000, NOON)).toBe("");
++    expect(dayLabel(NOON, NOON)).toBe("hoje");
+     expect(dayLabel(Number.NaN, NOON)).toBe("");
+     expect(dayLabel(1e16, NOON)).toBe("");
+     expect(dayLabel(NOON, 1e16)).toBe("");
+@@ -217,6 +395,98 @@ describe("última partida", () => {
+   });
+ });
+ 
++describe("data da última partida", () => {
++  it("até 30 dias atrás ainda conta; com 31 a data some", () => {
++    const at = (month: number, day: number) => new Date(2026, month, day, 9, 0).getTime();
++    expect(dayLabel(at(9, 21), NOON)).toBe("há 30 dias");
++    expect(dayLabel(at(9, 20), NOON)).toBe("");
++    expect(dayLabel(at(9, 22), NOON)).toBe("há 29 dias");
++  });
++
++  it("conta por dias do calendário também nos dias de 23 e de 25 horas do horário de verão", () => {
++    const before = process.env.TZ;
++    try {
++      process.env.TZ = "America/New_York";
++      // Garante que o fuso valeu: sem isso o teste não provaria nada.
++      expect(new Date(2026, 2, 8, 12).getTimezoneOffset()).toBe(240);
++      expect(new Date(2026, 2, 7, 12).getTimezoneOffset()).toBe(300);
++      // 8 de março: o dia tem 23 horas. 00h30 de domingo vista do 00h30 de segunda continua sendo "ontem".
++      const sunday = new Date(2026, 2, 8, 0, 30).getTime();
++      const monday = new Date(2026, 2, 9, 0, 30).getTime();
++      expect(monday - sunday).toBe(23 * 3_600_000);
++      expect(dayLabel(sunday, monday)).toBe("ontem");
++      // 1º de novembro: o dia tem 25 horas.
++      const sunNov = new Date(2026, 10, 1, 0, 30).getTime();
++      const monNov = new Date(2026, 10, 2, 0, 30).getTime();
++      expect(monNov - sunNov).toBe(25 * 3_600_000);
++      expect(dayLabel(sunNov, monNov)).toBe("ontem");
++      // E a meia-noite local de depois, com o relógio andando, também é calculada pelo calendário.
++      expect(msUntilNextDay(sunday)).toBe(new Date(2026, 2, 9, 0, 0, 0).getTime() - sunday + 1000);
++      expect(msUntilNextDay(sunNov)).toBe(new Date(2026, 10, 2, 0, 0, 0).getTime() - sunNov + 1000);
++    } finally {
++      if (before === undefined) delete process.env.TZ;
++      else process.env.TZ = before;
++    }
++  });
++
++  it("diz quanto falta para a virada do dia, nunca menos de um segundo", () => {
++    const late = new Date(2026, 10, 20, 23, 59, 30).getTime();
++    expect(msUntilNextDay(late)).toBe(31_000);
++    expect(msUntilNextDay(new Date(2026, 10, 21, 0, 0, 0).getTime())).toBe(86_400_000 + 1000);
++    expect(msUntilNextDay(NOON)).toBe(12 * 3_600_000 + 1000);
++    expect(msUntilNextDay(Number.NaN)).toBe(1000);
++  });
++
++  it("se o calendário devolver uma meia-noite que já passou (fuso que volta o relógio), o prazo é de 1 s e nunca negativo", () => {
++    // `setTimeout` com prazo negativo dispara na hora; como o temporizador rearma a si mesmo, viraria um laço quente.
++    const RealDate = Date;
++    class BackDate extends RealDate {
++      setHours(): number {
++        return this.setTime(this.getTime() - 3_600_000);
++      }
++    }
++    vi.stubGlobal("Date", BackDate);
++    try {
++      expect(msUntilNextDay(NOON)).toBe(1000);
++    } finally {
++      vi.unstubAllGlobals();
++    }
++  });
++
++  it("horário que ainda não chegou, mesmo no mesmo dia, não vira 'hoje'", () => {
++    expect(dayLabel(NOON + 1, NOON)).toBe("");
++    expect(dayLabel(NOON + 60_000, NOON)).toBe("");
++    expect(dayLabel(NOON + 6 * 3_600_000, NOON)).toBe("");
++    // No dia seguinte ou mais adiante também não.
++    expect(dayLabel(NOON + 86_400_000, NOON)).toBe("");
++    // O que já passou, do mesmo dia, continua "hoje".
++    expect(dayLabel(NOON - 1, NOON)).toBe("hoje");
++    expect(dayLabel(new Date(2026, 10, 20, 0, 0, 1).getTime(), NOON)).toBe("hoje");
++  });
++
++  it("a virada do dia muda 'hoje' para 'ontem' e nada fica no futuro", () => {
++    const late = new Date(2026, 10, 20, 23, 59, 30).getTime();
++    expect(dayLabel(late, late + 20_000)).toBe("hoje");
++    expect(dayLabel(late, late + 60_000)).toBe("ontem");
++    expect(dayLabel(late, late + 86_400_000 + 60_000)).toBe("há 2 dias");
++    // Meia-noite em ponto: o que foi gravado um segundo antes já é de ontem.
++    const midnight = new Date(2026, 10, 21, 0, 0, 0).getTime();
++    expect(dayLabel(midnight - 1000, midnight)).toBe("ontem");
++    expect(dayLabel(midnight, midnight)).toBe("hoje");
++  });
++
++  it("partida com horário no futuro aparece, mas sem 'hoje' nem outro dia inventado", () => {
++    const future = JSON.stringify([{ ts: NOON + 3_600_000, charName: "Prenda", charAv: "👩", score: "12×5", result: "win" }]);
++    expect(homeModel(input({ historyRaw: future })).last).toEqual({
++      when: "Última contra os gaudérios",
++      score: "12 × 5",
++      won: true,
++      versus: "contra Prenda, neste aparelho",
++      avatar: "👩",
++    });
++  });
++});
++
+ describe("o que a Home pode mostrar", () => {
+   it("visitante vê só o resumo do aparelho, sem cartão de perfil nem partida", () => {
+     expect(homeModel(input({ logged: false }))).toEqual({
+@@ -270,6 +540,49 @@ describe("o que a Home pode mostrar", () => {
+     expect(model.last).toBeNull();
+   });
+ 
++  it("sem poder ler o aparelho, nada do perfil aparece, nem com o jogo mostrando nível 1 e 0v", () => {
++    // O jogo, sem conseguir ler, pinta o perfil inicial: nível 1 e 0v. Isso não prova nada sobre o aparelho.
++    const zeroed = { levelText: "1", winsText: "0v" };
++    const blocked = homeModel(input({ ...zeroed, profile: UNREADABLE }));
++    expect(blocked).toEqual({ helloName: "Maria", xp: null, stats: null, last: null, guest: "" });
++    const blockedGuest = homeModel(input({ ...zeroed, logged: false, profile: UNREADABLE }));
++    expect(blockedGuest).toEqual({ helloName: "vivente", xp: null, stats: null, last: null, guest: "" });
++    // Perfil legível mas histórico não: os números ficam, a última partida não.
++    const noHistory = homeModel(input({ history: UNREADABLE }));
++    expect(noHistory.stats).not.toBeNull();
++    expect(noHistory.xp).not.toBeNull();
++    expect(noHistory.last).toBeNull();
++    // Histórico legível mas perfil não: nada.
++    const noProfile = homeModel(input({ profile: UNREADABLE, history: stored(HISTORY) }));
++    expect(noProfile.stats).toBeNull();
++    expect(noProfile.last).toBeNull();
++  });
++
++  it("aparelho novo (nada guardado, e o navegador deixa ler) continua mostrando o perfil inicial", () => {
++    const fresh = homeModel(input({ levelText: "1", winsText: "0v", profileRaw: null, historyRaw: null }));
++    expect(fresh.xp).toEqual({ pct: 0, text: "Faltam 300 pontos pro nível 2" });
++    expect(fresh.stats).toEqual({ wins: "0", winsLabel: "vitórias", rate: "—", streak: "0", streakLabel: "seguidas" });
++    expect(fresh.last).toBeNull();
++    // Visitante em aparelho novo: sem partida, sem linha de resumo.
++    expect(homeModel(input({ logged: false, levelText: "1", winsText: "0v", profileRaw: null })).guest).toBe("");
++  });
++
++  it("esconde tudo quando o perfil guardado se contradiz, mesmo batendo com a tela", () => {
++    // 2 partidas, 0 vitórias e 50 de sequência: a tela do jogo mostraria nível 1 e 0v, e o perfil "bateria".
++    const impossible = JSON.stringify({ xp: 0, wins: 0, games: 2, streak: 50 });
++    for (const logged of [true, false]) {
++      const model = homeModel(input({ logged, levelText: "1", winsText: "0v", profileRaw: impossible }));
++      expect(model.xp).toBeNull();
++      expect(model.stats).toBeNull();
++      expect(model.last).toBeNull();
++      expect(model.guest).toBe("");
++    }
++    const tooManyWins = JSON.stringify({ xp: 1500, wins: 9, games: 5, streak: 0 });
++    const model = homeModel(input({ levelText: String(levelOf(1500)), winsText: "9v", profileRaw: tooManyWins }));
++    expect(model.stats).toBeNull();
++    expect(model.xp).toBeNull();
++  });
++
+   it("esconde tudo quando o guardado não bate com o que o jogo escreveu na tela", () => {
+     for (const over of [{ levelText: "3" }, { winsText: "8v" }, { levelText: "" }, { profileRaw: "{quebrado" }]) {
+       const model = homeModel(input(over));
+@@ -422,7 +735,12 @@ describe("escrever na tela", () => {
+ });
+ 
+ describe("ligar na Home montada", () => {
+-  afterEach(() => vi.unstubAllGlobals());
++  // O módulo arma um relógio para a virada do dia; aqui ele só anda quando o teste manda.
++  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
++  afterEach(() => {
++    vi.useRealTimers();
++    vi.unstubAllGlobals();
++  });
+ 
+   function el(text = "", display = "") {
+     return { ...node(text), style: { width: "", display } };
+@@ -604,6 +922,82 @@ describe("ligar na Home montada", () => {
+     expect(browser.listeners).toHaveLength(0);
+   });
+ 
++  it("na virada do dia redesenha sozinha, mesmo sem ninguém mexer na tela, e para quando desligada", () => {
++    // Relógio inteiro de mentira (inclusive a data), começando um minuto antes da meia-noite.
++    vi.useRealTimers();
++    vi.useFakeTimers({ now: new Date(2026, 10, 20, 23, 59, 0) });
++    const browser = fakeBrowser({
++      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
++      truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
++    });
++    const { els, root } = fakeHome();
++    els["pb-lv"].textContent = "2";
++    els["pb-wins"].textContent = "7v";
++    els["home-auth-logged"].style.display = "block";
++    const stop = installHomeLive(root);
++    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · hoje");
++
++    // Falta 1 minuto e 1 segundo de folga: antes disso, nada.
++    vi.advanceTimersByTime(60_000);
++    expect(browser.pendingFrames()).toBe(0);
++    vi.advanceTimersByTime(1_000);
++    expect(browser.pendingFrames()).toBe(1);
++    browser.runFrames();
++    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · ontem");
++
++    // Ele se arma de novo para a noite seguinte.
++    vi.advanceTimersByTime(24 * 3_600_000);
++    expect(browser.pendingFrames()).toBe(1);
++    browser.runFrames();
++    expect(els["hm-last-when"].textContent).toBe("Última contra os gaudérios · há 2 dias");
++
++    stop();
++    expect(vi.getTimerCount()).toBe(0);
++    vi.advanceTimersByTime(3 * 24 * 3_600_000);
++    expect(browser.pendingFrames()).toBe(0);
++  });
++
++  it("o temporizador se rearma pela meia-noite local: dias de 23 h e de 25 h não deslocam o disparo", () => {
++    const before = process.env.TZ;
++    try {
++      process.env.TZ = "America/New_York";
++      // Garante que o fuso valeu: sem isso o teste não provaria nada.
++      expect(new Date(2026, 2, 8, 12).getTimezoneOffset()).toBe(240);
++      expect(new Date(2026, 2, 7, 12).getTimezoneOffset()).toBe(300);
++      const HOUR = 3_600_000;
++      const run = (startsAt: Date, dayHours: number) => {
++        vi.useRealTimers();
++        vi.useFakeTimers({ now: startsAt });
++        const browser = fakeBrowser({
++          truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
++          truco_hist: JSON.stringify([{ ts: Date.now() - 600_000, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
++        });
++        const { els, root } = fakeHome();
++        els["home-auth-logged"].style.display = "block";
++        const stop = installHomeLive(root);
++        // Primeiro disparo: 00:00:01 do dia seguinte (falta 1 minuto e 1 segundo).
++        vi.advanceTimersByTime(61_000);
++        expect(browser.pendingFrames()).toBe(1);
++        browser.runFrames();
++        // O dia que começou agora tem `dayHours` horas: o segundo disparo cai na meia-noite local seguinte (+1 s), nem antes nem depois.
++        vi.advanceTimersByTime(dayHours * HOUR - 1);
++        expect(browser.pendingFrames(), "disparou antes da meia-noite local").toBe(0);
++        vi.advanceTimersByTime(1);
++        expect(browser.pendingFrames(), "não disparou na meia-noite local").toBe(1);
++        browser.runFrames();
++        stop();
++        expect(vi.getTimerCount()).toBe(0);
++      };
++      // 8 de março: começa o horário de verão, o dia tem 23 horas (24 horas fixas passariam da meia-noite em 1 hora).
++      run(new Date(2026, 2, 7, 23, 59, 0), 23);
++      // 1º de novembro: acaba o horário de verão, o dia tem 25 horas (24 horas fixas disparariam 1 hora antes da meia-noite).
++      run(new Date(2026, 9, 31, 23, 59, 0), 25);
++    } finally {
++      if (before === undefined) delete process.env.TZ;
++      else process.env.TZ = before;
++    }
++  });
++
+   it("depois de desligado não desenha mais nada", () => {
+     const browser = fakeBrowser({});
+     const { els, root } = fakeHome();
+@@ -620,21 +1014,156 @@ describe("ligar na Home montada", () => {
+     expect(els["hm-xp"].hidden).toBe(true);
+   });
+ 
+-  it("segue de pé quando o navegador bloqueia o armazenamento", () => {
++  /** Põe um armazenamento próprio na janela falsa. */
++  function setStorage(storage: unknown) {
++    (window as unknown as { localStorage: unknown }).localStorage = storage;
++  }
++
++  it("segue de pé e não mostra número quando o navegador bloqueia o armazenamento", () => {
+     const browser = fakeBrowser({});
+-    (window as unknown as { localStorage: unknown }).localStorage = {
++    setStorage({
+       getItem: () => {
+         throw new Error("bloqueado");
+       },
+-    };
++    });
+     const { els, root } = fakeHome();
++    // O jogo, sem conseguir ler, pintou o perfil inicial: nível 1 e 0v.
++    els["pb-lv"].textContent = "1";
++    els["pb-wins"].textContent = "0v";
+     els["home-auth-logged"].style.display = "block";
+     els["hcl-name"].textContent = "Maria";
+     expect(() => installHomeLive(root)).not.toThrow();
+     expect(browser.observers).toHaveLength(1);
+-    // Sem leitura, vale o perfil inicial, que bate com o que o jogo mostra (nível 1, 0v).
++    // O nome vem do jogo e continua; zero vitórias "bonitas" não são mostradas como se fossem do aparelho.
++    expect(els["hm-hello-name"].textContent).toBe("Maria");
++    expect(els["hm-xp"].hidden).toBe(true);
++    expect(els["hm-stats"].hidden).toBe(true);
++    expect(els["hm-last"].hidden).toBe(true);
++    expect(els["hm-guest-prof"].hidden).toBe(true);
++  });
++
++  it("armazenamento que não existe ou que devolve coisa estranha também conta como bloqueado", () => {
++    for (const odd of [null, undefined, {}, { getItem: () => undefined }, { getItem: () => 7 }, { getItem: () => ({}) }]) {
++      const browser = fakeBrowser({});
++      setStorage(odd);
++      const { els, root } = fakeHome();
++      // Os blocos já estavam na tela: o teste só passa se o módulo de fato os esconde.
++      for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) els[id].hidden = false;
++      els["pb-lv"].textContent = "1";
++      els["pb-wins"].textContent = "0v";
++      els["home-auth-logged"].style.display = "block";
++      expect(() => installHomeLive(root)).not.toThrow();
++      for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) expect(els[id].hidden, `${String(odd)} ${id}`).toBe(true);
++      browser.runFrames();
++    }
++  });
++
++  it("o próprio acesso a window.localStorage lançando (como o Chrome faz com cookies bloqueados) também esconde tudo", () => {
++    const browser = fakeBrowser({});
++    Object.defineProperty(window, "localStorage", {
++      configurable: true,
++      get() {
++        throw new Error("SecurityError: bloqueado");
++      },
++    });
++    const { els, root } = fakeHome();
++    for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) els[id].hidden = false;
++    els["pb-lv"].textContent = "1";
++    els["pb-wins"].textContent = "0v";
++    els["home-auth-logged"].style.display = "block";
++    els["hcl-name"].textContent = "Maria";
++    expect(() => installHomeLive(root)).not.toThrow();
++    for (const id of ["hm-xp", "hm-stats", "hm-last", "hm-guest-prof"]) expect(els[id].hidden, id).toBe(true);
++    expect(els["hm-hello-name"].textContent).toBe("Maria");
++    browser.runFrames();
++  });
++
++  it("nada guardado, com o navegador deixando ler, mostra o perfil inicial", () => {
++    fakeBrowser({});
++    const { els, root } = fakeHome();
++    els["pb-lv"].textContent = "1";
++    els["pb-wins"].textContent = "0v";
++    els["home-auth-logged"].style.display = "block";
++    installHomeLive(root);
++    expect(els["hm-xp"].hidden).toBe(false);
++    expect(els["hm-xp-txt"].textContent).toBe("Faltam 300 pontos pro nível 2");
+     expect(els["hm-stats"].hidden).toBe(false);
+     expect(els["hm-wins"].textContent).toBe("0");
+     expect(els["hm-last"].hidden).toBe(true);
+   });
++
++  it("leitura que passa a falhar depois esconde de novo o que estava na tela", () => {
++    const browser = fakeBrowser({ truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }) });
++    const { els, root } = fakeHome();
++    els["pb-lv"].textContent = "2";
++    els["pb-wins"].textContent = "7v";
++    els["home-auth-logged"].style.display = "block";
++    const stop = installHomeLive(root);
++    expect(els["hm-stats"].hidden).toBe(false);
++    setStorage({
++      getItem: () => {
++        throw new Error("bloqueado depois");
++      },
++    });
++    browser.observers[0].fire();
++    browser.runFrames();
++    expect(els["hm-xp"].hidden).toBe(true);
++    expect(els["hm-stats"].hidden).toBe(true);
++    stop();
++  });
++
++  it("só lê o armazenamento: nenhuma gravação, nem remoção, em nenhum caminho", () => {
++    const calls: string[] = [];
++    const data: Record<string, string> = {
++      truco_P5: JSON.stringify({ xp: 750, wins: 7, games: 10, streak: 3 }),
++      truco_hist: JSON.stringify([{ ts: Date.now(), charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" }]),
++    };
++    const browser = fakeBrowser({});
++    setStorage(
++      new Proxy(
++        {},
++        {
++          get: (_target, name) => {
++            if (name === "getItem") return (key: string) => (calls.push(`getItem:${key}`), data[key] ?? null);
++            return (...args: unknown[]) => {
++              calls.push(`${String(name)}:${args.join(",")}`);
++            };
++          },
++          set: (_target, name) => {
++            calls.push(`set:${String(name)}`);
++            return true;
++          },
++          deleteProperty: (_target, name) => {
++            calls.push(`delete:${String(name)}`);
++            return true;
++          },
++        },
++      ),
++    );
++    const { els, root } = fakeHome();
++    els["pb-lv"].textContent = "2";
++    els["pb-wins"].textContent = "7v";
++    els["home-auth-logged"].style.display = "block";
++    const stop = installHomeLive(root);
++    els["home-auth-logged"].style.display = "none";
++    browser.observers[0].fire();
++    browser.runFrames();
++    els["home-auth-logged"].style.display = "block";
++    browser.listeners[0].fn();
++    browser.runFrames();
++    stop();
++    expect(calls.length).toBeGreaterThan(0);
++    expect(calls.filter(call => !call.startsWith("getItem:"))).toEqual([]);
++    expect(new Set(calls)).toEqual(new Set(["getItem:truco_P5", "getItem:truco_hist"]));
++  });
++
++  it("o código do módulo não tem nenhuma chamada que grave ou apague no armazenamento", () => {
++    const source = readFileSync(resolve(process.cwd(), "client/src/game/homeLive.ts"), "utf8")
++      .split("\n")
++      .filter(line => !line.trimStart().startsWith("//") && !line.trimStart().startsWith("*") && !line.trimStart().startsWith("/*"))
++      .join("\n");
++    expect(source).not.toMatch(/setItem|removeItem|\.clear\s*\(|sessionStorage|indexedDB|document\.cookie/);
++    expect(source.match(/localStorage/g)).toHaveLength(1);
++    expect(source).toContain("window.localStorage.getItem(key)");
++  });
+ });
+diff --git a/client/src/game/homeLive.ts b/client/src/game/homeLive.ts
+index 2cf8dd1..2712903 100644
+--- a/client/src/game/homeLive.ts
++++ b/client/src/game/homeLive.ts
+@@ -5,8 +5,23 @@
+ // Pilas, quem entrou, salas abertas). Este módulo só LÊ o que o jogo já guardou
+ // neste aparelho (perfil em "truco_P5", histórico em "truco_hist") e preenche
+ // nós próprios, que nascem escondidos na marcação. Ele não chama o jogo, não
+-// fala com o servidor e não grava nada. Se qualquer leitura vier estranha, os
+-// nós continuam escondidos e a Home segue funcionando sem eles.
++// fala com o servidor e não grava nada (só `getItem`). Se qualquer leitura
++// vier estranha, ou o aparelho não deixar ler, os nós continuam escondidos e a
++// Home segue funcionando sem eles: número duvidoso é pior que número nenhum.
++//
++// O que a conferência NÃO cobre (limites conhecidos, de propósito):
++//   - O XP não é cruzado com as vitórias. Só o jogo sabe quanto cada partida
++//     rende (120 por vitória, 30 por derrota, mais o que o Passe soma); copiar
++//     essa conta aqui esconderia o perfil de gente real se ela mudasse.
++//   - Os números são conferidos com a tela só pelo nível e pelas vitórias. Se o
++//     jogo não conseguir gravar uma derrota (armazenamento cheio), o guardado
++//     fica uma partida atrás do que ele tem na memória, e a Home mostra o
++//     guardado: ler a memória do jogo está fora do que este módulo faz.
++//   - O selo de nível e as moedas do cartão (#pb-lv, #pb-coins) são do jogo, que
++//     trata armazenamento ilegível como perfil inicial; este módulo só esconde
++//     o que ele mesmo escreve.
++
++import { TARGET_1V1 } from "@shared/gameEngine";
+ 
+ /** Guarda contra perfil adulterado: nenhum número real chega perto disso. */
+ const MAX_COUNT = 1_000_000_000;
+@@ -36,6 +51,14 @@ export interface LastMatch {
+   won: boolean;
+ }
+ 
++/**
++ * O que a leitura de uma chave do armazenamento do aparelho devolveu. "Nada
++ * guardado" (`raw: null`) e "o navegador não deixou ler" são coisas diferentes:
++ * a primeira é um aparelho novo e legítimo; a segunda não diz nada sobre o
++ * perfil, então nada pode ser mostrado a partir dela.
++ */
++export type StoredRead = { readable: true; raw: string | null } | { readable: false };
++
+ export interface HomeInput {
+   /** O jogo mostrou o cartão de quem entrou (#home-auth-logged). */
+   logged: boolean;
+@@ -45,8 +68,10 @@ export interface HomeInput {
+   levelText: string;
+   /** Texto de #pb-wins, escrito pelo jogo (ex.: "12v"). */
+   winsText: string;
+-  profileRaw: string | null;
+-  historyRaw: string | null;
++  /** Leitura de "truco_P5". */
++  profile: StoredRead;
++  /** Leitura de "truco_hist". */
++  history: StoredRead;
+   now: number;
+ }
+ 
+@@ -88,7 +113,13 @@ function isRecord(value: unknown): value is Record<string, unknown> {
+ /**
+  * Lê o perfil guardado pelo jogo. Sem nada guardado, vale o perfil inicial do
+  * jogo (tudo zero), igual ao que ele mesmo usa. Qualquer valor fora do
+- * esperado devolve null, e aí nada é mostrado.
++ * esperado, ou que contradiga o jeito como o jogo conta, devolve null, e aí
++ * nada é mostrado.
++ *
++ * O jogo só mexe nesses números em `endGame`: soma 1 em `games` e, junto, 1 em
++ * `wins` (e em `streak`) ou 1 em `losses` (e zera `streak`). Então, num perfil
++ * que ele gravou: vitórias nunca passam de partidas, a sequência nunca passa
++ * das vitórias, e vitórias mais derrotas nunca passam das partidas.
+  */
+ export function parseProfile(raw: string | null | undefined): LocalProfile | null {
+   if (raw === null || raw === undefined || raw === "") return { xp: 0, wins: 0, games: 0, streak: 0 };
+@@ -104,6 +135,9 @@ export function parseProfile(raw: string | null | undefined): LocalProfile | nul
+   const games = parsed.games ?? 0;
+   const streak = parsed.streak ?? 0;
+   if (!isCount(xp) || !isCount(wins) || !isCount(games) || !isCount(streak)) return null;
++  if (wins > games || streak > wins) return null;
++  const losses = parsed.losses ?? 0;
++  if (!isCount(losses) || wins + losses > games) return null;
+   return { xp, wins, games, streak };
+ }
+ 
+@@ -113,7 +147,14 @@ export function winRate(wins: number, games: number): number | null {
+   return Math.round((wins / games) * 100);
+ }
+ 
+-/** A partida mais recente do histórico local (o jogo guarda a mais nova primeiro). */
++/**
++ * A partida mais recente do histórico local (o jogo guarda a mais nova primeiro).
++ *
++ * O jogo só grava uma partida quando alguém chega à meta de pontos (12, ou 15
++ * na variante) e o placar é "meus×dele". Então quem venceu tem pelo menos 12 e
++ * mais pontos que o outro; placar e resultado que não fecham assim (0×12 com
++ * vitória, por exemplo) não são mostrados.
++ */
+ export function parseLastMatch(raw: string | null | undefined): LastMatch | null {
+   if (!raw) return null;
+   let parsed: unknown;
+@@ -131,15 +172,14 @@ export function parseLastMatch(raw: string | null | undefined): LastMatch | null
+   if (result !== "win" && result !== "lose") return null;
+   const points = typeof score === "string" ? /^(\d{1,2})×(\d{1,2})$/.exec(score) : null;
+   if (!points) return null;
++  const mine = Number(points[1]);
++  const theirs = Number(points[2]);
++  const won = result === "win";
++  const winner = won ? mine : theirs;
++  const loser = won ? theirs : mine;
++  if (winner < TARGET_1V1 || winner <= loser) return null;
+   const avatar = typeof charAv === "string" && charAv.length > 0 && charAv.length <= 12 ? charAv : DEFAULT_AVATAR;
+-  return {
+-    ts,
+-    charName: charName.trim(),
+-    charAv: avatar,
+-    mine: Number(points[1]),
+-    theirs: Number(points[2]),
+-    won: result === "win",
+-  };
++  return { ts, charName: charName.trim(), charAv: avatar, mine, theirs, won };
+ }
+ 
+ function startOfDay(time: number): number {
+@@ -148,9 +188,13 @@ function startOfDay(time: number): number {
+   return date.getTime();
+ }
+ 
+-/** "hoje", "ontem", "há N dias"; vazio quando a data não ajuda (futuro ou mais de um mês). */
++/**
++ * "hoje", "ontem", "há N dias"; vazio quando a data não ajuda: mais de um mês,
++ * ou no futuro (relógio do aparelho que andou para trás), mesmo que seja ainda
++ * hoje, porque então "hoje" seria um palpite.
++ */
+ export function dayLabel(ts: number, now: number): string {
+-  if (!Number.isFinite(ts) || !Number.isFinite(now)) return "";
++  if (!Number.isFinite(ts) || !Number.isFinite(now) || ts > now) return "";
+   const days = Math.round((startOfDay(now) - startOfDay(ts)) / DAY_MS);
+   if (!Number.isFinite(days) || days < 0 || days > 30) return "";
+   if (days === 0) return "hoje";
+@@ -183,7 +227,9 @@ export function homeModel(input: HomeInput): HomeModel {
+   const model: HomeModel = { helloName: DEFAULT_GREETING, xp: null, stats: null, last: null, guest: "" };
+   if (input.logged) model.helloName = firstName(input.accountName);
+ 
+-  const profile = parseProfile(input.profileRaw);
++  // Sem poder ler o aparelho não dá para saber nada do perfil: o nível 1 e as
++  // zero vitórias que o próprio jogo pinta nessa hora não são de confiança.
++  const profile = input.profile.readable ? parseProfile(input.profile.raw) : null;
+   if (!profile) return model;
+   const progress = xpProgress(profile.xp);
+   const consistent =
+@@ -209,7 +255,7 @@ export function homeModel(input: HomeInput): HomeModel {
+     streakLabel: profile.streak === 1 ? "seguida" : "seguidas",
+   };
+ 
+-  const last = parseLastMatch(input.historyRaw);
++  const last = input.history.readable ? parseLastMatch(input.history.raw) : null;
+   if (last) {
+     const when = dayLabel(last.ts, input.now);
+     model.last = {
+@@ -302,16 +348,29 @@ export function paint(model: HomeModel, nodes: HomeNodes): void {
+   }
+ }
+ 
+-function readStorage(key: string): string | null {
++/** Só lê. Se o navegador não deixar (ou não tiver armazenamento), diz isso em vez de fingir que está vazio. */
++function readStorage(key: string): StoredRead {
+   try {
+-    return window.localStorage.getItem(key);
++    const value = window.localStorage.getItem(key);
++    return typeof value === "string" || value === null ? { readable: true, raw: value } : { readable: false };
+   } catch {
+-    return null;
++    return { readable: false };
+   }
+ }
+ 
+ const noop = (): void => {};
+ 
++/** Quanto falta para a próxima meia-noite local (mais 1 s de folga), pelo calendário; vale também nos dias de 23 e 25 horas. */
++export function msUntilNextDay(now: number): number {
++  const next = new Date(now);
++  next.setHours(24, 0, 0, 0);
++  const wait = next.getTime() - now + 1000;
++  // Piso de 1 s: num fuso que volta o relógio perto da meia-noite, `setHours(24)` pode devolver uma meia-noite que já
++  // passou (prazo negativo), e `setTimeout` com prazo negativo dispara na hora, rearma e vira laço quente.
++  // Relógio sem sentido (NaN) também: um prazo inválido faria o temporizador disparar sem parar.
++  return Number.isFinite(wait) ? Math.max(1000, wait) : 1000;
++}
++
+ /**
+  * Liga o módulo à Home já montada. Redesenha quando o jogo reescreve o nível
+  * ou as vitórias (ele faz isso toda vez que a Home aparece) e quando alguém
+@@ -359,8 +418,8 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
+             accountName: accountName?.textContent ?? "",
+             levelText: level.textContent ?? "",
+             winsText: wins.textContent ?? "",
+-            profileRaw: readStorage("truco_P5"),
+-            historyRaw: readStorage("truco_hist"),
++            profile: readStorage("truco_P5"),
++            history: readStorage("truco_hist"),
+             now: Date.now(),
+           }),
+           nodes,
+@@ -383,18 +442,30 @@ export function installHomeLive(root: ParentNode | null | undefined): () => void
+     observer.observe(logged, style);
+     if (guest) observer.observe(guest, style);
+     // O "hoje" e o "ontem" da última partida dependem da data: quando o app
+-    // volta a aparecer (aba retomada no dia seguinte), a Home é redesenhada.
++    // volta a aparecer (aba retomada no dia seguinte), a Home é redesenhada, e
++    // também na virada do dia, se ela ficar aberta e visível a noite toda.
+     const doc = typeof document === "undefined" ? null : document;
+     const onVisible = (): void => {
+       if (doc?.visibilityState === "visible") schedule();
+     };
+     doc?.addEventListener("visibilitychange", onVisible);
++    let midnight: ReturnType<typeof setTimeout> | undefined;
++    const armMidnight = (): void => {
++      if (stopped) return;
++      midnight = setTimeout(() => {
++        midnight = undefined;
++        schedule();
++        armMidnight();
++      }, msUntilNextDay(Date.now()));
++    };
++    armMidnight();
+     render();
+ 
+     return () => {
+       stopped = true;
+       observer.disconnect();
+       doc?.removeEventListener("visibilitychange", onVisible);
++      if (midnight !== undefined) clearTimeout(midnight);
+       if (frame) window.cancelAnimationFrame(frame);
+     };
+   } catch (error) {
+diff --git a/client/src/game/homeMarkup.test.ts b/client/src/game/homeMarkup.test.ts
+index 4135085..2bcd9ec 100644
+--- a/client/src/game/homeMarkup.test.ts
++++ b/client/src/game/homeMarkup.test.ts
+@@ -1,6 +1,6 @@
+ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+ import { resolve } from "node:path";
+-import { describe, expect, it } from "vitest";
++import { beforeAll, describe, expect, it } from "vitest";
+ import { legacyMarkup } from "./legacyMarkup";
+ 
+ // Contrato do Início novo. O jogo antigo (game-runtime.js) escreve na Home por
+@@ -56,13 +56,13 @@ const PILAS_CLICK = "show('shop-scr');shopTab('pilas',document.querySelector('[o
+ /** A pílula dos Pilas é um span: Enter e Espaço precisam clicar por ela. */
+ const PILAS_KEY = "if(event.key==='Enter'||event.key===' '){event.preventDefault();this.click()}";
+ 
+-/** Todos os cliques da Home, um por botão, na ordem da marcação. Nenhum caminho novo de jogo. */
++/** Todos os cliques da Home, um por botão, na ordem da marcação (atalhos, Pilas, corpo). Nenhum caminho novo de jogo. */
+ const CLICKS = [
+-  PILAS_CLICK,
+   "openOnlineLobby()",
+   "show('tournament-scr');renderTournament()",
+   "show('history-scr');renderHistory()",
+   "show('profile-scr')",
++  PILAS_CLICK,
+   "openModal('m-auth');laShowScreen('la-register')",
+   "openModal('m-auth');laShowScreen('la-login')",
+   "openModal('m-auth');laShowScreen('la-logged')",
+@@ -174,14 +174,27 @@ describe("marcação do Início", () => {
+     expect(home).not.toMatch(/<a[\s>]|<form[\s>]|\shref=|javascript:/i);
+   });
+ 
+-  it("os atalhos vêm antes do corpo na marcação, para o foco seguir o cabeçalho no computador", () => {
+-    const hello = home.indexOf('<p class="hm-hello">');
+-    const nav = home.indexOf('<nav class="hm-nav"');
+-    const body = home.indexOf('<div class="hm-body">');
+-    expect(hello).toBeGreaterThan(0);
+-    expect(nav).toBeGreaterThan(hello);
+-    expect(body).toBeGreaterThan(nav);
+-    expect(count(home, '<nav class="hm-nav"')).toBe(1);
++  it("na marcação os atalhos ficam na ordem do computador: logo, atalhos, Pilas e moedas, saudação, corpo", () => {
++    // O módulo da ordem do Tab os leva para depois do corpo no celular, onde o navegador não tem reading-flow.
++    const marks = ['<div class="hm-logo">', '<nav class="hm-nav"', '<div class="hm-pills">', '<p class="hm-hello">', '<div class="hm-body">'];
++    const at = marks.map(mark => home.indexOf(mark));
++    expect(at.every(index => index > 0)).toBe(true);
++    expect([...at].sort((a, b) => a - b)).toEqual(at);
++    for (const mark of marks) expect(count(home, mark), mark).toBe(1);
++    // Os cinco são filhos diretos do mesmo .hm-app (é isso que o reading-flow e o módulo reordenam).
++    const app = home.slice(home.indexOf('<div class="hm-app">'));
++    expect(app.indexOf('<span class="hm-flag"')).toBeLessThan(app.indexOf('<div class="hm-logo">'));
++  });
++
++  it("nenhum tabindex positivo, e só a pílula dos Pilas entra no Tab por conta própria", () => {
++    expect([...home.matchAll(/tabindex="([^"]*)"/gi)].map(match => match[1])).toEqual(["0"]);
++    expect(home).not.toMatch(/tabindex\s*=\s*(?!"0")/i);
++    expect(css).not.toMatch(/tabindex/i);
++  });
++
++  it("a barra de atalhos e o corpo são o que o reading-flow reordena, e a barra de baixo reserva espaço para o foco", () => {
++    expect(css).toMatch(/#home\.hm \.hm-app\{[^}]*reading-flow:grid-rows/);
++    expect(css).toMatch(/#home\.hm\{[^}]*scroll-padding-bottom:[^;}]+/);
+   });
+ 
+   it("toda tela aberta pela Home existe", () => {
+@@ -260,6 +273,112 @@ describe("marcação do Início", () => {
+   });
+ });
+ 
++interface HtmlNode {
++  tag: string;
++  classes: string[];
++  id: string | null;
++  parent: HtmlNode | null;
++}
++
++const VOID_TAGS = new Set(["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"]);
++
++/** A árvore da Home, lida da marcação (sem navegador): o bastante para saber quem é filho direto de quem. */
++function homeTree(): HtmlNode[] {
++  const nodes: HtmlNode[] = [];
++  const stack: HtmlNode[] = [];
++  const markup = home.replace(/<!--[\s\S]*?-->/g, "");
++  for (const match of markup.matchAll(/<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z-]+(?:="[^"]*")?)*)\s*(\/?)>/g)) {
++    const [, closing, name, attrs, selfClosing] = match;
++    const tag = name.toLowerCase();
++    if (closing) {
++      expect(stack.at(-1)?.tag, `fecha </${tag}>`).toBe(tag);
++      stack.pop();
++      continue;
++    }
++    const node: HtmlNode = {
++      tag,
++      classes: (/\sclass="([^"]*)"/.exec(attrs)?.[1] ?? "").split(/\s+/).filter(Boolean),
++      id: /\sid="([^"]*)"/.exec(attrs)?.[1] ?? null,
++      parent: stack.at(-1) ?? null,
++    };
++    nodes.push(node);
++    if (!selfClosing && !VOID_TAGS.has(tag)) stack.push(node);
++  }
++  expect(stack.map(open => open.tag), "tags abertas que ninguém fechou").toEqual([]);
++  return nodes;
++}
++
++describe("quem é filho de quem na Home", () => {
++  let tree: HtmlNode[] = [];
++  // Montar a árvore aqui (e não no corpo do describe) faz marcação desbalanceada derrubar só este bloco, com a tag culpada.
++  beforeAll(() => {
++    tree = homeTree();
++  });
++  const only = (cls: string): HtmlNode => {
++    const found = tree.filter(node => node.classes.includes(cls));
++    expect(found, cls).toHaveLength(1);
++    return found[0];
++  };
++
++  it("os blocos que o Tab reordena são filhos diretos de .hm-app e .hm-body, como os seletores de homeFocusOrder esperam", () => {
++    const app = only("hm-app");
++    expect(app.parent?.id).toBe("home");
++    for (const cls of ["hm-flag", "hm-logo", "hm-nav", "hm-pills", "hm-hello", "hm-body"]) {
++      expect(only(cls).parent, cls).toBe(app);
++    }
++    const body = only("hm-body");
++    for (const cls of ["hm-col-a", "hm-col-b", "hm-col-c", "hm-col-d"]) expect(only(cls).parent, cls).toBe(body);
++    // Os mesmos seletores que o módulo usa, escritos como o módulo os escreve.
++    const source = readFileSync(resolve(root, "client/src/game/homeFocusOrder.ts"), "utf8");
++    for (const selector of [
++      "#home .hm-app > .hm-nav",
++      "#home .hm-app > .hm-pills",
++      "#home .hm-body > .hm-col-a",
++      "#home .hm-body > .hm-col-d",
++    ]) {
++      expect(source, selector).toContain(`"${selector}"`);
++    }
++  });
++
++  it("a ordem dos filhos de .hm-app e de .hm-body é a que o módulo e o CSS supõem", () => {
++    const app = only("hm-app");
++    const names = (parent: HtmlNode) =>
++      tree.filter(node => node.parent === parent).map(node => node.classes.filter(cls => cls.startsWith("hm-")).at(-1) ?? node.tag);
++    // Ordem do HTML: a de computador para a barra (antes dos Pilas), e a de celular para o corpo.
++    expect(names(app)).toEqual(["hm-flag", "hm-logo", "hm-nav", "hm-pills", "hm-hello", "hm-body"]);
++    expect(names(only("hm-body"))).toEqual(["hm-col-a", "hm-col-b", "hm-col-c", "hm-col-d"]);
++  });
++});
++
++describe("ligação das telas do jogo", () => {
++  const source = readFileSync(resolve(root, "client/src/game/GameApp.tsx"), "utf8");
++
++  it("as duas ajudas da Home entram depois que a marcação existe e saem antes de ela ser apagada", () => {
++    // Sem comentários: `// stopHomeLive();` não pode passar por uma instrução que de fato roda.
++    const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
++    const at = (pattern: RegExp, from = 0) => {
++      const found = pattern.exec(code.slice(from));
++      return found ? from + found.index : -1;
++    };
++    const mount = at(/^\s*mountLegacyScreens\(hostRef\.current\);/m);
++    const live = at(/^\s*const stopHomeLive = installHomeLive\(hostRef\.current\);/m);
++    const order = at(/^\s*const stopHomeFocusOrder = installHomeFocusOrder\(hostRef\.current\);/m);
++    expect(mount).toBeGreaterThan(-1);
++    expect(live).toBeGreaterThan(mount);
++    expect(order).toBeGreaterThan(live);
++    // A limpeza do MESMO useEffect: tudo que vem depois do `return () => {` da montagem.
++    const cleanupAt = at(/^\s*return \(\) => \{/m, order);
++    expect(cleanupAt).toBeGreaterThan(order);
++    const stopLive = at(/^\s*stopHomeLive\(\);/m, cleanupAt);
++    const stopOrder = at(/^\s*stopHomeFocusOrder\(\);/m, cleanupAt);
++    const clear = at(/^\s*hostRef\.current\?\.replaceChildren\(\);/m, cleanupAt);
++    expect(stopLive).toBeGreaterThan(-1);
++    expect(stopOrder).toBeGreaterThan(-1);
++    expect(clear).toBeGreaterThan(stopLive);
++    expect(clear).toBeGreaterThan(stopOrder);
++  });
++});
++
+ /** Regras do CSS, já sem comentários: seletores e corpo de cada bloco mais interno. */
+ function cssRules(): Array<{ selectors: string[]; body: string }> {
+   const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+@@ -288,8 +407,55 @@ function splitSelectors(list: string): string[] {
+   return parts;
+ }
+ 
++/** Regra do CSS com os blocos @media/@supports em que ela está (de fora para dentro). */
++interface CssRule {
++  context: string[];
++  selectors: string[];
++  body: string;
++}
++
++function cssRulesWithContext(): CssRule[] {
++  const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
++  const found: CssRule[] = [];
++  const context: string[] = [];
++  let head = "";
++  for (let index = 0; index < clean.length; index++) {
++    const char = clean[index];
++    if (char === "{") {
++      const prelude = head.trim();
++      head = "";
++      if (prelude.startsWith("@")) {
++        // Espaços normalizados: escrever o mesmo corte com outro espaçamento não o esconde dos testes.
++        context.push(prelude.replace(/\s+/g, " "));
++        continue;
++      }
++      const end = clean.indexOf("}", index);
++      found.push({ context: [...context], selectors: splitSelectors(prelude), body: clean.slice(index + 1, end) });
++      index = end;
++    } else if (char === "}") {
++      context.pop();
++      head = "";
++    } else {
++      head += char;
++    }
++  }
++  return found;
++}
++
+ describe("estilo do Início", () => {
+   const rules = cssRules();
++  const inContext = cssRulesWithContext();
++  /** Corpo(s) da regra desse seletor que vale nesse contexto exato (`[]` = fora de qualquer @media). */
++  const bodiesIn = (selector: string, context: string[]) =>
++    inContext
++      .filter(rule => rule.selectors.includes(selector) && rule.context.join(" > ") === context.join(" > "))
++      .map(rule => rule.body);
++
++  it("o CSS não tem chave dentro de texto ou url(), que enganaria o leitor de regras deste arquivo", () => {
++    const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
++    const inText = clean.match(/(["'])[^"'\n]*[{}][^"'\n]*\1|url\([^)]*[{}][^)]*\)/g);
++    expect(inText).toBeNull();
++  });
+ 
+   it("todo seletor começa por #home.hm, então nada alcança outra tela", () => {
+     expect(rules.length).toBeGreaterThan(150);
+@@ -303,10 +469,14 @@ describe("estilo do Início", () => {
+   });
+ 
+   it("não declara display na própria tela (quem mostra e esconde é .scr)", () => {
++    // A regra da tela e as três que só ligam ou zeram o espaço da barra fixa (dentro de @supports/@media).
+     const own = rules.filter(rule => rule.selectors.includes("#home.hm"));
+-    expect(own).toHaveLength(1);
+-    expect(own[0].body).not.toMatch(/(^|[;\s])display\s*:/);
+-    expect(own[0].body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
++    expect(own).toHaveLength(4);
++    expect(own.filter(rule => /^scroll-padding-bottom:[^;]+$/.test(rule.body.trim()))).toHaveLength(3);
++    for (const rule of own) {
++      expect(rule.body).not.toMatch(/(^|[;\s])display\s*:/);
++      expect(rule.body).not.toMatch(/(^|[;\s])(position|flex-direction|align-items)\s*:/);
++    }
+   });
+ 
+   it("só usa !important onde o jogo traz estilo embutido", () => {
+@@ -327,11 +497,18 @@ describe("estilo do Início", () => {
+       expect(clean.includes(banned), banned).toBe(false);
+     }
+     const atRules = [...clean.matchAll(/@([a-z-]+)/g)].map(match => match[1]);
+-    for (const name of atRules) expect(["media", "supports"], name).toContain(name);
++    for (const name of atRules) expect(["media", "supports", "container"], name).toContain(name);
+   });
+ 
+   it("tem foco visível e respeita quem pediu menos movimento", () => {
+-    expect(css).toContain("#home.hm :focus-visible{outline:");
++    // Contorno de verdade (espessura de ao menos 2px, cheio e com cor): `outline:0` ou `none` deixaria o Tab às cegas.
++    expect(bodiesIn("#home.hm :focus-visible", [])).toHaveLength(1);
++    expect(bodiesIn("#home.hm :focus-visible", [])[0]).toMatch(/(^|;)outline:\s*([2-9]|[1-9]\d+)(\.\d+)?px solid var\(--hm-gold2\)(;|$)/);
++    // Nenhuma outra regra (nem num @media) desfaz o contorno: só essa declara outline, em qualquer forma.
++    const outlineRules = inContext.filter(rule => /(^|;)\s*outline(-[a-z]+)?\s*:/.test(rule.body));
++    expect(outlineRules.map(rule => rule.selectors.join(","))).toEqual(["#home.hm :focus-visible"]);
++    // A cor do contorno é um tom opaco de verdade (transparente também some).
++    expect(bodiesIn("#home.hm", [])[0]).toMatch(/--hm-gold2:#[0-9a-f]{6}(;|$)/i);
+     const clean = css.replace(/\/\*[\s\S]*?\*\//g, "");
+     const opening = "@media (prefers-reduced-motion:no-preference){";
+     const start = clean.indexOf(opening);
+@@ -354,12 +531,131 @@ describe("estilo do Início", () => {
+     expect(outside).not.toMatch(/(transition|animation)(-[a-z-]+)?\s*:\s*(?!none)/);
+   });
+ 
++  it("a seta do perfil só ocupa a linha da foto quando o texto desceu: o corte do @container é a conta do cartão", () => {
++    // Quem manda é o cartão do perfil (.hm-prof), não a janela: ele é o container.
++    expect(bodiesIn("#home.hm .hm-prof", [])[0]).toContain("container-type:inline-size");
++    const query = inContext.filter(rule => rule.context.some(entry => entry.startsWith("@container")));
++    const contexts = [...new Set(query.map(rule => rule.context.join(" > ")))];
++    expect(contexts).toHaveLength(1);
++    const [context] = contexts;
++    // Dentro do corte: a reserva da seta some, o texto ocupa a linha de baixo inteira e a seta sobe para a linha da foto.
++    const inside = (selector: string) => query.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body);
++    expect(inside("#home.hm .hm-prof-id")).toEqual(["padding-right:0"]);
++    expect(inside("#home.hm .hm-prof-tx")).toEqual(["flex-basis:100%"]);
++    expect(inside("#home.hm .hm-chev")).toEqual(["top:34px"]);
++    // 34px é o centro da foto de 68px: se a foto mudar de tamanho, a seta tem de acompanhar.
++    const photo = Number(/width:(\d+)px/.exec(bodiesIn("#home.hm .hm-prof-av .hm-art", [])[0])?.[1]);
++    expect(photo).toBe(68);
++    expect(34).toBe(photo / 2);
++    // O corte = foto + folga entre colunas + base do texto + reserva da seta (mesmos números das regras de fora).
++    const gap = Number(/gap:\d+px (\d+)px/.exec(bodiesIn("#home.hm .hm-prof-id", [])[0])?.[1]);
++    const basis = Number(/flex:1 1 ([\d.]+)rem/.exec(bodiesIn("#home.hm .hm-prof-tx", [])[0])?.[1]);
++    const reserve = /padding:0 calc\(([\d.]+)rem \+ (\d+)px\) 0 0/.exec(bodiesIn("#home.hm .hm-prof-id", [])[0]);
++    expect([gap, basis, Boolean(reserve)]).toEqual([12, 9, true]);
++    const px = photo + gap + Number(reserve?.[2]);
++    const rem = basis + Number(reserve?.[1]);
++    expect(context).toBe(`@container (max-width: calc(${px}px + ${rem}rem - .02px))`);
++  });
++
+   it("a linha de cada sala quebra em vez de esconder a aposta e a região", () => {
+     expect(css).toContain(
+       "#home.hm #home-active-rooms-list > div > span:nth-child(2){white-space:normal!important;overflow-wrap:anywhere}",
+     );
+   });
+ 
++  it("com letra grande, o que não cabe desce de linha em vez de vazar, cortar ou partir palavra", () => {
++    const bodies = (selector: string) => rules.filter(rule => rule.selectors.includes(selector)).map(rule => rule.body).join(";");
++    // Barra de atalhos: quebra em linhas e cada botão tem ao menos a largura do próprio rótulo.
++    // A de baixo (celular) e a de cima (computador) são regras diferentes; tirar o `wrap` de qualquer uma é defeito.
++    expect(bodiesIn("#home.hm .hm-nav", [])[0]).toContain("flex-wrap:wrap");
++    expect(bodiesIn("#home.hm .hm-nav", ["@media (min-width:1024px)"])[0]).toContain("flex-wrap:wrap");
++    expect(bodies("#home.hm .hm-nav-it")).toContain("min-width:max-content");
++    // Base zero: o botão só pede a largura que o rótulo precisa; uma base em rem cresceria com a letra e quebraria linhas à toa.
++    expect(bodiesIn("#home.hm .hm-nav-it", [])[0]).toMatch(/(^|;)flex:1 1 0px(;|$)/);
++    // Mesas: a folga entre linhas cabe o assento que sai da mesa (14px) quando o texto desce.
++    expect(bodies("#home.hm .hm-mode")).toContain("gap:20px 20px");
++    // Perfil: foto e nome descem de linha; "Clique para ver…" não termina em reticências.
++    expect(bodies("#home.hm .hm-prof-id")).toContain("flex-wrap:wrap");
++    // A seta fica presa ao canto do botão, então nunca cai sozinha numa linha de baixo.
++    expect(bodies("#home.hm .hm-prof-id")).toContain("position:relative");
++    expect(bodiesIn("#home.hm .hm-prof-id", [])[0]).toMatch(/padding:0 calc\(\.7rem \+ 8px\) 0 0/);
++    expect(bodies("#home.hm .hm-chev")).toContain("position:absolute");
++    expect(bodies("#home.hm .hm-chev")).not.toMatch(/flex:/);
++    // Treino: o botão desce para a linha de baixo em vez de cobrir o texto.
++    expect(bodies("#home.hm .hm-train")).toContain("flex-wrap:wrap");
++    expect(bodies("#home.hm .hm-train-tx")).toMatch(/flex:1 1 4rem/);
++    expect(bodies("#home.hm .hm-prof-info")).not.toMatch(/text-overflow|white-space:nowrap/);
++    // Números do perfil: a coluna é larga o bastante para o número com milhar e o ícone descem de linha.
++    expect(bodies("#home.hm .hm-stats")).toContain("minmax(4.6rem,1fr)");
++    expect(bodies("#home.hm .hm-stat b")).toContain("flex-wrap:wrap");
++    // Cabeçalho das salas e a linha de cada sala (que o jogo escreve) também descem de linha.
++    expect(bodies("#home.hm .hm-rooms-h")).toContain("flex-wrap:wrap");
++    expect(bodies("#home.hm #home-active-rooms-list > div")).toContain("flex-wrap:wrap");
++    expect(bodies("#home.hm #home-active-rooms-list > div > span:nth-child(2)")).toContain("flex:1 1 7rem!important");
++    // Saudação do cabeçalho largo: sem reticências nem linha única forçada.
++    const wide = css.slice(css.indexOf("@media (min-width:100em){"), css.indexOf("/* ── Movimento"));
++    expect(wide).toContain(".hm-hello{");
++    expect(wide).not.toMatch(/text-overflow|white-space:nowrap/);
++    // O espaço que a barra de baixo ocupa acompanha o tamanho da letra (a barra cresce com ela).
++    expect(css).toContain("scroll-padding-bottom:calc(6.8rem + 12px)");
++  });
++
++  it("os cortes que mexem no topo seguem o tamanho da letra (em), não só a largura em pixels", () => {
++    // Logo e moedas empilham quando não cabem lado a lado: 22.4375em = 359px com a letra padrão.
++    const stacked = bodiesIn("#home.hm .hm-app", ["@media (max-width:22.4375em)"]);
++    expect(stacked).toHaveLength(1);
++    expect(stacked[0]).toContain('grid-template-areas:"logo logo" "pills pills" "hello hello" "body body" "nav nav"');
++    expect(bodiesIn("#home.hm .hm-pills", ["@media (max-width:22.4375em)"])[0]).toContain("justify-content:flex-start");
++    // O corte antigo em pixels não pode voltar a empilhar o topo.
++    expect(bodiesIn("#home.hm .hm-app", ["@media (max-width:359px)"])).toEqual([]);
++    expect(bodiesIn("#home.hm .hm-pills", ["@media (max-width:359px)"])).toEqual([]);
++    // E em qualquer outra escrita de um corte em pixels perto de 359px (360px, 359.98px...): o topo nunca reempilha por px.
++    for (const rule of inContext) {
++      if (!rule.context.some(entry => /max-width\s*:\s*(35[89]|360)(\.\d+)?px/.test(entry))) continue;
++      for (const selector of rule.selectors) expect(["#home.hm .hm-app", "#home.hm .hm-pills"], selector).not.toContain(selector);
++    }
++    // Quatro faixas no topo só em tela larga de verdade: 100em = 1600px com a letra padrão, e nunca com letra grande.
++    const wide = bodiesIn("#home.hm .hm-app", ["@media (min-width:100em)"]);
++    expect(wide).toHaveLength(1);
++    expect(wide[0]).toContain('grid-template-areas:"logo hello nav pills" "body body body body"');
++    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1600px");
++    // Três cartões de mesa lado a lado: o título só cabe quando a tela é larga em relação à LETRA. 92.5em = 1480px com a letra
++    // padrão; com a letra em 200% o corte vai para 2960px e os cartões ficam em fila (em px eles apertavam o título em 1480px).
++    const threeCards = bodiesIn("#home.hm .hm-mode-list", ["@media (min-width:92.5em)"]);
++    expect(threeCards).toHaveLength(1);
++    expect(threeCards[0]).toContain("grid-template-columns:repeat(3,minmax(0,1fr))");
++    expect(css.replace(/\/\*[\s\S]*?\*\//g, "")).not.toContain("1480px");
++    // Nenhum corte de largura MÍNIMA em pixels entre o computador (1024px, amarrado ao JS do Tab) e a tela larga, a não ser as
++    // colunas do corpo (1200px), cuja largura de coluna também é em pixels.
++    const pxCuts = new Set(
++      inContext.flatMap(rule => rule.context.flatMap(entry => [...entry.matchAll(/min-width:\s*(\d+(?:\.\d+)?)px/g)].map(match => Number(match[1])))),
++    );
++    expect([...pxCuts].filter(width => width > 1024).sort((a, b) => a - b)).toEqual([1200]);
++  });
++
++  it("o espaço que a barra de baixo cobre vale onde ela é fixa e some onde ela é solta, pela mesma condição", () => {
++    const padded = inContext.filter(rule => /scroll-padding-bottom/.test(rule.body));
++    const byContext = padded.map(rule => `${rule.context.join(" > ") || "(base)"} => ${rule.selectors.join(",")}{${rule.body}}`);
++    // Uma regra com o espaço (só onde há barra fixa) e duas que o zeram: janela baixa e computador.
++    expect(byContext).toEqual([
++      "@supports (height:100dvh) => #home.hm{scroll-padding-bottom:calc(6.8rem + 12px)}",
++      "@media (max-height:520px) => #home.hm{scroll-padding-bottom:auto}",
++      "@media (min-width:1024px) => #home.hm{scroll-padding-bottom:auto}",
++    ]);
++    // A barra é fixa só dentro do @supports, e solta nas MESMAS duas condições que zeram o espaço. Não há par
++    // max/min de valores diferentes: o navegador arredonda o .01 e as duas regras valeriam juntas em 520px de altura.
++    expect(bodiesIn("#home.hm .hm-nav", ["@supports (height:100dvh)"])[0]).toContain("position:sticky");
++    expect(bodiesIn("#home.hm .hm-nav", ["@media (max-height:520px)"])[0]).toContain("position:static");
++    expect(bodiesIn("#home.hm .hm-nav", ["@media (min-width:1024px)"])[0]).toContain("position:static");
++    expect(css).not.toMatch(/min-height:\s*520\.\d+px/);
++    // O zero vem depois do espaço na ordem do arquivo (mesma especificidade: a última vale).
++    const index = (needle: string) => css.indexOf(needle);
++    expect(index("scroll-padding-bottom:auto")).toBeGreaterThan(index("scroll-padding-bottom:calc(6.8rem + 12px)"));
++    expect(css.lastIndexOf("scroll-padding-bottom:auto")).toBeGreaterThan(css.indexOf("scroll-padding-bottom:auto"));
++    // Folga em cima para o anel de foco (Tab para trás alinha o elemento à borda de cima).
++    expect(bodiesIn("#home.hm", [])[0]).toMatch(/(^|;)\s*scroll-padding-top:\s*([89]|\d{2,})px(;|\s|$)/);
++  });
++
+   it("toda classe usada na marcação tem estilo, e não sobra estilo de classe que não existe", () => {
+     const used = new Set(
+       [...home.matchAll(/\sclass="([^"]*)"/g)].flatMap(match => match[1].split(/\s+/)).filter(name => name.startsWith("hm-")),

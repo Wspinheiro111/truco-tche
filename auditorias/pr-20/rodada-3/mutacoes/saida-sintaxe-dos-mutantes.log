@@ -1,0 +1,232 @@
+SINTAXE-OK   homeLive ts<=0 -> ts<0
+SINTAXE-OK   homeLive remove ts guard
+SINTAXE-OK   homeLive charName trim check
+SINTAXE-OK   homeLive days>30 -> >31
+SINTAXE-OK   homeLive round->floor
+SINTAXE-OK   homeLive round->ceil
+SINTAXE-OK   homeLive returned name not trimmed
+SINTAXE-OK   homeLive find(isRecord)->[0]
+SINTAXE-OK   homeLive no initial midnight arm
+SINTAXE-OK   homeLive no clearTimeout
+SINTAXE-OK   homeLive no rearm
+SINTAXE-OK   homeLive midnight no schedule
+SINTAXE-OK   homeLive readStorage catch -> readable
+SINTAXE-OK   homeLive unreadable parsed as null raw
+SINTAXE-OK   homeLive NaN wait
+SINTAXE-OK   focus read after move
+SINTAXE-OK   css base nav no wrap
+SINTAXE-OK   css desktop nav no wrap
+SINTAXE-OK   css nav-it basis rem
+SINTAXE-OK   css mobile areas nav on top
+SINTAXE-OK   css focus outline 0
+SINTAXE-OK   css scroll-padding reset missing (max-height:520px)
+SINTAXE-OK   css scroll-padding reset missing (desktop)
+SINTAXE-OK   css stack px again
+SINTAXE-OK   css chev not absolute
+SINTAXE-OK   css train no wrap
+SINTAXE-OK   css 1600px again
+SINTAXE-OK   css desktop areas swapped
+SINTAXE-OK   GameApp no stop focus order
+SINTAXE-OK   GameApp install before mount
+SINTAXE-OK   GameApp no homelive stop
+SINTAXE-OK   live rearm fixed 24h
+SINTAXE-OK   live floor removed
+SINTAXE-OK   css no max-height padding reset
+SINTAXE-OK   css no desktop padding reset
+SINTAXE-OK   css no scroll-padding-top
+SINTAXE-OK   css scroll-padding-top 2px
+SINTAXE-OK   css 520.01 pair back
+SINTAXE-OK   css extra outline none
+SINTAXE-OK   css gold2 transparent
+SINTAXE-OK   css stack 360px
+SINTAXE-OK   css container removed
+SINTAXE-OK   css container threshold 9rem
+SINTAXE-OK   css chev top 50% in container
+SINTAXE-OK   css tx basis not 100%
+SINTAXE-OK   css reserve changed
+SINTAXE-OK   GameApp comment stopHomeLive
+SINTAXE-OK   GameApp comment stopHomeFocusOrder
+SINTAXE-OK   css brace in string
+SINTAXE-OK   placar: winner >= target -> >
+SINTAXE-OK   placar: winner >= target removed
+SINTAXE-OK   placar: winner <= target-1+MAX -> <
+SINTAXE-OK   placar: winner max +1
+SINTAXE-OK   placar: winner max -1
+SINTAXE-OK   placar: winner max removed
+SINTAXE-OK   placar: loser >= 0 -> > 0
+SINTAXE-OK   placar: loser >= 0 removed
+SINTAXE-OK   placar: loser <= target-1 -> <= target
+SINTAXE-OK   placar: loser <= target-1 -> <
+SINTAXE-OK   placar: loser <= target-1 -> target-2
+SINTAXE-OK   placar: loser max removed
+SINTAXE-OK   placar: max award 5
+SINTAXE-OK   placar: max award 7
+SINTAXE-OK   placar: variant 16
+SINTAXE-OK   placar: variant 14
+SINTAXE-OK   placar: union -> intersection
+SINTAXE-OK   placar: only target 12
+SINTAXE-OK   placar: only target 15
+SINTAXE-OK   placar: target 12 twice
+SINTAXE-OK   placar: mixed targets (caixa solta da primeira versao)
+SINTAXE-OK   placar: integer winner removed
+SINTAXE-OK   placar: integer loser removed
+SINTAXE-OK   placar: integer check || -> &&
+SINTAXE-OK   placar: integer checks removed
+SINTAXE-OK   placar: swapped args
+SINTAXE-OK   placar: check disabled
+SINTAXE-OK   placar: rodada 2 rule restored
+SINTAXE-OK   placar: winner/loser picked by result inverted
+SINTAXE-OK   placar: loser picked wrong
+SINTAXE-OK   formato: ^ removed
+SINTAXE-OK   formato: $ removed
+SINTAXE-OK   formato: first number \d{1,2}
+SINTAXE-OK   formato: second number \d{1,2}
+SINTAXE-OK   formato: both \d{1,2} (rodada 2)
+SINTAXE-OK   equivalente: \d? -> \d* (3 algarismos passam de 20, o intervalo recusa)
+SINTAXE-OK   equivalente: \d? -> \d{0,2} (3 algarismos passam de 20, o intervalo recusa)
+SINTAXE-OK   formato: zero alternative removed (first)
+SINTAXE-OK   formato: zero alternative removed (second)
+SINTAXE-OK   formato: x also accepted
+SINTAXE-OK   formato: spaces around x accepted
+SINTAXE-OK   formato: multiline flag
+SINTAXE-OK   formato: non-string coerced
+SINTAXE-OK   formato: any string type check removed
+SINTAXE-OK   ponte: TARGET_1v1 15
+SINTAXE-OK   ponte: TT_TP table
+SINTAXE-OK   motor: contra-flor 6 -> 7 (IA)
+SINTAXE-OK   motor: contra-flor 6 -> 7 (jogador)
+SINTAXE-OK   motor: flor 3 -> 4 (IA)
+SINTAXE-OK   motor: flor recusada resto 6 -> 9
+SINTAXE-OK   motor: flor recusada contra 3 -> 8
+SINTAXE-OK   motor: flor recusada padrao 3 -> 7
+SINTAXE-OK   motor: envido recusado falta 5 -> 9
+SINTAXE-OK   motor: envido recusado real 2 -> 7
+SINTAXE-OK   motor: envido recusado envido_envido 2 -> 9
+SINTAXE-OK   motor: envido recusado padrao 1 -> 9
+SINTAXE-OK   motor: IA sobe real envido +3 -> +5
+SINTAXE-OK   motor: jogador real envido prev+3 -> prev+6
+SINTAXE-OK   motor: jogador envido prev+2 -> prev+4
+SINTAXE-OK   motor: jogador contra-sobe +3 -> +5
+SINTAXE-OK   motor: jogador contra-sobe envido +2 -> +4
+SINTAXE-OK   motor: IA abre com 3 ou 2 -> 4 ou 2
+SINTAXE-OK   motor: falta da IA = target + maxSc
+SINTAXE-OK   motor: falta do jogador (menu) target+maxSc
+SINTAXE-OK   motor: falta do jogador (sobe) +5
+SINTAXE-OK   motor: resto da flor +5
+SINTAXE-OK   motor: maxSc com min (menu do envido)
+SINTAXE-OK   motor: falta com piso 1 -> 0
+SINTAXE-OK   motor: meta 12 -> 15 na abertura
+SINTAXE-OK   motor: meta do deal 15 -> 16
+SINTAXE-OK   motor: envido aceito soma mais um
+SINTAXE-OK   motor: envido aceito soma o dobro
+SINTAXE-OK   motor: truco da mao no nivel seguinte
+SINTAXE-OK   motor: ponto extra por chave aspas simples
+SINTAXE-OK   motor: ponto extra por chave aspas duplas
+SINTAXE-OK   motor: ponto extra por ++
+SINTAXE-OK   motor: ponto extra por ++ antes
+SINTAXE-OK   motor: ponto extra por atribuicao simples
+SINTAXE-OK   motor: placar por apelido
+SINTAXE-OK   motor: aposta do envido somada aos poucos
+SINTAXE-OK   motor: aposta da flor somada aos poucos
+SINTAXE-OK   motor: IA sobe Real a partir de Real (guarda 1904)
+SINTAXE-OK   motor: IA sobe Falta a partir de Envido (guarda 1915)
+SINTAXE-OK   motor: IA sobe sem esperar o jogador (guarda 1904)
+SINTAXE-OK   motor: jogador sobe de novo depois de Real
+SINTAXE-OK   motor: jogador canta duas vezes seguidas
+SINTAXE-OK   motor: um decimo ponto de fim de partida
+SINTAXE-OK   motor: segunda gravacao do historico
+SINTAXE-OK   motor: escrita escondida atrás de texto com /* e */
+SINTAXE-OK   motor: escrita escondida atrás de texto de aspas duplas com /*
+SINTAXE-OK   motor: escrita escondida atrás de regex com barras
+SINTAXE-OK   motor: escrita por colchetes aninhados
+SINTAXE-OK   motor: escrita por ++ antes, com chave montada
+SINTAXE-OK   motor: escrita escondida atrás de texto com //
+SINTAXE-OK   motor: escrita por nome montado TT_G[...]
+SINTAXE-OK   motor: escrita pelo apelido do jogo inteiro
+SINTAXE-OK   motor: escrita por desestruturação do jogo
+SINTAXE-OK   motor: escrita por desestruturação de array
+SINTAXE-OK   motor: escrita por desestruturação de objeto
+SINTAXE-OK   motor: escrita por laço for-of
+SINTAXE-OK   motor: escrita por Object.assign no placar
+SINTAXE-OK   motor: escrita por Object.assign no jogo com placar novo
+SINTAXE-OK   motor: escrita pelo nome do jogo guardado em texto
+SINTAXE-OK   motor: escrita por eval
+SINTAXE-OK   motor: escrita por new Function
+SINTAXE-OK   motor: fim de partida chamado por apelido
+SINTAXE-OK   motor: fim de partida chamado por .call
+SINTAXE-OK   motor: segunda gravação de truco_hist
+SINTAXE-OK   motor: placar de partida resgatada sem passar pela regra
+SINTAXE-OK   motor: nova mão com placar
+SINTAXE-OK   motor: nova mão com campo a mais
+SINTAXE-OK   motor: abertura com placar 1x0
+SINTAXE-OK   desvio: comentário de linha terminado por U+2028 esconde endGame e gravação
+SINTAXE-OK   desvio: comentário de linha terminado por U+2029 esconde gravação
+SINTAXE-OK   desvio: comentário de linha terminado por CR esconde gravação
+SINTAXE-OK   desvio: identificador TT_G com escape \u
+SINTAXE-OK   desvio: nome score com escape \u
+SINTAXE-OK   desvio: alvo entre parênteses
+SINTAXE-OK   desvio: gravação dentro de ${ }
+SINTAXE-OK   desvio: gravação dentro de ${ } com espaços
+SINTAXE-OK   desvio: endGame novo dentro de ${ }
+SINTAXE-OK   desvio: eval dentro de ${ }
+SINTAXE-OK   desvio: eval indireto
+SINTAXE-OK   desvio: window.eval
+SINTAXE-OK   desvio: setTimeout com texto (gravação)
+SINTAXE-OK   desvio: setTimeout com texto (endGame)
+SINTAXE-OK   desvio: setTimeout com função achada por nome montado
+SINTAXE-OK   desvio: Function com texto montado em pedaços
+SINTAXE-OK   desvio: endGame por nome montado em window
+SINTAXE-OK   desvio: endGame com escape \u
+SINTAXE-OK   desvio: saveMatchHistory com escape \u e placar impossível
+SINTAXE-OK   desvio: __baseEndGame com escape \u
+SINTAXE-OK   desvio: segunda gravação de truco_hist com chave montada
+SINTAXE-OK   desvio: segunda gravação de truco_hist com chave numa variável
+SINTAXE-OK   desvio: meta mexida por atribuição composta
+SINTAXE-OK   desvio: tabela de pontos do truco mexida
+SINTAXE-OK   desvio: meta do 1x1 reatribuída
+SINTAXE-OK   desvio: contador do perfil por colchetes
+SINTAXE-OK   desvio: Storage.prototype.setItem trocado
+SINTAXE-OK   desvio: botão com onclick endGame num texto de modelo
+SINTAXE-OK   desvio: applyNetMove (código morto) religada com aposta de 99
+SINTAXE-OK   desvio: gravação do histórico dentro de um laço
+SINTAXE-OK   desvio: horário do histórico negativo
+SINTAXE-OK   desvio: chave result repetida no histórico
+SINTAXE-OK   desvio: placar do histórico com espaços em volta do ×
+SINTAXE-OK   desvio: segunda declaração de função fixada (vale a última)
+SINTAXE-OK   desvio: apelido do placar por getter no objeto inicial
+SINTAXE-OK   desvio: partida salva passa a funcionar (G vira TT_G)
+SINTAXE-OK   desvio: vencedor acima de 40 aceito (a grade 0..40 não via)
+SINTAXE-OK   desvio: perdedor 0 aceita qualquer vencedor
+SINTAXE-OK   desvio: resultado desconhecido vira derrota
+SINTAXE-OK   desvio: campo guardado a mais vaza (duration)
+SINTAXE-OK   desvio: avatar vazio aceito
+SINTAXE-OK   desvio: avatar sem checar o tipo
+SINTAXE-OK   desvio: avatar de até 4 (o jogo grava avatares de 5)
+SINTAXE-OK   desvio: nome sem checar o tipo
+SINTAXE-OK   desvio: limite do nome medido depois do trim
+SINTAXE-OK   desvio: nome só de espaços comuns é recusado (tab e NBSP passam)
+SINTAXE-OK   desvio: horário aceito como texto numérico
+SINTAXE-OK   desvio: horário máximo acima do que o Date aceita
+SINTAXE-OK   desvio: horário abaixo de 1 recusado
+SINTAXE-OK   desvio: BOM tirado antes do JSON (perfil)
+SINTAXE-OK   desvio: BOM tirado antes do JSON (última partida)
+SINTAXE-OK   desvio: Home apaga o histórico quando o placar é impossível
+SINTAXE-OK   desvio: Home apaga o histórico por nomes montados
+SINTAXE-OK   desvio: Home apaga o histórico atrás de uma linha de comentário
+SINTAXE-OK   desvio: Home escreve cookie por colchetes (código que não roda)
+SINTAXE-OK   desvio: Home grava truco_P5 quando não bate (código que não roda)
+SINTAXE-OK   desvio: Home fala com o servidor (código que não roda)
+SINTAXE-OK   desvio: Home importa módulo novo (onde a gravação poderia morar)
+SINTAXE-OK   desvio: resumo lê o histórico por uma conta própria, mais frouxa que parseLastMatch
+SINTAXE-OK   desvio: nível na tela sem aparar espaços
+SINTAXE-OK   desvio: vitórias na tela sem aparar espaços
+SINTAXE-OK   desvio: outro módulo do cliente troca window.endGame
+SINTAXE-OK   equivalente: espacos em volta do +=
+SINTAXE-OK   equivalente: quebra de linha dentro da conta da falta
+SINTAXE-OK   equivalente: comentario com placar impossivel
+SINTAXE-OK   equivalente: comentario de bloco com placar impossivel
+SINTAXE-OK   equivalente: comentário com aspa e código
+SINTAXE-OK   equivalente: espaços e quebras dentro do nome do campo
+SINTAXE-OK   equivalente: regex de uso comum no jogo (divisão e regex lado a lado)
+
+mortos: 0 | equivalentes ok: 0 | sobreviveram: [] | quebraram sem dever: [] | obsoletos: []

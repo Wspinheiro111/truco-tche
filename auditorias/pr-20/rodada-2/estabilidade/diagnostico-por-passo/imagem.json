@@ -1,0 +1,482 @@
+[
+ {
+  "lado": "main",
+  "n": 1,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 1,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 2,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.4,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 2,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 3,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 3,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 4,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 4,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 5,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 5,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 6,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 6,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 7,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 7,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 8,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 8,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 9,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 9,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 10,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 10,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 11,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 11,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 12,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.5,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 12,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 13,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 13,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 14,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 14,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 15,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 15,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 16,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 16,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 17,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 17,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 18,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 18,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.4,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 19,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 19,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 20,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 20,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 21,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.2,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 21,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 22,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 22,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 23,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.3,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 23,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 24,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 24,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.5,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 25,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "ramo",
+  "n": 25,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 26,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.7,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 26,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 27,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.3,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 27,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 28,
+  "ordem": 1,
+  "passou": false,
+  "segundos": 16.5,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 28,
+  "ordem": 2,
+  "passou": false,
+  "segundos": 16.2,
+  "motivo": "Page.wait_for_function: Timeout 15000ms exceeded."
+ },
+ {
+  "lado": "main",
+  "n": 29,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 29,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ },
+ {
+  "lado": "ramo",
+  "n": 30,
+  "ordem": 1,
+  "passou": true,
+  "segundos": 1.6,
+  "motivo": ""
+ },
+ {
+  "lado": "main",
+  "n": 30,
+  "ordem": 2,
+  "passou": true,
+  "segundos": 1.4,
+  "motivo": ""
+ }
+]

@@ -1,0 +1,6 @@
+pnpm check (tsc --noEmit) em side-main23, aa494d6e12c162e48c1be7b2ac81c8e5e43ffc45, 2026-12-05T06:10:17Z; árvore: 
+
+> truco-tche-manus@1.0.0 check /tmp/arena/side-main23
+> tsc --noEmit
+
+saída 0

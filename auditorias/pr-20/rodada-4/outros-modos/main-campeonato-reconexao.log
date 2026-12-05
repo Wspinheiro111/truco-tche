@@ -1,0 +1,28 @@
+lado=main pasta=/tmp/arena/side-main porta=3302 banco=e2e_rot_main_3302 tabelas=33 servidorSubiu=sim início=2026-12-05T02:58:25Z carga1min=1.37
+comando: env RECONEXAO=1 python3 /home/claude/truco-tche/scripts/e2e-campeonato-completo.py
+cadastro — quatro jogadores pela tela (http://localhost:3302 e http://localhost:3302)
+criação — campeonato 1 criado pela tela, organizador inscrito (1/4)
+inscrição — os outros três se inscreveram pelo botão da lista (4/4)
+semifinal Peão 8e1a2e 1: entrou na mesa AGUU como p1
+semifinal Peão 8e1a2e 2: entrou na mesa 2Z6G como p1
+semifinal Peão 8e1a2e 3: entrou na mesa 2Z6G como p2
+semifinal Peão 8e1a2e 4: entrou na mesa AGUU como p2
+sorteio — duas semifinais em mesas distintas: ['2Z6G', 'AGUU']
+semifinais: placar [{'p1': 3, 'p2': 5}, {'p1': 5, 'p2': 3}, {'p1': 5, 'p2': 3}, {'p1': 3, 'p2': 5}] fases ['playing', 'between_hands', 'between_hands', 'playing']
+semifinais — 152 cartas jogadas; vencedores: ['Peão 8e1a2e 2', 'Peão 8e1a2e 4']
+reconexão — os dois finalistas recarregaram a página entre a semifinal e a final
+reconexão — Peão 8e1a2e 3 entrou num segundo aparelho
+reconexão — Peão 8e1a2e 2: socket trocado, a conexão nova recebeu o início do campeonato
+reconexão — Peão 8e1a2e 4: socket trocado, a conexão nova recebeu o início do campeonato
+reconexão — Peão 8e1a2e 3 (2º aparelho): socket trocado, a conexão nova recebeu o início do campeonato
+final Peão 8e1a2e 2: entrou na mesa KSYX como p1
+final Peão 8e1a2e 4: entrou na mesa KSYX como p2
+final: placar [{'p1': 4, 'p2': 4}, {'p1': 4, 'p2': 4}] fases ['playing', 'playing']
+final: placar [{'p1': 8, 'p2': 8}, {'p1': 8, 'p2': 8}] fases ['playing', 'playing']
+reconexão — perto do fim da final, os sockets de ['Peão 8e1a2e 1', 'Peão 8e1a2e 3'] caíram (Peão 8e1a2e 3 só volta depois do campeão)
+final — 116 cartas jogadas; campeão: Peão 8e1a2e 2
+reconexão — Peão 8e1a2e 3 voltou depois do anúncio do campeão
+aviso — os quatro inscritos e o segundo aparelho receberam o campeão certo (5 conexões)
+chave pública — visitante sem conta vê o torneio concluído, as duas rodadas e o campeão Peão 8e1a2e 2 marcado na final
+campeonato completo — OK
+saída=0 fim=2026-12-05T03:00:58Z

@@ -1,0 +1,13 @@
+
+ RUN  v2.1.9 /tmp/arena/side-int23
+
+ ✓ client/src/game/homeFocusOrder.test.ts (21 tests) 22ms
+ ✓ client/src/game/homeMarkup.test.ts (39 tests) 30ms
+ ✓ client/src/game/homeLive.test.ts (109 tests) 1394ms
+
+ Test Files  3 passed (3)
+      Tests  169 passed (169)
+   Start at  03:38:05
+   Duration  2.41s (transform 412ms, setup 0ms, collect 1.15s, tests 1.45s, environment 0ms, prepare 136ms)
+
+saída 0

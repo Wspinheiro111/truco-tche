@@ -1,0 +1,520 @@
+[OAuth] Initialized with baseURL: 
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+[Socket.io] Multiplayer server initialized
+[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente. Confirmação de e-mail, boas-vindas e recuperação de senha não serão enviadas.
+Server running on http://localhost:3432/
+(node:28339) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+[Database] Pool conectado com sucesso
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] PUBLIC_APP_URL inválida ("http://localhost:3432"): use https://seu-dominio sem caminho. Usando https://novotrucotche.manus.space.
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: oPSKPYSYfe0NmrUhAAAB
+[Socket] Disconnected: oPSKPYSYfe0NmrUhAAAB from room none
+[Socket] Connected: cNUQ-QHdASttdTlkAAAD
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: cNUQ-QHdASttdTlkAAAD from room none
+[Socket] Connected: ZpLxGlLBJfBonNGOAAAF
+[Socket] Disconnected: ZpLxGlLBJfBonNGOAAAF from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: ADXQv9wIrtNCs6GvAAAH
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: ADXQv9wIrtNCs6GvAAAH from room none
+[Socket] Connected: 6uPg2wEINXXy7cz8AAAJ
+[Socket] Connected: ofD8-MyRWuSxBj1ZAAAL
+[Socket] Disconnected: 6uPg2wEINXXy7cz8AAAJ from room none
+[Socket] Connected: MAYUYwlNbM4gywBzAAAN
+[Socket] Room 2BXH created by Sai k46w
+[Socket] Fica u8eo joined room 2BXH
+[Socket] Room 2BXH now has 2 players - starting game...
+[startGame] code=2BXH, room exists=true, guestSocket=MAYUYwlNbM4gywBzAAAN
+[startGame] Starting game in room 2BXH
+[Socket] Disconnected: ofD8-MyRWuSxBj1ZAAAL from room none
+[Socket] Disconnected: MAYUYwlNbM4gywBzAAAN from room 2BXH
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: miFoKYLsCgBQuPNyAAAQ
+[Socket] Disconnected: miFoKYLsCgBQuPNyAAAQ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 4TNAUbLKGm7d6cqnAAAS
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: 4TNAUbLKGm7d6cqnAAAS from room none
+[Socket] Connected: pOTxgfxxA_RrR5TdAAAU
+[Socket] Disconnected: pOTxgfxxA_RrR5TdAAAU from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 72ENdFCMzwRIDo3gAAAW
+[Socket] Disconnected: 72ENdFCMzwRIDo3gAAAW from room none
+[Socket] Connected: wOi2gQLqy6wPdFcaAAAY
+[Socket] Disconnected: wOi2gQLqy6wPdFcaAAAY from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: vOpnkniZYKGlXlaxAAAa
+[Socket] Connected: 2QZXt1socw31CZDsAAAc
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: vOpnkniZYKGlXlaxAAAa from room none
+[Socket] Connected: pMgEX7fMQ2axEi4fAAAe
+[Socket] Disconnected: pMgEX7fMQ2axEi4fAAAe from room none
+[Socket] Disconnected: 2QZXt1socw31CZDsAAAc from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: 3tEKMDxLxL31fV6mAAAg
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: ieekyMjzS4gxLedCAAAi
+[Socket] Disconnected: 3tEKMDxLxL31fV6mAAAg from room none
+[Socket] Connected: gqAyP-WAocEmxAAuAAAk
+[Socket] Disconnected: ieekyMjzS4gxLedCAAAi from room none
+[Socket] Connected: -0LkRdQmiQUz_zZIAAAm
+[Socket] Room QBEA created by SaiSA h2om
+[Socket] SaiSB gt5t joined room QBEA
+[Socket] Room QBEA now has 2 players - starting game...
+[startGame] code=QBEA, room exists=true, guestSocket=-0LkRdQmiQUz_zZIAAAm
+[startGame] Starting game in room QBEA
+[Socket] Disconnected: gqAyP-WAocEmxAAuAAAk from room none
+[Socket] Disconnected: -0LkRdQmiQUz_zZIAAAm from room QBEA
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: o1C8PqcyG9rPt24IAAAo
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: o1C8PqcyG9rPt24IAAAo from room none
+[Socket] Connected: tYaspegv6lo4LPeFAAAq
+[Socket] Connected: NEvzZMHKchKAv3t_AAAs
+[Socket] Disconnected: tYaspegv6lo4LPeFAAAq from room none
+[Socket] Connected: iQ7ZTgG28p-my-ajAAAu
+[Socket] Room S7WS created by SaiLA evv4
+[Socket] SaiLB 8qxx joined room S7WS
+[Socket] Room S7WS now has 2 players - starting game...
+[startGame] code=S7WS, room exists=true, guestSocket=iQ7ZTgG28p-my-ajAAAu
+[startGame] Starting game in room S7WS
+[Socket] Disconnected: NEvzZMHKchKAv3t_AAAs from room none
+[Socket] Disconnected: iQ7ZTgG28p-my-ajAAAu from room S7WS
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: 4UWf18i_l66EhyVCAAAw
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: 4UWf18i_l66EhyVCAAAw from room none
+[Socket] Connected: owocj7Y30ouBPfF-AAAy
+[Socket] Connected: 4pE748ZaYr8-FFOrAAA0
+[Socket] Disconnected: owocj7Y30ouBPfF-AAAy from room none
+[Socket] Connected: AY6is24gnMTREg21AAA2
+[Socket] Room WA2E created by LibA t7tp
+[Socket] FicaA 5cpp joined room WA2E
+[Socket] Room WA2E now has 2 players - starting game...
+[startGame] code=WA2E, room exists=true, guestSocket=AY6is24gnMTREg21AAA2
+[startGame] Starting game in room WA2E
+[Socket] Connected: tOQHUgfHSYMXu_aBAAA4
+[Socket] Disconnected: 4pE748ZaYr8-FFOrAAA0 from room none
+[Socket] Disconnected: tOQHUgfHSYMXu_aBAAA4 from room none
+[Socket] Disconnected: AY6is24gnMTREg21AAA2 from room WA2E
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: qy6Y3Ii6E8fRfE-7AAA6
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: qy6Y3Ii6E8fRfE-7AAA6 from room none
+[Socket] Connected: cxNQqhRqkJHvC0aXAAA8
+[Socket] Connected: bncgJ4vJIxe9Fb-1AAA-
+[Socket] Disconnected: cxNQqhRqkJHvC0aXAAA8 from room none
+[Socket] Connected: HMowH6L4tKLcAnLrAABA
+[Socket] Room UAJE created by LibN kjm3
+[Socket] FicaN fuxd joined room UAJE
+[Socket] Room UAJE now has 2 players - starting game...
+[startGame] code=UAJE, room exists=true, guestSocket=HMowH6L4tKLcAnLrAABA
+[startGame] Starting game in room UAJE
+[Socket] Connected: u4cqFm9KESf8xC-hAABC
+[Socket] Disconnected: u4cqFm9KESf8xC-hAABC from room none
+[Socket] Disconnected: bncgJ4vJIxe9Fb-1AAA- from room none
+[Socket] Disconnected: HMowH6L4tKLcAnLrAABA from room UAJE
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: M3_rDQQnNKRZkEm_AABF
+[Socket] Connected: POsQSBkZgm3VL3rDAABH
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: M3_rDQQnNKRZkEm_AABF from room none
+[Socket] Connected: Xa8jpX53yROGXAQwAABJ
+[Socket] Disconnected: Xa8jpX53yROGXAQwAABJ from room none
+[Socket] Connected: E_CN6EJTGwB7uVWWAABL
+[Socket] Disconnected: E_CN6EJTGwB7uVWWAABL from room none
+[Socket] Connected: UnulOBwQlnE7s_fIAABN
+[Socket] Room DZRW created by SockB 6t20
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: VKw45WTinfIQtaqaAABP
+[Socket] Disconnected: VKw45WTinfIQtaqaAABP from room none
+Sat, 05 Dec 2026 03:43:21 GMT express deprecated res.clearCookie: Passing "options.maxAge" is deprecated. In v5.0.0 of Express, this option will be ignored, as res.clearCookie will automatically set cookies to expire immediately. Please update your code to omit this option. at file:/tmp/arena/side-int/dist/index.js:10716:15
+[Socket] Disconnected: POsQSBkZgm3VL3rDAABH from room none
+[Socket] Disconnected: UnulOBwQlnE7s_fIAABN from room DZRW
+[Socket] Connected: CL8WdvYn0If8sqrHAABR
+[Socket] Disconnected: CL8WdvYn0If8sqrHAABR from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 2oIcpPq3jryzSrTWAABT
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: 2oIcpPq3jryzSrTWAABT from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: QejZWwyeKEg52y-yAABV
+[Socket] Disconnected: QejZWwyeKEg52y-yAABV from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: entLfdTUbjl2FuO9AABX
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: entLfdTUbjl2FuO9AABX from room none
+[Socket] Connected: T9YmXBR0ISo2q5aEAABZ
+[Socket] Connected: 2oouym4vx7hJgTNuAABb
+[Socket] Disconnected: T9YmXBR0ISo2q5aEAABZ from room none
+[Socket] Connected: WLUfSgnATGraAH1RAABd
+[Socket] Room PVHL created by SegEA umjh
+[Socket] SegEB c4xh joined room PVHL
+[Socket] Room PVHL now has 2 players - starting game...
+[startGame] code=PVHL, room exists=true, guestSocket=WLUfSgnATGraAH1RAABd
+[startGame] Starting game in room PVHL
+[Socket] Connected: rm38xeKA0x9UVbuuAABf
+[Socket] Room X382 created by SegEA umjh
+[Socket] Disconnected: 2oouym4vx7hJgTNuAABb from room none
+[Socket] Disconnected: rm38xeKA0x9UVbuuAABf from room X382
+[Socket] Disconnected: WLUfSgnATGraAH1RAABd from room PVHL
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: rbH_Djzmag59XvAlAABh
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: rbH_Djzmag59XvAlAABh from room none
+[Socket] Connected: Yz_SzPcuWcBAR0N9AABj
+[Socket] Connected: oNYJcoC7G876BXg5AABl
+[Socket] Disconnected: Yz_SzPcuWcBAR0N9AABj from room none
+[Socket] Connected: sefoGmNSNVSdTMaBAABn
+[Socket] Room 599J created by SegPA 65j5
+[Socket] SegPB 4wcs joined room 599J
+[Socket] Room 599J now has 2 players - starting game...
+[startGame] code=599J, room exists=true, guestSocket=sefoGmNSNVSdTMaBAABn
+[startGame] Starting game in room 599J
+[Socket] Connected: bbJUF0NcZRt722m4AABp
+[Socket] Room 2EAG created by SegPA 65j5
+[Socket] Disconnected: oNYJcoC7G876BXg5AABl from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: o1SSbhisqA241bHLAABs
+[Socket] SegTerc 37p7 joined room 2EAG
+[Socket] Room 2EAG now has 2 players - starting game...
+[startGame] code=2EAG, room exists=true, guestSocket=o1SSbhisqA241bHLAABs
+[startGame] Starting game in room 2EAG
+[Socket] Disconnected: o1SSbhisqA241bHLAABs from room none
+[Socket] Disconnected: bbJUF0NcZRt722m4AABp from room 2EAG
+[Socket] Disconnected: sefoGmNSNVSdTMaBAABn from room 599J
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: osE6Qd12IEiVqiMQAABu
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: osE6Qd12IEiVqiMQAABu from room none
+[Socket] Connected: TrMwLqxDGuD3Y-MvAABw
+[Socket] Connected: R7I61YuFWVnzMfd2AABy
+[Socket] Disconnected: TrMwLqxDGuD3Y-MvAABw from room none
+[Socket] Connected: 5ak7VqAQlZzoBl58AAB0
+[Socket] Room K48Q created by SegTA 5k5n
+[Socket] SegTB mf7g joined room K48Q
+[Socket] Room K48Q now has 2 players - starting game...
+[startGame] code=K48Q, room exists=true, guestSocket=5ak7VqAQlZzoBl58AAB0
+[startGame] Starting game in room K48Q
+[Socket] Connected: FwMKqaP5z4j0l8NSAAB2
+[Socket] Room Z84L created by SegTA 5k5n
+[Socket] Disconnected: R7I61YuFWVnzMfd2AABy from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: 59f0lzSpukOJ2qZIAAB5
+[Socket] SegTerc 8bmz joined room Z84L
+[Socket] Room Z84L now has 2 players - starting game...
+[startGame] code=Z84L, room exists=true, guestSocket=59f0lzSpukOJ2qZIAAB5
+[startGame] Starting game in room Z84L
+[Socket] Disconnected: 59f0lzSpukOJ2qZIAAB5 from room none
+[Socket] Disconnected: FwMKqaP5z4j0l8NSAAB2 from room Z84L
+[Socket] Disconnected: 5ak7VqAQlZzoBl58AAB0 from room K48Q
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: hqtTBMdQw20jtTq1AAB7
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: hqtTBMdQw20jtTq1AAB7 from room none
+[Socket] Connected: qjBQaYgZm-QKNIcjAAB9
+[Socket] Connected: 7L2x0CXDCQ8vhe7lAAB_
+[Socket] Disconnected: qjBQaYgZm-QKNIcjAAB9 from room none
+[Socket] Connected: zhID_WmoaMEmb5XRAACB
+[Socket] Room M4ET created by SegSA ha9i
+[Socket] SegSB 670r joined room M4ET
+[Socket] Room M4ET now has 2 players - starting game...
+[startGame] code=M4ET, room exists=true, guestSocket=zhID_WmoaMEmb5XRAACB
+[startGame] Starting game in room M4ET
+[Socket] Connected: dR6l2IpVlZ3FfxSqAACD
+[Socket] Room PG3L created by SegSA ha9i
+[Socket] Disconnected: 7L2x0CXDCQ8vhe7lAAB_ from room none
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: AyuagxgHOhB0Leg2AACG
+[Socket] SegTerc vko7 joined room PG3L
+[Socket] Room PG3L now has 2 players - starting game...
+[startGame] code=PG3L, room exists=true, guestSocket=AyuagxgHOhB0Leg2AACG
+[startGame] Starting game in room PG3L
+[Socket] Disconnected: AyuagxgHOhB0Leg2AACG from room none
+[Socket] Disconnected: dR6l2IpVlZ3FfxSqAACD from room PG3L
+[Socket] Disconnected: zhID_WmoaMEmb5XRAACB from room M4ET
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: P4wBKBBkYjJGs6Q8AACI
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: P4wBKBBkYjJGs6Q8AACI from room none
+[Socket] Connected: Vu1AZeUGbr412EojAACK
+[Socket] Connected: CEZetcUbbnOpahOhAACM
+[Socket] Disconnected: Vu1AZeUGbr412EojAACK from room none
+[Socket] Connected: wtJjvBMFAeyTQ9-vAACO
+[Socket] Room 9CU5 created by FimCAA t7y4
+[Socket] FimCAB urbv joined room 9CU5
+[Socket] Room 9CU5 now has 2 players - starting game...
+[startGame] code=9CU5, room exists=true, guestSocket=wtJjvBMFAeyTQ9-vAACO
+[startGame] Starting game in room 9CU5
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: jxaTIZpc-B5-OW2MAACR
+[Socket] Connected: CACFSyizRZnfQVs7AACT
+[Socket] Room DK9A created by FimCAA t7y4
+[Socket] Disconnected: CEZetcUbbnOpahOhAACM from room none
+[Socket] FimTerc bnya joined room DK9A
+[Socket] Room DK9A now has 2 players - starting game...
+[startGame] code=DK9A, room exists=true, guestSocket=jxaTIZpc-B5-OW2MAACR
+[startGame] Starting game in room DK9A
+[Socket] Disconnected: jxaTIZpc-B5-OW2MAACR from room none
+[Socket] Disconnected: CACFSyizRZnfQVs7AACT from room DK9A
+[Socket] Disconnected: wtJjvBMFAeyTQ9-vAACO from room 9CU5
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: pcZvfjkJZD8PDvskAACV
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: pcZvfjkJZD8PDvskAACV from room none
+[Socket] Connected: e2z7XOOAE4Pz1FHpAACX
+[Socket] Connected: mVr885hrkUiIG95-AACZ
+[Socket] Disconnected: e2z7XOOAE4Pz1FHpAACX from room none
+[Socket] Connected: HNncSCdEO-viJiAuAACb
+[Socket] Room D5UV created by FimCFA fc2j
+[Socket] FimCFB jmmi joined room D5UV
+[Socket] Room D5UV now has 2 players - starting game...
+[startGame] code=D5UV, room exists=true, guestSocket=HNncSCdEO-viJiAuAACb
+[startGame] Starting game in room D5UV
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: pzmg0T2nXB9TBtglAACd
+[Socket] Connected: 2wdmALPKMks0H85CAACf
+[Socket] Room 9XVP created by FimCFA fc2j
+[Socket] Disconnected: mVr885hrkUiIG95-AACZ from room none
+[Socket] FimTerc c9yu joined room 9XVP
+[Socket] Room 9XVP now has 2 players - starting game...
+[startGame] code=9XVP, room exists=true, guestSocket=pzmg0T2nXB9TBtglAACd
+[startGame] Starting game in room 9XVP
+[Socket] Disconnected: pzmg0T2nXB9TBtglAACd from room none
+[Socket] Disconnected: 2wdmALPKMks0H85CAACf from room 9XVP
+[Socket] Disconnected: HNncSCdEO-viJiAuAACb from room D5UV
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: AaiKbQ5A34hbYLQIAACh
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: LuLMCIGnqOkcTImDAACj
+[Socket] Disconnected: AaiKbQ5A34hbYLQIAACh from room none
+[Socket] Connected: pALNY6t2AqoAiR7RAACl
+[Socket] Disconnected: LuLMCIGnqOkcTImDAACj from room none
+[Socket] Connected: RLhplNrv1ERHKmvVAACn
+[Socket] Room FT6E created by FimJAA qayc
+[Socket] FimJAB mwgh joined room FT6E
+[Socket] Room FT6E now has 2 players - starting game...
+[startGame] code=FT6E, room exists=true, guestSocket=RLhplNrv1ERHKmvVAACn
+[startGame] Starting game in room FT6E
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: FKs0FHM7SqOG1oViAACq
+[Socket] Room XWRP created by FimTerc i0z8
+[Socket] Connected: bdOIfal9OGAo80EnAACs
+[Socket] FimJAA qayc joined room XWRP
+[Socket] Room XWRP now has 2 players - starting game...
+[Socket] Disconnected: pALNY6t2AqoAiR7RAACl from room none
+[startGame] code=XWRP, room exists=true, guestSocket=bdOIfal9OGAo80EnAACs
+[startGame] Starting game in room XWRP
+[Socket] Disconnected: FKs0FHM7SqOG1oViAACq from room none
+[Socket] Disconnected: bdOIfal9OGAo80EnAACs from room XWRP
+[Socket] Disconnected: RLhplNrv1ERHKmvVAACn from room FT6E
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Auth] Missing session cookie
+[Socket] Connected: 0MYUTy-e_QZ-bttsAACu
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Disconnected: 0MYUTy-e_QZ-bttsAACu from room none
+[Socket] Connected: kyJdw1C2O5FcflDjAACw
+[Socket] Connected: 35sZoQT4VrtqTgitAACy
+[Socket] Disconnected: kyJdw1C2O5FcflDjAACw from room none
+[Socket] Connected: bA3sg1XrfUDIuHAzAAC0
+[Socket] Room Y9A2 created by FimJFA dgsa
+[Socket] FimJFB vkii joined room Y9A2
+[Socket] Room Y9A2 now has 2 players - starting game...
+[startGame] code=Y9A2, room exists=true, guestSocket=bA3sg1XrfUDIuHAzAAC0
+[startGame] Starting game in room Y9A2
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Auth] Missing session cookie
+[Email] Envio ignorado (Resend não configurado): "Confirme seu e-mail no Truco Tchê".
+[Socket] Connected: A_qW_jkZgCYITk7BAAC3
+[Socket] Room WT7B created by FimTerc ugve
+[Socket] Connected: n1ysWRSk_-ppIpEPAAC5
+[Socket] FimJFA dgsa joined room WT7B
+[Socket] Room WT7B now has 2 players - starting game...
+[Socket] Disconnected: 35sZoQT4VrtqTgitAACy from room none
+[startGame] code=WT7B, room exists=true, guestSocket=n1ysWRSk_-ppIpEPAAC5
+[startGame] Starting game in room WT7B
+[Socket] Disconnected: A_qW_jkZgCYITk7BAAC3 from room none
+[Socket] Disconnected: n1ysWRSk_-ppIpEPAAC5 from room WT7B
+[Socket] Disconnected: bA3sg1XrfUDIuHAzAAC0 from room Y9A2

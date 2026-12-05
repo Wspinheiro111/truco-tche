@@ -1,0 +1,95 @@
+diff --git a/client/src/game/homeLive.test.ts b/client/src/game/homeLive.test.ts
+index 330eeb7..c9ed435 100644
+--- a/client/src/game/homeLive.test.ts
++++ b/client/src/game/homeLive.test.ts
+@@ -1343,6 +1343,10 @@ describe("última partida", () => {
+         ["!TT_G)", 2],
+         ["const prevGame=TT_G;", 1],
+         ["if(TT_G!==prevGame)", 1],
++        // PR #23 (a596345): `guardedTimeout` guarda a partida em que o temporizador foi marcado e só age se ainda for a mesma partida e a
++        // mesma mão. O apelido `G` só é lido para `G.handNo`; nada grava por ele (conferido pelo texto da função, mais abaixo).
++        ["const G=TT_G,hand=G.handNo;", 1],
++        ["if(TT_G!==G||", 1],
+       ];
+       let rest = game;
+       for (const [needle, times] of known) {
+@@ -1364,9 +1368,9 @@ describe("última partida", () => {
+       expect(dealKeys).not.toContain("score");
+       expect(dealKeys).toEqual([
+         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
+-        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "envPts", "hFlor",
++        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "envPts", "hFlor",
+         "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
+-      ]);
++      ]); // `_envResolving` vem do PR #23 (o envido vale uma vez); não é o placar
+ 
+       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
+       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
+@@ -1464,9 +1468,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+     const { ".prop": fields, ...bare } = contexts.TT_G;
+     expect(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gravar um campo) pode aparecer à vontade
+     expect(bare).toEqual({
+-      BinaryExpression: 5, // `TT_G = {...}` na abertura, três `TT_G && ...` e `TT_G !== prevGame`
++      BinaryExpression: 6, // `TT_G = {...}` na abertura, três `TT_G && ...`, `TT_G !== prevGame` e (PR #23) `TT_G !== G` em guardedTimeout
+       PrefixUnaryExpression: 2, // `!TT_G`
+-      VariableDeclaration: 2, // `let TT_G = {}` e `const prevGame = TT_G`
++      VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
+       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
+     });
+     expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 17 }); // uma desestruturação e dezessete leituras
+@@ -1523,6 +1527,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+     const objectCalls: Record<string, number> = {};
+     const timerKinds: Record<string, number> = {};
+     const timerFunctions = new Set<string>();
++    let guardWrapperTimers = 0;
+     const mentions: string[] = [];
+     walk(engine, node => {
+       if (ts.isElementAccessExpression(node)) {
+@@ -1537,7 +1542,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+           const first = node.arguments[0] ? (accessPath(node.arguments[0]) ?? ts.SyntaxKind[node.arguments[0].kind]) : "";
+           objectCalls[`${callee}(${first})`] = (objectCalls[`${callee}(${first})`] ?? 0) + 1;
+         }
+-        if (callee === "setTimeout" || callee === "setInterval" || callee === "window.setTimeout" || callee === "window.setInterval") {
++        // PR #23: `guardedTimeout(fn, ms)` marca o temporizador preso à partida e à mão. Os temporizadores do jogo passam por ele e valem
++        // como `setTimeout(fn, ms)` na conta; o `setTimeout` de dentro dele (um só) não entra, porque só chama `fn` depois de conferir.
++        const insideGuard = (() => { for (let up = node.parent; up; up = up.parent) if (ts.isFunctionDeclaration(up) && up.name?.text === "guardedTimeout") return true; return false; })();
++        if (insideGuard && callee === "setTimeout") guardWrapperTimers++;
++        else if (callee === "guardedTimeout" || callee === "setTimeout" || callee === "setInterval" || callee === "window.setTimeout" || callee === "window.setInterval") {
+           const first = node.arguments[0] ? unwrap(node.arguments[0]) : undefined;
+           const kind = first ? ts.SyntaxKind[first.kind] : "nenhum";
+           timerKinds[kind] = (timerKinds[kind] ?? 0) + 1;
+@@ -1560,6 +1569,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
+     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
+     expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 44 });
++    // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporizadores, as mesmas funções): passaram a ser marcados por guardedTimeout.
++    expect(guardWrapperTimers).toBe(1);
++    expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand)return;fn();},ms);}");
+     expect([...timerFunctions].sort()).toEqual([
+       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
+       "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "ensureSocket", "loadAdminMonitoring",
+@@ -1665,7 +1677,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+       "function saveGameState(){if(TT_G.phase==='game_over'||!TT_G.char)return;try{localStorage.setItem('truco_save',JSON.stringify({G,ts:Date.now()}));}catch(e){}}",
+     );
+     const savedContexts = contextsOf(engine, ["G", "savedG"]);
+-    expect(savedContexts.G).toEqual({ BindingElement: 1, ShorthandPropertyAssignment: 1, SpreadAssignment: 1 }); // a leitura em `{G:savedG}`, o `{G,ts}` do salvamento e `{...G}` num autoteste de administrador
++    expect(savedContexts.G).toEqual({ ".prop": 1, BindingElement: 1, BinaryExpression: 1, ShorthandPropertyAssignment: 1, SpreadAssignment: 1, VariableDeclaration: 1 }); // a leitura em `{G:savedG}`, o `{G,ts}` do salvamento e `{...G}` num autoteste de administrador
+     expect(savedContexts.savedG).toEqual({ ".prop": 3, BindingElement: 1, VariableDeclaration: 1, "argumento de Object.assign": 1 }); // `{G: savedG}` e o `Object.assign`, mais um `savedG` do mesmo autoteste
+     // O estado de quem assiste entra como chegou: `data.state` aparece uma só vez, direto no `Object.assign`.
+     const dataState: ts.Node[] = [];
+@@ -1881,8 +1893,14 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
+       // de bibliotecas que a página carrega (gráficos, QR, sala por rede)
+       "Chart", "Html5Qrcode", "QRCode", "io",
+       // restos antigos, sem declaração e sem quem os execute hoje (definidos fora deste arquivo ou nunca)
+-      "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
++      "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
+     ].sort());
++    // `G` saiu da lista porque o PR #23 declara um `const G` dentro de guardedTimeout, e esta conta olha o arquivo inteiro, não o escopo.
++    // O `G` do salvamento continua sem declaração (é o resto antigo de sempre): a única declaração de `G` do arquivo está em
++    // guardedTimeout e o salvamento continua lendo `{G,ts:...}` sem declarar.
++    expect(game.match(/(?:const|let|var) G\b/g)).toEqual(["const G"]);
++    expect(functionBody(game, "saveGameState")).toContain("JSON.stringify({G,ts:Date.now()})");
++    expect(functionBody(game, "saveGameState")).not.toMatch(/(?:const|let|var) G\b/);
+   });
+ 
+   it("o armazenamento do aparelho só é usado chamando, e as chaves gravadas e apagadas são exatamente estas", () => {
