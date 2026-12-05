@@ -6345,7 +6345,10 @@ function ensureSocket() {
 
   sio.on('envido_resolved', (data) => {
     closeOnlineModal('m-online-envido');
-    if (data.accepted) {
+    if (data.accepted && !data.teamGame && data.envidoPoints) {
+      // 1×1: mostra os pontos dos dois (o servidor manda depois do Quero).
+      showOnlineEnvidoResult(data);
+    } else if (data.accepted) {
       toast(`Envido resolvido! ${data.winnerName} ganhou ${data.points} pts`, 'info');
     } else {
       toast(`Envido recusado. +${data.points} pts`, 'info');
@@ -8980,7 +8983,54 @@ function respondToOnlineBid(modalId, action, payload = {}) {
 
 function showOnlineEnvidoModal(data) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
-  showOnlineSideBid('envido', title, data);
+  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(sioGameState) });
+}
+
+// O painel do Envido e o resultado ficam sobre o pano, com a mesa visível em volta
+// (placar em cima, cartas embaixo). O estilo geral de .modal cobre a tela inteira.
+const ONLINE_ENVIDO_BACKDROP = 'background:rgba(10,6,2,.38);backdrop-filter:none;-webkit-backdrop-filter:none;border:0;border-radius:0;box-shadow:none;align-items:center';
+const ONLINE_ENVIDO_SHEET = 'border-radius:var(--r3);max-width:420px;width:calc(100% - 2rem);color:var(--txt)';
+
+// Pontos de envido da tua mão: as cartas na mão mais a tua carta já jogada na vaza em
+// andamento (o envido só vale na primeira vaza). O estado não traz os pontos antes do
+// Quero, então a conta é feita aqui, como no botão "tens N".
+function onlineMyEnvidoPoints(state) {
+  if (!state || !Array.isArray(state.myHand)) return null;
+  const played = (Array.isArray(state.table) ? state.table : [])
+    .filter(entry => entry && entry.player === state.myRole && entry.card)
+    .map(entry => entry.card);
+  const cards = [...state.myHand, ...played];
+  return cards.length ? calcEnvido(cards).pts : null;
+}
+
+// Último Envido aceito no 1×1, para a tela de fim mostrar os pontos quando o Falta Envido
+// fecha a partida (a tela de fim chega logo depois do resultado).
+let lastOnlineEnvidoReveal = null;
+
+function showOnlineEnvidoResult(data) {
+  const me = sioGameState?.myRole || sioRole || 'p1';
+  const other = me === 'p1' ? 'p2' : 'p1';
+  const mine = Number(data.envidoPoints?.[me]) || 0;
+  const theirs = Number(data.envidoPoints?.[other]) || 0;
+  const opp = escapeRoomText(sioGameState?.opponentName || 'Adversário');
+  const winner = escapeRoomText(data.winnerName || '');
+  const points = Number(data.points) || 0;
+  lastOnlineEnvidoReveal = { at: Date.now(), room: sioRoom, text: `Envido: tu ${mine} × ${theirs} ${opp}` };
+  const id = 'm-online-envido-result';
+  document.getElementById(id)?.remove();
+  // Só informa: não bloqueia a mesa e some sozinho depois de 6 s (a animação de entrada
+  // tocada ao contrário; no fim dela o aviso sai da página).
+  document.body.insertAdjacentHTML('beforeend', `
+    <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
+      <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:auto">
+        <div class="sh-ttl">Envido</div>
+        <div class="sh-stakes">Tu: <strong>${mine}</strong> · ${opp}: <strong>${theirs}</strong></div>
+        <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
+        <div class="mbtns"><button class="mb mb-yes" type="button" onclick="closeOnlineModal('${id}')">Ok</button></div>
+      </div>
+    </div>`);
+  const shown = document.getElementById(id);
+  shown?.addEventListener('animationend', event => { if (event.target === shown) shown.remove(); });
 }
 
 function showOnlineFlorModal(data) {
@@ -8991,17 +9041,22 @@ function showOnlineFlorModal(data) {
   showOnlineSideBid('flor', title, data, raise);
 }
 
-function showOnlineSideBid(kind, title, data, raise = null) {
+function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
   if (typeof title !== 'string') return;
   const id = 'm-online-' + kind;
   const existing = document.getElementById(id);
   if (existing?.dataset.action === data.action) return;
   existing?.remove();
+  const backdrop = envido ? ` style="${ONLINE_ENVIDO_BACKDROP}"` : '';
+  const sheet = envido ? ` style="${ONLINE_ENVIDO_SHEET}"` : '';
+  const mine = envido && Number.isFinite(envido.mine)
+    ? `<div class="sh-sub" style="color:var(--txt2);font-size:.8rem">Seus pontos de envido: <strong>${envido.mine}</strong></div>` : '';
   document.body.insertAdjacentHTML('beforeend', `
-    <div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" data-action="${data.action}">
-      <div class="sheet">
+    <div class="modal" id="${id}" role="dialog" aria-modal="true" aria-labelledby="${id}-title" data-action="${data.action}"${backdrop}>
+      <div class="sheet"${sheet}>
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
+        ${mine}
         <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
         <div class="mbtns">
           <button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>
@@ -9021,6 +9076,13 @@ function closeOnlineModal(id) {
 
 function showOnlineGameOver(isWin, data, youLeft = false) {
   closeOnlineModal('m-online-gameover');
+  closeOnlineModal('m-online-envido-result');
+  // Quando o Envido (em geral o Falta Envido) fecha a partida, a tela de fim chega logo
+  // depois do resultado: os pontos dos dois aparecem aqui também.
+  const reveal = lastOnlineEnvidoReveal;
+  lastOnlineEnvidoReveal = null;
+  const envidoLine = reveal && Date.now() - reveal.at < 15000 && !data.teamGame
+    && (!data.roomCode || !reveal.room || String(data.roomCode) === reveal.room) ? reveal.text : '';
   const score = data.score || {};
   const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];
   const reason = youLeft
@@ -9033,8 +9095,9 @@ function showOnlineGameOver(isWin, data, youLeft = false) {
         <div style="font-size:1.3rem;font-weight:700;margin-bottom:.3rem;color:${isWin ? 'var(--tg-green)' : 'var(--tg-red)'}">${isWin ? 'Vitória!' : 'Derrota'}</div>
         <div style="font-size:1.5rem;font-weight:900;margin:.5rem 0">${scores.join(' × ')}</div>
         ${reason ? `<div class="sh-sub">${reason}</div>` : ''}
+        ${envidoLine ? `<div class="sh-sub" id="og-gameover-envido">${envidoLine}</div>` : ''}
         <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem">
-          <button onclick="closeOnlineModal('m-online-gameover');show('online-lobby')" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
+          <button onclick="closeOnlineModal('m-online-gameover');openOnlineLobby()" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
         </div>
       </div>
     </div>`;
