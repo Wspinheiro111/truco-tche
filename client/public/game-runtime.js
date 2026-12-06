@@ -41,6 +41,62 @@ function fromOtherOnlineTable(data) {
   const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
   return !!(eventRoom && sioRoom && eventRoom !== String(sioRoom));
 }
+/**
+ * P3-23-20. Os eventos de início, de espera e de entrada de adversário só valem para uma mesa
+ * deste cliente: a ativa (sioRoom) ou uma que ele pediu e ainda não recebeu estado (a mesa
+ * presencial que criou ou cujo convite aceitou). Com sioRoom vazio nada entra por acaso: um
+ * atraso de uma mesa deixada não a revive nem troca a tela.
+ */
+var expectedOnlineTables = new Map();
+var EXPECTED_TABLE_TTL_MS = 20 * 60 * 1000;
+function expectOnlineTable(code) {
+  if (!code) return;
+  const key = String(code).toUpperCase();
+  expectedOnlineTables.delete(key);
+  expectedOnlineTables.set(key, Date.now());
+  while (expectedOnlineTables.size > 4) expectedOnlineTables.delete(expectedOnlineTables.keys().next().value);
+}
+function forgetExpectedOnlineTable(code) {
+  if (code) expectedOnlineTables.delete(String(code).toUpperCase());
+}
+function isExpectedOnlineTable(code) {
+  const key = String(code).toUpperCase();
+  const at = expectedOnlineTables.get(key);
+  if (at === undefined) return false;
+  if (Date.now() - at > EXPECTED_TABLE_TTL_MS) { expectedOnlineTables.delete(key); return false; }
+  return true;
+}
+/** O código é o da mesa ativa ou o de uma pedida. Sem código (servidor antigo) só vale com mesa ativa. */
+function isMyOnlineTable(code) {
+  if (!code) return !!sioRoom;
+  const eventRoom = String(code);
+  return (!!sioRoom && eventRoom === String(sioRoom)) || isExpectedOnlineTable(eventRoom);
+}
+/**
+ * Pedidos deste cliente em que o servidor decide a mesa (reconexão, ou sincronização sem mesa
+ * nomeada): só a resposta a um deles pode trocar a mesa ativa. Uma sincronização que nomeia a
+ * mesa (a periódica) nunca troca; a resposta atrasada dela, depois de o cliente mudar de mesa,
+ * não faz a mesa antiga voltar. O pedido termina quando o servidor responde (o estado sempre
+ * chega antes da resposta), quando a conexão cai ou depois de 15 s.
+ */
+var onlineTableRequests = new Set();
+var TABLE_REQUEST_TTL_MS = 15 * 1000;
+function beginOnlineTableRequest(kind, room) {
+  const token = { kind, room: room ? String(room) : null, at: Date.now() };
+  onlineTableRequests.add(token);
+  return token;
+}
+function endOnlineTableRequest(token) {
+  onlineTableRequests.delete(token);
+}
+function mayChooseOnlineTable() {
+  const now = Date.now();
+  for (const token of Array.from(onlineTableRequests)) {
+    if (now - token.at > TABLE_REQUEST_TTL_MS) { onlineTableRequests.delete(token); continue; }
+    if (token.kind === 'reconnect' || !token.room) return true;
+  }
+  return false;
+}
 var sioRole = '';
 var sioOpponentName = '';
 var sioMyName = '';
@@ -6121,7 +6177,9 @@ function attemptReconnect() {
 function tryRejoinGame() {
   const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
   if (!user || !sio || !sioConnected || !sioAuthenticated) return;
+  const request = beginOnlineTableRequest('reconnect');
   sio.emit('reconnect_game', {}, (res) => {
+    endOnlineTableRequest(request);
     if (res && res.success) {
       sioRoom = res.roomCode;
       noteOnlineTableEntered();
@@ -6147,7 +6205,24 @@ const ONLINE_STATE_SYNC_PLAYING_MS = 1200;
 function syncOnlineStateNow() {
   if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
   // A mesa que este cliente ocupa: se ela acabou noutra instância, o fim gravado chega por aqui.
-  sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => {});
+  // A resposta só troca a mesa se o pedido deixou o servidor escolhê-la (sem mesa nomeada).
+  const request = beginOnlineTableRequest('sync', sioRoom || null);
+  sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => endOnlineTableRequest(request));
+}
+
+// A sondagem periódica não empilha pedidos (candidato 10 da revisão da rodada 3): cada sincronização
+// pendente ocupa uma vaga da fila da mesa, a mesma das jogadas; com a sala lenta, 5 sondagens por
+// segundo (6 jogadores) encheriam as 32 vagas e a jogada de quem joga voltaria com "mesa ocupada".
+// A próxima sondagem espera a resposta da anterior desta conexão (os pedidos abertos somem quando a
+// conexão cai); sem resposta em 8 s (resposta perdida), pede de novo. Os pedidos que seguem uma
+// jogada ou um aviso do servidor não passam por aqui.
+const ONLINE_STATE_SYNC_STALE_MS = 8000;
+function onlineStateSyncPending() {
+  const now = Date.now();
+  for (const token of onlineTableRequests) {
+    if (token.kind === 'sync' && now - token.at < ONLINE_STATE_SYNC_STALE_MS) return true;
+  }
+  return false;
 }
 
 // O papel do jogador em cada mesa 1×1 em que sentou (o servidor informa no estado). O
@@ -6165,7 +6240,7 @@ function scheduleOnlineStateSync() {
   const sync = () => {
     sioStateSyncTimer = null;
     if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
-    syncOnlineStateNow();
+    if (!onlineStateSyncPending()) syncOnlineStateNow();
     if (sioRoom && (document.getElementById('online-game').classList.contains('on') || document.getElementById('online-lobby').classList.contains('on'))) loadOnlineChat();
     sioStateSyncTimer = setTimeout(sync, sioGameActive ? ONLINE_STATE_SYNC_PLAYING_MS : ONLINE_STATE_SYNC_WAITING_MS);
   };
@@ -6187,6 +6262,23 @@ function recoverWaitingRoom() {
     sessionStorage.setItem('truco_active_room', res.code);
     scheduleOnlineStateSync();
   });
+}
+
+// A faixa "aguardando reconexão" do adversário, com a contagem do que falta do prazo (o aviso ao
+// vivo e o estado recebido ao voltar à mesa usam a mesma função).
+function showOpponentAwayBanner(name, graceMs) {
+  if (sioOpponentGracePeriod) clearInterval(sioOpponentGracePeriod);
+  let remaining = Math.round(graceMs / 1000);
+  showConnectionBanner('opponent_away', `⏳ ${name} desconectou. Aguardando reconexão... ${remaining}s`);
+  sioOpponentGracePeriod = setInterval(() => {
+    remaining--;
+    if (remaining <= 0) {
+      clearInterval(sioOpponentGracePeriod);
+      sioOpponentGracePeriod = null;
+    } else {
+      showConnectionBanner('opponent_away', `⏳ ${name} desconectou. Aguardando reconexão... ${remaining}s`);
+    }
+  }, 1000);
 }
 
 function restorePendingOnlineNegotiation(state) {
@@ -6265,6 +6357,8 @@ function resetSocketSession() {
   sioGameState = null;
   sioRoom = null;
   sioRole = null;
+  onlineTableRequests.clear();
+  expectedOnlineTables.clear();
   sessionStorage.removeItem('truco_active_room');
 }
 
@@ -6307,6 +6401,8 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    // Os pedidos sem resposta morrem com a conexão: a resposta não chega mais (P3-23-20).
+    onlineTableRequests.clear();
     markOnlineTrickGap();
     console.warn('[SIO] Disconnected:', reason);
     if (reason === 'io server disconnect') {
@@ -6346,6 +6442,14 @@ function ensureSocket() {
 
   // ── Game Events ──
   sio.on('game_started', (data) => {
+    // P3-23-20: o início só vale para a mesa deste cliente (a ativa ou a que ele pediu). Um início
+    // atrasado de outra mesa, ou de uma mesa que este cliente deixou, não abre a tela de jogo.
+    if (!isMyOnlineTable(data && data.roomCode)) return;
+    if (data && data.roomCode && String(sioRoom || '') !== String(data.roomCode)) {
+      sioRoom = data.roomCode;
+      noteOnlineTableEntered();
+    }
+    forgetExpectedOnlineTable(data && data.roomCode);
     sioGameActive = true;
     resetOnlineTrickHistory();
     scheduleOnlineStateSync();
@@ -6372,19 +6476,38 @@ function ensureSocket() {
     // P3-23-08: estado de outra mesa (uma mesa deixada, o jogo anterior do campeonato, um atraso)
     // não troca a mesa ativa nem a tela. Só a resposta do servidor a uma sincronização ou
     // reconexão deste cliente (o servidor já pôs o socket nessa mesa) pode trocar a mesa.
-    if (fromOtherOnlineTable(data) && !(data.synchronized || data.reconnected)) return;
+    // P3-23-20: o estado de uma mesa que não é a ativa nem foi pedida só entra como resposta a um
+    // pedido deste cliente em que o servidor escolhe a mesa (reconexão, ou sincronização sem mesa
+    // nomeada). A resposta atrasada de uma sincronização que nomeava a mesa antiga, ou o estado
+    // marcado como sincronizado que ninguém pediu, não troca a mesa. Com sioRoom vazio, só entra
+    // uma mesa pedida ou a resposta a um desses pedidos.
+    const stateRoom = data && data.roomCode ? String(data.roomCode) : null;
+    if (!isMyOnlineTable(stateRoom)) {
+      if (!(stateRoom && (data.synchronized || data.reconnected) && mayChooseOnlineTable())) return;
+    }
     // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta antes de
     // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
     // numérica; sem versão (servidor antigo) nada é descartado.
     if (sioGameState && data && sioGameState.roomCode === data.roomCode && typeof data.version === 'number' && typeof sioGameState.version === 'number' && data.version < sioGameState.version) return;
-    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
+    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); forgetExpectedOnlineTable(data.roomCode); }
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
       if (document.getElementById('online-game') && !document.getElementById('online-game').classList.contains('on')) show('online-game');
       scheduleOnlineStateSync();
       restorePendingOnlineNegotiation(data);
     }
-    window._ogOpponentPresence = 'online';
+    // P3-23-23: o servidor diz no estado se o adversário está dentro do prazo de reconexão (quanto
+    // falta): a faixa e a presença voltam sozinhas para quem volta à mesa ou a recebe de novo, e o
+    // estado periódico não apaga a presença que o aviso ao vivo mostrou. A faixa já em contagem não reinicia.
+    if (data && typeof data.opponentAwayMs === 'number') {
+      window._ogOpponentPresence = 'reconnecting';
+      if (!sioOpponentGracePeriod) showOpponentAwayBanner(data.opponentName || 'Adversário', data.opponentAwayMs);
+    } else {
+      window._ogOpponentPresence = 'online';
+      // O estado mostra o adversário presente: uma contagem de ausência que ficou para trás (o aviso
+      // de que ele voltou não chegou a esta conexão) termina aqui, sem esperar o relógio zerar.
+      if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; showConnectionBanner('hidden'); }
+    }
     rememberOnlineTableRole(data);
     syncOnlineTrickHistory(data);
     sioGameState = data;
@@ -6540,18 +6663,7 @@ function ensureSocket() {
     // Opponent disconnected but has a grace period to reconnect
     window._ogOpponentPresence = 'reconnecting';
     if (sioGameState) renderOnlineGame(sioGameState);
-    if (sioOpponentGracePeriod) clearInterval(sioOpponentGracePeriod);
-    let remaining = Math.round(data.gracePeriodMs / 1000);
-    showConnectionBanner('opponent_away', `⏳ ${data.name} desconectou. Aguardando reconexão... ${remaining}s`);
-    sioOpponentGracePeriod = setInterval(() => {
-      remaining--;
-      if (remaining <= 0) {
-        clearInterval(sioOpponentGracePeriod);
-        sioOpponentGracePeriod = null;
-      } else {
-        showConnectionBanner('opponent_away', `⏳ ${data.name} desconectou. Aguardando reconexão... ${remaining}s`);
-      }
-    }, 1000);
+    showOpponentAwayBanner(data.name, data.gracePeriodMs);
   });
   sio.on('opponent_reconnected', (data) => {
     if (fromOtherOnlineTable(data)) return;
@@ -6601,6 +6713,9 @@ function ensureSocket() {
   });
 
   sio.on('guest_joined', (data) => {
+    // P3-23-20: o aviso é da sala que este cliente espera (a ativa ou a presencial que criou) e só
+    // vale antes de a partida começar; um aviso atrasado de outra sala não mexe na tela de espera.
+    if (!isMyOnlineTable(data && data.roomCode) || sioGameActive) return;
     sioOpponentName = data.guestName;
     stopRoomCountdown();
     // Atualizar nova tela de espera
@@ -6625,7 +6740,16 @@ function ensureSocket() {
     playTrucoChallengeSound();
     showChallengeNotification(data.guestName + ' aceitou o desafio!');
   });
-  sio.on('room_timeout', () => {
+  sio.on('room_timeout', (data) => {
+    // P3-23-20: o fechamento por falta de adversário é da sala que este cliente espera. De outra
+    // sala, ou de uma mesa já em jogo, não limpa a mesa ativa.
+    const timedOut = data && (data.code || data.roomCode) ? String(data.code || data.roomCode) : null;
+    if (!timedOut || !isMyOnlineTable(timedOut)) return;
+    if (sioGameActive && sioGameState && String(sioGameState.roomCode) === timedOut && sioGameState.phase !== 'game_over') return;
+    forgetExpectedOnlineTable(timedOut);
+    if (typeof _inPersonTableInvite !== 'undefined' && _inPersonTableInvite && _inPersonTableInvite.code === timedOut) _inPersonTableInvite = null;
+    // Outra mesa está ativa: o fechamento da sala pedida avisa, mas não mexe nela.
+    if (sioRoom && String(sioRoom) !== timedOut) { toast('⏰ Nenhum adversário entrou em 15 minutos. A sala foi fechada.', 'warn'); return; }
     stopRoomCountdown();
     sioRoom = null;
     sioRole = null;
@@ -6831,7 +6955,8 @@ function ensureSocket() {
         setTimeout(() => enterTournamentMatch(data), 0);
       };
       const fallback = setTimeout(proceed, 4000);
-      sio.emit('sync_game_state', { roomCode: sioRoom }, () => { clearTimeout(fallback); proceed(); });
+      const closing = beginOnlineTableRequest('sync', sioRoom);
+      sio.emit('sync_game_state', { roomCode: sioRoom }, () => { endOnlineTableRequest(closing); clearTimeout(fallback); proceed(); });
       return;
     }
     // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
@@ -6850,7 +6975,9 @@ function ensureSocket() {
       if (data.ready === false) return;
       show('online-game');
       tournamentEntry.busy = true;
+      const joining = beginOnlineTableRequest('reconnect');
       sio.emit('reconnect_game', {}, (result) => {
+        endOnlineTableRequest(joining);
         tournamentEntry.busy = false;
         if (!result?.success) {
           if (!tournamentEntry.warned) toast('Confronto iniciado; sincronizando a mesa...', 'info');
@@ -6882,7 +7009,10 @@ function ensureSocket() {
       show('online-game');
       // Quando os jogadores estiverem em instâncias diferentes, o snapshot
       // persistido entrega a mão assim que a partida for iniciada.
-      setTimeout(() => { sio.emit('reconnect_game', {}, () => {}); }, 1200);
+      setTimeout(() => {
+        const later = beginOnlineTableRequest('reconnect');
+        sio.emit('reconnect_game', {}, () => endOnlineTableRequest(later));
+      }, 1200);
     });
   }
 
@@ -7498,6 +7628,8 @@ function createInPersonTableClient() {
   const mode = ['1v1', '2v2', '3v3'].includes(modeControl?.value) ? modeControl.value : '1v1';
   sio.emit('create_in_person_table', { mode }, (res) => {
     if (res?.error) { toast(res.error, 'warn'); return; }
+    // P3-23-20: a mesa presencial criada é a que este cliente espera; o início dela entra.
+    expectOnlineTable(res.code);
     _inPersonTableInvite = { ...res, participants: [{ seat: 1, team: 'A', userName: sioMyName || 'Você' }] };
     renderInPersonHostInvite(_inPersonTableInvite);
     refreshNotificationBadge();
@@ -7571,6 +7703,8 @@ function joinInPersonInvite(rawInvite) {
   sio.emit('join_room', { code: invite.roomCode, inPersonToken: invite.inviteToken }, (res) => {
     if (res?.error) { setInPersonScannerStatus(res.error); toast(res.error, 'warn'); return; }
     if (res?.mode === '2v2' || res?.mode === '3v3') {
+      // P3-23-20: a mesa de equipes cujo convite foi aceito é a que este cliente espera.
+      expectOnlineTable(invite.roomCode);
       setInPersonScannerStatus(res.waiting ? `Você entrou na Equipe ${res.team}. Aguardando ${res.maxPlayers - (res.participants?.length || 0)} jogador(es).` : 'Mesa completa. Preparando a partida...');
       if (Array.isArray(res.participants)) renderInPersonParticipants({ ...res, participants: res.participants });
       toast(res.waiting ? `Você entrou na Equipe ${res.team}.` : 'Mesa completa. Iniciando a partida!', 'win');
@@ -8158,9 +8292,12 @@ function loadLiveRooms() {
 
 function spectateRoom(code) {
   if (!sio || !sioConnected) return;
+  // O servidor manda o primeiro spectator_state ANTES de responder ao pedido: a mesa pedida já
+  // precisa valer para o portão quando ele chega (senão o estado da segunda mesa assistida cairia).
+  const watchedBefore = sioSpectating;
+  sioSpectating = String(code).toUpperCase();
   sio.emit('spectate', { code }, (res) => {
-    if (res.error) { toast(res.error, 'warn'); return; }
-    sioSpectating = String(code).toUpperCase();
+    if (res.error) { sioSpectating = watchedBefore; toast(res.error, 'warn'); return; }
     toast('Assistindo partida...', 'info');
     show('online-game');
   });
@@ -9319,6 +9456,8 @@ function retireSocketForLeftTable() {
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
 function releaseOnlineTable() {
   sioGameActive = false;
+  // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
+  forgetExpectedOnlineTable(sioRoom);
   sioRoom = null;
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();

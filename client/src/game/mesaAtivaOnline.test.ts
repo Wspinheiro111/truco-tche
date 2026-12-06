@@ -20,6 +20,10 @@ const gateSource = slice("function fromOtherOnlineTable(", "var sioRole = '';");
 const eventsSource = slice("sio.on('round_result'", "// ── Online Stats ──");
 const spectatorSource = slice("sio.on('spectator_state'", "// Tournament events");
 const voiceSource = slice("function speakOnlineNegotiation(", "function openOnlineEnvidoPicker(");
+// Candidato 28: o pedido de assistir roda de verdade, com um servidor falso que manda o estado ANTES da resposta (como o real).
+const spectateSource = slice("function spectateRoom(", "var _currentBracketTournamentId = null;");
+// P3-23-23: o aviso de ausência do adversário e o estado usam a mesma função da faixa; ela roda de verdade aqui.
+const awayBannerSource = slice("function showOpponentAwayBanner(", "function restorePendingOnlineNegotiation(");
 
 type Handler = (data: Record<string, unknown>) => void;
 
@@ -29,9 +33,22 @@ function world(active: string | null, spectating: string | null = null) {
   const spy = (name: string) => () => { effects.push(name); };
   const element = () => ({ textContent: "", style: {}, innerHTML: "", classList: { contains: () => true } });
   // A conexão atual: o fim da partida só vale pela conexão em uso (a aposentada tem outro caminho).
-  const socket = { on: (event: string, fn: Handler) => { handlers.set(event, fn); } };
+  const socket = {
+    on: (event: string, fn: Handler) => { handlers.set(event, fn); },
+    // O servidor responde ao pedido de assistir mandando o spectator_state e só então o ack (socketServer.ts, "spectate").
+    emit: (event: string, data: { code: string }, cb: (res: { ok?: boolean; error?: string }) => void) => {
+      if (event !== "spectate") return;
+      const refused = spectateRefusals.get(String(data.code));
+      if (refused) { cb({ error: refused }); return; }
+      handlers.get("spectator_state")?.({ roomCode: String(data.code).toUpperCase(), score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
+      cb({ ok: true });
+    },
+  };
+  const spectateRefusals = new Map<string, string>();
   const ctx: Record<string, unknown> = {
     sio: socket,
+    sioConnected: true,
+    show: spy("mostra-tela"),
     sioRoom: active,
     sioSpectating: spectating,
     sioRole: "p1",
@@ -69,11 +86,16 @@ function world(active: string | null, spectating: string | null = null) {
   };
   vm.createContext(ctx);
   vm.runInContext(gateSource, ctx);
+  vm.runInContext(awayBannerSource, ctx);
   vm.runInContext(`const thisSockRef = null;\n${eventsSource}`, ctx);
   vm.runInContext(spectatorSource, ctx);
   vm.runInContext(voiceSource, ctx);
+  vm.runInContext(spectateSource, ctx);
   return {
     effects,
+    refuse: (code: string, message: string) => { spectateRefusals.set(code, message); },
+    spectate: (code: string) => (vm.runInContext("spectateRoom", ctx) as (code: string) => void)(code),
+    watching: () => vm.runInContext("sioSpectating", ctx) as string | null,
     fire: (event: string, data: Record<string, unknown>) => {
       const handler = handlers.get(event);
       expect(handler, `manipulador de ${event}`).toBeTypeOf("function");
@@ -139,5 +161,34 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     w.fire("spectator_state", { roomCode: "VIVA22", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
     expect(w.effects).toContain("tela:og-score-me");
     expect(w.effects).toContain("tela:og-name-opp");
+  });
+
+  it("candidato 28: ao trocar de mesa assistida, o primeiro estado da nova aparece (o servidor o manda antes do ack)", () => {
+    const w = world(null, "VELHA9");
+    w.spectate("NOVA55");
+    expect(w.watching()).toBe("NOVA55");
+    // O estado inicial da mesa nova chegou antes da resposta e entrou na tela.
+    expect(w.effects).toContain("tela:og-score-me");
+    // A mesa assistida antes continua barrada.
+    w.effects.length = 0;
+    w.fire("spectator_state", { roomCode: "VELHA9", score: { p1: 9, p2: 9 }, names: { p1: "A", p2: "B" } });
+    expect(w.effects).toEqual([]);
+  });
+
+  it("candidato 28: o primeiro pedido de assistir da sessão também mostra o estado inicial", () => {
+    const w = world(null, null);
+    w.spectate("NOVA55");
+    expect(w.watching()).toBe("NOVA55");
+    expect(w.effects).toContain("tela:og-score-me");
+  });
+
+  it("candidato 28: se o servidor recusa o pedido, a mesa assistida antes continua valendo", () => {
+    const w = world(null, "VELHA9");
+    w.refuse("NOVA55", "Sala não encontrada");
+    w.spectate("NOVA55");
+    expect(w.watching()).toBe("VELHA9");
+    expect(w.effects).not.toContain("tela:og-score-me");
+    w.fire("spectator_state", { roomCode: "VELHA9", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
+    expect(w.effects).toContain("tela:og-score-me");
   });
 });

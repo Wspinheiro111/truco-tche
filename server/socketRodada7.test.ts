@@ -101,7 +101,10 @@ describe("1×1 entre instâncias: servidor", () => {
 
 describe("1×1 entre instâncias: cliente", () => {
   it("pede a mesa que ocupa ao sincronizar, para receber o fim gravado por outra instância", () => {
-    expect(client).toContain("sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => {});");
+    // P3-23-20: o pedido continua nomeando a mesa; o cliente só registra o pedido para saber que a
+    // resposta é dele (uma sincronização que nomeia a mesa nunca troca a mesa ativa).
+    expect(client).toContain("const request = beginOnlineTableRequest('sync', sioRoom || null);");
+    expect(client).toContain("sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => endOnlineTableRequest(request));");
   });
 
   it("lê o resultado com o papel da mesa que acabou, não o da mesa em que o jogador está agora", () => {

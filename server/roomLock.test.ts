@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configureRoomLockForTests, RoomBusyError, roomLockMetrics, roomLockPending, roomLockStats, roomLockSummary, withRoomLock } from "./roomLock";
+import { configureRoomLockForTests, RoomBusyError, roomLockMetrics, roomLockPending, roomLockStats, roomLockSummary, setRoomLockObserver, withRoomLock } from "./roomLock";
 
 /** Uma operação que só termina quando o teste manda. */
 function manual() {
@@ -53,6 +53,22 @@ describe("withRoomLock: uma operação por vez em cada sala", () => {
     await a;
     await expect(bad).rejects.toThrow("falhou");
     expect(await c).toBe("c");
+  });
+
+  it("uma operação que lança de forma SÍNCRONA (sem promessa) também libera a sala, e a seguinte roda", async () => {
+    const gate = manual();
+    const a = withRoomLock("SALA-SYNC", async () => { await gate.done; return "a"; });
+    const bad = withRoomLock("SALA-SYNC", () => { throw new Error("falhou sem promessa"); });
+    const c = withRoomLock("SALA-SYNC", () => "c");
+    expect(roomLockStats("SALA-SYNC")?.depth).toBe(3);
+    gate.finish();
+    expect(await a).toBe("a");
+    await expect(bad).rejects.toThrow("falhou sem promessa");
+    expect(await c).toBe("c");
+    await Promise.resolve();
+    await Promise.resolve();
+    // Profundidade devolvida e fila limpa: nada ficou preso pela exceção.
+    expect(roomLockStats("SALA-SYNC")).toBeNull();
   });
 
   it("uma operação síncrona também entra na fila e devolve o valor", async () => {
@@ -203,5 +219,96 @@ describe("withRoomLock: observação, limite de admissão e limpeza (P3-23-09)",
     await Promise.all(codes.flatMap(code => [1, 2, 3].map(() => withRoomLock(code, async () => { await tick(); }))));
     await tick();
     expect(codes.filter(code => roomLockPending(code))).toEqual([]);
+  });
+});
+
+describe("withRoomLock: operação que nunca termina e teto das internas (P3-23-21)", () => {
+  let undo: (() => void) | null = null;
+  afterEach(() => { undo?.(); undo = null; setRoomLockObserver({}); });
+
+  it("operação travada: a sala é dada como travada e avisada UMA vez, a trava NÃO é solta, e ao terminar tudo roda uma vez, na ordem", async () => {
+    undo = configureRoomLockForTests({ stuckMs: 30, slowMs: 10, warn: () => {} });
+    const events: string[] = [];
+    setRoomLockObserver({
+      onStuck: (code, label, _forMs, waiting) => events.push(`travou:${code}:${label}:${waiting}`),
+      onFree: (code, label) => events.push(`livre:${code}:${label}`),
+    });
+    const gate = manual();
+    const ran: string[] = [];
+    const stuck = withRoomLock("TRAVA", async () => { ran.push("travada:início"); await gate.done; ran.push("travada:fim"); }, { label: "play_card", essential: false });
+    const waiting = [1, 2].map(n => withRoomLock("TRAVA", async () => { ran.push(`espera-${n}`); }, { label: "call_truco", essential: false }));
+    // Dez vezes o tempo de aviso: nenhuma das que esperam roda, e o aviso saiu uma vez só.
+    await new Promise(resolve => setTimeout(resolve, 320));
+    expect(ran).toEqual(["travada:início"]);
+    expect(events).toEqual(["travou:TRAVA:play_card:2"]);
+    expect(roomLockStats("TRAVA")!.stuck).toBe(true);
+    expect(roomLockSummary().stuck).toBe(1);
+    expect(roomLockMetrics().totals.stuck).toBeGreaterThanOrEqual(1);
+    gate.finish();
+    await Promise.all([stuck, ...waiting]);
+    expect(ran).toEqual(["travada:início", "travada:fim", "espera-1", "espera-2"]);
+    expect(events).toEqual(["travou:TRAVA:play_card:2", "livre:TRAVA:play_card"]);
+    await tick();
+    expect(roomLockPending("TRAVA")).toBe(false);
+    expect(roomLockSummary().stuck).toBe(0);
+  });
+
+  it("operação travada que termina com erro: o aviso de sala livre sai, a próxima roda uma vez e o erro só chega a quem a pediu", async () => {
+    undo = configureRoomLockForTests({ stuckMs: 20, warn: () => {} });
+    const events: string[] = [];
+    setRoomLockObserver({ onStuck: code => events.push(`travou:${code}`), onFree: code => events.push(`livre:${code}`) });
+    const gate = manual();
+    const ran: string[] = [];
+    const stuck = withRoomLock("TRAVAERRO", async () => { await gate.done; }, { label: "game_over" });
+    const next = withRoomLock("TRAVAERRO", async () => { ran.push("seguinte"); }, { label: "play_card" });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    gate.fail(new Error("o banco respondeu com erro"));
+    await expect(stuck).rejects.toThrow("o banco respondeu com erro");
+    await next;
+    expect(ran).toEqual(["seguinte"]);
+    expect(events).toEqual(["travou:TRAVAERRO", "livre:TRAVAERRO"]);
+  });
+
+  it("um observador que lança não solta a trava nem derruba a operação", async () => {
+    undo = configureRoomLockForTests({ stuckMs: 15, warn: () => {} });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    setRoomLockObserver({ onStuck: () => { throw new Error("observador quebrado"); }, onFree: () => { throw new Error("observador quebrado"); } });
+    const gate = manual();
+    const op = withRoomLock("OBSQUEBRA", async () => { await gate.done; return "ok"; }, { label: "next_hand" });
+    await new Promise(resolve => setTimeout(resolve, 60));
+    gate.finish();
+    expect(await op).toBe("ok");
+    errors.mockRestore();
+  });
+
+  it("operação rápida: nada de travada, nenhum aviso", async () => {
+    undo = configureRoomLockForTests({ stuckMs: 40, warn: () => {} });
+    const events: string[] = [];
+    setRoomLockObserver({ onStuck: code => events.push(`travou:${code}`), onFree: code => events.push(`livre:${code}`) });
+    await withRoomLock("RAPIDA", async () => { await tick(); });
+    await new Promise(resolve => setTimeout(resolve, 80));
+    expect(events).toEqual([]);
+  });
+
+  it("teto das internas: além dele a operação é recusada sem rodar; a ação de jogador continua recusada pelo limite dela; outra sala não sente", async () => {
+    undo = configureRoomLockForTests({ maxQueue: 2, maxInternal: 4, warn: () => {} });
+    const gate = manual();
+    const ran: string[] = [];
+    const held = withRoomLock("TETO", async () => { await gate.done; ran.push("segura"); }, { label: "game_over" });
+    const internals = [1, 2, 3].map(n => withRoomLock("TETO", async () => { ran.push(`interna-${n}`); }, { label: "turn_timeout" }));
+    expect(roomLockStats("TETO")!.depth).toBe(4);
+    const refusedInternal = withRoomLock("TETO", async () => { ran.push("interna-recusada"); }, { label: "next_hand" });
+    await expect(refusedInternal).rejects.toBeInstanceOf(RoomBusyError);
+    await expect(refusedInternal).rejects.toThrow(/teto de operações internas|fila cheia \(4 operações\); "next_hand" recusada/);
+    const refusedPlayer = withRoomLock("TETO", async () => { ran.push("jogada-recusada"); }, { label: "play_card", essential: false });
+    await expect(refusedPlayer).rejects.toBeInstanceOf(RoomBusyError);
+    expect(roomLockStats("TETO")!.depth).toBe(4);
+    expect(roomLockMetrics().totals.rejectedInternal).toBeGreaterThanOrEqual(1);
+    expect(await withRoomLock("OUTRATETO", async () => "livre")).toBe("livre");
+    gate.finish();
+    await Promise.all([held, ...internals]);
+    expect(ran).toEqual(["segura", "interna-1", "interna-2", "interna-3"]);
+    await tick();
+    expect(roomLockPending("TETO")).toBe(false);
   });
 });

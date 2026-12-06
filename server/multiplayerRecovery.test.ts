@@ -49,7 +49,14 @@ describe("multiplayer recovery client contract", () => {
     expect(reconnectHandler).toContain("const alreadyHydrated = rooms.get(roomCode)");
     // Adota o snapshot persistido, mas só se for mais novo que o da memória (nunca regride a sala).
     expect(reconnectHandler).toContain("adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version })");
-    expect(reconnectHandler).toContain("persistRoomState(room, `reconnect:${role}`)");
+    // P2-23-16: a marca de retorno é gravada por um caminho só, comum à reconexão e à sincronização.
+    expect(reconnectHandler).toContain("recordReturn(room, role)");
+    const syncStart = server.indexOf('socket.on("sync_game_state"');
+    const syncHandler = server.slice(syncStart, server.indexOf('socket.on("disconnect"', syncStart));
+    expect(syncHandler).toContain("recordReturn(room, role)");
+    const recordStart = server.indexOf("async function recordReturn(");
+    expect(recordStart).toBeGreaterThan(-1);
+    expect(server.slice(recordStart, recordStart + 700)).toContain("persistRoomState(room, `reconnect:${role}`)");
 
     const disconnectStart = server.indexOf('socket.on("disconnect"');
     const disconnectHandler = server.slice(disconnectStart);

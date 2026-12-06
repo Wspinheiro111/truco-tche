@@ -166,6 +166,63 @@ describe.skipIf(!mysqlTestUrl)("reconexão e W.O. no 1×1 (MySQL real, sockets d
     expect(guest.events).not.toContain("opponent_disconnected");
   });
 
+  /** Segura a trava da mesa (como uma gravação lenta) até `release()`. */
+  function holdRoom(code: string) {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const holder = withRoomLock(code, () => held, { essential: true, label: "teste" });
+    return { release, holder };
+  }
+
+  it("candidato 16: quem cai enquanto a reconexão espera na fila não deixa assento morto, e o abandono perde por W.O. no prazo", async () => {
+    configureWalkoverForTests({ graceMs: 900, retryMs: 300 });
+    const { code, host, guest } = await openMatch();
+    const role = host.last().myRole;
+    await dropConnection(host);
+    const back = await connectAs(host.userId, host.userName);
+    const gate = holdRoom(code);
+    await sleep(50);
+    const refusedOrLost = back.client.timeout(3000).emitWithAck("reconnect_game", {}).catch(() => ({ lost: true }));
+    await sleep(150); // o pedido entrou na fila da mesa
+    const deadId = back.client.id;
+    back.client.close(); // a nova conexão cai antes de a reconexão rodar: o 'disconnect' dela não acha vínculo
+    await sleep(200);
+    gate.release();
+    await gate.holder;
+    await sleep(100);
+    await refusedOrLost;
+    const room = __rooms.get(code);
+    // O assento NÃO foi entregue ao socket morto e o prazo do abandono continua valendo.
+    expect(room?.playerMap[role]).not.toBe(deadId);
+    expect(guest.events).not.toContain("opponent_reconnected");
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline && !guest.events.includes("opponent_disconnected")) await sleep(50);
+    expect(guest.events).toContain("opponent_disconnected");
+    expect(await status(code)).toBe("finished");
+  });
+
+  it("candidato 16 (sincronização): o socket sentado cai com uma sincronização na fila; ela não cancela o prazo de abandono", async () => {
+    configureWalkoverForTests({ graceMs: 1200, retryMs: 300 });
+    const { code, host, guest } = await openMatch();
+    const role = host.last().myRole;
+    const gate = holdRoom(code);
+    await sleep(50);
+    host.client.emit("sync_game_state", { roomCode: code }); // a sondagem periódica, atrás da gravação lenta
+    await sleep(150);
+    host.client.close(); // o servidor percebe a queda e arma o prazo de abandono
+    await sleep(250);
+    gate.release();
+    await gate.holder;
+    await sleep(150); // a sincronização do socket morto roda agora
+    const room = __rooms.get(code);
+    expect(room?.disconnectedPlayers.has(role)).toBe(true);
+    expect(guest.events).not.toContain("opponent_reconnected");
+    const deadline = Date.now() + 6000;
+    while (Date.now() < deadline && !guest.events.includes("opponent_disconnected")) await sleep(50);
+    expect(guest.events).toContain("opponent_disconnected");
+    expect(await status(code)).toBe("finished");
+  });
+
   it("quem não volta perde por W.O.: o fim é gravado e só depois anunciado", async () => {
     configureWalkoverForTests({ graceMs: 500, retryMs: 300 });
     const { code, host, guest } = await openMatch();
