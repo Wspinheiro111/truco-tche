@@ -78,6 +78,9 @@ export function storedStateProblem(value: unknown, expected?: StoredKind, status
   for (const field of ["turnStartedAt", "turnTimeoutMs"] as const) {
     if (value[field] === undefined || value[field] === null) {
       if (CLOCKED_PHASES.has(value.phase)) return `${field} ausente numa partida em andamento`;
+      // P3-23-33 (rodada 7): fora da vez (espera e fim), só a AUSÊNCIA do campo é opcional (snapshots antigos sem
+      // o relógio). Nenhuma versão do motor grava o relógio como null: null explícito é recusado.
+      if (value[field] === null) return `${field} inválido`;
       continue;
     }
     if (typeof value[field] !== "number" || !Number.isFinite(value[field] as number) || (value[field] as number) <= 0) return `${field} inválido`;

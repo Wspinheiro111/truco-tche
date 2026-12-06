@@ -172,6 +172,35 @@ describe("P3-23-32: snapshot incompleto ou incoerente com a situação da linha 
   });
 });
 
+describe("P3-23-33: na espera e no fim, só a AUSÊNCIA do relógio é opcional; null é recusado", () => {
+  // As duas fases em que a vez não corre, no 1×1 e nas equipes, com a situação de linha que cada uma tem.
+  const cases = [
+    { label: "1×1 na espera", kind: "1v1" as const, status: "active", state: (): Any => clone(engine.createGameState(5)) },
+    { label: "1×1 encerrada", kind: "1v1" as const, status: "finished", state: (): Any => ({ ...clone(engine.dealHand(engine.createGameState(5), engine.makeDeckSeeded(5))), phase: "game_over", winner: "p1" }) },
+    { label: "equipes na espera", kind: "team" as const, status: "active", state: (): Any => clone(teamEngine.createTeamGameState("2v2", 5)) },
+    { label: "equipes encerrada", kind: "team" as const, status: "finished", state: (): Any => ({ ...clone(teamEngine.dealTeamHand(teamEngine.createTeamGameState("2v2", 5), engine.makeDeckSeeded(5))), phase: "game_over", winner: "A" }) },
+  ];
+
+  it.each(cases)("$label: campo ausente ou número positivo é aceito; null, zero, negativo e texto são recusados", ({ kind, status, state }) => {
+    for (const field of ["turnStartedAt", "turnTimeoutMs"]) {
+      const absent = state();
+      delete absent[field];
+      expect(storedStateProblem(absent, kind, status), `${field} ausente`).toBeNull();
+      expect(storedStateProblem({ ...state(), [field]: 30_000 }, kind, status), `${field} positivo`).toBeNull();
+      for (const bad of [null, 0, -1, "30000"]) {
+        expect(storedStateProblem({ ...state(), [field]: bad }, kind, status) ?? "aceito", `${field} = ${JSON.stringify(bad)}`).toMatch(new RegExp(`${field} inválido`));
+      }
+    }
+  });
+
+  it("o exemplo do parecer: null explícito nos dois campos, na espera e no fim", () => {
+    expect(storedStateProblem({ ...clone(engine.createGameState(5)), turnStartedAt: null, turnTimeoutMs: null }, "1v1", "active") ?? "aceito").toMatch(/turnStartedAt inválido/);
+    const over = { ...clone(engine.dealHand(engine.createGameState(5), engine.makeDeckSeeded(5))), phase: "game_over", winner: "p2" };
+    expect(storedStateProblem({ ...over, turnStartedAt: null }, "1v1", "finished") ?? "aceito").toMatch(/turnStartedAt inválido/);
+    expect(storedStateProblem({ ...over, turnTimeoutMs: null }, "1v1", "finished") ?? "aceito").toMatch(/turnTimeoutMs inválido/);
+  });
+});
+
 describe("P3-23-27: conteúdo sintaticamente válido, mas sem sentido de partida, é recusado", () => {
   const base = (): Any => clone(engine.dealHand(engine.createGameState(11), engine.makeDeckSeeded(11)));
   const teamBase = (mode: "2v2" | "3v3" = "2v2"): Any => clone(teamEngine.dealTeamHand(teamEngine.createTeamGameState(mode, 11), engine.makeDeckSeeded(11)));

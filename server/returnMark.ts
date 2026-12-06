@@ -25,11 +25,37 @@ export function returnGenerationOf(state: unknown, seat: Seat): number | undefin
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
 }
 
-/** Uma cópia do estado com a geração do assento trocada (as gerações do outro assento ficam). */
-export function withReturnGeneration<S extends object>(state: S, seat: Seat, generation: number): S {
+/**
+ * Uma cópia do estado com a geração do assento trocada (as gerações do outro assento ficam).
+ *
+ * `operation` (rodada 7): a identidade ÚNICA desta gravação de volta, gravada junto (`op.p1` / `op.p2`). Duas
+ * instâncias que gravam a volta do mesmo assento sobre a mesma versão produzem o mesmo estado e a mesma geração;
+ * sem a identidade, quem perdeu a resposta da gravação e relê o banco tomaria a linha da OUTRA instância como sua
+ * (a confirmação de uma resposta perdida compara o snapshot inteiro). Com ela, os dois snapshots nunca são iguais.
+ */
+export function withReturnGeneration<S extends object>(state: S, seat: Seat, generation: number, operation?: string): S {
   const meta = (state as Record<string, unknown>)[PRESENCE_KEY];
   const current = meta && typeof meta === "object" ? meta as Record<string, unknown> : {};
-  return { ...state, [PRESENCE_KEY]: { ...current, [seat]: generation } };
+  if (operation === undefined) return { ...state, [PRESENCE_KEY]: { ...current, [seat]: generation } };
+  const ops = current.op && typeof current.op === "object" ? current.op as Record<string, unknown> : {};
+  return { ...state, [PRESENCE_KEY]: { ...current, [seat]: generation, op: { ...ops, [seat]: operation } } };
+}
+
+/**
+ * P2-23-30, resíduo (rodada 7). Uma volta ainda pendente acha no banco uma geração maior do que a que ela
+ * conhecia ao começar (`base`): outra instância gravou uma volta depois. Ela deixa de gravar a própria?
+ *
+ * A ordem de GRAVAÇÃO não é a ordem da presença: uma volta mais velha pode chegar ao banco depois de uma mais
+ * nova, e vice-versa. O que diz qual é a mais velha é a conexão: se a conexão desta volta já CAIU nesta
+ * instância (`dropped`), a presença que ela provaria acabou antes da volta gravada pela outra instância, e essa
+ * volta mais nova já cancela todo prazo que a antiga cancelaria. Só então a antiga cede.
+ *
+ * Uma volta VIVA (a conexão segue no assento) nunca cede: a geração que a outra instância gravou pode ser
+ * justamente a volta antiga dela, anterior a uma queda que ela guarda, e só a gravação PRÓPRIA desta volta
+ * prova a presença para quem guarda o prazo.
+ */
+export function returnSupersededBy(input: { dropped: boolean; base: number; stored: number }): boolean {
+  return input.dropped && input.stored > input.base;
 }
 
 /**

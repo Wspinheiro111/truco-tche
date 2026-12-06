@@ -4,7 +4,7 @@
  */
 import { Server as HttpServer } from "http";
 import { Server, Socket } from "socket.io";
-import { randomInt } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
@@ -13,7 +13,7 @@ import {
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
-import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, withReturnGeneration } from "./returnMark";
+import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
@@ -105,10 +105,15 @@ interface RoomData {
   returnMarkedAt?: Map<Player, number>;
   /**
    * P2-23-30. A geração de retorno que a sala conhecia quando a volta PENDENTE (`returnPending`) começou.
-   * Se a sala passa a conhecer uma geração maior antes de gravá-la, outra instância gravou uma volta
-   * depois: a tarefa antiga desiste (nunca grava por cima de uma volta mais nova).
+   * Rodada 7: só uma volta cuja conexão já caiu (`returnDropped`) cede a uma geração maior gravada por outra
+   * instância; a volta viva grava e confirma a própria (ver `returnSupersededBy` em server/returnMark.ts).
    */
   returnBase?: Map<Player, number>;
+  /**
+   * P2-23-30, resíduo (rodada 7). A volta pendente cuja conexão CAIU nesta instância (papel -> a hora dela, a
+   * mesma chave de `returnPending`): é anterior à queda, e a ordem em que ela chega ao banco não muda isso.
+   */
+  returnDropped?: Map<Player, Date>;
   /** P2-23-30. As gerações de retorno que ESTA instância gravou (e confirmou), por papel. */
   ownReturnGens?: Map<Player, Set<number>>;
 }
@@ -664,7 +669,10 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   // tem CONFIRMADO (a gravação é por versão: a mesma versão nunca recebe duas gerações); a memória só passa a
   // ter a geração nova depois que a gravação deu certo.
   const returnGeneration = reconnectRole ? (returnGenerationOf(room.state, reconnectRole) ?? 0) + 1 : undefined;
-  const written = reconnectRole && returnGeneration !== undefined ? withReturnGeneration(room.state, reconnectRole, returnGeneration) : room.state;
+  // Rodada 7: cada gravação de volta leva uma identidade única no snapshot. A confirmação de uma resposta perdida
+  // (`writeLandedDespiteError`) compara o snapshot inteiro: sem ela, a volta igual (mesma versão, mesmo estado,
+  // mesma geração) gravada por OUTRA instância passaria por esta, e esta instância a contaria como sua.
+  const written = reconnectRole && returnGeneration !== undefined ? withReturnGeneration(room.state, reconnectRole, returnGeneration, randomUUID()) : room.state;
   const final = stateJsonWithResult(written, () => newOnlineResultObligation({
       kind: "1v1",
       winner: room.state!.winner!,
@@ -2814,6 +2822,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
                 gracePeriodMs: RECONNECT_GRACE_MS,
               });
 
+              // P2-23-30, resíduo (rodada 7): uma volta deste assento ainda pendente aqui é ANTERIOR a esta queda,
+              // chegue ela ao banco quando chegar. Ela continua tentando gravar (cancela prazos de quedas anteriores,
+              // P2-23-24), mas cede a uma volta gravada depois por outra instância (`recordReturn`).
+              const pendingReturn = room.returnPending?.get(player);
+              if (pendingReturn) (room.returnDropped ?? (room.returnDropped = new Map())).set(player, pendingReturn);
+
               // Schedule walkover after grace period
               armWalkover(io, room, player, userId, userName, Date.now());
               userToRoom.set(userId, roomCode); // keep mapping for reconnection
@@ -3785,15 +3799,21 @@ async function recordReturn(room: RoomData, role: Player, returnAt?: Date): Prom
   const at = returnAt ?? new Date();
   pending.set(role, at);
   if (returnAt === undefined || !base.has(role)) base.set(role, returnGenerationOf(room.state, role) ?? 0);
+  // Uma volta nova é de uma conexão viva: a marca de "conexão caída" de uma volta anterior não vale para ela.
+  if (returnAt === undefined) room.returnDropped?.delete(role);
+  const settle = () => {
+    if (pending.get(role) === at) { pending.delete(role); base.delete(role); }
+    if (room.returnDropped?.get(role) === at) room.returnDropped.delete(role);
+  };
   for (let attempt = 0; attempt < RETURN_MARK_ATTEMPTS; attempt++) {
-    if (!room.state || (room.state.phase as string) === "game_over") { pending.delete(role); base.delete(role); return false; }
-    // P2-23-30: uma gravação perdida adotou o banco, e o banco já tem uma volta MAIS NOVA deste assento (de outra
-    // instância): esta volta, mais velha, não grava por cima dela nem soma uma geração depois dela. A volta
-    // gravada pela outra instância é a que vale para quem espera o prazo.
-    if ((returnGenerationOf(room.state, role) ?? 0) > (base.get(role) ?? 0)) { pending.delete(role); base.delete(role); return true; }
+    if (!room.state || (room.state.phase as string) === "game_over") { settle(); return false; }
+    // P2-23-30, resíduo (rodada 7): o banco já tem uma geração maior que a que esta volta conhecia ao começar.
+    // A ordem de gravação não diz qual volta é a mais nova; a conexão diz. Só a volta cuja conexão já caiu aqui
+    // (anterior à queda) cede à volta gravada pela outra instância. A volta VIVA segue e grava a PRÓPRIA geração:
+    // a geração maior pode ser a volta antiga de quem guarda o prazo, que ele não conta como volta depois da queda.
+    if (returnSupersededBy({ dropped: room.returnDropped?.get(role) === at, base: base.get(role) ?? 0, stored: returnGenerationOf(room.state, role) ?? 0 })) { settle(); return true; }
     if (await persistRoomState(room, `reconnect:${role}`)) {
-      pending.delete(role);
-      base.delete(role);
+      settle();
       (room.returnMarkedAt ?? (room.returnMarkedAt = new Map())).set(role, at.getTime());
       return true;
     }

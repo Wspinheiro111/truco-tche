@@ -6,7 +6,7 @@
  * milissegundo, com a máquina disputada, e a partida nunca acabava.
  */
 import { describe, expect, it } from "vitest";
-import { isOwnEarlierReturn, otherReturnAfter, PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, withReturnGeneration } from "./returnMark";
+import { isOwnEarlierReturn, otherReturnAfter, PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 
 // A queda é aos 10,5 s (o segundo da queda é o 10).
 const dAt = 10_500;
@@ -100,5 +100,40 @@ describe("P2-23-30: a volta é decidida pela geração gravada, não pela proxim
     expect(returnGenerationOf({ phase: "playing" }, "p1")).toBeUndefined();
     for (const bad of [-1, 1.5, "2", null, Number.NaN]) expect(returnGenerationOf({ [PRESENCE_KEY]: { p1: bad } }, "p1")).toBeUndefined();
     expect(returnGenerationOf(null, "p1")).toBeUndefined();
+  });
+});
+
+/**
+ * P2-23-30, resíduo (rodada 7): a ordem de GRAVAÇÃO das voltas não é a ordem da presença. O caso do parecer, só com
+ * a regra: A tem uma volta antiga pendente, o jogador cai da A (prazo da A conhecendo a geração 0) e volta pela B.
+ */
+describe("rodada 7: uma volta pendente que acha uma geração maior no banco cede?", () => {
+  it("o exemplo do parecer: a tarefa antiga da A grava a geração 1 primeiro; a B (viva) NÃO cede e grava a 2; a A, no prazo, acha a 2", () => {
+    // Antes (rodada 6) a B cedia só por achar uma geração acima da sua base, e a A via só a própria geração 1.
+    expect(returnSupersededBy({ dropped: false, base: 0, stored: 1 })).toBe(false);
+    expect(returnCancelsWalkover({ active: true, markMs: 0, disconnectedAt: dAt, known: 0, stored: 1, own: [1] }), "sem a volta própria da B: W.O. indevido").toBe(false);
+    expect(returnCancelsWalkover({ active: true, markMs: 0, disconnectedAt: dAt, known: 0, stored: 2, own: [1] }), "com a volta própria da B: o W.O. é cancelado").toBe(true);
+  });
+
+  it("a ordem inversa: a B grava a 1 primeiro; a tarefa antiga da A (conexão já caída) cede, e uma queda nova na B continua valendo", () => {
+    expect(returnSupersededBy({ dropped: true, base: 0, stored: 1 })).toBe(true);
+    expect(returnCancelsWalkover({ active: true, markMs: 0, disconnectedAt: dAt, known: 1, stored: 1, own: [1] }), "o prazo da queda nova na B").toBe(false);
+  });
+
+  it("sem geração nova no banco, ninguém cede (a volta grava a sua)", () => {
+    expect(returnSupersededBy({ dropped: true, base: 2, stored: 2 })).toBe(false);
+    expect(returnSupersededBy({ dropped: false, base: 2, stored: 2 })).toBe(false);
+  });
+
+  it("a identidade única de cada gravação de volta fica no estado e não muda a geração", () => {
+    const fromA = withReturnGeneration({ phase: "playing" }, "p1", 1, "op-da-A");
+    const fromB = withReturnGeneration({ phase: "playing" }, "p1", 1, "op-da-B");
+    expect(returnGenerationOf(fromA, "p1")).toBe(1);
+    expect(returnGenerationOf(fromB, "p1")).toBe(1);
+    // Mesma versão, mesmo estado, mesma geração: os snapshots ainda são diferentes (a confirmação de uma resposta
+    // perdida compara o snapshot inteiro).
+    expect(JSON.stringify(fromA)).not.toBe(JSON.stringify(fromB));
+    const both = withReturnGeneration(fromA, "p2", 3, "op-p2");
+    expect(both[PRESENCE_KEY as keyof typeof both]).toEqual({ p1: 1, p2: 3, op: { p1: "op-da-A", p2: "op-p2" } });
   });
 });
