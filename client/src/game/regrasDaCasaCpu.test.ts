@@ -227,3 +227,106 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
     expect(g.TT_G.florChain).toEqual(["flor", "contra_flor"]);
   });
 });
+
+// P3-028-04: negociações inteiras como na mesa, sem mexer na vez nem em quem cantou por último e sem
+// descartar a resposta da IA. Você aperta os botões que a tela mostra (o onclick de verdade de cada
+// botão) e a IA responde pelo próprio temporizador.
+function press(g: Game, box: string, call: string) {
+  const html = g.html[box] ?? "";
+  const clicks = [...html.matchAll(/onclick="([^"]*)"/g)].map(m => m[1]);
+  const hit = clicks.find(c => c.startsWith(call));
+  expect(hit, `${box} sem o botão ${call}: ${clicks.join(" | ")}`).toBeTruthy();
+  g.run(hit!);
+}
+
+describe("P3-028-04: negociação completa contra o computador, alternando de verdade", () => {
+  it("você canta envido pelo painel; a IA com pontos aceita: 2 para quem tem mais", () => {
+    const g = game({ envPts: { hu: 20, ai: 31 } });
+    g.run("openEnvidoPick()"); press(g, "mep-btns", "humanEnvido('envido')"); g.flush();
+    expect(g.TT_G.envChain).toEqual(["envido"]);
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 2 });
+  });
+
+  it("você canta envido; a IA sem pontos recusa: 1 para você", () => {
+    const g = game({ envPts: { hu: 20, ai: 20 } });
+    g.run("openEnvidoPick()"); press(g, "mep-btns", "humanEnvido('envido')"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 1, ai: 0 });
+  });
+
+  it("envido seu, real envido da IA, falta envido sua e a IA aceita: a partida fecha na meta", () => {
+    const g = game({ score: { hu: 4, ai: 6 }, envPts: { hu: 33, ai: 29 } });
+    g.random = 0;
+    g.run("openEnvidoPick()"); press(g, "mep-btns", "humanEnvido('envido')"); g.flush();
+    expect(g.TT_G).toMatchObject({ envChain: ["envido", "real_envido"], turn: "hu", lastEnvChal: "ai", envBet: 5 });
+    expect(g.html["me-btns"]).not.toContain("humanCounter('envido2')");
+    press(g, "me-btns", "humanCounter('falta_envido')"); g.flush();
+    expect(g.TT_G.envChain).toEqual(["envido", "real_envido", "falta_envido"]);
+    expect(g.TT_G.score.hu).toBe(12);
+    expect(g.ended).toBe("hu");
+  });
+
+  it("envido seu, real envido da IA e você corre: 2 para a IA (o envido já aceito)", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    g.random = 0;
+    g.run("openEnvidoPick()"); press(g, "mep-btns", "humanEnvido('envido')"); g.flush();
+    press(g, "me-btns", "resolveEnvido(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 2 });
+  });
+
+  it("a IA canta envido, você sobe para envido-envido e ela aceita: 4", () => {
+    const g = game({ envPts: { hu: 31, ai: 27 } });
+    g.run("aiCallEnvido()"); press(g, "me-btns", "humanCounter('envido2')"); g.flush();
+    expect(g.TT_G.envChain).toEqual(["envido", "envido2"]);
+    expect(g.TT_G.score).toEqual({ hu: 4, ai: 0 });
+  });
+
+  it("envido da IA, envido-envido seu, real da IA, falta sua: a IA aceita e perde a partida", () => {
+    const g = game({ score: { hu: 7, ai: 3 }, envPts: { hu: 31, ai: 29 } });
+    g.random = 0;
+    g.run("aiCallEnvido()"); press(g, "me-btns", "humanCounter('envido2')"); g.flush();
+    expect(g.TT_G).toMatchObject({ envChain: ["envido", "envido2", "real_envido"], turn: "hu", envBet: 5 });
+    press(g, "me-btns", "humanCounter('falta_envido')"); g.flush();
+    expect(g.TT_G.envChain).toEqual(["envido", "envido2", "real_envido", "falta_envido"]);
+    expect(g.TT_G.score).toEqual({ hu: 12, ai: 3 });
+    expect(g.ended).toBe("hu");
+  });
+
+  it("envido da IA, envido-envido seu, real da IA e você corre: 4 para a IA", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    g.random = 0;
+    g.run("aiCallEnvido()"); press(g, "me-btns", "humanCounter('envido2')"); g.flush();
+    press(g, "me-btns", "resolveEnvido(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 4 });
+  });
+
+  it("flor sua, contra flor da IA, contra flor e o resto sua: a IA aceita e a partida fecha na meta", () => {
+    const g = game({ score: { hu: 2, ai: 9 }, hFlor: { hu: true, ai: true }, envPts: { hu: 37, ai: 36 } });
+    g.random = 0;
+    g.run("humanFlor('flor')"); g.flush();
+    expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor"], florChal: "ai", turn: "hu", flBet: 6 });
+    expect(g.html["mf-btns"]).not.toContain("humanFlor('contra_flor')");
+    press(g, "mf-btns", "humanFlor('contra_flor_resto')"); g.flush();
+    expect(g.TT_G.florChain).toEqual(["flor", "contra_flor", "contra_flor_resto"]);
+    expect(g.TT_G.score).toEqual({ hu: 12, ai: 9 });
+    expect(g.ended).toBe("hu");
+  });
+
+  it("flor da IA, contra flor sua, contra flor e o resto da IA e você não quer: 6 para a IA", () => {
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
+    g.run("aiCallFlor()");
+    g.random = 0;
+    press(g, "mf-btns", "humanFlor('contra_flor')"); g.flush();
+    expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor", "contra_flor_resto"], florChal: "ai", turn: "hu" });
+    expect(g.html["mf-btns"]).not.toContain("humanFlor(");
+    press(g, "mf-btns", "resolveFlor(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 6 });
+  });
+
+  it("flor da IA e você sem flor: nenhum aumento no painel e a flor é da IA (3)", () => {
+    const g = game({ hFlor: { hu: false, ai: true }, envPts: { hu: 33, ai: 21 } });
+    g.run("aiCallFlor()");
+    expect(g.html["mf-btns"]).not.toContain("humanFlor(");
+    press(g, "mf-btns", "resolveFlor(true)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+  });
+});

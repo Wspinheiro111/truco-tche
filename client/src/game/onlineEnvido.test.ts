@@ -455,3 +455,70 @@ describe("Voltar ao Lobby", () => {
     expect(html).not.toContain("show('online-lobby')");
   });
 });
+
+// PR #28, rodada 3 (P2-028-05 e P2-028-06): o painel da Flor online mostra a Contra-Flor a quem tem flor, e
+// na volta da negociação usa o estado que acabou de chegar (o sioGameState ainda é o de antes da queda).
+describe("painel da Flor online: aumento de quem tem flor e volta da negociação", () => {
+  const florState = (myRole: string, extra: Record<string, unknown> = {}) => myState({
+    myRole, turn: myRole, phase: "flor_neg", florChain: ["flor"], florBet: 3, florCaller: "p1",
+    names: { p1: "William" }, hasFlor: { [myRole]: true }, ...extra,
+  });
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(m => m[1].trim());
+
+  for (const [mode, role, extra] of [["2×2", "p4", { isTeamGame: true }], ["3×3", "p6", { isTeamGame: true }], ["1×1", "p2", {}]] as const) {
+    it(`${mode}: quem tem flor recebe a Flor com a Contra-Flor; quem não tem, sem aumento`, () => {
+      const withFlor = load(florState(role, extra));
+      withFlor.call("showOnlineFlorModal", { action: "flor", bet: 3, callerName: "William" });
+      expect(buttons(withFlor.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+      const without = load(florState(role, { ...extra, hasFlor: {} }));
+      without.call("showOnlineFlorModal", { action: "flor", bet: 3, callerName: "William" });
+      expect(buttons(without.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Não quero"]);
+    });
+
+    it(`${mode}: na volta da negociação, a Contra-Flor sai do estado que chegou, não do antigo`, () => {
+      // Estado antigo na página (outra mão, sem flor) e o estado novo, com flor, chegando agora.
+      const h = load(florState(role, { ...extra, hasFlor: {}, phase: "playing" }));
+      h.call("restorePendingOnlineNegotiation", florState(role, extra));
+      expect(buttons(h.nodes.get("m-online-flor")!.html)).toContain("Contra-Flor");
+    });
+
+    it(`${mode}: painel velho aberto sem a Contra-Flor dá lugar ao atual, sem duplicar`, () => {
+      const h = load(florState(role, { ...extra, hasFlor: {} }));
+      h.call("showOnlineFlorModal", { action: "flor", bet: 3, callerName: "William" });
+      const stale = h.nodes.get("m-online-flor")!;
+      expect(buttons(stale.html)).not.toContain("Contra-Flor");
+      h.call("restorePendingOnlineNegotiation", florState(role, extra));
+      const now = h.nodes.get("m-online-flor")!;
+      expect(stale.removed).toBe(true);
+      expect(now).not.toBe(stale);
+      expect(buttons(now.html)).toContain("Contra-Flor");
+      expect(h.inserted.filter(html => html.includes('id="m-online-flor"'))).toHaveLength(2);
+    });
+
+    it(`${mode}: painel que já mostra o aumento certo fica o mesmo`, () => {
+      const h = load(florState(role, extra));
+      h.call("restorePendingOnlineNegotiation", florState(role, extra));
+      const open = h.nodes.get("m-online-flor")!;
+      h.call("restorePendingOnlineNegotiation", florState(role, extra));
+      expect(h.nodes.get("m-online-flor")).toBe(open);
+      expect(open.removed).toBe(false);
+    });
+  }
+
+  it("Contra-Flor recebida por quem tem flor: só a Contra-Flor e o Resto, e nada depois do resto", () => {
+    const h = load(florState("p1", { isTeamGame: true, florChain: ["flor", "contra_flor"], florBet: 6, florCaller: "p4" }));
+    h.call("showOnlineFlorModal", { action: "contra_flor", bet: 6, callerName: "Peão" });
+    expect(buttons(h.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor e o Resto", "Não quero"]);
+    const resto = load(florState("p4", { isTeamGame: true, florChain: ["flor", "contra_flor", "contra_flor_resto"], florBet: 24 }));
+    resto.call("showOnlineFlorModal", { action: "contra_flor_resto", bet: 24, callerName: "William" });
+    const html = resto.nodes.get("m-online-flor")!.html;
+    expect(buttons(html)).toEqual(["Quero", "Não quero"]);
+    expect(html).toContain("Vale a partida");
+  });
+
+  it("vez de outro jogador: a volta da negociação não abre o painel", () => {
+    const h = load(null);
+    h.call("restorePendingOnlineNegotiation", florState("p2", { isTeamGame: true, turn: "p4" }));
+    expect(h.nodes.get("m-online-flor")).toBeUndefined();
+  });
+});

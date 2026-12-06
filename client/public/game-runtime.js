@@ -6363,12 +6363,13 @@ function restorePendingOnlineNegotiation(state) {
     if (open && !state.isTeamGame && open.dataset.sig !== onlineEnvidoSignature(envido, state)) open.remove();
     if (!document.getElementById('m-online-envido')) showOnlineEnvidoModal(envido, state);
   }
-  if (state.phase === 'flor_neg' && !document.getElementById('m-online-flor')) {
+  if (state.phase === 'flor_neg') {
+    // Com o estado que acabou de chegar: o painel aberto de antes fica só se mostrar os mesmos aumentos.
     showOnlineFlorModal({
       action: (state.florChain || []).slice(-1)[0] || 'flor',
       bet: state.florBet,
       callerName: callerName(state.florCaller),
-    });
+    }, state);
   }
 }
 
@@ -9456,12 +9457,20 @@ function onlineEnvidoLineFor(reveal, data, youLeft) {
   return same ? reveal.text : '';
 }
 
-function showOnlineFlorModal(data) {
+// O estado vem explícito na volta à mesa (o sioGameState ainda é o de antes da queda), como no Envido.
+function showOnlineFlorModal(data, state = sioGameState) {
   const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
-  const hasFlor = sioGameState?.hasFlor?.[sioGameState.myRole];
+  const hasFlor = state?.hasFlor?.[state.myRole];
   const raise = hasFlor && data.action === 'flor' ? { event: 'call_flor', action: 'contra_flor', label: 'Contra-Flor' } :
     hasFlor && data.action === 'contra_flor' ? { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
+  // Um painel aberto com o mesmo canto, mas sem o aumento que este jogador pode fazer (ou com um que
+  // ele não pode), dá lugar ao atual.
+  const raises = raise ? raise.action : '';
+  const open = document.getElementById('m-online-flor');
+  if (open && open.dataset.action === data.action && (open.dataset.raises || '') !== raises) open.remove();
   showOnlineSideBid('flor', title, data, raise ? [raise] : []);
+  const shown = document.getElementById('m-online-flor');
+  if (shown) shown.dataset.raises = raises;
 }
 
 function showOnlineSideBid(kind, title, data, raises = [], envido = null) {
