@@ -778,7 +778,11 @@ describe("última partida", () => {
       expect(code).toMatch(
         /if\(TT_G\.lastEnvChal==='hu'&&last==='real_envido'&&[^{]*\)\{TT_G\.envChain\.push\('falta_envido'\);TT_G\.envBet=falta;/,
       );
-      expect(code).toContain("function humanEnvido(action){if(TT_G.lastEnvChal==='hu')return;");
+      // PR #23 (rodada 3, P2-23-12): humanEnvido valida onde o Envido é oferecido antes de qualquer efeito; a trava
+      // "nunca duas vezes seguidas" (`lastEnvChal==='hu'`) continua na abertura da função, agora junto das demais.
+      expect(code).toContain(
+        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;",
+      );
       expect(code).toContain("if(TT_G.lastEnvChal==='ai'){if(lastCall==='envido'){");
       expect(code).toContain("}else if(lastCall==='real_envido'){");
       expect([...code.matchAll(/humanCounter\('(\w+)'\)/g)].map(match => match[1])).toEqual([
@@ -840,6 +844,11 @@ describe("última partida", () => {
         ["!TT_G)", 2],
         ["const prevGame=TT_G;", 1],
         ["if(TT_G!==prevGame)", 1],
+        // PR #23 (24ead04): `guardedTimeout` guarda a partida em que o temporizador foi marcado e só age se ainda for a mesma partida, a
+        // mesma mão e a mesma geração (`_gen`). O apelido local `G` só é lido para `G.handNo` e `G._gen`; nada grava por ele (o texto
+        // inteiro da função é conferido no teste dos temporizadores).
+        ["const G=TT_G,hand=G.handNo,gen=G._gen;", 1],
+        ["if(TT_G!==G||", 1],
       ];
       let rest = game;
       for (const [needle, times] of known) {
@@ -861,9 +870,9 @@ describe("última partida", () => {
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
-        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "envPts", "hFlor",
+        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]);
+      ]); // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
@@ -948,9 +957,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     const { ".prop": fields, ...bare } = contexts.TT_G;
     expect(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gravar um campo) pode aparecer à vontade
     expect(bare).toEqual({
-      BinaryExpression: 5, // `TT_G = {...}` na abertura, três `TT_G && ...` e `TT_G !== prevGame`
+      BinaryExpression: 6, // `TT_G = {...}` na abertura, três `TT_G && ...`, `TT_G !== prevGame` e (PR #23) `TT_G !== G` em guardedTimeout
       PrefixUnaryExpression: 2, // `!TT_G`
-      VariableDeclaration: 2, // `let TT_G = {}` e `const prevGame = TT_G`
+      VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
     expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 17 }); // uma desestruturação e dezessete leituras
@@ -1007,6 +1016,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     const objectCalls: Record<string, number> = {};
     const timerKinds: Record<string, number> = {};
     const timerFunctions = new Set<string>();
+    let guardWrapperTimers = 0;
     const mentions: string[] = [];
     walk(engine, node => {
       if (ts.isElementAccessExpression(node)) {
@@ -1021,7 +1031,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
           const first = node.arguments[0] ? (accessPath(node.arguments[0]) ?? ts.SyntaxKind[node.arguments[0].kind]) : "";
           objectCalls[`${callee}(${first})`] = (objectCalls[`${callee}(${first})`] ?? 0) + 1;
         }
-        if (callee === "setTimeout" || callee === "setInterval" || callee === "window.setTimeout" || callee === "window.setInterval") {
+        // PR #23: `guardedTimeout(fn, ms)` marca o temporizador preso à partida e à mão. Os temporizadores do jogo passam por ele e valem
+        // como `setTimeout(fn, ms)` na conta; o `setTimeout` de dentro dele (um só) não entra, porque só chama `fn` depois de conferir.
+        const insideGuard = (() => { for (let up = node.parent; up; up = up.parent) if (ts.isFunctionDeclaration(up) && up.name?.text === "guardedTimeout") return true; return false; })();
+        if (insideGuard && callee === "setTimeout") guardWrapperTimers++;
+        else if (callee === "guardedTimeout" || callee === "setTimeout" || callee === "setInterval" || callee === "window.setTimeout" || callee === "window.setInterval") {
           const first = node.arguments[0] ? unwrap(node.arguments[0]) : undefined;
           const kind = first ? ts.SyntaxKind[first.kind] : "nenhum";
           timerKinds[kind] = (timerKinds[kind] ?? 0) + 1;
@@ -1044,6 +1058,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 44 });
+    // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporizadores, as mesmas funções): passaram a ser marcados por guardedTimeout.
+    expect(guardWrapperTimers).toBe(1);
+    expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo,gen=G._gen;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;fn();},ms);}");
     expect([...timerFunctions].sort()).toEqual([
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
       "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "ensureSocket", "loadAdminMonitoring",
@@ -1149,7 +1166,10 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "function saveGameState(){if(TT_G.phase==='game_over'||!TT_G.char)return;try{localStorage.setItem('truco_save',JSON.stringify({G,ts:Date.now()}));}catch(e){}}",
     );
     const savedContexts = contextsOf(engine, ["G", "savedG"]);
-    expect(savedContexts.G).toEqual({ BindingElement: 1, ShorthandPropertyAssignment: 1, SpreadAssignment: 1 }); // a leitura em `{G:savedG}`, o `{G,ts}` do salvamento e `{...G}` num autoteste de administrador
+    // a leitura em `{G:savedG}`, o `{G,ts}` do salvamento e `{...G}` num autoteste de administrador; e (PR #23) o apelido local de
+    // guardedTimeout: a declaração `const G = TT_G`, `TT_G !== G` e as duas leituras `G.handNo` e `G._gen`. Esta conta junta todo `G`
+    // do arquivo; quem resolve pelo escopo é a lista de nomes sem declaração, que continua com o `G` solto em saveGameState e simHand.
+    expect(savedContexts.G).toEqual({ ".prop": 2, BindingElement: 1, BinaryExpression: 1, ShorthandPropertyAssignment: 1, SpreadAssignment: 1, VariableDeclaration: 1 });
     expect(savedContexts.savedG).toEqual({ ".prop": 3, BindingElement: 1, VariableDeclaration: 1, "argumento de Object.assign": 1 }); // `{G: savedG}` e o `Object.assign`, mais um `savedG` do mesmo autoteste
     // O estado de quem assiste entra como chegou: `data.state` aparece uma só vez, direto no `Object.assign`.
     const dataState: ts.Node[] = [];
@@ -1348,7 +1368,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect([...undeclared].sort()).toEqual([
       // do navegador e da linguagem
       "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON", "Map", "Math", "Notification", "Number", "Object", "Promise", "Set",
-      "SpeechSynthesisUtterance", "String", "SyntaxError", "TextEncoder", "TypeError", "URL", "URLSearchParams", "Uint8Array", "btoa", "clearInterval",
+      "SpeechSynthesisUtterance", "String", "Symbol", "SyntaxError", "TextEncoder", "TypeError", "URL", "URLSearchParams", "Uint8Array", "btoa", "clearInterval",
       "clearTimeout", "confirm", "console", "crypto", "document", "encodeURIComponent", "fetch", "innerHeight", "innerWidth", "localStorage",
       "navigator", "parseInt", "prompt", "queueMicrotask", "requestAnimationFrame", "sessionStorage", "setInterval", "setTimeout", "undefined", "window",
       // do navegador, escondidos pela conta achatada por um `const` de mesmo nome em outra função (rodada 5): `alert` em
@@ -1372,6 +1392,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Onde o `G` solto é lido: o salvamento da partida (`{G,ts:...}`) e o autoteste de administrador (`{...G}`, em simHand, dentro de
     // runTests). Um `G` declarado dentro de outra função (um apelido local, por exemplo) não entra aqui nem tira estes dois daqui.
     expect(free.get("G")).toEqual(["saveGameState", "simHand"]);
+    // `Symbol` entra na lista de globais da linguagem porque o PR #23 dá a cada mão uma geração (`_gen: Symbol('mao')` em deal e
+    // `Symbol('restaurada')` na partida salva). O `G` solto continua listado, nos mesmos dois lugares: o `const G` de guardedTimeout
+    // é local e não o esconde (era o defeito da conta achatada, P3-20-07).
+    // Rodada 3 do #23 (P2-23-06): `markAction` renova a geração a cada decisão aceita dentro da mão (`Symbol(kind)`).
+    expect(free.get("Symbol")).toEqual(["checkSavedGame", "deal", "markAction"]);
   });
 
   it("controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto", () => {

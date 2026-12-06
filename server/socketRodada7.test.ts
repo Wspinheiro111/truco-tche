@@ -101,7 +101,10 @@ describe("1×1 entre instâncias: servidor", () => {
 
 describe("1×1 entre instâncias: cliente", () => {
   it("pede a mesa que ocupa ao sincronizar, para receber o fim gravado por outra instância", () => {
-    expect(client).toContain("sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => {});");
+    // P3-23-20: o pedido continua nomeando a mesa; o cliente só registra o pedido para saber que a
+    // resposta é dele (uma sincronização que nomeia a mesa nunca troca a mesa ativa).
+    expect(client).toContain("const request = beginOnlineTableRequest('sync', sioRoom || null);");
+    expect(client).toContain("sio.emit('sync_game_state', { roomCode: sioRoom || undefined, requestId: request.id }, () => endOnlineTableRequest(request));");
   });
 
   it("lê o resultado com o papel da mesa que acabou, não o da mesa em que o jogador está agora", () => {
@@ -117,7 +120,7 @@ describe("1×1 entre instâncias: cliente", () => {
 
   it("fecha a mesa anterior antes de sentar na próxima do campeonato", () => {
     const enter = between(client, "function enterTournamentMatch(data) {", "function stopTournamentMatchMonitor()");
-    const close = enter.indexOf("sio.emit('sync_game_state', { roomCode: sioRoom }");
+    const close = enter.indexOf("sio.emit('sync_game_state', { roomCode: sioRoom, requestId: closing.id }");
     const seat = enter.indexOf("const takeSeat = () => {");
     expect(close).toBeGreaterThan(-1);
     expect(close).toBeLessThan(seat);

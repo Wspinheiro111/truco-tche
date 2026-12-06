@@ -47,16 +47,36 @@ describe("multiplayer recovery client contract", () => {
     const reconnectHandler = server.slice(reconnectStart, reconnectEnd);
 
     expect(reconnectHandler).toContain("const alreadyHydrated = rooms.get(roomCode)");
-    expect(reconnectHandler).toContain("room.state = JSON.parse(snapshot.stateJson) as GameState");
-    expect(reconnectHandler).toContain("room.snapshotVersion = snapshot.version");
-    expect(reconnectHandler).toContain("persistRoomState(room, `reconnect:${role}`)");
+    // Adota o snapshot persistido, mas só se for mais novo que o da memória (nunca regride a sala).
+    expect(reconnectHandler).toContain("adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version })");
+    // P2-23-16: a marca de retorno é gravada por um caminho só, comum à reconexão e à sincronização.
+    expect(reconnectHandler).toContain("recordReturnOrRetry(io, room, role)");
+    const syncStart = server.indexOf('socket.on("sync_game_state"');
+    const syncHandler = server.slice(syncStart, server.indexOf('socket.on("disconnect"', syncStart));
+    expect(syncHandler).toContain("recordReturnOrRetry(io, room, role)");
+    const recordStart = server.indexOf("async function recordReturn(");
+    expect(recordStart).toBeGreaterThan(-1);
+    // Rodada 6 (P2-23-30): a função cresceu (a volta superada por outra instância é abandonada antes de gravar);
+    // a busca vai até o fim da função, não até um número fixo de caracteres.
+    expect(server.slice(recordStart, server.indexOf("\n}\n", recordStart))).toContain("persistRoomState(room, `reconnect:${role}`)");
 
     const disconnectStart = server.indexOf('socket.on("disconnect"');
     const disconnectHandler = server.slice(disconnectStart);
     expect(server).toContain("player1ReconnectedAt");
     expect(server).toContain("player2ReconnectedAt");
-    expect(disconnectHandler).toContain("const disconnectedAt = Date.now()");
-    expect(disconnectHandler).toContain('player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt');
-    expect(disconnectHandler).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
+    // O prazo de reconexão é armado por armWalkover (rodada 3): a queda marca o instante e o prazo
+    // confere a retomada gravada por outra instância contra esse instante.
+    expect(disconnectHandler).toContain("armWalkover(io, room, player, userId, userName, Date.now())");
+    const walkoverStart = server.indexOf("function armWalkover(");
+    const walkoverHandler = server.slice(walkoverStart, server.indexOf("async function endOnlineGame", walkoverStart));
+    expect(walkoverStart).toBeGreaterThan(-1);
+    expect(walkoverHandler).toContain('player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt');
+    // Rodada 5 (P2-23-24): a decisão "a marca gravada prova uma volta depois da queda?" saiu do armWalkover
+    // para server/returnMark.ts (testada com milissegundos escolhidos em returnMark.test.ts). O armWalkover a
+    // chama com a marca lida do banco e o instante da queda, e a regra do segundo continua conferida aqui.
+    expect(walkoverHandler).toContain("returnCancelsWalkover({");
+    expect(walkoverHandler).toContain("disconnectedAt,");
+    const returnMark = readFileSync(resolve(process.cwd(), "server/returnMark.ts"), "utf8");
+    expect(returnMark).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
   });
 });

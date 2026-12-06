@@ -29,6 +29,126 @@ var trpcQuery = async function(path, input) {
 };
 var sioConnected = false;
 var sioRoom = '';
+/** A mesa que este cliente assiste como espectador (P3-23-08). */
+var sioSpectating = null;
+/**
+ * P3-23-08. A mesa ativa (sioRoom) é a autoridade para tudo o que chega da partida: um evento
+ * com o código de outra mesa (uma mesa deixada, o jogo anterior do campeonato, um atraso da
+ * rede) não mexe na tela, no estado, nos modais nem na voz. Versões só se comparam dentro da
+ * mesma mesa. Sem roomCode no evento (servidor antigo) ou sem mesa ativa, passa como antes.
+ */
+function fromOtherOnlineTable(data) {
+  const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
+  return !!(eventRoom && sioRoom && eventRoom !== String(sioRoom));
+}
+/**
+ * P3-23-20. Os eventos de início, de espera e de entrada de adversário só valem para uma mesa
+ * deste cliente: a ativa (sioRoom) ou uma que ele pediu e ainda não recebeu estado (a mesa
+ * presencial que criou ou cujo convite aceitou). Com sioRoom vazio nada entra por acaso: um
+ * atraso de uma mesa deixada não a revive nem troca a tela.
+ */
+var expectedOnlineTables = new Map();
+var EXPECTED_TABLE_TTL_MS = 20 * 60 * 1000;
+function expectOnlineTable(code) {
+  if (!code) return;
+  const key = String(code).toUpperCase();
+  expectedOnlineTables.delete(key);
+  expectedOnlineTables.set(key, Date.now());
+  while (expectedOnlineTables.size > 4) expectedOnlineTables.delete(expectedOnlineTables.keys().next().value);
+}
+function forgetExpectedOnlineTable(code) {
+  if (code) expectedOnlineTables.delete(String(code).toUpperCase());
+}
+function isExpectedOnlineTable(code) {
+  const key = String(code).toUpperCase();
+  const at = expectedOnlineTables.get(key);
+  if (at === undefined) return false;
+  if (Date.now() - at > EXPECTED_TABLE_TTL_MS) { expectedOnlineTables.delete(key); return false; }
+  return true;
+}
+/** O código é o da mesa ativa ou o de uma pedida. Sem código (servidor antigo) só vale com mesa ativa. */
+function isMyOnlineTable(code) {
+  if (!code) return !!sioRoom;
+  const eventRoom = String(code);
+  return (!!sioRoom && eventRoom === String(sioRoom)) || isExpectedOnlineTable(eventRoom);
+}
+/**
+ * Pedidos deste cliente em que o servidor decide a mesa (reconexão, ou sincronização sem mesa
+ * nomeada): só a resposta a um deles pode trocar a mesa ativa. Uma sincronização que nomeia a
+ * mesa (a periódica) nunca troca; a resposta atrasada dela, depois de o cliente mudar de mesa,
+ * não faz a mesa antiga voltar. O pedido termina quando o servidor responde (o estado sempre
+ * chega antes da resposta), quando a conexão cai ou depois de 15 s.
+ */
+var onlineTableRequests = new Set();
+var TABLE_REQUEST_TTL_MS = 15 * 1000;
+/**
+ * P3-23-28. Cada pedido tem um número (`id`, que vai ao servidor e volta no estado de resposta) e a
+ * geração da navegação em que nasceu. A geração sobe quando a mesa ativa muda de verdade (entrou em
+ * outra, saiu, nova partida): um pedido de uma navegação anterior não autoriza mais nenhuma troca de
+ * mesa, e uma resposta atrasada não é aceita só porque OUTRO pedido, mais novo, ainda está aberto:
+ * a resposta tem de trazer o número de um pedido que ainda vale.
+ */
+var onlineNavigationGen = 0;
+var onlineNavigationRoom = null;
+var onlineRequestSeq = 0;
+function trackOnlineNavigation() {
+  const current = sioRoom ? String(sioRoom) : null;
+  if (current === onlineNavigationRoom) return;
+  onlineNavigationRoom = current;
+  onlineNavigationGen += 1;
+}
+function beginOnlineTableRequest(kind, room) {
+  onlineRequestSeq += 1;
+  const token = { id: 'r' + onlineRequestSeq + '-' + Date.now().toString(36), kind, room: room ? String(room) : null, at: Date.now(), gen: onlineNavigationGen };
+  onlineTableRequests.add(token);
+  return token;
+}
+function endOnlineTableRequest(token) {
+  onlineTableRequests.delete(token);
+}
+/**
+ * P2-23-31. O estado de resposta chega ANTES do callback do mesmo pedido e, se o servidor pôs o jogador
+ * noutra mesa, já mudou a navegação (geração nova). Isso não pode invalidar o próprio pedido: a mudança
+ * foi a resposta dele. O pedido guarda a geração e a mesa em que a resposta dele o deixou.
+ * `genBefore` é a geração de antes dessa mudança: só os pedidos daquela navegação contam (um pedido de
+ * uma navegação anterior, A→B→A, nunca é dado como respondido). Sem número no estado (servidor antigo),
+ * vale para os pedidos daquela navegação.
+ */
+function noteOnlineRequestAnswered(requestId, room, genBefore) {
+  if (!room) return;
+  for (const token of onlineTableRequests) {
+    if (token.gen !== genBefore) continue;
+    if (requestId && token.id !== String(requestId)) continue;
+    token.answeredGen = onlineNavigationGen;
+    token.answeredRoom = String(room);
+  }
+}
+/**
+ * P2-23-31. O callback de um pedido pode mexer na mesa, no papel, na partida ativa ou na tela? Só se a
+ * navegação não mudou desde o pedido, ou se a única mudança foi a resposta dele para esta mesma mesa.
+ * Uma saída definitiva, outra mesa, uma partida nova ou um pedido mais novo que já trocou a mesa
+ * deixam o callback antigo sem efeito.
+ */
+function onlineRequestStillValid(token, room) {
+  if (!token) return false;
+  if (token.gen === onlineNavigationGen) return true;
+  return token.answeredGen === onlineNavigationGen && !!room && token.answeredRoom === String(room);
+}
+/**
+ * A resposta (`requestId`, o que o servidor devolveu no estado) pode trocar a mesa ativa? Só se
+ * for a resposta a um pedido DESTA navegação em que o servidor escolhe a mesa. Sem `requestId`
+ * (servidor antigo, que não o devolve) vale qualquer pedido assim desta navegação.
+ */
+function mayChooseOnlineTable(requestId) {
+  const now = Date.now();
+  for (const token of Array.from(onlineTableRequests)) {
+    if (now - token.at > TABLE_REQUEST_TTL_MS) { onlineTableRequests.delete(token); continue; }
+    if (token.gen !== onlineNavigationGen) continue;
+    if (requestId && token.id !== String(requestId)) continue;
+    if (token.kind === 'reconnect' || !token.room) return true;
+  }
+  return false;
+}
 var sioRole = '';
 var sioOpponentName = '';
 var sioMyName = '';
@@ -116,13 +236,13 @@ function applyNetMove(data){
     closeModal('m-truco');
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
-    if(nt==='ai')setTimeout(()=>aiPlay(pickCard()),900);
+    if(nt==='ai')guardedTimeout(()=>aiPlay(pickCard()),900);
   }else if(data.action==='refuse_truco'){
     closeModal('m-truco');
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     renderScores();toast(`Adversário correu! Você +${pts} 🏆`,'win');
     if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
-    setTimeout(deal,1200);
+    guardedTimeout(deal,1200);
   }else if(data.action==='accept_envido'){
     resolveEnvido(true);
   }else if(data.action==='refuse_envido'){
@@ -135,9 +255,10 @@ function applyNetMove(data){
 // ══ FUNÇÕES AUXILIARES CONSOLIDADAS ══
 
 function aiPlay(card){
-  if(!card||!TT_G.aiHand.length)return;
+  if(!card||!TT_G.aiHand.length||stepPending())return;
   // REGRA: nunca jogar 2 cartas na mesma rodada
   if(TT_G.table.some(t=>t.player==='ai'))return;
+  markAction('jogada-ia');
   SFX.card();
   const bks=document.getElementById('ai-bks');
   if(bks&&bks.children[0])bks.children[0].classList.add('fly');
@@ -165,19 +286,60 @@ function bubbleSay(msg,thinking=false){
 }
 
 function humanTruco(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   if(TT_G.lastTruChal==='hu'||TT_G.truLvl>=4)return;
+  markAction('truco');
   stopTimer();SFX.truco();
   trackStat('trucosCalled');
   const lvl=TT_G.truLvl+1;
   TT_G.phase='truco_neg';TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist('Você cantou '+TT_TN[lvl]+'!');
   setPh('🔥 '+TT_TN[lvl],'ph-truco');renderSideBtns();bubbleSay('',true);
-  setTimeout(aiRespondTruco,aiDelay(1500));
+  guardedTimeout(aiRespondTruco,aiDelay(1500));
+}
+
+// Temporizador preso à partida e à mão em que foi marcado: se, quando vencer, o estado do
+// jogo já for outro (partida nova, outra mão), a ação não acontece. Sem isto, a revelação
+// do envido, a próxima mão e a vez da máquina marcadas por uma mão ou partida anterior
+// agiam sobre a seguinte (pontos somados na mão errada, mão distribuída duas vezes).
+// Cada partida, mão e restauração recebe uma geração nova (TT_G._gen). Um temporizador só age
+// se ainda for a mesma geração: mesmo que o objeto e o número da mão coincidam (partida
+// restaurada com Object.assign), o callback de antes não executa na partida atual.
+function guardedTimeout(fn,ms){
+  const G=TT_G,hand=G.handNo,gen=G._gen;
+  return setTimeout(()=>{
+    if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;
+    fn();
+  },ms);
+}
+
+// Identidade de cada ação (P2-23-06): a geração também muda a cada decisão aceita dentro da mão
+// (jogada, canto, resposta, desistência, apuração da vaza, revelação do Envido). Um temporizador
+// marcado por uma decisão só age se nenhuma outra tiver sido aceita depois dela: mesmo que a fase
+// e o turno voltem aos mesmos valores, a resposta agendada para uma negociação anterior não vale
+// para a atual.
+function markAction(kind){TT_G._gen=Symbol(kind);}
+
+// O jogo espera um passo automático e não aceita decisão de ninguém até ele acontecer: partida
+// encerrada, mão encerrada à espera da próxima, vaza sendo apurada (as duas cartas na mesa) ou
+// Envido sendo revelado. É o que mantém um único passo agendado por vez: sem isto, uma jogada,
+// um canto ou uma desistência nesse intervalo agia por cima do passo pendente (pontos depois de a
+// mão já estar decidida, Envido alterado durante a revelação).
+function stepPending(){
+  return !!(TT_G._ended||TT_G.phase==='game_over'||TT_G._handEnding
+    ||(TT_G._envResolving&&!TT_G.envRes)
+    ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
 }
 
 function resolveEnvido(accept){
+  // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
+  // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
+  // Nada mexe no envido de uma partida encerrada, nem depois de resolvido, nem fora de uma
+  // negociação de Envido: a validação vem antes de qualquer efeito (modal, estatística, pontos).
+  if(TT_G._ended||TT_G.phase!=='envido_neg'||TT_G.envRes||TT_G._envResolving||stepPending())return;
   closeModal('m-envido');
+  markAction('envido-resolvido');
+  TT_G._envResolving=true;
   // Track stats
   trackStat('envidoCalled');
   const myPts=TT_G.envPts&&TT_G.envPts.hu||0;
@@ -196,9 +358,10 @@ function resolveEnvido(accept){
     document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
     document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Vencedor!':'';
     document.getElementById('pts-reveal').classList.remove('hidden');
-    setTimeout(()=>{
+    guardedTimeout(()=>{
       document.getElementById('pts-reveal').classList.add('hidden');
-      if(TT_G.phase==='game_over')return;
+      if(TT_G.phase==='game_over'||TT_G._ended)return;
+      markAction('envido-revelado');
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
       addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
@@ -217,6 +380,7 @@ function resolveEnvido(accept){
 }
 
 function aiCallTruco(){
+  markAction('truco-ia');
   const lvl=TT_G.truLvl+1;
   TT_G.phase='truco_neg';TT_G.truLvl=lvl;TT_G.truChal='ai';TT_G.lastTruChal='ai';TT_G.turn='hu';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou ${TT_TN[lvl]}!`);
@@ -225,6 +389,7 @@ function aiCallTruco(){
 }
 
 function aiCallEnvido(){
+  markAction('envido-ia');
   const pts=TT_G.envPts.ai;
   let action=pts>=30?'real_envido':'envido';
   let bet=action==='real_envido'?3:2;
@@ -660,7 +825,7 @@ function deal(){
     target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
-    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,
+    envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
     envPts:{ai:ac.pts,hu:pc.pts},
     hFlor:{ai:ac.hasFlor,hu:pc.hasFlor},
     florChain:[],flBet:0,florChal:null,
@@ -676,12 +841,12 @@ function deal(){
   renderAll();updateManoIndicator();
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
   if(thisMano==='hu')startTimer();
-  // Card deal animation then trigger AI if needed
-  setTimeout(()=>{
+  // Card deal animation then trigger AI if needed (protegido: uma mão posterior não herda este passo)
+  guardedTimeout(()=>{
     if(document.getElementById('game').classList.contains('on')){
       animateDeal(()=>{renderHand();renderAICards();});
     }
-    if(thisMano==='ai')setTimeout(aiTurn,aiDelay(1100));
+    if(thisMano==='ai')guardedTimeout(aiTurn,aiDelay(1100));
   },100);
   // Save state + coach
   setTimeout(saveGameState,200);
@@ -689,9 +854,10 @@ function deal(){
 }
 
 function humanPlay(idx){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending()||!TT_G.pHand[idx])return;
   // REGRA: nunca jogar 2 cartas na mesma rodada
   if(TT_G.table.some(t=>t.player==='hu'))return;
+  markAction('jogada');
   stopTimer();SFX.card();
   const card=TT_G.pHand.splice(idx,1)[0];
   // Replay recording
@@ -711,7 +877,7 @@ function humanPlay(idx){
     if(!aiAlready)TT_G.turn='ai';
     renderAll();
     if(aiAlready){checkRound();}
-    else{setPh('⏳ '+aiName()+' pensa...','ph-wait');setTimeout(aiTurn,aiDelay(900));}
+    else{setPh('⏳ '+aiName()+' pensa...','ph-wait');guardedTimeout(aiTurn,aiDelay(900));}
   }
   // Save game state after move
   setTimeout(saveGameState,100);
@@ -723,14 +889,15 @@ function checkRound(){
   const aiC=TT_G.table.find(t=>t.player==='ai'),huC=TT_G.table.find(t=>t.player==='hu');
   if(!aiC||!huC)return;
   // Coach: frase contextual antes de resolver
-  if(aiC.card.tv>=11)setTimeout(()=>bubbleSay(ctxSlang('manilha')),200);
-  else if(aiC.card.tv>huC.card.tv)setTimeout(()=>bubbleSay(ctxSlang('round_win')),600);
-  else if(huC.card.tv>aiC.card.tv)setTimeout(()=>bubbleSay(ctxSlang('round_lose')),600);
+  if(aiC.card.tv>=11)guardedTimeout(()=>bubbleSay(ctxSlang('manilha')),200);
+  else if(aiC.card.tv>huC.card.tv)guardedTimeout(()=>bubbleSay(ctxSlang('round_win')),600);
+  else if(huC.card.tv>aiC.card.tv)guardedTimeout(()=>bubbleSay(ctxSlang('round_lose')),600);
   // Track stats
   if(huC&&isMan(huC.card.rank,huC.card.suit))trackStat('manilhaWins');
   trackStat('roundsPlayed');
-  setTimeout(()=>{
-    if(TT_G.phase==='game_over')return;
+  guardedTimeout(()=>{
+    if(TT_G.phase==='game_over'||TT_G._ended)return;
+    markAction('vaza');
     let winner;
     if(aiC.card.tv>huC.card.tv)winner='ai';
     else if(huC.card.tv>aiC.card.tv)winner='hu';
@@ -756,22 +923,28 @@ function checkRound(){
       if(hw==='hu')SFX.win();else SFX.lose();
       renderScores();
       if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}
-      setTimeout(TT_G.isOnline?dealOnline:deal,1900);
+      // A mão está decidida: até a próxima distribuição ninguém canta, joga ou corre nesta mão.
+      TT_G._handEnding=true;
+      guardedTimeout(TT_G.isOnline?dealOnline:deal,1900);
     }else{
       // Segurança: após 3 rodadas handWinner sempre retorna um vencedor.
       // Se por algum motivo retornou null com 3 rodadas, forçar nova mão.
-      if(TT_G.rw.length>=3){setTimeout(TT_G.isOnline?dealOnline:deal,1200);return;}
+      if(TT_G.rw.length>=3){TT_G._handEnding=true;guardedTimeout(TT_G.isOnline?dealOnline:deal,1200);return;}
       const nt=winner==='draw'?TT_G.handMano:winner;
       TT_G.table=[];TT_G.turn=nt;
       renderAll();
       setPh(nt==='hu'?'\u25b6 Sua vez':'\u23f3 '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
-      if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
+      if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
     }
   },1850);
 }
 
 function endGame(winner){
-  if(TT_G.phase==='game_over')return;
+  // O fim da partida acontece uma vez só (XP, moedas, vitórias, histórico e torneio). A fase
+  // sozinha não basta: um caminho que mude a fase depois do fim (a Flor mudava para flor_neg)
+  // reabria o encerramento e gravava uma segunda partida.
+  if(TT_G.phase==='game_over'||TT_G._ended)return;
+  TT_G._ended=true;markAction('fim');
   TT_G.phase='game_over';stopTimer();
   try{ initAdvStats(); }catch(e){ console.error('endGame initAdvStats error',e); }
   // --- Base: XP, coins, profile ---
@@ -1423,7 +1596,8 @@ function renderSideBtns(){
     return;
   }
   hideTrucoCall();
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  // Com um passo automático pendente (vaza sendo apurada, mão encerrada) não há decisão a oferecer.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   const btns=[];
   if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
     const lvl=TT_G.truLvl+1;
@@ -1473,7 +1647,13 @@ function openEnvidoPick(){
 }
 
 function humanEnvido(action){
-  if(TT_G.lastEnvChal==='hu')return;
+  // P2-23-12: o Envido só é cantado onde o jogo o oferece (a vez do jogador, ou a resposta a um
+  // Truco da máquina), na 1ª rodada, antes da 1ª carta do jogador, sem Envido resolvido nem Flor
+  // cantada, e com nenhum passo automático pendente. Validação antes de qualquer efeito.
+  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
+  if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;
+  if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;
+  markAction('envido');
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
@@ -1484,29 +1664,43 @@ function humanEnvido(action){
   addHist(`Você cantou ${action.replace(/_/g,' ')}! (${newBet}pts)`);
   renderSideBtns();
   showEnvidoReceived(action,newBet);
-  setTimeout(aiRespondEnvido,1700);
+  guardedTimeout(aiRespondEnvido,1700);
 }
 
 function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=true;humanEnvido(action);}
 
 function humanFlor(action){
-  if(TT_G.envRes)return;
+  // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
+  // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; a
+  // Contra-Flor só em resposta à Flor da máquina. A Flor também vale como resposta ao Truco da
+  // máquina (tecla F, como na main; volta à resposta do Truco depois). Chamada repetida durante a
+  // negociação pendente (P2-23-12) não passa: depois do 1º canto a vez é da máquina.
+  if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
+  const sing=action==='flor'&&(TT_G.phase==='playing'||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.florChal===null;
+  const counter=(action==='contra_flor'||action==='contra_flor_resto')&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
+  if(!sing&&!counter)return;
+  markAction('flor');
   const pending=TT_G.phase==='truco_neg';
+  if(pending)closeModal('m-truco');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
   TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
   addHist(`Você cantou Flor!`);SFX.flor();
-  renderSideBtns();bubbleSay('',true);setTimeout(aiRespondFlor,1500);
+  renderSideBtns();bubbleSay('',true);guardedTimeout(aiRespondFlor,1500);
 }
 
 function humanFold(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   if(!confirm('Correr da mão? '+aiName()+' leva 1 ponto.'))return;
+  // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  TT_G._handEnding=true;markAction('correu');
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
   renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
-  setTimeout(deal,1200);
+  guardedTimeout(deal,1200);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1525,8 +1719,10 @@ function showTrucoModal(){
   setPh('🔥 '+TT_TN[lvl],'ph-truco');
 }
 
+// Aceitar, correr ou aumentar só valem com um Truco da máquina esperando resposta do jogador
+// (trucoAnswerOpen: fase de Truco, vez do jogador, ainda sem resposta) e nenhum passo pendente.
 function acceptTruco(){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();
+  if(!trucoAnswerOpen()||stepPending())return;TT_G._trucoAnswered=true;markAction('truco-aceito');hideTrucoCall();
   closeModal('m-truco');SFX.click();
   addHist(`Você aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_TN[TT_G.truLvl]} aceito! 🔥`,'info');
   let nt=TT_G.truChal;
@@ -1534,25 +1730,25 @@ function acceptTruco(){
   if(nt==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nt='hu';
   TT_G.phase='playing';TT_G.turn=nt;
   renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
-  if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
+  if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
 }
 
 function refuseTruco(){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
+  if(!trucoAnswerOpen()||stepPending())return;TT_G._trucoAnswered=true;TT_G._handEnding=true;markAction('truco-recusado');hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
   addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
   toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
   renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
-  setTimeout(deal,1200);
+  guardedTimeout(deal,1200);
 }
 
 function humanRaiseTruco(lvl){
-  if(TT_G._trucoAnswered)return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
+  if(!trucoAnswerOpen()||stepPending()||lvl!==TT_G.truLvl+1||lvl>4)return;TT_G._trucoAnswered=true;markAction('truco-aumentado');hideTrucoCall();document.getElementById('sbtns').innerHTML='';
   closeModal('m-truco');SFX.truco();
   TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
-  addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);setTimeout(aiRespondTruco,1500);
+  addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);guardedTimeout(aiRespondTruco,1500);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1630,7 +1826,14 @@ function showEnvidoChallenge(action,bet){
 }
 
 function humanCounter(action){
-  // Jogador aumenta o envido da IA
+  // Jogador aumenta o envido da IA. Só em resposta a um Envido da máquina (a vez do jogador na
+  // negociação de Envido), com o aumento que o modal oferece para o último canto, antes de qualquer
+  // efeito (P2-23-12).
+  if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  const last=TT_G.envChain[TT_G.envChain.length-1];
+  const allowed=last==='envido'?['real_envido','falta_envido']:last==='real_envido'?['falta_envido']:[];
+  if(!allowed.includes(action))return;
+  markAction('envido-aumentado');
   TT_G.lastEnvChal='hu';TT_G.envChal='hu';
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   const falta=Math.max(1,target-maxSc);
@@ -1641,7 +1844,7 @@ function humanCounter(action){
   // Mostrar modal de espera enquanto a IA decide
   renderSideBtns();
   showEnvidoReceived(action,newBet);
-  setTimeout(aiRespondEnvido,1700);
+  guardedTimeout(aiRespondEnvido,1700);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1651,7 +1854,7 @@ function afterEnvido(nextPhase,nextTurn){
   if(nextPhase==='truco_neg'){
     TT_G.phase='truco_neg';TT_G.turn=nextTurn;
     if(nextTurn==='hu'){showTrucoModal();}
-    else{bubbleSay('',true);setTimeout(aiRespondTruco,1100);}
+    else{bubbleSay('',true);guardedTimeout(aiRespondTruco,1100);}
   }else{
     // Correção: se o nextTurn já jogou carta nesta rodada, passa para o outro
     // Isso acontece quando o envido é cantado DEPOIS que a mão já jogou sua carta
@@ -1661,7 +1864,7 @@ function afterEnvido(nextPhase,nextTurn){
     else if(nextTurn==='hu'&&huAlreadyPlayed) nextTurn='ai';
     TT_G.phase='playing';TT_G.turn=nextTurn;
     renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
-    if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
+    if(nextTurn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }
 }
 
@@ -1688,6 +1891,12 @@ function showFlorChallenge(){
 }
 
 function resolveFlor(accept){
+  // P2-23-04: a Flor se resolve uma vez, só com uma Flor pendente, e nunca depois do fim da
+  // partida: a pontuação não muda por uma segunda chamada (clique repetido, callback atrasado).
+  // Só existe Flor pendente na fase de Flor (quem canta Flor ou Contra-Flor passa para flor_neg).
+  if(TT_G._ended||TT_G._florResolving||TT_G.florChal===null||TT_G.phase!=='flor_neg'||stepPending())return;
+  TT_G._florResolving=true;
+  markAction('flor-resolvida');
   closeModal('m-flor');
   const nextPhase=TT_G.trucoPendEnv?'truco_neg':'playing';
   let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
@@ -1710,14 +1919,14 @@ function resolveFlor(accept){
   if(nextPhase==='truco_neg'){
     TT_G.phase='truco_neg';TT_G.turn=nextTurn;renderAll();
     if(nextTurn==='hu')showTrucoModal();
-    else{bubbleSay('',true);setTimeout(aiRespondTruco,1100);}
+    else{bubbleSay('',true);guardedTimeout(aiRespondTruco,1100);}
     return;
   }
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nextTurn==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nextTurn='hu';
   TT_G.phase='playing';TT_G.turn=nextTurn;
   renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
-  if(nextTurn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
+  if(nextTurn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1801,7 +2010,7 @@ function aiAdaptiveAggression(){
 }
 
 function aiTurn(){
-  if(TT_G.phase!=='playing'||TT_G.turn!=='ai')return;
+  if(TT_G.phase!=='playing'||TT_G.turn!=='ai'||stepPending())return;
   // Segurança: se a IA não tem cartas, a mão já deveria ter terminado
   if(!TT_G.aiHand||TT_G.aiHand.length===0)return;
   // Segurança: se a IA já jogou nesta rodada, passar turno para humano
@@ -1809,8 +2018,8 @@ function aiTurn(){
     TT_G.turn='hu';renderAll();setPh('▶ Sua vez','ph-play');startTimer();return;
   }
   bubbleSay('',true);
-  setTimeout(()=>{
-    if(TT_G.phase!=='playing'||TT_G.turn!=='ai')return;
+  guardedTimeout(()=>{
+    if(TT_G.phase!=='playing'||TT_G.turn!=='ai'||stepPending())return;
     const ch=TT_G.char;
     // REGRA: Se o jogador já jogou carta nesta rodada, IA DEVE jogar também (sem cantar)
     const huAlreadyPlayed=TT_G.table.some(t=>t.player==='hu');
@@ -1868,9 +2077,13 @@ function pickCard(){
 }
 
 function aiRespondTruco(){
-  if(TT_G.phase!=='truco_neg'&&TT_G.phase!=='envido_neg')return;
+  // A IA só responde a um Truco do jogador que espera resposta dela: fase de Truco, vez da IA e
+  // nenhum passo pendente. (Antes aceitava também a fase de Envido: um temporizador do Truco que
+  // vencesse durante um Envido respondia ao Truco no meio da negociação do Envido.)
+  if(TT_G.phase!=='truco_neg'||TT_G.turn!=='ai'||stepPending())return;
   // IA só responde quando o humano cantou (truChal='hu'). Se a IA cantou, não faz nada.
-  if(TT_G.truChal==='ai')return;
+  if(TT_G.truChal!=='hu')return;
+  markAction('truco-resposta-ia');
   const ch=TT_G.char;
   const strong=TT_G.aiHand.filter(c=>c.tv>=ch.tThr).length;
   const hasMan=TT_G.aiHand.some(c=>c.tv>=11);
@@ -1888,19 +2101,22 @@ function aiRespondTruco(){
     addHist(`${escapeRoomText(TT_G.char.name)} aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} aceitou! 🔥`,'info');SFX.click();
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
-    if(nt==='hu')startTimer();else setTimeout(aiTurn,aiDelay(900));
+    if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }else{
+    TT_G._handEnding=true;
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
     renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
-    setTimeout(deal,1200);
+    guardedTimeout(deal,1200);
   }
 }
 
 function aiRespondEnvido(){
-  if(TT_G.phase==='game_over')return;
-  // Só responde se ainda estiver em negociação de envido
-  if(TT_G.phase!=='envido_neg')return;
+  if(TT_G.phase==='game_over'||TT_G._ended)return;
+  // Só responde se ainda estiver em negociação de envido, ao canto do jogador, com a vez dela e
+  // o Envido ainda não resolvido nem em revelação.
+  if(TT_G.phase!=='envido_neg'||TT_G.turn!=='ai'||TT_G.lastEnvChal!=='hu'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  markAction('envido-resposta-ia');
   const pts=TT_G.envPts.ai,ch=TT_G.char;
   const last=TT_G.envChain[TT_G.envChain.length-1];
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
@@ -1933,6 +2149,7 @@ function aiRespondEnvido(){
 }
 
 function aiCallFlor(){
+  markAction('flor-ia');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
   TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
@@ -1940,6 +2157,9 @@ function aiCallFlor(){
 }
 
 function aiRespondFlor(){
+  // Só responde a uma Flor cantada pelo jogador, com a partida ainda em andamento.
+  if(TT_G._ended||TT_G._florResolving||TT_G.phase!=='flor_neg'||TT_G.turn!=='ai'||TT_G.florChal!=='hu'||stepPending())return;
+  markAction('flor-resposta-ia');
   bubbleSay(slang());closeModal('m-flor');
   if(TT_G.hFlor.ai){
     if(TT_G.envPts.ai>34&&Math.random()<.4){
@@ -2069,7 +2289,7 @@ document.addEventListener('keydown',e=>{
     case 'e': case 'E':
       if(TT_G.rw.length===0&&TT_G.phase==='playing'&&TT_G.turn==='hu'&&!TT_G.pfirst.hu&&!TT_G.envRes)openEnvidoPick();break;
     case 'f': case 'F':
-      if(TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
+      if(((TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
     case 'Enter':
       // Accept current negotiation
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')acceptTruco();
@@ -2177,6 +2397,7 @@ function checkSavedGame(){
     if(Date.now()-ts>3600000){clearGameSave();return false;} // expire after 1h
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
+      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._gen=Symbol('restaurada');
       // Reload char from CHARS array
       const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;
       TT_G.char=ch;
@@ -2189,7 +2410,9 @@ function checkSavedGame(){
       show('game');
       renderAll();updateManoIndicator();
       setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
-      if(TT_G.turn==='hu')startTimer();else setTimeout(aiTurn,aiDelay(1100));
+      // Salva com as duas cartas na mesa: a vaza ainda não tinha sido apurada; a retomada a apura.
+      if(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai'))checkRound();
+      else if(TT_G.turn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(1100));
       return true;
     }
     clearGameSave();
@@ -5971,6 +6194,8 @@ var sioReconnectTimer = null;
 var sioOpponentGracePeriod = null; // countdown timer for opponent walkover
 var sioStateSyncTimer = null;
 if (!sioRoom) sioRoom = sessionStorage.getItem('truco_active_room') || null;
+// P3-23-28: a mesa restaurada da sessão é a primeira navegação; sair dela depois conta como mudança.
+trackOnlineNavigation();
 const SIO_MAX_RECONNECT_ATTEMPTS = 8;
 
 // ── Connection status banner ──
@@ -6014,7 +6239,11 @@ function attemptReconnect() {
 function tryRejoinGame() {
   const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
   if (!user || !sio || !sioConnected || !sioAuthenticated) return;
-  sio.emit('reconnect_game', {}, (res) => {
+  const request = beginOnlineTableRequest('reconnect');
+  sio.emit('reconnect_game', { requestId: request.id }, (res) => {
+    endOnlineTableRequest(request);
+    // P2-23-31: resposta de uma navegação que já acabou (saída, outra mesa, partida nova): nada muda.
+    if (!onlineRequestStillValid(request, res && res.success ? res.roomCode : null)) return;
     if (res && res.success) {
       sioRoom = res.roomCode;
       noteOnlineTableEntered();
@@ -6040,7 +6269,24 @@ const ONLINE_STATE_SYNC_PLAYING_MS = 1200;
 function syncOnlineStateNow() {
   if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
   // A mesa que este cliente ocupa: se ela acabou noutra instância, o fim gravado chega por aqui.
-  sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => {});
+  // A resposta só troca a mesa se o pedido deixou o servidor escolhê-la (sem mesa nomeada).
+  const request = beginOnlineTableRequest('sync', sioRoom || null);
+  sio.emit('sync_game_state', { roomCode: sioRoom || undefined, requestId: request.id }, () => endOnlineTableRequest(request));
+}
+
+// A sondagem periódica não empilha pedidos (candidato 10 da revisão da rodada 3): cada sincronização
+// pendente ocupa uma vaga da fila da mesa, a mesma das jogadas; com a sala lenta, 5 sondagens por
+// segundo (6 jogadores) encheriam as 32 vagas e a jogada de quem joga voltaria com "mesa ocupada".
+// A próxima sondagem espera a resposta da anterior desta conexão (os pedidos abertos somem quando a
+// conexão cai); sem resposta em 8 s (resposta perdida), pede de novo. Os pedidos que seguem uma
+// jogada ou um aviso do servidor não passam por aqui.
+const ONLINE_STATE_SYNC_STALE_MS = 8000;
+function onlineStateSyncPending() {
+  const now = Date.now();
+  for (const token of onlineTableRequests) {
+    if (token.kind === 'sync' && now - token.at < ONLINE_STATE_SYNC_STALE_MS) return true;
+  }
+  return false;
 }
 
 // O papel do jogador em cada mesa 1×1 em que sentou (o servidor informa no estado). O
@@ -6058,7 +6304,7 @@ function scheduleOnlineStateSync() {
   const sync = () => {
     sioStateSyncTimer = null;
     if (!sio || !sioConnected || !sioAuthenticated || (!sioGameActive && !sioRoom)) return;
-    syncOnlineStateNow();
+    if (!onlineStateSyncPending()) syncOnlineStateNow();
     if (sioRoom && (document.getElementById('online-game').classList.contains('on') || document.getElementById('online-lobby').classList.contains('on'))) loadOnlineChat();
     sioStateSyncTimer = setTimeout(sync, sioGameActive ? ONLINE_STATE_SYNC_PLAYING_MS : ONLINE_STATE_SYNC_WAITING_MS);
   };
@@ -6072,14 +6318,33 @@ function stopOnlineStateSync() {
 
 function recoverWaitingRoom() {
   if (!sio || !sioConnected || !sioAuthenticated || sioGameActive) return;
+  // P2-23-31: a sala recuperada só entra se a navegação ainda é a do pedido.
+  const navigationGen = onlineNavigationGen;
   sio.emit('recover_waiting_room', {}, (res) => {
-    if (!res?.found) return;
+    if (!res?.found || navigationGen !== onlineNavigationGen) return;
     sioRoom = res.code;
     noteOnlineTableEntered();
     sioRole = 'p1';
     sessionStorage.setItem('truco_active_room', res.code);
     scheduleOnlineStateSync();
   });
+}
+
+// A faixa "aguardando reconexão" do adversário, com a contagem do que falta do prazo (o aviso ao
+// vivo e o estado recebido ao voltar à mesa usam a mesma função).
+function showOpponentAwayBanner(name, graceMs) {
+  if (sioOpponentGracePeriod) clearInterval(sioOpponentGracePeriod);
+  let remaining = Math.round(graceMs / 1000);
+  showConnectionBanner('opponent_away', `⏳ ${name} desconectou. Aguardando reconexão... ${remaining}s`);
+  sioOpponentGracePeriod = setInterval(() => {
+    remaining--;
+    if (remaining <= 0) {
+      clearInterval(sioOpponentGracePeriod);
+      sioOpponentGracePeriod = null;
+    } else {
+      showConnectionBanner('opponent_away', `⏳ ${name} desconectou. Aguardando reconexão... ${remaining}s`);
+    }
+  }, 1000);
 }
 
 function restorePendingOnlineNegotiation(state) {
@@ -6164,6 +6429,9 @@ function resetSocketSession() {
   sioGameState = null;
   sioRoom = null;
   sioRole = null;
+  trackOnlineNavigation();
+  onlineTableRequests.clear();
+  expectedOnlineTables.clear();
   sessionStorage.removeItem('truco_active_room');
   forgetOnlineEnvidoReveal();
 }
@@ -6207,6 +6475,8 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    // Os pedidos sem resposta morrem com a conexão: a resposta não chega mais (P3-23-20).
+    onlineTableRequests.clear();
     markOnlineTrickGap();
     console.warn('[SIO] Disconnected:', reason);
     if (reason === 'io server disconnect') {
@@ -6246,6 +6516,14 @@ function ensureSocket() {
 
   // ── Game Events ──
   sio.on('game_started', (data) => {
+    // P3-23-20: o início só vale para a mesa deste cliente (a ativa ou a que ele pediu). Um início
+    // atrasado de outra mesa, ou de uma mesa que este cliente deixou, não abre a tela de jogo.
+    if (!isMyOnlineTable(data && data.roomCode)) return;
+    if (data && data.roomCode && String(sioRoom || '') !== String(data.roomCode)) {
+      sioRoom = data.roomCode;
+      noteOnlineTableEntered();
+    }
+    forgetExpectedOnlineTable(data && data.roomCode);
     sioGameActive = true;
     resetOnlineTrickHistory();
     scheduleOnlineStateSync();
@@ -6269,15 +6547,49 @@ function ensureSocket() {
   });
 
   sio.on('game_state', (data) => {
-    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); }
-    if (data?.isTeamGame && sioGameState?.roomCode === data.roomCode && data.version < sioGameState.version) return;
+    // P3-23-08: estado de outra mesa (uma mesa deixada, o jogo anterior do campeonato, um atraso)
+    // não troca a mesa ativa nem a tela. Só a resposta do servidor a uma sincronização ou
+    // reconexão deste cliente (o servidor já pôs o socket nessa mesa) pode trocar a mesa.
+    // P3-23-20: o estado de uma mesa que não é a ativa nem foi pedida só entra como resposta a um
+    // pedido deste cliente em que o servidor escolhe a mesa (reconexão, ou sincronização sem mesa
+    // nomeada). A resposta atrasada de uma sincronização que nomeava a mesa antiga, ou o estado
+    // marcado como sincronizado que ninguém pediu, não troca a mesa. Com sioRoom vazio, só entra
+    // uma mesa pedida ou a resposta a um desses pedidos.
+    const stateRoom = data && data.roomCode ? String(data.roomCode) : null;
+    if (!isMyOnlineTable(stateRoom)) {
+      // P3-23-28: a resposta é a de um pedido desta navegação (o servidor devolve o número do pedido).
+      if (!(stateRoom && (data.synchronized || data.reconnected) && mayChooseOnlineTable(data.requestId))) return;
+    }
+    // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta antes de
+    // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
+    // numérica; sem versão (servidor antigo) nada é descartado.
+    if (sioGameState && data && sioGameState.roomCode === data.roomCode && typeof data.version === 'number' && typeof sioGameState.version === 'number' && data.version < sioGameState.version) return;
+    if (data.roomCode) {
+      const genBefore = onlineNavigationGen;
+      sioRoom = data.roomCode;
+      noteOnlineTableEntered();
+      forgetExpectedOnlineTable(data.roomCode);
+      // P2-23-31: a resposta a um pedido desta navegação; o callback dele ainda vale para esta mesa.
+      if (data.reconnected || data.synchronized) noteOnlineRequestAnswered(data.requestId, data.roomCode, genBefore);
+    }
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
       if (document.getElementById('online-game') && !document.getElementById('online-game').classList.contains('on')) show('online-game');
       scheduleOnlineStateSync();
       restorePendingOnlineNegotiation(data);
     }
-    window._ogOpponentPresence = 'online';
+    // P3-23-23: o servidor diz no estado se o adversário está dentro do prazo de reconexão (quanto
+    // falta): a faixa e a presença voltam sozinhas para quem volta à mesa ou a recebe de novo, e o
+    // estado periódico não apaga a presença que o aviso ao vivo mostrou. A faixa já em contagem não reinicia.
+    if (data && typeof data.opponentAwayMs === 'number') {
+      window._ogOpponentPresence = 'reconnecting';
+      if (!sioOpponentGracePeriod) showOpponentAwayBanner(data.opponentName || 'Adversário', data.opponentAwayMs);
+    } else {
+      window._ogOpponentPresence = 'online';
+      // O estado mostra o adversário presente: uma contagem de ausência que ficou para trás (o aviso
+      // de que ele voltou não chegou a esta conexão) termina aqui, sem esperar o relógio zerar.
+      if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; showConnectionBanner('hidden'); }
+    }
     rememberOnlineTableRole(data);
     syncOnlineTrickHistory(data);
     sioGameState = data;
@@ -6291,6 +6603,7 @@ function ensureSocket() {
   });
 
   sio.on('round_result', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     rememberOnlineTrick(data, sioGameState);
     // O servidor manda o estado antes do resultado da vaza: nas duplas e trios a vaza
     // nova entra no histórico agora, sem redesenhar a mesa (o tempo da jogada segue).
@@ -6304,6 +6617,7 @@ function ensureSocket() {
   });
 
   sio.on('hand_winner', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : sioRole);
     toast(isMe ? `${data.teamGame ? 'Sua equipe' : 'Você'} fez ${data.points} ponto(s)!` : `${data.winnerName} fez ${data.points} ponto(s)`, isMe ? 'win' : 'lose');
   });
@@ -6341,24 +6655,29 @@ function ensureSocket() {
   sio.on('game_over', onGameOver);
 
   sio.on('truco_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineTrucoModal(data);
   });
 
   sio.on('truco_accepted', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
     toast(`${TT_TN[data.level]} aceito. Vale ${TT_TP[data.level]} pontos.`, 'info');
   });
 
   sio.on('truco_refused', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
     toast(`${data.winnerName} ganhou a mão (adversário correu)`, 'info');
   });
 
   sio.on('envido_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineEnvidoModal(data);
   });
 
   sio.on('envido_resolved', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-envido');
     if (data.accepted && !data.teamGame && data.envidoPoints) {
       // 1×1: mostra os pontos dos dois (o servidor manda depois do Quero).
@@ -6371,15 +6690,18 @@ function ensureSocket() {
   });
 
   sio.on('flor_called', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     showOnlineFlorModal(data);
   });
 
   sio.on('flor_resolved', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-flor');
     toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
   });
 
   sio.on('player_folded', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     if (data.reason === 'timeout') {
       toast(`⏰ ${data.folderName} estourou o tempo! ${data.winnerName} ganhou a mão`, 'warn');
     } else {
@@ -6403,15 +6725,18 @@ function ensureSocket() {
     if (typeof window.saveLocalUser === 'function') window.saveLocalUser(null);
   });
   sio.on('game_error', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Não foi possível preparar a partida.';
     toast(message, 'error', 5000);
   });
   sio.on('room_recovered', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     const message = data && typeof data.message === 'string' ? data.message : 'Partida retomada.';
     toast(message, 'success', 3500);
   });
 
   sio.on('turn_timeout', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     // Show warning that a player timed out
     const isMe = data.player === sioRole;
     if (isMe) {
@@ -6420,23 +6745,14 @@ function ensureSocket() {
   });
 
   sio.on('opponent_disconnected_temp', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     // Opponent disconnected but has a grace period to reconnect
     window._ogOpponentPresence = 'reconnecting';
     if (sioGameState) renderOnlineGame(sioGameState);
-    if (sioOpponentGracePeriod) clearInterval(sioOpponentGracePeriod);
-    let remaining = Math.round(data.gracePeriodMs / 1000);
-    showConnectionBanner('opponent_away', `⏳ ${data.name} desconectou. Aguardando reconexão... ${remaining}s`);
-    sioOpponentGracePeriod = setInterval(() => {
-      remaining--;
-      if (remaining <= 0) {
-        clearInterval(sioOpponentGracePeriod);
-        sioOpponentGracePeriod = null;
-      } else {
-        showConnectionBanner('opponent_away', `⏳ ${data.name} desconectou. Aguardando reconexão... ${remaining}s`);
-      }
-    }, 1000);
+    showOpponentAwayBanner(data.name, data.gracePeriodMs);
   });
   sio.on('opponent_reconnected', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     window._ogOpponentPresence = 'online';
     if (sioGameState) renderOnlineGame(sioGameState);
     if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; }
@@ -6445,6 +6761,7 @@ function ensureSocket() {
     toast(`${data.name} voltou à partida!`, 'win');
   });
   sio.on('opponent_disconnected', (data) => {
+    if (fromOtherOnlineTable(data)) return;
     window._ogOpponentPresence = 'offline';
     if (sioGameState) renderOnlineGame(sioGameState);
     if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; }
@@ -6482,6 +6799,9 @@ function ensureSocket() {
   });
 
   sio.on('guest_joined', (data) => {
+    // P3-23-20: o aviso é da sala que este cliente espera (a ativa ou a presencial que criou) e só
+    // vale antes de a partida começar; um aviso atrasado de outra sala não mexe na tela de espera.
+    if (!isMyOnlineTable(data && data.roomCode) || sioGameActive) return;
     sioOpponentName = data.guestName;
     stopRoomCountdown();
     // Atualizar nova tela de espera
@@ -6506,9 +6826,19 @@ function ensureSocket() {
     playTrucoChallengeSound();
     showChallengeNotification(data.guestName + ' aceitou o desafio!');
   });
-  sio.on('room_timeout', () => {
+  sio.on('room_timeout', (data) => {
+    // P3-23-20: o fechamento por falta de adversário é da sala que este cliente espera. De outra
+    // sala, ou de uma mesa já em jogo, não limpa a mesa ativa.
+    const timedOut = data && (data.code || data.roomCode) ? String(data.code || data.roomCode) : null;
+    if (!timedOut || !isMyOnlineTable(timedOut)) return;
+    if (sioGameActive && sioGameState && String(sioGameState.roomCode) === timedOut && sioGameState.phase !== 'game_over') return;
+    forgetExpectedOnlineTable(timedOut);
+    if (typeof _inPersonTableInvite !== 'undefined' && _inPersonTableInvite && _inPersonTableInvite.code === timedOut) _inPersonTableInvite = null;
+    // Outra mesa está ativa: o fechamento da sala pedida avisa, mas não mexe nela.
+    if (sioRoom && String(sioRoom) !== timedOut) { toast('⏰ Nenhum adversário entrou em 15 minutos. A sala foi fechada.', 'warn'); return; }
     stopRoomCountdown();
     sioRoom = null;
+    trackOnlineNavigation();
     sioRole = null;
     // Resetar nova tela de espera
     var owNameOpp = document.getElementById('ow-name-opp');
@@ -6603,6 +6933,8 @@ function ensureSocket() {
   });
   // ── Espectador: estado inicial ──
   sio.on('spectator_state', (data) => {
+    // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta).
+    if (data && data.roomCode && sioSpectating && String(data.roomCode) !== sioSpectating) return;
     // Exibir estado parcial na tela de jogo online como espectador
     const phEl = document.getElementById('og-phase');
     if (phEl) phEl.textContent = '👁️ Assistindo ao vivo';
@@ -6710,7 +7042,8 @@ function ensureSocket() {
         setTimeout(() => enterTournamentMatch(data), 0);
       };
       const fallback = setTimeout(proceed, 4000);
-      sio.emit('sync_game_state', { roomCode: sioRoom }, () => { clearTimeout(fallback); proceed(); });
+      const closing = beginOnlineTableRequest('sync', sioRoom);
+      sio.emit('sync_game_state', { roomCode: sioRoom, requestId: closing.id }, () => { endOnlineTableRequest(closing); clearTimeout(fallback); proceed(); });
       return;
     }
     // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
@@ -6729,8 +7062,15 @@ function ensureSocket() {
       if (data.ready === false) return;
       show('online-game');
       tournamentEntry.busy = true;
-      sio.emit('reconnect_game', {}, (result) => {
+      const joining = beginOnlineTableRequest('reconnect');
+      sio.emit('reconnect_game', { requestId: joining.id }, (result) => {
+        endOnlineTableRequest(joining);
         tournamentEntry.busy = false;
+        // P2-23-31: a resposta atrasada não senta o jogador numa mesa que ele já deixou (outra mesa,
+        // saída, partida nova), nem numa mesa diferente da do confronto.
+        const seatRoom = result?.success ? String(result.roomCode || data.roomCode) : null;
+        if (seatRoom && seatRoom !== String(data.roomCode)) return;
+        if (!onlineRequestStillValid(joining, seatRoom) || tournamentEntry.room !== data.roomCode) return;
         if (!result?.success) {
           if (!tournamentEntry.warned) toast('Confronto iniciado; sincronizando a mesa...', 'info');
           tournamentEntry.warned = true;
@@ -6748,8 +7088,12 @@ function ensureSocket() {
       ? (done) => sio.emit('recover_waiting_room', { code: data.roomCode }, done)
       : (done) => sio.emit('join_room', { code: data.roomCode }, done);
     tournamentEntry.busy = true;
+    const entryGen = onlineNavigationGen;
     enterMatch((result) => {
       tournamentEntry.busy = false;
+      // P2-23-31: a navegação mudou enquanto a sala do confronto respondia: nada muda; a consulta
+      // periódica do campeonato tenta de novo, se o confronto ainda for dele.
+      if (entryGen !== onlineNavigationGen || tournamentEntry.room !== data.roomCode) return;
       if (result?.error || result?.found === false) {
         if (!tournamentEntry.warned) toast(result?.error || 'Não foi possível preparar teu confronto do torneio.', 'warn');
         tournamentEntry.warned = true;
@@ -6761,7 +7105,10 @@ function ensureSocket() {
       show('online-game');
       // Quando os jogadores estiverem em instâncias diferentes, o snapshot
       // persistido entrega a mão assim que a partida for iniciada.
-      setTimeout(() => { sio.emit('reconnect_game', {}, () => {}); }, 1200);
+      setTimeout(() => {
+        const later = beginOnlineTableRequest('reconnect');
+        sio.emit('reconnect_game', { requestId: later.id }, () => endOnlineTableRequest(later));
+      }, 1200);
     });
   }
 
@@ -6935,6 +7282,7 @@ function leaveOnlineLobby() {
   if (sioRoom && sioRole === 'p1' && sio && !sioGameActive) {
     sio.emit('cancel_room');
     sioRoom = null;
+    trackOnlineNavigation();
     sioRole = null;
     // Resetar UI
     var rd = document.getElementById('sio-room-display');
@@ -7377,6 +7725,8 @@ function createInPersonTableClient() {
   const mode = ['1v1', '2v2', '3v3'].includes(modeControl?.value) ? modeControl.value : '1v1';
   sio.emit('create_in_person_table', { mode }, (res) => {
     if (res?.error) { toast(res.error, 'warn'); return; }
+    // P3-23-20: a mesa presencial criada é a que este cliente espera; o início dela entra.
+    expectOnlineTable(res.code);
     _inPersonTableInvite = { ...res, participants: [{ seat: 1, team: 'A', userName: sioMyName || 'Você' }] };
     renderInPersonHostInvite(_inPersonTableInvite);
     refreshNotificationBadge();
@@ -7450,6 +7800,8 @@ function joinInPersonInvite(rawInvite) {
   sio.emit('join_room', { code: invite.roomCode, inPersonToken: invite.inviteToken }, (res) => {
     if (res?.error) { setInPersonScannerStatus(res.error); toast(res.error, 'warn'); return; }
     if (res?.mode === '2v2' || res?.mode === '3v3') {
+      // P3-23-20: a mesa de equipes cujo convite foi aceito é a que este cliente espera.
+      expectOnlineTable(invite.roomCode);
       setInPersonScannerStatus(res.waiting ? `Você entrou na Equipe ${res.team}. Aguardando ${res.maxPlayers - (res.participants?.length || 0)} jogador(es).` : 'Mesa completa. Preparando a partida...');
       if (Array.isArray(res.participants)) renderInPersonParticipants({ ...res, participants: res.participants });
       toast(res.waiting ? `Você entrou na Equipe ${res.team}.` : 'Mesa completa. Iniciando a partida!', 'win');
@@ -8037,8 +8389,12 @@ function loadLiveRooms() {
 
 function spectateRoom(code) {
   if (!sio || !sioConnected) return;
+  // O servidor manda o primeiro spectator_state ANTES de responder ao pedido: a mesa pedida já
+  // precisa valer para o portão quando ele chega (senão o estado da segunda mesa assistida cairia).
+  const watchedBefore = sioSpectating;
+  sioSpectating = String(code).toUpperCase();
   sio.emit('spectate', { code }, (res) => {
-    if (res.error) { toast(res.error, 'warn'); return; }
+    if (res.error) { sioSpectating = watchedBefore; toast(res.error, 'warn'); return; }
     toast('Assistindo partida...', 'info');
     show('online-game');
   });
@@ -9265,6 +9621,7 @@ function dropRetiredSocket() {
 // O jogador entrou em outra mesa: o resultado pendente da mesa deixada não aparece mais, nem
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
+  trackOnlineNavigation();
   if (!awaitingLeftResult) return;
   awaitingLeftResult = null;
   if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
@@ -9294,7 +9651,10 @@ function retireSocketForLeftTable() {
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
 function releaseOnlineTable() {
   sioGameActive = false;
+  // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
+  forgetExpectedOnlineTable(sioRoom);
   sioRoom = null;
+  trackOnlineNavigation();
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();
   for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick', 'm-online-envido-result']) closeOnlineModal(modal);

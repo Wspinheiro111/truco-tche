@@ -15,6 +15,7 @@ import { registerPublicTournamentRoutes } from "../publicTournament";
 import { pushConfigHandler } from "../pushConfig";
 import { tournamentRemindersHandler } from "../tournamentReminders";
 import { logEmailConfigStatus } from "../email";
+import { roomLockSummary } from "../roomLock";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -65,6 +66,8 @@ async function startServer() {
       uptime: process.uptime(),
       timestamp: new Date().toISOString(),
       memory: process.memoryUsage().rss,
+      // Filas por sala desta instância, sem códigos de sala (P3-23-09).
+      roomQueues: roomLockSummary(),
     });
   });
 
