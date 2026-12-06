@@ -24,6 +24,7 @@ import os
 import re
 import sys
 import time
+import traceback
 from playwright.sync_api import sync_playwright
 
 BASE_URL = os.environ.get("BASE_URL", "http://localhost:3001")
@@ -88,20 +89,20 @@ def start_table(browser):
     a.reload(wait_until="networkidle")
     for p in (a, b):
         p.evaluate("() => { ensureSocket(); }")
-        p.wait_for_function("() => sioAuthenticated", timeout=15000)
+        p.wait_for_function("() => sioAuthenticated", polling=250, timeout=15000)
     a.evaluate("() => { openOnlineLobby(); socketCreateRoom(); }")
-    a.wait_for_function("() => !!sioRoom", timeout=15000)
+    a.wait_for_function("() => !!sioRoom", polling=250, timeout=15000)
     code = a.evaluate("() => sioRoom")
     b.evaluate("(code) => { openOnlineLobby(); document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", code)
     for p in (a, b):
-        p.wait_for_function("() => sioGameState && sioGameState.myHand && sioGameState.myHand.length === 3", timeout=15000)
+        p.wait_for_function("() => sioGameState && sioGameState.myHand && sioGameState.myHand.length === 3", polling=250, timeout=15000)
     return ctx_a, a, ctx_b, b, code
 
 
 def numero_do_pedido(browser):
     print(f"\n== P3-23-28 número do pedido ({BROWSER}) ==", flush=True)
     ctx_a, a, ctx_b, b, code = start_table(browser)
-    a.wait_for_function("() => window.__r5Emits && window.__r5Emits.length >= 2", timeout=20000)
+    a.wait_for_function("() => window.__r5Emits && window.__r5Emits.length >= 2", polling=250, timeout=20000)
     emits = a.evaluate("() => window.__r5Emits")
     ids = [e["data"].get("requestId") if isinstance(e.get("data"), dict) else None for e in emits]
     check("nenhum pedido de sincronização ou reconexão sai sem número", len(emits) >= 2 and all(i and re.match(r"^r\d+-[a-z0-9]+$", i) for i in ids), f"{len(emits)} pedidos, ex.: {ids[:3]}")
@@ -111,8 +112,8 @@ def numero_do_pedido(browser):
 
     # Recarregar a página no meio da partida: o pedido de reconexão traz o número e o estado de resposta o devolve.
     a.reload(wait_until="networkidle")
-    a.wait_for_function("() => sioRoom && sioGameState && sioGameState.myHand && sioGameState.myHand.length === 3", timeout=20000)
-    a.wait_for_function("() => sioGameState && typeof sioGameState.requestId === 'string'", timeout=15000)
+    a.wait_for_function("() => sioRoom && sioGameState && sioGameState.myHand && sioGameState.myHand.length === 3", polling=250, timeout=20000)
+    a.wait_for_function("() => sioGameState && typeof sioGameState.requestId === 'string'", polling=250, timeout=15000)
     resumed = a.evaluate("() => ({ room: sioRoom, active: sioGameActive, requestId: sioGameState.requestId, hand: sioGameState.myHand.length, reconnectedOrSynced: !!(sioGameState.reconnected || sioGameState.synchronized) })")
     check("recarregou no meio da partida: a mesa é retomada pelo pedido, e o estado de resposta traz o número", resumed["room"] == code and resumed["active"] and re.match(r"^r\d+-[a-z0-9]+$", resumed["requestId"] or "") and resumed["reconnectedOrSynced"], resumed)
     ctx_a.close()
@@ -127,7 +128,7 @@ def resposta_atrasada(browser):
     # A sai da mesa X de vez (desistência) e abre outra (Y).
     a.evaluate("() => new Promise(res => sio.emit('leave_match', {}, res))")
     a.evaluate("() => { releaseOnlineTable(); socketCreateRoom(); }")
-    a.wait_for_function("(old) => !!sioRoom && sioRoom !== old", arg=code_x, timeout=15000)
+    a.wait_for_function("(old) => !!sioRoom && sioRoom !== old", arg=code_x, polling=250, timeout=15000)
     code_y = a.evaluate("() => sioRoom")
     check("A saiu da mesa X e abriu a mesa Y", code_y and code_y != code_x, f"{code_x} → {code_y}")
     # Um pedido NOVO e válido da navegação atual está aberto (o que a regra antiga aceitaria como "algum pedido").
@@ -149,10 +150,10 @@ def resposta_atrasada(browser):
     # REAL do cliente (o mesmo da sondagem) é respondido com o número dele, e a resposta é aceita.
     b.evaluate("(code) => { releaseOnlineTable(); show('online-lobby'); document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", code_y)
     for p in (a, b):
-        p.wait_for_function("(c) => sioRoom === c && sioGameState && sioGameState.roomCode === c && sioGameState.myHand && sioGameState.myHand.length === 3", arg=code_y, timeout=20000)
+        p.wait_for_function("(c) => sioRoom === c && sioGameState && sioGameState.roomCode === c && sioGameState.myHand && sioGameState.myHand.length === 3", arg=code_y, polling=250, timeout=20000)
     check("a mesa Y começa normalmente nos dois navegadores", True, code_y)
     a.evaluate("() => { delete sioGameState.requestId; syncOnlineStateNow(); }")
-    a.wait_for_function("() => sioGameState && typeof sioGameState.requestId === 'string' && sioGameState.synchronized === true", timeout=15000)
+    a.wait_for_function("() => sioGameState && typeof sioGameState.requestId === 'string' && sioGameState.synchronized === true", polling=250, timeout=15000)
     answered = a.evaluate("() => ({ room: sioRoom, stateRoom: sioGameState.roomCode, requestId: sioGameState.requestId })")
     check("a resposta ao pedido real da navegação atual (sincronização) traz o número e é aceita", answered["room"] == code_y and answered["stateRoom"] == code_y and re.match(r"^r\d+-[a-z0-9]+$", answered["requestId"]), answered)
     ctx_a.close()
@@ -167,7 +168,8 @@ with sync_playwright() as p:
         try:
             scenario(browser)
         except Exception as error:  # um passo que não acontece (espera estourada) é uma verificação que falhou, não um erro do script
-            check(f"{scenario.__name__}: o cenário não chegou ao fim", False, str(error).splitlines()[0][:300])
+            passo = next((f"linha {f.lineno} do script: {(f.line or '').strip()[:140]}" for f in reversed(traceback.extract_tb(error.__traceback__)) if f.filename.endswith("e2e-rodada5-navegadores.py")), "")
+            check(f"{scenario.__name__}: o cenário não chegou ao fim", False, f"{str(error).splitlines()[0][:200]} ({passo})")
     check("nenhum erro de JavaScript não tratado", not js_errors, " | ".join(js_errors))
     browser.close()
 
