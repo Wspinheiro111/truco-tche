@@ -122,46 +122,39 @@ def numero_do_pedido(browser):
 def resposta_atrasada(browser):
     print(f"\n== P3-23-28 resposta atrasada de uma mesa deixada ({BROWSER}) ==", flush=True)
     ctx_a, a, ctx_b, b, code_x = start_table(browser)
-    # Um pedido de recuperação aberto na navegação da mesa X (sem mesa nomeada: o servidor escolhe).
-    old_id = a.evaluate("() => { const t = beginOnlineTableRequest('reconnect'); window.__r5Old = t.id; return t.id; }")
-    # A sai da mesa X de vez (desistência) e cria outra (Y).
+    # Um pedido de recuperação aberto na navegação da mesa X (o servidor escolhe a mesa: nenhuma nomeada).
+    old_id = a.evaluate("() => beginOnlineTableRequest('reconnect').id")
+    # A sai da mesa X de vez (desistência) e abre outra (Y).
     a.evaluate("() => new Promise(res => sio.emit('leave_match', {}, res))")
     a.evaluate("() => { releaseOnlineTable(); socketCreateRoom(); }")
-    a.wait_for_function("(old) => !!sioRoom && sioRoom !== old", code_x, timeout=15000)
+    a.wait_for_function("(old) => !!sioRoom && sioRoom !== old", arg=code_x, timeout=15000)
     code_y = a.evaluate("() => sioRoom")
     check("A saiu da mesa X e abriu a mesa Y", code_y and code_y != code_x, f"{code_x} → {code_y}")
-    # Um pedido NOVO e válido da navegação atual está aberto.
+    # Um pedido NOVO e válido da navegação atual está aberto (o que a regra antiga aceitaria como "algum pedido").
     fresh = a.evaluate("() => beginOnlineTableRequest('reconnect').id")
     check("o pedido novo tem outro número", fresh != old_id, f"{old_id} / {fresh}")
-    # A resposta atrasada da mesa X, com o número do pedido ANTIGO, chega agora.
+    before = a.evaluate("() => ({ room: sioRoom, active: sioGameActive, state: sioGameState ? { room: sioGameState.roomCode, version: sioGameState.version } : null })")
+    # A resposta atrasada da mesa X, com o número do pedido ANTIGO, chega agora, com o pedido novo aberto.
     a.evaluate(
         """(args) => {
-            const handlers = sio.listeners('game_state');
             const stale = { roomCode: args.x, requestId: args.old, synchronized: true, version: 999, phase: 'playing', myRole: 'p1', myHand: [], table: [], score: { p1: 0, p2: 0 } };
-            for (const h of handlers) h(stale);
+            for (const handler of sio.listeners('game_state')) handler(stale);
         }""",
         {"x": code_x, "old": old_id},
     )
     a.wait_for_timeout(300)
-    after = a.evaluate("() => ({ room: sioRoom, stateRoom: sioGameState && sioGameState.roomCode, version: sioGameState && sioGameState.version })")
-    check("a resposta antiga da mesa X (com o número do pedido antigo) não a traz de volta, mesmo com um pedido novo aberto", after["room"] == code_y and after["stateRoom"] != code_x and after["version"] != 999, after)
-    # A resposta ao pedido NOVO é aceita (a regra nova não trava a recuperação legítima).
-    a.evaluate(
-        """(args) => {
-            const handlers = sio.listeners('game_state');
-            const answer = { roomCode: args.y, requestId: args.fresh, synchronized: true, version: 1000, phase: 'waiting', myRole: 'p1', myHand: [], table: [], score: { p1: 0, p2: 0 } };
-            for (const h of handlers) h(answer);
-        }""",
-        {"y": code_y, "fresh": fresh},
-    )
-    a.wait_for_timeout(300)
-    accepted = a.evaluate("() => ({ room: sioRoom, stateRoom: sioGameState && sioGameState.roomCode })")
-    check("a resposta ao pedido da navegação atual é aceita", accepted["room"] == code_y and accepted["stateRoom"] == code_y, accepted)
-    # A mesa nova continua funcionando: B entra em Y e os dois recebem o estado.
+    after = a.evaluate("() => ({ room: sioRoom, active: sioGameActive, state: sioGameState ? { room: sioGameState.roomCode, version: sioGameState.version } : null })")
+    check("a resposta antiga da mesa X (com o número do pedido antigo) não a traz de volta, mesmo com um pedido novo aberto: a mesa e o estado ficam como estavam", after == before and after["room"] == code_y and (after["state"] or {}).get("version") != 999, {"antes": before, "depois": after})
+    # A mesa nova continua funcionando de verdade: B entra em Y e os dois recebem o estado; depois o pedido de sincronização
+    # REAL do cliente (o mesmo da sondagem) é respondido com o número dele, e a resposta é aceita.
     b.evaluate("(code) => { releaseOnlineTable(); show('online-lobby'); document.getElementById('sio-join-code').value = code; socketJoinRoom(); }", code_y)
     for p in (a, b):
-        p.wait_for_function("(c) => sioRoom === c && sioGameState && sioGameState.roomCode === c && sioGameState.myHand && sioGameState.myHand.length === 3", code_y, timeout=20000)
+        p.wait_for_function("(c) => sioRoom === c && sioGameState && sioGameState.roomCode === c && sioGameState.myHand && sioGameState.myHand.length === 3", arg=code_y, timeout=20000)
     check("a mesa Y começa normalmente nos dois navegadores", True, code_y)
+    a.evaluate("() => { delete sioGameState.requestId; syncOnlineStateNow(); }")
+    a.wait_for_function("() => sioGameState && typeof sioGameState.requestId === 'string' && sioGameState.synchronized === true", timeout=15000)
+    answered = a.evaluate("() => ({ room: sioRoom, stateRoom: sioGameState.roomCode, requestId: sioGameState.requestId })")
+    check("a resposta ao pedido real da navegação atual (sincronização) traz o número e é aceita", answered["room"] == code_y and answered["stateRoom"] == code_y and re.match(r"^r\d+-[a-z0-9]+$", answered["requestId"]), answered)
     ctx_a.close()
     ctx_b.close()
 
@@ -170,8 +163,11 @@ with sync_playwright() as p:
     engine = getattr(p, BROWSER)
     browser = engine.launch()
     print(f"navegador: {BROWSER} {browser.version}", flush=True)
-    numero_do_pedido(browser)
-    resposta_atrasada(browser)
+    for scenario in (numero_do_pedido, resposta_atrasada):
+        try:
+            scenario(browser)
+        except Exception as error:  # um passo que não acontece (espera estourada) é uma verificação que falhou, não um erro do script
+            check(f"{scenario.__name__}: o cenário não chegou ao fim", False, str(error).splitlines()[0][:300])
     check("nenhum erro de JavaScript não tratado", not js_errors, " | ".join(js_errors))
     browser.close()
 
