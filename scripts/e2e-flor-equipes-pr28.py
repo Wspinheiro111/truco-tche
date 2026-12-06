@@ -1,9 +1,11 @@
-"""PR #28, rodada 3 (P2-028-05 e P2-028-06): a Flor nas duplas e nos trios, no navegador.
+"""PR #28, rodadas 3 e 4 (P2-028-05, P2-028-06 e P2-028-07): a Flor nas duplas e nos trios, no navegador.
 
-O primeiro adversário de quem canta a Flor não tem flor; o parceiro dele tem. Confere que o painel com a
-Contra-Flor chega a quem tem flor (e não ao primeiro adversário), que ele volta com a Contra-Flor depois
-de recarregar a página e depois de a conexão cair e voltar sem recarregar, e que a negociação segue até o
-fim pela tela: Contra-Flor, Contra-Flor e o Resto, Quero, com o placar certo.
+O primeiro adversário de quem canta a Flor não tem flor; o parceiro dele tem. Confere que a vez pública
+fica com o primeiro adversário (a equipe de quem cantou não descobre quem tem flor), que o pedido chega a
+toda a equipe adversária e só quem tem flor vê a Contra-Flor, que o painel dele sobrevive à sincronização
+periódica e volta com a Contra-Flor depois de recarregar a página e depois de a conexão cair e voltar sem
+recarregar, e que a negociação segue até o fim pela tela: Contra-Flor, Contra-Flor e o Resto, Quero,
+com o placar exatamente na meta.
 
 Precisa do servidor com mãos combinadas (scripts/servidor-baralho-e2e.mjs) e de um banco descartável:
   node scripts/servidor-baralho-e2e.mjs
@@ -84,19 +86,29 @@ def main():
             assert st["role"] == f"p{seat}" and sorted(st["hand"]) == sorted(HANDS[MODE][seat - 1]), f"mão do p{seat}: {st}"
         print(f"{MODE}: {count} jogadores na mesa, com as mãos combinadas", flush=True)
 
-        # 1. p1 canta Flor pela barra de jogadas.
+        # 1. p1 canta Flor pela barra de jogadas. A vez pública fica com p2 (o primeiro adversário).
         expect(host.locator("#og-actions .sb-flor")).to_be_visible()
         host.locator("#og-actions .sb-flor").click()
         host.wait_for_function("window.sioGameState?.phase === 'flor_neg'")
-        st = host.evaluate(STATE)
-        assert st["turn"] == f"p{holder}", f"a vez da flor deveria ser de p{holder}: {st}"
         responder = pages[holder - 1]
+        for seat, page in enumerate(pages, 1):
+            page.wait_for_function("window.sioGameState?.phase === 'flor_neg'")
+            st = page.evaluate(STATE)
+            assert st["turn"] == "p2", f"p{seat}: a vez pública deveria ser de p2: {st}"
+            if seat % 2 == 1:
+                # A equipe de quem cantou não vê a flor de ninguém de B nem recebe painel.
+                seen = page.evaluate("Object.entries(window.sioGameState.hasFlor).filter(([r, f]) => f && window.sioGameState.teams[r] === 'B')")
+                assert seen == [], f"p{seat} viu flor de B: {seen}"
+                expect(page.locator("#m-online-flor")).to_have_count(0)
         expect(responder.locator("#m-online-flor")).to_be_visible()
-        assert "Contra-Flor" in flor_buttons(responder), f"p{holder} sem Contra-Flor: {flor_buttons(responder)}"
-        # O primeiro adversário (sem flor) não recebe o painel.
-        pages[1].wait_for_timeout(500)
-        expect(pages[1].locator("#m-online-flor")).to_have_count(0)
-        print(f"{MODE}: Flor de p1 foi para p{holder} (tem flor), com Contra-Flor; p2 sem painel", flush=True)
+        assert flor_buttons(responder) == ["Quero", "Contra-Flor", "Não quero"], f"p{holder}: {flor_buttons(responder)}"
+        for seat in range(2, count, 2):
+            expect(pages[seat - 1].locator("#m-online-flor")).to_be_visible()
+            assert flor_buttons(pages[seat - 1]) == ["Quero", "Não quero"], f"p{seat} sem flor: {flor_buttons(pages[seat - 1])}"
+        # A sincronização periódica do estado (vez pública em p2) não fecha o painel de quem tem flor.
+        responder.wait_for_timeout(4000)
+        expect(responder.locator("#m-online-flor")).to_have_count(1)
+        print(f"{MODE}: vez pública em p2; pedido para toda a equipe B; só p{holder} (tem flor) vê a Contra-Flor; a equipe A não vê nada", flush=True)
 
         # 2. Quem tem flor recarrega a página no meio da negociação: o painel volta com a Contra-Flor.
         responder.reload(wait_until="domcontentloaded")
@@ -123,11 +135,16 @@ def main():
         assert "Contra-Flor" in flor_buttons(responder), f"depois da reconexão: {flor_buttons(responder)}"
         print(f"{MODE}: conexão de p{holder} caiu e voltou; o painel velho deu lugar ao atual, com a Contra-Flor", flush=True)
 
-        # 4. Contra-Flor de quem tem flor; a volta vai para p1, com a Contra-Flor e o Resto.
+        # 4. Contra-Flor de quem tem flor (sem a vez pública); o pedido vai para toda a equipe A: p1 (tem
+        #    flor) vê a Contra-Flor e o Resto, os parceiros sem flor só Quero e Não quero; o painel de p2 fecha.
         responder.locator("#m-online-flor").get_by_role("button", name="Contra-Flor", exact=True).click()
-        host.wait_for_function("window.sioGameState?.florChain?.length === 2 && window.sioGameState.turn === 'p1'")
+        host.wait_for_function("window.sioGameState?.florChain?.length === 2")
         expect(host.locator("#m-online-flor")).to_be_visible()
-        assert "Contra-Flor e o Resto" in flor_buttons(host), f"p1: {flor_buttons(host)}"
+        assert flor_buttons(host) == ["Quero", "Contra-Flor e o Resto", "Não quero"], f"p1: {flor_buttons(host)}"
+        for seat in range(3, count + 1, 2):
+            expect(pages[seat - 1].locator("#m-online-flor")).to_be_visible()
+            assert flor_buttons(pages[seat - 1]) == ["Quero", "Não quero"], f"p{seat}: {flor_buttons(pages[seat - 1])}"
+        expect(pages[1].locator("#m-online-flor")).to_have_count(0)
         host.locator("#m-online-flor").get_by_role("button", name="Contra-Flor e o Resto").click()
         responder.wait_for_function("window.sioGameState?.florChain?.length === 3")
         expect(responder.locator("#m-online-flor")).to_be_visible()
@@ -137,7 +154,7 @@ def main():
         host.wait_for_function("window.sioGameState?.phase === 'game_over' || window.sioGameState?.score?.B > 0", timeout=TIMEOUT)
         st = host.evaluate(STATE)
         target = 24
-        assert st["score"]["B"] >= target and st["score"]["A"] == 0, f"placar depois da contra flor e o resto: {st['score']}"
+        assert st["score"] == {"A": 0, "B": target}, f"placar depois da contra flor e o resto: {st['score']}"
         print(f"{MODE}: flor, contra-flor, contra-flor e o resto, quero: a equipe B (38 de flor) fecha a partida ({st['score']})", flush=True)
         relevant = [e for e in errors if "ResizeObserver" not in e]
         assert not relevant, f"erros na página: {relevant}"

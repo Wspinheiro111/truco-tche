@@ -516,9 +516,72 @@ describe("painel da Flor online: aumento de quem tem flor e volta da negociaçã
     expect(html).toContain("Vale a partida");
   });
 
-  it("vez de outro jogador: a volta da negociação não abre o painel", () => {
+  it("1×1, vez do outro jogador: a volta da negociação não abre o painel", () => {
     const h = load(null);
-    h.call("restorePendingOnlineNegotiation", florState("p2", { isTeamGame: true, turn: "p4" }));
+    h.call("restorePendingOnlineNegotiation", florState("p2", { turn: "p1" }));
     expect(h.nodes.get("m-online-flor")).toBeUndefined();
+  });
+
+  // P2-028-07: nas duplas e trios a vez pública fica com o primeiro adversário (p2); a Flor é pedida a
+  // toda a equipe adversária, e quem tem flor (p4) responde sem a vez pública.
+  const teams2 = { p1: "A", p2: "B", p3: "A", p4: "B" };
+  const teamFlor = (myRole: string, extra: Record<string, unknown> = {}) => florState(myRole, {
+    isTeamGame: true, turn: "p2", teams: teams2, team: teams2[myRole as keyof typeof teams2], ...extra,
+  });
+
+  it("2×2: a equipe adversária toda pode responder; a equipe de quem cantou, não", () => {
+    const h = load(null);
+    const can = (role: string) => vm.runInContext(`onlineCanAnswer('flor', ${JSON.stringify(teamFlor(role))})`, h.context);
+    expect([can("p2"), can("p4"), can("p1"), can("p3")]).toEqual([true, true, false, false]);
+  });
+
+  it("2×2: quem tem flor fora da vez pública recupera o painel com a Contra-Flor na volta da negociação", () => {
+    const h = load(null);
+    h.call("restorePendingOnlineNegotiation", teamFlor("p4"));
+    expect(buttons(h.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+    // O parceiro sem flor, na vez pública, recebe o painel sem aumento.
+    const partner = load(null);
+    partner.call("restorePendingOnlineNegotiation", teamFlor("p2", { hasFlor: {} }));
+    expect(buttons(partner.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Não quero"]);
+    // A equipe de quem cantou não recebe painel.
+    const caller = load(null);
+    caller.call("restorePendingOnlineNegotiation", teamFlor("p3", { hasFlor: {} }));
+    expect(caller.nodes.get("m-online-flor")).toBeUndefined();
+  });
+
+  // P3-028-05: assinatura do painel da Flor, como a do Envido.
+  const pendingFlor = (extra: Record<string, unknown> = {}) => teamFlor("p4", extra);
+  const open = (extra: Record<string, unknown> = {}) => {
+    const h = load(null);
+    h.call("restorePendingOnlineNegotiation", pendingFlor(extra));
+    return h;
+  };
+  for (const [what, changed] of [
+    ["outra sala", { roomCode: "SALA2" }],
+    ["outro solicitante", { florCaller: "p3" }],
+    ["outro nome exibido", { names: { p1: "Outro <Nome>" } }],
+    ["outro valor", { florBet: 6 }],
+    ["outro canto", { florChain: ["flor", "contra_flor"], florBet: 6 }],
+    ["outros aumentos", { hasFlor: {} }],
+  ] as const) {
+    it(`painel da Flor aberto com ${what}: dá lugar ao atual, sem duplicar`, () => {
+      const h = open(changed);
+      const stale = h.nodes.get("m-online-flor")!;
+      h.call("restorePendingOnlineNegotiation", pendingFlor());
+      const now = h.nodes.get("m-online-flor")!;
+      expect(stale.removed).toBe(true);
+      expect(now).not.toBe(stale);
+      expect(buttons(now.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+      expect(now.html).toContain("William fez o pedido");
+    });
+  }
+
+  it("painel da Flor da mesma negociação, com nome com aspas e sinais: fica o mesmo", () => {
+    const name = `Peão "Bagual" & <Cia>`;
+    const h = open({ names: { p1: name } });
+    const kept = h.nodes.get("m-online-flor")!;
+    h.call("restorePendingOnlineNegotiation", pendingFlor({ names: { p1: name } }));
+    expect(h.nodes.get("m-online-flor")).toBe(kept);
+    expect(kept.removed).toBe(false);
   });
 });

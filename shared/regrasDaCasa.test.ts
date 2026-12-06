@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
-  acceptEnvido, acceptFlor, callEnvido, callFlor, createGameState, dealHand,
+  acceptEnvido, acceptFlor, callEnvido, callFlor, createGameState, dealHand, makeDeck,
   getEnvidoBet, getEnvidoRefusalPoints, getFlorBet, getFlorRefusalPoints, nextEnvidoActions, nextFlorActions,
   refuseEnvido, refuseFlor, type GameState, type Player,
 } from "./gameEngine";
 import {
   acceptTeamEnvido, acceptTeamFlor, callTeamEnvido, callTeamFlor, canTeamPlayerAct, createTeamGameState, dealTeamHand,
-  getTeamPlayerView,
+  getTeamPlayerView, teamFlorResponders, type TeamPlayer,
   refuseTeamEnvido, refuseTeamFlor, type Team, type TeamGameState, type TeamMode,
 } from "./teamGameEngine";
 
@@ -291,7 +291,8 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     expect(() => callTeamFlor(resto, b, "contra_flor_resto")).toThrow();
   });
 
-  // P2-028-05: a vez da flor vai para quem pode subir. P1 (A) tem flor; P2 (B) não; o último de B tem.
+  // P2-028-05 e P2-028-07: a Flor é pedida a toda a equipe adversária; a vez pública fica com o primeiro
+  // adversário, para a outra equipe não deduzir quem tem flor. P1 (A) tem flor; P2 (B) não; o último de B tem.
   const lastOf = (s: TeamGameState, team: Team) => [...s.playerOrder].reverse().find(p => s.teams[p] === team)!;
   const florTable = () => {
     const s = table([0, 0]);
@@ -299,24 +300,26 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     return { ...s, turn: "p1" as const };
   };
 
-  it("a resposta da flor vai para o adversário que tem flor, não para o primeiro adversário", () => {
+  it("a Flor vai para toda a equipe adversária, com a vez pública no primeiro adversário", () => {
     const s = florTable();
     const holder = lastOf(s, "B");
     expect(holder).not.toBe("p2");
     const flor = callTeamFlor(s, "p1", "flor");
-    expect(flor.turn).toBe(holder);
+    expect(flor.turn).toBe("p2");
+    expect(teamFlorResponders(flor)).toEqual(s.playerOrder.filter(p => s.teams[p] === "B"));
     expect(canTeamPlayerAct(flor, holder)).toBe(true);
-    // O primeiro adversário (sem flor) não pode subir; quem tem flor pode, na vez dele.
+    // O primeiro adversário (sem flor) não pode subir; quem tem flor pode, mesmo sem a vez pública.
     expect(() => callTeamFlor(flor, "p2", "contra_flor")).toThrow();
-    const contra = callTeamFlor(flor, flor.turn, "contra_flor");
-    // A volta também vai para quem tem flor do outro lado: P1.
-    expect(contra.turn).toBe("p1");
-    const resto = callTeamFlor(contra, contra.turn, "contra_flor_resto");
-    expect(resto.turn).toBe(holder);
+    const contra = callTeamFlor(flor, holder, "contra_flor");
+    // A Contra-Flor é pedida a toda a equipe A; quem tem flor nela (P1) sobe para o resto.
+    expect(teamFlorResponders(contra)).toEqual(s.playerOrder.filter(p => s.teams[p] === "A"));
+    const resto = callTeamFlor(contra, "p1", "contra_flor_resto");
     for (const p of s.playerOrder) resto.envidoPoints[p] = p === holder ? 37 : 30;
+    // Qualquer adversário de quem cantou responde: aqui, o primeiro adversário, que não tem flor.
     const result = acceptTeamFlor(resto, resto.turn);
     expect(result.florWinner).toBe("B");
     expect(result.state.score.B).toBe(s.target);
+    expect(teamFlorResponders(result.state)).toEqual([]);
   });
 
   it("sem flor do outro lado, a resposta continua com o primeiro adversário", () => {
@@ -328,13 +331,43 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     expect(result).toMatchObject({ florWinner: "A", points: 3 });
   });
 
-  it("a vez de quem tem flor não abre a flor nem os pontos dele para a outra equipe", () => {
-    const s = florTable();
-    const flor = callTeamFlor(s, "p1", "flor");
-    const view = getTeamPlayerView(flor, "p1");
-    expect(view.hasFlor[lastOf(s, "B")]).toBe(false);
-    expect(view.envidoPoints[lastOf(s, "B")]).toBe(0);
-    expect(view.hands[lastOf(s, "B")]).toEqual([]);
+  it("a equipe de quem cantou vê exatamente o mesmo, tenha a flor o primeiro adversário ou o parceiro dele", () => {
+    // Mãos reais: A com as mesmas cartas; em B, a flor de Copas está com P2 numa mesa e com o último de B
+    // na outra (as mãos de B trocam de lugar). Para a equipe A, as duas mesas são iguais.
+    const n = mode === "2v2" ? 4 : 6;
+    const plain = [["4-Ouros", "5-Bastos", "6-Ouros"], ["7-Ouros", "10-Bastos", "11-Ouros"], ["1-Ouros", "2-Bastos", "3-Ouros"],
+      ["4-Bastos", "5-Ouros", "6-Bastos"], ["12-Ouros", "1-Bastos", "2-Ouros"]];
+    const deal = (florSeat: number) => {
+      // A: P1 com flor de Espadas e as mesmas mãos sem flor nas duas mesas. B: a flor de Copas no
+      // assento pedido e as mãos sem flor de B, na ordem, nos outros assentos de B.
+      const hands: string[][] = [];
+      let a = 0; let b = 2;
+      for (let seat = 1; seat <= n; seat++) {
+        if (seat === 1) hands.push(["1-Espadas", "2-Espadas", "3-Espadas"]);
+        else if (seat % 2 === 1) hands.push(plain[a++]);
+        else if (seat === florSeat) hands.push(["5-Copas", "6-Copas", "7-Copas"]);
+        else hands.push(plain[b++]);
+      }
+      const used = hands.flat();
+      const rest = makeDeck().filter(c => !used.includes(c.id));
+      const deck = [...used.map(id => makeDeck().find(c => c.id === id)!), ...rest];
+      return dealTeamHand(createTeamGameState(mode, 1), deck);
+    };
+    const bSeats = Array.from({ length: n }, (_, i) => i + 1).filter(seat => seat % 2 === 0);
+    // Mesma distribuição de mãos sem flor nos assentos de A; só a flor de B muda de assento.
+    const x = deal(2); const y = deal(bSeats[bSeats.length - 1]);
+    for (const seat of [1, 3, 5].filter(seat => seat <= n)) expect(x.hands[`p${seat}` as TeamPlayer]).toEqual(y.hands[`p${seat}` as TeamPlayer]);
+    expect(x.hasFlor.p2).toBe(true); expect(y.hasFlor.p2).toBe(false);
+    const fx = callTeamFlor({ ...x, turn: "p1" }, "p1", "flor");
+    const fy = callTeamFlor({ ...y, turn: "p1" }, "p1", "flor");
+    for (const seat of [1, 3, 5].filter(seat => seat <= n)) {
+      const role = `p${seat}` as TeamPlayer;
+      const vx = { ...getTeamPlayerView(fx, role), turnStartedAt: 0 };
+      const vy = { ...getTeamPlayerView(fy, role), turnStartedAt: 0 };
+      expect(vx).toEqual(vy);
+      expect(vx.turn).toBe("p2");
+    }
+    expect(teamFlorResponders(fx)).toEqual(teamFlorResponders(fy));
   });
 
   it("cantos de envido fora de ordem são recusados", () => {

@@ -93,17 +93,6 @@ function firstOpponent(state: TeamGameState, player: TeamPlayer): TeamPlayer {
   return candidate;
 }
 
-// Quem responde à Flor: o primeiro adversário, na ordem da mesa, que tem flor (só quem tem flor
-// pode subir para contra flor); sem flor no time adversário, o primeiro adversário.
-function florResponder(state: TeamGameState, caller: TeamPlayer): TeamPlayer {
-  let candidate = firstOpponent(state, caller);
-  for (let i = 0; i < state.playerOrder.length; i++) {
-    if (state.teams[candidate] !== state.teams[caller] && state.hasFlor[candidate]) return candidate;
-    candidate = nextPlayer(state, candidate);
-  }
-  return firstOpponent(state, caller);
-}
-
 function bestTeamPoint(state: TeamGameState, team: Team): number {
   return Math.max(...state.playerOrder.filter(player => state.teams[player] === team).map(player => state.envidoPoints[player]));
 }
@@ -305,7 +294,15 @@ export function callTeamFlor(state: TeamGameState, caller: TeamPlayer, action: s
   // Mesma ordem do 1x1: flor, contra flor, contra flor e o resto, e nada depois.
   if (!nextFlorActions(initial ? [] : state.florChain).includes(action) || (initial && state.florChain.length > 0)) throw new GameRuleError("Invalid flor action");
   const chain = [...state.florChain, action]; const bet = getFlorBet(chain);
-  return { ...state, phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, turn: florResponder(state, caller), turnStartedAt: Date.now() };
+  return { ...state, phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
+}
+
+// Quem recebe o pedido de Flor: toda a equipe adversária de quem cantou. A vez pública fica com o
+// primeiro adversário (como sempre), para a outra equipe não deduzir pela vez quem tem flor; qualquer
+// adversário pode responder (canTeamPlayerAct) e só quem tem flor pode subir (callTeamFlor).
+export function teamFlorResponders(state: TeamGameState): TeamPlayer[] {
+  if (state.phase !== "flor_neg" || !state.florCaller) return [];
+  return state.playerOrder.filter(player => state.teams[player] !== state.teams[state.florCaller!]);
 }
 
 export function acceptTeamFlor(state: TeamGameState, responder: TeamPlayer) {

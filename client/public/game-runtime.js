@@ -6345,7 +6345,7 @@ function showOpponentAwayBanner(name, graceMs) {
 }
 
 function restorePendingOnlineNegotiation(state) {
-  if (!state || state.turn !== state.myRole) return;
+  if (!state || (state.turn !== state.myRole && !onlineCanAnswer('flor', state))) return;
   const callerName = (role) => state.names?.[role] || (role === state.myRole ? state.myName : state.opponentName);
   if (state.phase === 'truco_neg' && !document.getElementById('m-online-truco')) {
     showOnlineTrucoModal({ level: state.trucoLevel, callerName: callerName(state.trucoCaller) });
@@ -6363,7 +6363,7 @@ function restorePendingOnlineNegotiation(state) {
     if (open && !state.isTeamGame && open.dataset.sig !== onlineEnvidoSignature(envido, state)) open.remove();
     if (!document.getElementById('m-online-envido')) showOnlineEnvidoModal(envido, state);
   }
-  if (state.phase === 'flor_neg') {
+  if (onlineCanAnswer('flor', state)) {
     // Com o estado que acabou de chegar, como no Envido: o painel aberto de antes fica só se mostrar o
     // mesmo canto e os mesmos aumentos; se não, dá lugar ao atual.
     const flor = {
@@ -6375,6 +6375,16 @@ function restorePendingOnlineNegotiation(state) {
     if (open && !onlineFlorPanelCurrent(open, flor, state)) open.remove();
     if (!document.getElementById('m-online-flor')) showOnlineFlorModal(flor, state);
   }
+}
+
+// Quem responde a uma negociação pendente: quem tem a vez. A Flor das duplas e trios é pedida a toda a
+// equipe adversária (a vez pública fica com o primeiro adversário, para não mostrar quem tem flor).
+function onlineCanAnswer(kind, state) {
+  if (!state || state.phase !== kind + '_neg') return false;
+  if (kind === 'flor' && state.isTeamGame && state.florCaller && state.teams && state.team) {
+    return state.teams[state.florCaller] !== state.team;
+  }
+  return state.turn === state.myRole;
 }
 
 // ── Socket.io Connection ──
@@ -6599,7 +6609,11 @@ function ensureSocket() {
       clearOnlineResolvedTrick();
     }
     for (const kind of ['truco', 'envido', 'flor']) {
-      if (data.phase !== kind + '_neg' || data.turn !== data.myRole) closeOnlineModal('m-online-' + kind);
+      // Mesma regra de onlineCanAnswer: a Flor das duplas e trios fica aberta para toda a equipe
+      // adversária de quem cantou, não só para a vez pública.
+      const teamFlor = kind === 'flor' && data.isTeamGame && data.florCaller && data.teams && data.team
+        && data.teams[data.florCaller] !== data.team;
+      if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
     renderOnlineGame(data);
   });
@@ -9468,10 +9482,19 @@ function onlineFlorRaise(action, state) {
     hasFlor && action === 'contra_flor' ? { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
 }
 
-// O painel da Flor aberto ainda é o da negociação atual: mesmo canto e mesmos aumentos para este jogador.
-function onlineFlorPanelCurrent(open, data, state) {
+// A negociação que o painel da Flor mostra, como a assinatura do Envido: sala, quem pediu e o nome
+// exibido, canto, valor e o aumento que este jogador pode cantar. Vai num atributo do painel.
+function onlineFlorSignature(data, state) {
   const raise = onlineFlorRaise(data.action, state);
-  return open.dataset.action === data.action && (open.dataset.raises || '') === (raise ? raise.action : '');
+  return JSON.stringify([
+    state?.roomCode ?? null, state?.florCaller ?? null, String(data.callerName ?? ''),
+    data.action, Number(data.bet), raise ? raise.action : '',
+  ]);
+}
+
+// O painel da Flor aberto ainda é o da negociação atual.
+function onlineFlorPanelCurrent(open, data, state) {
+  return open.dataset.sig === onlineFlorSignature(data, state);
 }
 
 // O estado vem explícito na volta à mesa (o sioGameState ainda é o de antes da queda), como no Envido.
@@ -9481,10 +9504,10 @@ function showOnlineFlorModal(data, state = sioGameState) {
   // Um painel aberto com o mesmo canto, mas sem o aumento que este jogador pode fazer (ou com um que
   // ele não pode), dá lugar ao atual.
   const open = document.getElementById('m-online-flor');
-  if (open && open.dataset.action === data.action && !onlineFlorPanelCurrent(open, data, state)) open.remove();
+  if (open && !onlineFlorPanelCurrent(open, data, state)) open.remove();
   showOnlineSideBid('flor', title, data, raise ? [raise] : []);
   const shown = document.getElementById('m-online-flor');
-  if (shown) shown.dataset.raises = raise ? raise.action : '';
+  if (shown) shown.dataset.sig = onlineFlorSignature(data, state);
 }
 
 function showOnlineSideBid(kind, title, data, raises = [], envido = null) {
