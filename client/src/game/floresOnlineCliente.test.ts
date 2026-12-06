@@ -280,6 +280,82 @@ describe("ligações no jogo (texto do runtime)", () => {
     // última mão: a tela de fim (m-go) espera a mostra; o resultado e a premiação não mudam
     expect(runtime).toContain("setTimeout(()=>modal.classList.remove('hidden'),500+(Number(TT_G._revealWait)||0));");
     // online: o fim de partida por correr espera a mostra (#fold-reveal) antes de abrir a tela final
-    expect(runtime).toMatch(/function showOnlineGameOver\(isWin, data, youLeft = false, waited = 0\)[\s\S]{0,600}fold-reveal/);
+    expect(runtime).toMatch(/function showOnlineGameOver\(isWin, data, youLeft = false, waited = 0, ctx = null\)[\s\S]{0,1200}fold-reveal/);
+  });
+});
+
+// Rodada 3, P2-FLOR-07: a tela de fim que espera a mostra das cartas não aparece em outra partida.
+describe("showOnlineGameOver atrasado (fim por correr) é preso à navegação, à conta e à mesa", () => {
+  function gameOverWorld() {
+    const dom = makeDom();
+    const modals: string[] = [];
+    const context: Record<string, unknown> = {
+      document: dom.document,
+      setTimeout: (fn: () => void, ms: number) => { dom.timers.push({ fn, ms }); return dom.timers.length; },
+      onlineNavigationGen: 1, sioRoom: null, sioGameActive: false, uid: 7,
+      currentSocketUserId: () => (context as { uid: number }).uid,
+      closeOnlineModal: () => {}, onlineEnvidoLineFor: () => "", lastOnlineEnvidoReveal: null,
+    };
+    (dom.document.body as unknown as { insertAdjacentHTML: (w: string, h: string) => void }).insertAdjacentHTML = (_w, html) => { modals.push(html); };
+    vm.createContext(context);
+    vm.runInContext(slice("function showOnlineGameOver(", "// ── Chat ──"), context);
+    const show = () => (vm.runInContext("showOnlineGameOver", context) as (...a: unknown[]) => void)(true, { roomCode: "ABCD", score: { p1: 3, p2: 0 } });
+    const reveal = () => dom.registry.set("fold-reveal", dom.make("div"));
+    const runTimers = () => { const pending = dom.timers.splice(0); for (const t of pending) t.fn(); };
+    return { context, dom, modals, show, reveal, runTimers };
+  }
+  it("sem mostra na tela, abre direto", () => {
+    const w = gameOverWorld();
+    w.show();
+    expect(w.modals).toHaveLength(1);
+  });
+  it("com a mostra na tela espera; some a mostra e o resultado da mesma navegação aparece", () => {
+    const w = gameOverWorld();
+    w.reveal(); w.show();
+    expect(w.modals).toHaveLength(0);
+    w.dom.registry.delete("fold-reveal");
+    w.runTimers();
+    expect(w.modals).toHaveLength(1);
+  });
+  it("entrou em outra mesa durante a espera: o resultado antigo é descartado", () => {
+    const w = gameOverWorld();
+    w.reveal(); w.show();
+    w.context.onlineNavigationGen = 2; w.context.sioRoom = "ZZZZ"; w.context.sioGameActive = true;
+    w.dom.registry.delete("fold-reveal");
+    w.runTimers();
+    expect(w.modals).toHaveLength(0);
+  });
+  it("trocou de conta durante a espera: o resultado antigo é descartado", () => {
+    const w = gameOverWorld();
+    w.reveal(); w.show();
+    w.context.uid = 8;
+    w.dom.registry.delete("fold-reveal");
+    w.runTimers();
+    expect(w.modals).toHaveLength(0);
+  });
+  it("a navegação mudou sem sala nova (saiu e voltou): também descarta", () => {
+    const w = gameOverWorld();
+    w.reveal(); w.show();
+    w.context.onlineNavigationGen = 3;
+    w.dom.registry.delete("fold-reveal");
+    w.runTimers();
+    expect(w.modals).toHaveLength(0);
+  });
+});
+
+// Rodada 3, P3-FLOR-06 residual: a espera de uma desistência intermediária não atrasa o fim de uma mão posterior.
+describe("TT_G._revealWait vale só para a mão em que alguém correu", () => {
+  it("deal() zera a espera e o fim consome o valor", () => {
+    expect(runtime).toMatch(/TT_G\._revealWait=0; \/\/ a espera da mostra de quem correu vale só para o fim da mesma mão\s*\n\s*Object\.assign\(TT_G,\{/);
+    expect(runtime).toContain("500+(Number(TT_G._revealWait)||0));TT_G._revealWait=0;");
+  });
+});
+
+// Rodada 3, P2-FLOR-01: o botão Flor de quem responde fora da vez (equipes) nasce do estado.
+describe("equipes: botão Flor de quem responde fora da vez", () => {
+  it("é desenhado a partir de canFlorAnswer, sem depender do painel do Truco/Envido nem do assento da vez", () => {
+    expect(runtime).toMatch(/const florOnly = !trucoCall && !document\.getElementById\('m-online-envido'\) && onlineCanAnswerFlor\(state\)\s*\n\s*&& \(state\.phase === 'truco_neg' \|\| state\.phase === 'envido_neg'\);/);
+    expect(runtime).toContain("flor.id = 'og-flor-only';");
+    expect(runtime).toContain("emitOnlineGameplayAction('call_flor', { action: 'flor' }");
   });
 });

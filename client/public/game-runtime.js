@@ -821,6 +821,7 @@ function deal(){
   const pc=calcEnvido(ph),ac=calcEnvido(ah);
   const thisMano=TT_G.mano;
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
+  TT_G._revealWait=0; // a espera da mostra de quem correu vale só para o fim da mesma mão
   Object.assign(TT_G,{
     target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
@@ -1132,7 +1133,7 @@ function endGame(winner){
     '<div class="go-rw"><div class="go-rv">'+TT_P.streak+'v</div><div class="go-rl">Sequência</div></div>'+
     '<div class="go-rw"><div class="go-rv">'+newElo+'</div><div class="go-rl">ELO '+(newElo-myElo>=0?'+':'')+(newElo-myElo)+'</div></div>';
   // Se a mão final terminou com uma mostra de cartas (correr), a tela de fim espera por ela.
-  setTimeout(()=>modal.classList.remove('hidden'),500+(Number(TT_G._revealWait)||0));
+  setTimeout(()=>modal.classList.remove('hidden'),500+(Number(TT_G._revealWait)||0));TT_G._revealWait=0;
   // Achievements check
   setTimeout(()=>checkAchievements(),800);
   // Supabase sync
@@ -9191,8 +9192,14 @@ function renderOnlineGame(state) {
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
   const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const trucoCall = document.getElementById('m-online-truco');
+  // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
+  // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
+  const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
+    && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
   const actionsKey = trucoCall
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
+    : florOnly
+      ? 'florOnly:' + state.phase + ':' + myHandPts
     : showActions
       ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
       : '';
@@ -9202,6 +9209,21 @@ function renderOnlineGame(state) {
   actionsEl.replaceChildren();
   if (trucoCall) {
     renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);
+  } else if (florOnly) {
+    const flor = document.createElement('button');
+    flor.type = 'button';
+    flor.className = 'sb sb-flor';
+    flor.id = 'og-flor-only';
+    setOnlineBtnLabel(flor, 'Flor', 'tens ' + myHandPts);
+    flor.onclick = () => {
+      flor.disabled = true;
+      emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
+        if (result?.ok) { syncOnlineStateNow(); return; }
+        flor.disabled = false;
+        toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
+      });
+    };
+    actionsEl.append(flor);
   } else if (showActions) {
     // Truco button
     if (state.canTruco) {
@@ -9708,11 +9730,15 @@ function closeOnlineModal(id) {
   if (el && id === 'm-online-truco' && sioGameState) renderOnlineGame(sioGameState);
 }
 
-function showOnlineGameOver(isWin, data, youLeft = false, waited = 0) {
+function showOnlineGameOver(isWin, data, youLeft = false, waited = 0, ctx = null) {
   // Quando a desistência entrega o último ponto, a mostra das cartas acontece antes da tela de fim
-  // (o resultado é o mesmo; só espera a mostra sair da tela, no máximo 4 s).
+  // (o resultado é o mesmo; só espera a mostra sair da tela, no máximo 4 s). A espera é presa à navegação, à conta e
+  // à mesa em que o resultado nasceu (P2-FLOR-07): se o jogador entrou em outra mesa, trocou de conta ou o resultado
+  // passou a ser de outra sala, o resultado atrasado é descartado e nunca aparece numa partida nova.
+  if (!ctx) ctx = { gen: onlineNavigationGen, uid: currentSocketUserId(), room: data && data.roomCode ? String(data.roomCode) : null };
+  else if (ctx.gen !== onlineNavigationGen || ctx.uid !== currentSocketUserId() || (sioRoom && ctx.room && String(sioRoom) !== ctx.room) || sioGameActive) return;
   if (document.getElementById('fold-reveal') && waited < 4000) {
-    setTimeout(() => showOnlineGameOver(isWin, data, youLeft, waited + 200), 200);
+    setTimeout(() => showOnlineGameOver(isWin, data, youLeft, waited + 200, ctx), 200);
     return;
   }
   closeOnlineModal('m-online-gameover');

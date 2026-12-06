@@ -86,18 +86,29 @@ const score = (seat: Seat) => seat.state.score;
 
 // Abre as mesas aos poucos (cadastro e sala), várias ao mesmo tempo.
 const tables: Table[] = [];
+let retriedTables = 0;
 async function openMany() {
   let next = 0;
   const worker = async () => {
     while (next < ROOMS) {
       const index = next++;
-      try { tables.push(await openTable(index)); } catch (error) { console.log(`mesa ${index}: ${(error as Error).message}`); }
+      // P3-FLOR-08: com 8 mesas abrindo juntas o MySQL às vezes devolve ER_LOCK_DEADLOCK no UPDATE de onlineRooms do
+      // join_room (instrução igual à da main c07d341, fora deste PR); o servidor responde internal_error. A mesa é
+      // reaberta uma vez e o evento é contado, em vez de sumir do total.
+      for (let attempt = 1; attempt <= 2; attempt++) {
+        try { tables.push(await openTable(index)); break; } catch (error) {
+          const message = (error as Error).message;
+          if (attempt === 1 && message.includes("internal_error")) { retriedTables++; continue; }
+          console.log(`mesa ${index}: ${message}`);
+          break;
+        }
+      }
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
 }
 await openMany();
-console.log(`${tables.length} mesas abertas`);
+console.log(`${tables.length} mesas abertas (${retriedTables} reabertas depois de internal_error por deadlock do MySQL no join_room, preexistente)`);
 
 // Quem joga primeiro é p1 (o anfitrião, mano da 1ª mão).
 const used = new Set<string>();

@@ -73,6 +73,8 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
     forgetExpectedOnlineTable: () => {}, expectedOnlineTables: new Map(), onlineTableRequests: new Set(),
     // Rodada 5 do PR #23: liberar a mesa e encerrar a sessão também avisam a navegação (P3-23-28); aqui só o aviso importa.
     trackOnlineNavigation: () => {},
+    // Rodada 3 do PR da Flor (P2-FLOR-07): a tela de fim atrasada é presa à navegação e à conta.
+    onlineNavigationGen: 0, currentSocketUserId: () => 1,
     ...extra,
   };
   vm.createContext(context);
