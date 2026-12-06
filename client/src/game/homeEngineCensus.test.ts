@@ -869,10 +869,10 @@ describe("última partida", () => {
       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
-        "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
+        "target", "pHand", "aiHand", "dealt", "envWinner", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]); // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
+      ]); // `dealt` e `envWinner` vêm do PR da Flor online (as cartas dadas e quem ganhou o Envido, só para mostrar ao correr; não mexem no placar). `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
@@ -1057,13 +1057,14 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
-    expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 44 });
+    expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    // Os três a mais que o PR #23 vêm da mostra das cartas de quem corre (`setTimeout(done, …)` em playFoldReveal: três saídas do mesmo remover da tela); nenhum recebe texto nem toca no jogo.
     // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporizadores, as mesmas funções): passaram a ser marcados por guardedTimeout.
     expect(guardWrapperTimers).toBe(1);
     expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo,gen=G._gen;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;fn();},ms);}");
     expect([...timerFunctions].sort()).toEqual([
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
-      "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "ensureSocket", "loadAdminMonitoring",
+      "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
       "refreshHomeActiveRooms", "saveGameState", "showOnlineLayoutPreview", "startOnboarding", "sync", "tick",
     ]);
@@ -1370,7 +1371,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON", "Map", "Math", "Notification", "Number", "Object", "Promise", "Set",
       "SpeechSynthesisUtterance", "String", "Symbol", "SyntaxError", "TextEncoder", "TypeError", "URL", "URLSearchParams", "Uint8Array", "btoa", "clearInterval",
       "clearTimeout", "confirm", "console", "crypto", "document", "encodeURIComponent", "fetch", "innerHeight", "innerWidth", "localStorage",
-      "navigator", "parseInt", "prompt", "queueMicrotask", "requestAnimationFrame", "sessionStorage", "setInterval", "setTimeout", "undefined", "window",
+      "navigator", "parseFloat", "parseInt", "prompt", "queueMicrotask", "requestAnimationFrame", "sessionStorage", "setInterval", "setTimeout", "undefined", "window",
       // do navegador, escondidos pela conta achatada por um `const` de mesmo nome em outra função (rodada 5): `alert` em
       // showCapacitorSetup (há um `const alert` em loadRulesTestReport), `history` e `location` em initLocalAuth e
       // openPublicTournamentFromUrl (há `const history` e `const location` em renderProfile e loadTourneyHistory)

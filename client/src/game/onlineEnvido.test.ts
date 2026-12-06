@@ -77,6 +77,8 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
   };
   vm.createContext(context);
   vm.runInContext(slice("function showOnlineEnvidoModal(", "// ── Chat ──"), context);
+  // A Flor como resposta ao Truco e ao Envido (PR da Flor online): quem pode responder com Flor e o botão.
+  vm.runInContext(slice("function onlineCanAnswerFlor(state)", "function respondToOnlineBid("), context);
   // A volta da negociação depois de recarregar ou reconectar.
   vm.runInContext(slice("function restorePendingOnlineNegotiation(state)", "// ── Socket.io Connection ──"), context);
   // O pedido de Truco recebido (faixa na mesa) e a liberação da mesa.

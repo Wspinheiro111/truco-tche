@@ -362,7 +362,7 @@ function resolveEnvido(accept){
       document.getElementById('pts-reveal').classList.add('hidden');
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
-      TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;
+      TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;TT_G.envWinner=winner;
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
       addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
       toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':aiName()+' ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
@@ -822,7 +822,7 @@ function deal(){
   const thisMano=TT_G.mano;
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
+    target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
@@ -1700,7 +1700,7 @@ function humanFold(){
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
   renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
-  guardedTimeout(deal,1200);
+  guardedTimeout(deal,playMachineFoldReveal('hu'));
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1741,7 +1741,7 @@ function refuseTruco(){
   addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
   toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
   renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
-  guardedTimeout(deal,1200);
+  guardedTimeout(deal,playMachineFoldReveal('hu'));
 }
 
 function humanRaiseTruco(lvl){
@@ -2107,7 +2107,7 @@ function aiRespondTruco(){
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
     renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
-    guardedTimeout(deal,1200);
+    guardedTimeout(deal,playMachineFoldReveal('ai'));
   }
 }
 
@@ -6591,8 +6591,14 @@ function ensureSocket() {
       if (sioOpponentGracePeriod) { clearInterval(sioOpponentGracePeriod); sioOpponentGracePeriod = null; showConnectionBanner('hidden'); }
     }
     rememberOnlineTableRole(data);
+    // A Flor cantada em resposta ao Truco devolve a pergunta do Truco a quem respondia.
+    const backFromFlor = sioGameState && sioGameState.phase === 'flor_neg' && data
+      && sioGameState.roomCode === data.roomCode && data.phase === 'truco_neg' && data.turn === data.myRole;
     syncOnlineTrickHistory(data);
     sioGameState = data;
+    if (backFromFlor && !document.getElementById('m-online-truco')) {
+      showOnlineTrucoModal({ level: data.trucoLevel, callerName: data.names?.[data.trucoCaller] || data.opponentName });
+    }
     if (data && Array.isArray(data.roundWins) && data.roundWins.length === 0 && window._ogResolvedTrick) {
       clearOnlineResolvedTrick();
     }
@@ -6669,6 +6675,7 @@ function ensureSocket() {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
     toast(`${data.winnerName} ganhou a mão (adversário correu)`, 'info');
+    showOnlineFoldReveal(data);
   });
 
   sio.on('envido_called', (data) => {
@@ -6697,7 +6704,13 @@ function ensureSocket() {
   sio.on('flor_resolved', (data) => {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-flor');
-    toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
+    if (data.auto) {
+      // O adversário não tem Flor: os pontos vão direto para quem cantou (sem Quero / Não quero).
+      closeOnlineModal('m-online-envido');
+      toast(`${data.winnerName} cantou Flor e levou ${data.points} pontos (adversário sem Flor)`, 'info');
+    } else {
+      toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
+    }
   });
 
   sio.on('player_folded', (data) => {
@@ -6707,6 +6720,7 @@ function ensureSocket() {
     } else {
       toast(`${data.folderName} correu! ${data.winnerName} ganhou a mão`, 'info');
     }
+    showOnlineFoldReveal(data);
   });
 
   // Erros de eventos enviados sem callback (o servidor responde por aqui) e falhas ao
@@ -8959,6 +8973,7 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     canEnvido: isMyTurn && !state.envidoResolved && !state.playedFirst?.[state.turn] && !hasTeamFlor,
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved,
+    canFlorAnswer: onlineCanAnswerFlor(state),
   };
 }
 
@@ -9172,7 +9187,7 @@ function renderOnlineGame(state) {
   const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const trucoCall = document.getElementById('m-online-truco');
   const actionsKey = trucoCall
-    ? 'truco:' + trucoCall.dataset.level
+    ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
     : showActions
       ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
       : '';
@@ -9181,7 +9196,7 @@ function renderOnlineGame(state) {
   actionsEl.dataset.actionsKey = actionsKey;
   actionsEl.replaceChildren();
   if (trucoCall) {
-    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level));
+    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);
   } else if (showActions) {
     // Truco button
     if (state.canTruco) {
@@ -9316,7 +9331,7 @@ function showOnlineTrucoModal(data) {
 }
 
 // Botões da resposta ao Truco na barra do online.
-function renderOnlineTrucoAnswer(actionsEl, level) {
+function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
   const nextName = TT_TN[level + 1];
   // Correr do Truco entrega 1; do Retruco e do Vale Quatro, o nível anterior.
   const refusePoints = level === 2 ? 1 : TT_TP[level - 1];
@@ -9330,8 +9345,197 @@ function renderOnlineTrucoAnswer(actionsEl, level) {
   };
   actionsEl.append(make('sb-yes', 'Aceitar', 'vale ' + TT_TP[level], 'accept_truco'));
   if (nextName) actionsEl.append(make('sb-truco', nextName, 'vale ' + TT_TP[level + 1], 'raise_truco'));
+  // A Flor vale como resposta ao Truco: resolvida a Flor, volta a pergunta do Truco.
+  if (florPoints !== null) {
+    const flor = document.createElement('button');
+    flor.type = 'button';
+    flor.className = 'sb sb-flor';
+    setOnlineBtnLabel(flor, 'Flor', 'tens ' + florPoints);
+    flor.onclick = () => answerOnlineWithFlor('m-online-truco');
+    actionsEl.append(flor);
+  }
   actionsEl.append(make('sb-fold', 'Correr', 'perde ' + refusePoints, 'refuse_truco'));
 }
+
+// ── Flor como resposta e cartas ao correr (regras do Will, 2026-12-05) ──
+// A Flor vale como resposta ao Truco e ao Envido do adversário. O servidor diz (1×1) se quem tem
+// a vez pode responder com ela; nas equipes a conta sai do estado da equipe.
+function onlineCanAnswerFlor(state) {
+  if (!state) return false;
+  if (!state.isTeamGame) return state.canFlorAnswer === true;
+  return (state.phase === 'truco_neg' || state.phase === 'envido_neg')
+    && state.turn === state.myRole
+    && Boolean(state.hasFlor && state.hasFlor[state.myRole])
+    && !state.envidoResolved
+    && !Object.values(state.playedFirst || {}).some(Boolean)
+    && !(state.florChain || []).length;
+}
+
+function answerOnlineWithFlor(modalId) {
+  const modal = document.getElementById(modalId);
+  if (!modal || !sio?.connected) {
+    toast('Aguarde a reconexão para responder.', 'warn');
+    return;
+  }
+  const buttons = modalId === 'm-online-truco'
+    ? document.querySelectorAll('#og-actions button')
+    : modal.querySelectorAll('button');
+  buttons.forEach(button => { button.disabled = true; });
+  emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
+    if (result?.ok) {
+      // O painel do Envido some (a Flor encobre o Envido). A faixa do Truco fica: volta a pergunta.
+      if (modalId !== 'm-online-truco') modal.remove();
+      syncOnlineStateNow();
+    } else {
+      buttons.forEach(button => { button.disabled = false; });
+      toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
+    }
+  });
+}
+
+// As cartas do par do Envido (ou as três de uma Flor) de uma mão de três cartas.
+function envidoCards(hand) {
+  const bySuit = {};
+  for (const card of hand) (bySuit[card.suit] = bySuit[card.suit] || []).push(card);
+  let best = [];
+  let bestPts = -1;
+  for (const cards of Object.values(bySuit)) {
+    if (cards.length >= 2) {
+      const group = [...cards].sort((a, b) => b.ev - a.ev);
+      const pts = 20 + group.reduce((sum, card) => sum + card.ev, 0);
+      if (pts > bestPts) { best = group; bestPts = pts; }
+    }
+  }
+  if (best.length) return best;
+  return hand.length ? [[...hand].sort((a, b) => b.ev - a.ev)[0]] : [];
+}
+
+const FOLD_REVEAL_HOLD_MS = 1900;
+// Quanto a mostra das cartas de quem correu dura (a próxima mão espera por isso).
+function foldRevealMs(reveal) {
+  if (!reveal) return 0;
+  return reveal.kind === 'deck' ? 900 : FOLD_REVEAL_HOLD_MS + 900;
+}
+
+// Quem corre só mostra cartas se cantou Flor (mostra a Flor) ou ganhou o Envido (mostra as cartas do
+// Envido). Nos outros casos as cartas vão direto ao baralho, viradas, numa animação curta.
+// opts: { reveal, who (nome), fromId (a mão de quem correu), mesaSel (o centro da mesa) }
+function playFoldReveal(opts) {
+  const reveal = opts && opts.reveal;
+  document.getElementById('fold-reveal')?.remove();
+  if (!reveal) return null;
+  const from = document.getElementById(opts.fromId);
+  const mesa = document.querySelector(opts.mesaSel);
+  if (!from || !mesa) return null;
+  const fromBox = from.getBoundingClientRect();
+  const mesaBox = mesa.getBoundingClientRect();
+  const reduce = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const W = 52, H = 80;
+  const cx = mesaBox.left + mesaBox.width / 2, cy = mesaBox.top + mesaBox.height / 2;
+  const sx = fromBox.left + fromBox.width / 2, sy = fromBox.top + fromBox.height / 2;
+  const host = document.createElement('div');
+  host.id = 'fold-reveal';
+  host.className = 'fold-reveal';
+  host.dataset.kind = reveal.kind;
+  host.setAttribute('role', 'status');
+  host.setAttribute('aria-live', 'polite');
+  const place = (el, x, y) => { el.style.left = (x - W / 2) + 'px'; el.style.top = (y - H / 2) + 'px'; el.style.width = W + 'px'; el.style.height = H + 'px'; };
+  const back = () => {
+    const el = document.createElement('div');
+    el.className = 'fr-card fr-back';
+    const img = document.createElement('img'); img.src = CARD_BACK; img.alt = '';
+    el.appendChild(img);
+    return el;
+  };
+  // O baralho: um monte virado no centro da mesa, para onde as cartas vão.
+  const pile = back(); pile.classList.add('fr-pile'); place(pile, cx, cy);
+  host.appendChild(pile);
+  const faceUp = reveal.kind !== 'deck';
+  const cards = faceUp ? reveal.cards : Array.from({ length: Math.max(1, Number(reveal.count) || 1) });
+  const total = cards.length;
+  const gap = W + 8;
+  const nodes = cards.map((card, index) => {
+    const el = faceUp ? document.createElement('div') : back();
+    if (faceUp) {
+      el.className = 'fr-card fr-face';
+      renderReadableCard(el, card, true);
+      place(el, cx + (index - (total - 1) / 2) * gap, cy - H * 0.55);
+    } else {
+      place(el, sx + (index - (total - 1) / 2) * 16, sy);
+    }
+    host.appendChild(el);
+    return el;
+  });
+  if (faceUp) {
+    const label = document.createElement('div');
+    label.className = 'fr-label';
+    const points = Number(reveal.points) || 0;
+    label.textContent = reveal.kind === 'flor'
+      ? `${opts.who} cantou Flor: ${points} pontos`
+      : `${opts.who} ganhou o Envido: ${points} pontos`;
+    label.style.left = cx + 'px';
+    label.style.top = (cy - H * 0.55 - H / 2 - 14) + 'px';
+    host.appendChild(label);
+  }
+  document.body.appendChild(host);
+  const done = () => host.remove();
+  if (typeof host.animate !== 'function' || reduce) {
+    setTimeout(done, foldRevealMs(reveal));
+    return host;
+  }
+  const toPile = (el, delay) => el.animate([
+    { transform: 'translate(0,0) scale(1)', opacity: 1 },
+    { transform: `translate(${cx - (parseFloat(el.style.left) + W / 2)}px, ${cy - (parseFloat(el.style.top) + H / 2)}px) scale(.55)`, opacity: 0 },
+  ], { duration: 600, delay, easing: 'cubic-bezier(.5,0,.8,.4)', fill: 'forwards' });
+  if (faceUp) {
+    nodes.forEach((el, i) => el.animate([{ transform: 'scale(.6)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 320, delay: i * 90, fill: 'backwards' }));
+    const animations = nodes.map(el => toPile(el, FOLD_REVEAL_HOLD_MS));
+    pile.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 300, delay: FOLD_REVEAL_HOLD_MS - 200, fill: 'both' });
+    const last = animations[animations.length - 1];
+    if (last) last.onfinish = done;
+  } else {
+    pile.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200, fill: 'both' });
+    const animations = nodes.map((el, i) => toPile(el, i * 70));
+    const last = animations[animations.length - 1];
+    if (last) last.onfinish = () => setTimeout(done, 120);
+  }
+  setTimeout(done, foldRevealMs(reveal) + 800);
+  return host;
+}
+
+// Online: o servidor manda quem correu e o que ele mostra (Flor, Envido ou nada).
+function showOnlineFoldReveal(data) {
+  if (!data || !data.reveal || !data.folder) return;
+  const me = sioGameState?.myRole || sioRole;
+  const mine = data.folder === me;
+  const who = mine ? 'Você' : (data.folderName || sioGameState?.opponentName || 'Adversário');
+  playFoldReveal({
+    reveal: data.reveal,
+    who,
+    fromId: mine ? 'og-my-hand' : 'og-opp-hand',
+    mesaSel: '#online-game .og-mesa',
+  });
+}
+
+// Contra a máquina: o jogo local sabe as cartas dos dois.
+function machineFoldReveal(folder) {
+  const dealt = (TT_G.dealt && TT_G.dealt[folder]) || (folder === 'hu' ? TT_G.pHand : TT_G.aiHand);
+  const left = (folder === 'hu' ? TT_G.pHand : TT_G.aiHand).length;
+  if (TT_G.florChal === folder && TT_G.hFlor[folder] && dealt.length) return { kind: 'flor', points: calcEnvido(dealt).pts, cards: dealt };
+  if (TT_G.envWinner === folder && dealt.length) return { kind: 'envido', points: calcEnvido(dealt).pts, cards: envidoCards(dealt) };
+  return { kind: 'deck', count: left };
+}
+function playMachineFoldReveal(folder) {
+  const reveal = machineFoldReveal(folder);
+  playFoldReveal({
+    reveal,
+    who: folder === 'hu' ? 'Você' : aiName(),
+    fromId: folder === 'hu' ? 'p-hand' : 'ai-bks',
+    mesaSel: '.felt',
+  });
+  return Math.max(1200, foldRevealMs(reveal) + 300);
+}
+
 
 function respondToOnlineBid(modalId, action, payload = {}) {
   const modal = document.getElementById(modalId);
@@ -9361,8 +9565,9 @@ function respondToOnlineBid(modalId, action, payload = {}) {
 function showOnlineEnvidoModal(data, state = sioGameState) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
   // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
-  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data);
-  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) });
+  const florAnswer = onlineCanAnswerFlor(state) && Array.isArray(state?.myHand) && state.myHand.length ? { points: calcEnvido(state.myHand).pts } : null;
+  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, null, null, florAnswer);
+  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) }, florAnswer);
 }
 
 // A negociação que o painel do Envido do 1×1 mostra (sala, quem pediu e o nome exibido,
@@ -9461,7 +9666,7 @@ function showOnlineFlorModal(data) {
   showOnlineSideBid('flor', title, data, raise);
 }
 
-function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
+function showOnlineSideBid(kind, title, data, raise = null, envido = null, florAnswer = null) {
   if (typeof title !== 'string') return;
   const id = 'm-online-' + kind;
   const existing = document.getElementById(id);
@@ -9472,6 +9677,9 @@ function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
   const mine = envido && Number.isFinite(envido.mine)
     ? `<div class="sh-sub" style="color:var(--txt2);font-size:.8rem">Seus pontos de envido: <strong>${envido.mine}</strong></div>` : '';
   const sig = envido ? ` data-sig="${escapeRoomText(envido.sig)}"` : '';
+  // Quem tem Flor responde ao Envido com a Flor (ela encobre o Envido).
+  const florButton = florAnswer
+    ? `<button class="mb mb-raise" type="button" onclick="answerOnlineWithFlor('${id}')">Flor<span class="mb-note">tens ${Number(florAnswer.points) || 0}</span></button>` : '';
   // Um pedido novo tira o aviso do resultado do Envido anterior da frente.
   closeOnlineModal('m-online-envido-result');
   document.body.insertAdjacentHTML('beforeend', `
@@ -9482,7 +9690,8 @@ function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
         ${mine}
         <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
         <div class="mbtns">
-          <button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>
+          ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
+          ${florButton}
           ${raise ? `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', 'call_flor', {action:'${raise.action}'})">${raise.label}</button>` : ''}
           <button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>
         </div>

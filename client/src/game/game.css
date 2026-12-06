@@ -2667,3 +2667,11 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   #m-auth .la-row{flex-direction:column;gap:.75rem}
   #m-auth .la-header{padding:.85rem 2.2rem .8rem}
 }
+
+/* Cartas de quem corre: a Flor ou as cartas do Envido ficam à mostra um instante; sem isso, as cartas
+   viradas vão ao baralho (centro da mesa). Só desenho: não bloqueia toque. */
+.fold-reveal{position:fixed;inset:0;z-index:70;pointer-events:none}
+.fold-reveal .fr-card{position:absolute;border-radius:5px;overflow:hidden;border:1.5px solid rgba(255,255,255,.6);box-shadow:0 4px 12px rgba(0,0,0,.45);background:#12301a}
+.fold-reveal .fr-card img{width:100%;height:100%;object-fit:cover;display:block}
+.fold-reveal .fr-label{position:absolute;transform:translateX(-50%);max-width:min(92vw,360px);padding:.3rem .7rem;border-radius:999px;background:rgba(10,6,2,.82);color:#fff;font:700 .8rem/1.2 var(--font-body,system-ui);text-align:center;white-space:normal}
+@media (prefers-reduced-motion:reduce){.fold-reveal *{animation:none!important}}

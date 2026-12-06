@@ -47,6 +47,8 @@ function world(active: string | null, spectating: string | null = null) {
   const spectateRefusals = new Map<string, string>();
   const ctx: Record<string, unknown> = {
     sio: socket,
+    // A mostra das cartas de quem corre é só tela (testada em floresOnlineCliente.test.ts).
+    showOnlineFoldReveal: () => {},
     sioConnected: true,
     show: spy("mostra-tela"),
     sioRoom: active,

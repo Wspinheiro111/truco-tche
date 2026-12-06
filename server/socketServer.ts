@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, getPlayerView, isBeforeFirstCard,
+  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, isBeforeFirstCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -1742,7 +1742,19 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
           case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, teamGame: true }); } break;
           case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
-          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "flor_called", { action: data.action, bet: st0.florBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "call_flor": {
+            const team = room.state.teams[player]; const scoreBefore = room.state.score[team];
+            room.state = callTeamFlor(room.state, player, data.action || "flor");
+            const st0 = room.state!; const gained = st0.score[team] - scoreBefore;
+            if (gained > 0) {
+              // A equipe adversária não tem Flor: os pontos vão direto para quem cantou, sem Quero / Não quero.
+              result = { state: st0, gameWinner: st0.phase === "game_over" ? st0.winner ?? undefined : undefined, points: gained };
+              announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, auto: true, winnerName: `Equipe ${team}`, points: gained, teamGame: true });
+            } else {
+              announce = () => emitTeamToPlayer(io, room, st0.turn, "flor_called", { action: data.action, bet: st0.florBet, callerName: room.participants.get(player)?.userName });
+            }
+            break;
+          }
           case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
           case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
           default: throw new SocketRequestError("Ação de equipe inválida");
@@ -1846,13 +1858,16 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const result = refuseTruco(room.state, player);
         room.state = result.state;
         if (!await persistAndEmitGameState(io, room, "refuse_truco")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
+        const reveal = foldReveal(result.state, player);
         io.to(room.code).emit("truco_refused", { roomCode: room.code,
           winnerName: room.nameMap[result.handWinner],
+          folder: player,
+          reveal,
         });
         if (result.gameWinner) {
           finishOnlineGame(io, room, result.gameWinner);
         } else {
-          scheduleNextHand(io, room, "next_hand:refuse_truco");
+          scheduleNextHand(io, room, "next_hand:refuse_truco", foldRevealDelayMs(reveal));
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
@@ -1935,12 +1950,24 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        const scoreBefore = room.state.score[player];
         room.state = callFlor(room.state, player, data.action);
         if (!await persistAndEmitGameState(io, room, `call_flor:${data.action}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const other: Player = player === "p1" ? "p2" : "p1";
-        io.to(room.playerMap[other]).emit("flor_called", { roomCode: room.code,
-          action: data.action, bet: room.state.florBet,
-        });
+        if (room.state.score[player] > scoreBefore) {
+          // O adversário não tem Flor: os pontos foram direto para quem cantou, sem Quero / Não quero.
+          io.to(room.code).emit("flor_resolved", { roomCode: room.code,
+            accepted: true, auto: true,
+            winnerName: room.nameMap[player],
+            points: room.state.score[player] - scoreBefore,
+          });
+          if (room.state.phase === "game_over") finishOnlineGame(io, room, player);
+        } else {
+          io.to(room.playerMap[other]).emit("flor_called", { roomCode: room.code,
+            action: data.action, bet: room.state.florBet,
+            callerName: room.nameMap[player],
+          });
+        }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
     }));
@@ -1988,14 +2015,17 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const result = fold(room.state, player);
         room.state = handEndedByFold(result);
         if (!await persistAndEmitGameState(io, room, "fold_hand")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
+        const reveal = foldReveal(result.state, player);
         io.to(room.code).emit("player_folded", { roomCode: room.code,
           folderName: room.nameMap[player],
           winnerName: room.nameMap[result.handWinner],
+          folder: player,
+          reveal,
         });
         if (result.gameWinner) {
           finishOnlineGame(io, room, result.gameWinner);
         } else {
-          scheduleNextHand(io, room, "next_hand:fold_hand");
+          scheduleNextHand(io, room, "next_hand:fold_hand", foldRevealDelayMs(reveal));
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
@@ -3295,9 +3325,13 @@ function computeCanActions(state: GameState, player: Player) {
     state.lastTrucoCaller !== player;
   const canBidBeforeFirstCard = isPlaying && isMyTurn &&
     !state.envidoResolved && isBeforeFirstCard(state);
-  const canEnvido = canBidBeforeFirstCard && !state.hasFlor.p1 && !state.hasFlor.p2;
+  // Quem tem Flor canta Flor, não Envido; se só o adversário tem Flor, o Envido pode ser pedido.
+  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player];
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
-  return { canTruco, canEnvido, canFlor };
+  // A Flor vale como resposta ao Truco e ao Envido do adversário (a vez é de quem responde).
+  const canFlorAnswer = (state.phase === 'truco_neg' || state.phase === 'envido_neg') && isMyTurn &&
+    !state.envidoResolved && isBeforeFirstCard(state) && state.hasFlor[player] && state.florChain.length === 0;
+  return { canTruco, canEnvido, canFlor, canFlorAnswer };
 }
 
 // ── Helper: clear turn timer ──
@@ -3331,6 +3365,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     // banco (a jogada pode ter chegado por outra instância): o tempo esgotado só vale, e só
     // é avisado, depois de gravado sobre a versão que esta cópia leu (P2-17-18).
     const result = fold(room.state!, currentPlayer);
+    const timeoutReveal = foldReveal(result.state, currentPlayer);
     const versionRead = room.snapshotVersion;
     room.adopted = null;
     room.state = handEndedByFold(result);
@@ -3344,6 +3379,8 @@ function startTurnTimer(io: Server, room: RoomData) {
         folderName: room.nameMap[currentPlayer],
         winnerName: room.nameMap[result.handWinner],
         reason: "timeout",
+        folder: currentPlayer,
+        reveal: timeoutReveal,
       });
     };
     if (!await persistAndEmitGameState(io, room, "turn_timeout")) {
@@ -3365,7 +3402,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     if (result.gameWinner) {
       finishOnlineGame(io, room, result.gameWinner);
     } else {
-      scheduleNextHand(io, room, "next_hand:turn_timeout");
+      scheduleNextHand(io, room, "next_hand:turn_timeout", foldRevealDelayMs(timeoutReveal));
     }
   }, { label: "turn_timeout" })), remainingMs);
 }
@@ -3622,14 +3659,20 @@ function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string
   setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId), { label: "next_hand" })), 1500);
 }
 
-function scheduleNextHand(io: Server, room: RoomData, eventId: string) {
+/** Quem corre com Flor ou Envido ganho mostra as cartas: a próxima mão espera a mostra terminar. */
+const FOLD_REVEAL_DELAY_MS = 3200;
+function foldRevealDelayMs(reveal: { kind: string }): number {
+  return reveal.kind === "deck" ? 1500 : FOLD_REVEAL_DELAY_MS;
+}
+
+function scheduleNextHand(io: Server, room: RoomData, eventId: string, delayMs = 1500) {
   // Uma próxima mão marcada por sala nesta instância. Outra instância pode marcar a dela
   // (as duas cópias veem a mão encerrada): a versão do snapshot deixa só uma distribuir.
   if (room.nextHandTimer || room.gameEnded) return;
   room.nextHandTimer = setTimeout(() => {
     room.nextHandTimer = null;
     oneVsOneTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextHand(io, room, eventId), { label: "next_hand" }));
-  }, 1500);
+  }, delayMs);
 }
 
 /** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */

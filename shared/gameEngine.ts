@@ -58,6 +58,14 @@ export interface GameState {
   florBet: number;
   florCaller: Player | null;
   trucoPendingEnvido: boolean;
+  /** Vez de quem respondia ao Truco quando cantou Flor: a Flor resolvida devolve a pergunta do Truco a ele. */
+  florResumeTurn?: Player | null;
+  /** Quem cantou Flor nesta mão (cantou ou subiu). Só o servidor guarda; não vai ao jogador. */
+  florSungBy?: Player[];
+  /** Quem ganhou o Envido nesta mão (Quero aceito). Só o servidor guarda; não vai ao jogador. */
+  envidoWinner?: Player | null;
+  /** As três cartas de cada um quando a mão foi dada: o que se mostra ao correr. Só o servidor guarda. */
+  dealtHands?: { p1: Card[]; p2: Card[] };
   playedFirst: { p1: boolean; p2: boolean };
   winner: Player | null;
   seed: number;
@@ -369,6 +377,10 @@ export function dealHand(state: GameState, deck: Card[] = makeDeckSecure()): Gam
     florBet: 0,
     florCaller: null,
     trucoPendingEnvido: false,
+    florResumeTurn: null,
+    florSungBy: [],
+    envidoWinner: null,
+    dealtHands: { p1: [...p1Hand], p2: [...p2Hand] },
     playedFirst: { p1: false, p2: false },
     vira,
     turnStartedAt: Date.now(),
@@ -587,7 +599,9 @@ export function callEnvido(
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new GameRuleError('Envido is no longer available after the first card');
   }
-  if (state.hasFlor.p1 || state.hasFlor.p2) {
+  // Quem tem Flor canta Flor, não Envido. Se só o adversário tem Flor, o Envido pode ser pedido e
+  // ele responde com a Flor, que vale como resposta (e encobre o Envido).
+  if (state.hasFlor[caller]) {
     throw new GameRuleError('Flor has priority over envido');
   }
   if (!['envido', 'envido2', 'real_envido', 'falta_envido'].includes(action)) {
@@ -616,6 +630,10 @@ export function acceptEnvido(
   if (responder && state.turn !== responder) {
     throw new GameRuleError(`Not ${responder}'s turn`);
   }
+  // Quem tem Flor responde ao Envido com a Flor (ou recusa): os pontos de Flor não valem como de Envido.
+  if (responder && state.hasFlor[responder]) {
+    throw new GameRuleError('Flor has priority over envido');
+  }
   const bet = state.envidoBet;
   const winner: Player = state.envidoPoints.p1 > state.envidoPoints.p2
     ? 'p1'
@@ -630,7 +648,7 @@ export function acceptEnvido(
 
   if (newScore[winner] >= state.target) {
     return {
-      state: { ...state, score: newScore, envidoResolved: true, phase: 'game_over', winner, turnStartedAt: Date.now() },
+      state: { ...state, score: newScore, envidoResolved: true, envidoWinner: winner, phase: 'game_over', winner, turnStartedAt: Date.now() },
       envidoWinner: winner,
       points: actualBet,
       gameWinner: winner,
@@ -642,6 +660,7 @@ export function acceptEnvido(
       ...state,
       score: newScore,
       envidoResolved: true,
+      envidoWinner: winner,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
       turn: state.handMano,
       turnStartedAt: Date.now(),
@@ -688,19 +707,27 @@ export function refuseEnvido(
 }
 
 // ── Flor Actions ──
+/**
+ * Flor no online (regra confirmada pelo Will em 2026-12-05):
+ *  - vale como resposta ao Truco (a vez de quem responde) e ao Envido; resolvida a Flor, volta a
+ *    pergunta do Truco; a do Envido não volta, porque a Flor encobre o Envido;
+ *  - se quem canta Flor (ou responde com ela) enfrenta um adversário SEM Flor, os pontos da Flor vão
+ *    sozinhos para quem cantou: nada de Quero / Não quero. Só a Contra-Flor depende de resposta.
+ */
 export function callFlor(state: GameState, caller: Player, action: string): GameState {
+  const other: Player = caller === 'p1' ? 'p2' : 'p1';
   const isInitialCall = state.phase === 'playing';
   const isCounterCall = state.phase === 'flor_neg';
-  if ((!isInitialCall && !isCounterCall) || state.turn !== caller) {
+  const isTrucoAnswer = state.phase === 'truco_neg';
+  const isEnvidoAnswer = state.phase === 'envido_neg';
+  if ((!isInitialCall && !isCounterCall && !isTrucoAnswer && !isEnvidoAnswer) || state.turn !== caller) {
     throw new GameRuleError(`Not ${caller}'s turn`);
   }
   if (!state.hasFlor[caller]) throw new GameRuleError('Player does not have flor');
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new GameRuleError('Flor is no longer available after the first card');
   }
-  if (isInitialCall) {
-    if (state.florChain.length > 0 || action !== 'flor') throw new GameRuleError('Flor is already pending');
-  } else {
+  if (isCounterCall) {
     if (caller === state.florCaller) throw new GameRuleError('Caller cannot raise own flor');
     const expectedAction = state.florChain.length === 1
       ? 'contra_flor'
@@ -708,7 +735,33 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
         ? 'contra_flor_resto'
         : null;
     if (action !== expectedAction) throw new GameRuleError('Invalid flor raise');
+  } else if (state.florChain.length > 0 || action !== 'flor') {
+    throw new GameRuleError('Flor is already pending');
   }
+  const florSungBy = state.florSungBy?.includes(caller) ? state.florSungBy : [...(state.florSungBy ?? []), caller];
+
+  // Adversário sem Flor: os pontos vão direto para quem cantou.
+  if (!isCounterCall && !state.hasFlor[other]) {
+    const points = getFlorBet(['flor']);
+    const newScore = { ...state.score };
+    newScore[caller] += points;
+    const base = {
+      ...state,
+      score: newScore,
+      florChain: ['flor'],
+      florBet: points,
+      florCaller: caller,
+      florSungBy,
+      envidoResolved: true,
+      florResumeTurn: null,
+      turnStartedAt: Date.now(),
+    };
+    if (newScore[caller] >= state.target) return { ...base, phase: 'game_over', winner: caller };
+    return isTrucoAnswer
+      ? { ...base, phase: 'truco_neg', turn: caller }
+      : { ...base, phase: 'playing', turn: state.handMano };
+  }
+
   const newChain = [...state.florChain, action];
   const bet = getFlorBet(newChain);
   return {
@@ -717,7 +770,9 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
     florChain: newChain,
     florBet: bet === -1 ? state.target : bet,
     florCaller: caller,
-    turn: caller === 'p1' ? 'p2' : 'p1',
+    florSungBy,
+    florResumeTurn: isTrucoAnswer ? caller : state.florResumeTurn ?? null,
+    turn: other,
     turnStartedAt: Date.now(),
   };
 }
@@ -759,8 +814,9 @@ export function acceptFlor(
       ...state,
       score: newScore,
       envidoResolved: true,
-      phase: 'playing',
-      turn: state.handMano,
+      phase: state.florResumeTurn ? 'truco_neg' : 'playing',
+      turn: state.florResumeTurn ?? state.handMano,
+      florResumeTurn: null,
       turnStartedAt: Date.now(),
     },
     florWinner: winner,
@@ -796,8 +852,9 @@ export function refuseFlor(
       ...state,
       score: newScore,
       envidoResolved: true,
-      phase: 'playing',
-      turn: state.handMano,
+      phase: state.florResumeTurn ? 'truco_neg' : 'playing',
+      turn: state.florResumeTurn ?? state.handMano,
+      florResumeTurn: null,
       turnStartedAt: Date.now(),
     },
     points: pts,
@@ -828,6 +885,45 @@ export function fold(
     state: { ...state, score: newScore, turnStartedAt: Date.now() },
     handWinner: winner,
   };
+}
+
+// ── Cartas ao correr ──
+/**
+ * O que quem corre mostra (regra confirmada pelo Will em 2026-12-05):
+ *  - cantou Flor: mostra a Flor (as três cartas);
+ *  - ganhou o Envido: mostra só as cartas do Envido (as duas do par);
+ *  - nenhum dos dois: as cartas vão ao baralho viradas (`count` = quantas ainda tinha na mão).
+ * Usa as cartas dadas na mão (`dealtHands`); sem elas (estado antigo) cai nas que sobraram na mão.
+ */
+export type FoldReveal =
+  | { kind: 'flor' | 'envido'; points: number; cards: Card[] }
+  | { kind: 'deck'; count: number };
+
+export function envidoCards(hand: Card[]): Card[] {
+  const bySuit: Record<string, Card[]> = {};
+  for (const c of hand) (bySuit[c.suit] ||= []).push(c);
+  let best: Card[] = [];
+  let bestPts = -1;
+  for (const cards of Object.values(bySuit)) {
+    if (cards.length >= 2) {
+      const pair = [...cards].sort((a, b) => b.ev - a.ev).slice(0, cards.length === 3 ? 3 : 2);
+      const pts = 20 + pair.reduce((sum, c) => sum + c.ev, 0);
+      if (pts > bestPts) { best = pair; bestPts = pts; }
+    }
+  }
+  if (best.length) return best;
+  return hand.length ? [[...hand].sort((a, b) => b.ev - a.ev)[0]] : [];
+}
+
+export function foldReveal(state: GameState, folder: Player): FoldReveal {
+  const hand = state.dealtHands?.[folder] ?? state.hands[folder];
+  if (state.florSungBy?.includes(folder) && state.hasFlor[folder] && hand.length) {
+    return { kind: 'flor', points: calcEnvido(hand).pts, cards: hand };
+  }
+  if (state.envidoWinner === folder && hand.length) {
+    return { kind: 'envido', points: calcEnvido(hand).pts, cards: envidoCards(hand) };
+  }
+  return { kind: 'deck', count: state.hands[folder].length };
 }
 
 // ── Utility: get player view (hide opponent's cards) ──

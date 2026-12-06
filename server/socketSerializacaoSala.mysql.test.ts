@@ -201,9 +201,10 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect((await snapshot(code)).version).toBe(3);
   });
 
-  it("P3-23-14: a causa do tempo esgotado antigo: com Flor na mão o Envido é recusado sem gravar, e a corrida falha na hora", async () => {
-    // Semente 19: o jogador p2 tem Flor (≈9,4% das mãos têm Flor de alguém; medido em 20.000 sementes).
-    const { code, first, second } = await openMatch({ deckSeed: 19, withFlor: true });
+  it("P3-23-14: a causa do tempo esgotado antigo: com Flor na mão de quem pede, o Envido é recusado sem gravar, e a corrida falha na hora", async () => {
+    // Semente 56: o jogador p1 (quem joga primeiro) tem Flor e o p2 não. Desde a regra da Flor online só quem
+    // tem Flor fica sem o Envido; o adversário com Flor responde com a Flor (≈9,4% das mãos têm Flor de alguém).
+    const { code, first, second } = await openMatch({ deckSeed: 56, withFlor: true });
     const started = Date.now();
     await expect(raceTwoActions(
       code,

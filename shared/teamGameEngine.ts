@@ -55,6 +55,8 @@ export interface TeamGameState {
   florChain: string[];
   florBet: number;
   florCaller: TeamPlayer | null;
+  /** Assento que respondia ao Truco quando a Flor foi cantada: a Flor resolvida devolve a pergunta a ele. */
+  florResumeTurn?: TeamPlayer | null;
   playedFirst: Record<TeamPlayer, boolean>;
   winner: Team | null;
   seed: number;
@@ -145,7 +147,7 @@ export function dealTeamHand(state: TeamGameState, deck: Card[] = makeDeckSecure
     handMano, mano: nextPlayer(state, handMano), turn: handMano,
     table: [], roundWins: [], trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
     envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false,
-    florChain: [], florBet: 0, florCaller: null, playedFirst: emptyRecord(state.playerOrder, false),
+    florChain: [], florBet: 0, florCaller: null, florResumeTurn: null, playedFirst: emptyRecord(state.playerOrder, false),
     turnStartedAt: Date.now(),
   };
 }
@@ -252,7 +254,7 @@ export function refuseTeamTruco(state: TeamGameState, responder: TeamPlayer) {
 
 export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action: string): TeamGameState {
   assertCallTurn(state, caller);
-  if (state.envidoResolved || allPlayedFirst(state) || teamHasFlor(state, "A") || teamHasFlor(state, "B")) throw new GameRuleError("Envido unavailable");
+  if (state.envidoResolved || allPlayedFirst(state) || teamHasFlor(state, state.teams[caller])) throw new GameRuleError("Envido unavailable");
   if (!["envido", "envido2", "real_envido", "falta_envido"].includes(action)) throw new GameRuleError("Invalid envido action");
   const chain = [...state.envidoChain, action];
   const bet = getEnvidoBet(chain);
@@ -261,6 +263,8 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
 
 export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "envido_neg" || !state.envidoCaller || state.teams[responder] === state.teams[state.envidoCaller]) throw new GameRuleError("No opposing envido to accept");
+  // A equipe que tem Flor responde com a Flor: os pontos de Flor não valem como de Envido.
+  if (teamHasFlor(state, state.teams[responder])) throw new GameRuleError("Flor has priority over envido");
   const aPoints = bestTeamPoint(state, "A"); const bPoints = bestTeamPoint(state, "B");
   const winner: Team = aPoints === bPoints ? teamOfHandMano(state) : aPoints > bPoints ? "A" : "B";
   const points = state.envidoBet === -1 ? Math.max(0, state.target - state.score[winner]) : state.envidoBet;
@@ -274,25 +278,40 @@ export function refuseTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   return { ...scoreTeam(state, winner, points, { envidoResolved: true, phase: "playing", turn: state.handMano }), points };
 }
 
+/**
+ * Flor nas equipes, como no 1×1: vale como resposta ao Truco e ao Envido (qualquer um da equipe que
+ * responde e tem Flor), e contra uma equipe SEM Flor os pontos vão sozinhos para quem cantou.
+ */
 export function callTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string): TeamGameState {
   const initial = state.phase === "playing"; const counter = state.phase === "flor_neg";
-  if ((!initial && !counter) || (initial && state.turn !== caller) || !state.hasFlor[caller] || allPlayedFirst(state)) throw new GameRuleError("Flor unavailable");
-  if ((initial && action !== "flor") || (counter && state.florCaller && state.teams[state.florCaller] === state.teams[caller])) throw new GameRuleError("Invalid flor action");
+  const trucoAnswer = state.phase === "truco_neg"; const envidoAnswer = state.phase === "envido_neg";
+  if (!initial && !counter && !trucoAnswer && !envidoAnswer) throw new GameRuleError("Flor unavailable");
+  if (initial && state.turn !== caller) throw new GameRuleError("Flor unavailable");
+  if (trucoAnswer && (!state.trucoCaller || state.teams[state.trucoCaller] === state.teams[caller])) throw new GameRuleError("Flor unavailable");
+  if (envidoAnswer && (!state.envidoCaller || state.teams[state.envidoCaller] === state.teams[caller])) throw new GameRuleError("Flor unavailable");
+  if (!state.hasFlor[caller] || allPlayedFirst(state) || state.envidoResolved) throw new GameRuleError("Flor unavailable");
+  if (counter ? (state.florCaller && state.teams[state.florCaller] === state.teams[caller]) : (state.florChain.length > 0 || action !== "flor")) throw new GameRuleError("Invalid flor action");
+  const opponents: Team = state.teams[caller] === "A" ? "B" : "A";
+  if (!counter && !teamHasFlor(state, opponents)) {
+    const points = getFlorBet(["flor"]);
+    const patch: Partial<TeamGameState> = { florChain: ["flor"], florBet: points, florCaller: caller, envidoResolved: true, florResumeTurn: null };
+    return scoreTeam(state, state.teams[caller], points, trucoAnswer ? { ...patch, phase: "truco_neg" } : { ...patch, phase: "playing", turn: state.handMano }).state;
+  }
   const chain = [...state.florChain, action]; const bet = getFlorBet(chain);
-  return { ...state, phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
+  return { ...state, phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, florResumeTurn: trucoAnswer ? state.turn : state.florResumeTurn ?? null, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
 }
 
 export function acceptTeamFlor(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "flor_neg" || !state.florCaller || state.teams[responder] === state.teams[state.florCaller]) throw new GameRuleError("No opposing flor to accept");
   const a = bestTeamPoint(state, "A"); const b = bestTeamPoint(state, "B"); const winner: Team = a === b ? teamOfHandMano(state) : a > b ? "A" : "B";
   const points = state.florBet === -1 ? Math.max(0, state.target - state.score[winner]) : state.florBet;
-  return { ...scoreTeam(state, winner, points, { phase: "playing", turn: state.handMano }), florWinner: winner, points };
+  return { ...scoreTeam(state, winner, points, { phase: state.florResumeTurn ? "truco_neg" : "playing", turn: state.florResumeTurn ?? state.handMano, florResumeTurn: null }), florWinner: winner, points };
 }
 
 export function refuseTeamFlor(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "flor_neg" || !state.florCaller || state.teams[responder] === state.teams[state.florCaller]) throw new GameRuleError("No opposing flor to refuse");
   const winner = state.teams[state.florCaller]; const points = getFlorRefusalPoints(state.florChain);
-  return { ...scoreTeam(state, winner, points, { phase: "playing", turn: state.handMano }), points };
+  return { ...scoreTeam(state, winner, points, { phase: state.florResumeTurn ? "truco_neg" : "playing", turn: state.florResumeTurn ?? state.handMano, florResumeTurn: null }), points };
 }
 
 export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
