@@ -3396,13 +3396,19 @@ const __baseResolveEnvido = resolveEnvido;
 // ══════════════════════════════════════════════════════════════════════
 //  SETTINGS: add Supabase config button
 // ══════════════════════════════════════════════════════════════════════
+// Roda na carga da página e a cada abertura dos Ajustes: a linha é uma só, e abrir de novo só
+// atualiza o estado do Supabase (antes cada abertura acrescentava outra linha igual).
 function addSupabaseConfig() {
   const sheet = document.querySelector('.settings-sheet');
   if(!sheet) return;
-  const div = document.createElement('div');
-  div.className = 'set-row';
+  let div = document.getElementById('set-supabase-row');
+  if(!div) {
+    div = document.createElement('div');
+    div.id = 'set-supabase-row';
+    div.className = 'set-row';
+    sheet.appendChild(div);
+  }
   div.innerHTML = `<div><div class="set-lbl">Backend Supabase</div><div class="set-sub">${SUPABASE_CFG.url?'✅ Conectado':'Não configurado — ranking local apenas'}</div></div><button onclick="configureSupabase()" style="background:var(--surf2);border:1px solid var(--bdr2);border-radius:999px;padding:.25rem .75rem;cursor:pointer;font-size:.72rem;color:var(--txt2)">Configurar</button>`;
-  sheet.appendChild(div);
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -3425,13 +3431,15 @@ document.addEventListener('DOMContentLoaded', () => {
   setTimeout(checkAchievements, 500);
 });
 
-// Add test runner button to settings
+// Add test runner button to settings (uma linha só, por mais que os Ajustes sejam abertos).
+// As cores do botão ficam em .set-test-btn (game.css), legíveis nos dois temas.
 function addTestBtn() {
   const sheet = document.querySelector('.settings-sheet');
-  if(!sheet) return;
+  if(!sheet || document.getElementById('set-test-row')) return;
   const div = document.createElement('div');
+  div.id = 'set-test-row';
   div.className = 'set-row';
-  div.innerHTML = `<div><div class="set-lbl">Motor do jogo</div><div class="set-sub">Verificar integridade das regras</div></div><button onclick="show('test-scr')" style="background:var(--blue-bg);border:1px solid var(--blue-bdr);color:var(--blue);border-radius:999px;padding:.25rem .75rem;cursor:pointer;font-size:.72rem">Testar</button>`;
+  div.innerHTML = `<div><div class="set-lbl">Motor do jogo</div><div class="set-sub">Verificar integridade das regras</div></div><button class="set-test-btn" onclick="show('test-scr')">Testar</button>`;
   sheet.appendChild(div);
 }
 
