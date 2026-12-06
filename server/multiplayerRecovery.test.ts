@@ -56,7 +56,9 @@ describe("multiplayer recovery client contract", () => {
     expect(syncHandler).toContain("recordReturnOrRetry(io, room, role)");
     const recordStart = server.indexOf("async function recordReturn(");
     expect(recordStart).toBeGreaterThan(-1);
-    expect(server.slice(recordStart, recordStart + 700)).toContain("persistRoomState(room, `reconnect:${role}`)");
+    // Rodada 6 (P2-23-30): a função cresceu (a volta superada por outra instância é abandonada antes de gravar);
+    // a busca vai até o fim da função, não até um número fixo de caracteres.
+    expect(server.slice(recordStart, server.indexOf("\n}\n", recordStart))).toContain("persistRoomState(room, `reconnect:${role}`)");
 
     const disconnectStart = server.indexOf('socket.on("disconnect"');
     const disconnectHandler = server.slice(disconnectStart);
