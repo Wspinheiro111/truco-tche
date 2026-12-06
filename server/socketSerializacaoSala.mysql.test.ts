@@ -747,6 +747,6 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
   });
 });
 
-// 
+//
 // Rótulo usado pelo teste de ordem na limpeza.
 void onlineRooms;
