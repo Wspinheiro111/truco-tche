@@ -681,6 +681,10 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .set-row:last-child{border-bottom:none}
 .set-lbl{font-size:.82rem;font-weight:500}
 .set-sub{font-size:.65rem;color:var(--txt3);margin-top:.1rem}
+/* Painel de Ajustes: o texto geral é creme (`body, .scr`), mas o painel usa --surf, que no modo claro é branco.
+   Sem isto os títulos ficam creme sobre branco (contraste 1,15). Só o painel de Ajustes muda. */
+.settings-sheet{color:var(--txt)}
+.settings-sheet .set-sub{color:var(--txt2)}
 .toggle-wrap{position:relative;width:44px;height:24px;cursor:pointer;flex-shrink:0}
 .toggle-wrap input{opacity:0;width:0;height:0;position:absolute}
 .toggle-track{position:absolute;inset:0;background:var(--bdr2);border-radius:12px;transition:background .2s}
