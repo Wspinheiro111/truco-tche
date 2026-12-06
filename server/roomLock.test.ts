@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { configureRoomLockForTests, RoomBusyError, roomLockMetrics, roomLockPending, roomLockStats, roomLockSummary, setRoomLockObserver, withRoomLock } from "./roomLock";
+import { configureRoomLockForTests, RoomBusyError, roomLockMetrics, roomLockOwnerPending, roomLockPending, roomLockStats, roomLockSummary, setRoomLockObserver, withRoomLock } from "./roomLock";
 
 /** Uma operação que só termina quando o teste manda. */
 function manual() {
@@ -310,5 +310,135 @@ describe("withRoomLock: operação que nunca termina e teto das internas (P3-23-
     expect(ran).toEqual(["segura", "interna-1", "interna-2", "interna-3"]);
     await tick();
     expect(roomLockPending("TETO")).toBe(false);
+  });
+});
+
+describe("withRoomLock: cota por usuário autenticado, não só por sala (P2-23-26)", () => {
+  let undo: (() => void) | null = null;
+  afterEach(() => { undo?.(); undo = null; setRoomLockObserver({}); });
+  const player = (code: string, owner: string | number, run: () => Promise<unknown> | unknown, extra: { lane?: "action" | "recovery"; label?: string } = {}) =>
+    withRoomLock(code, async () => { await run(); }, { label: extra.label ?? "play_card", essential: false, owner, lane: extra.lane });
+
+  it("o usuário que enche a própria cota é recusado com scope \"user\", e a fila da sala continua aberta para os outros", async () => {
+    undo = configureRoomLockForTests({ maxQueue: 32, ownerActions: 3, ownerRecoveries: 2, warn: () => {} });
+    const gate = manual();
+    const ran: string[] = [];
+    const first = player("COTA", "ana", async () => { await gate.done; ran.push("ana-1"); });
+    const second = player("COTA", "ana", () => { ran.push("ana-2"); });
+    const third = player("COTA", "ana", () => { ran.push("ana-3"); });
+    expect(roomLockOwnerPending("COTA", "ana")).toEqual({ action: 3, recovery: 0 });
+    const refused = player("COTA", "ana", () => { ran.push("ana-4-nao-pode-rodar"); });
+    await expect(refused).rejects.toBeInstanceOf(RoomBusyError);
+    await expect(refused).rejects.toMatchObject({ scope: "user", code: "COTA" });
+    // Outro usuário na mesma sala entra normalmente: a cota é dele, não da sala.
+    const other = player("COTA", "bia", () => { ran.push("bia-1"); });
+    expect(roomLockOwnerPending("COTA", "bia")).toEqual({ action: 1, recovery: 0 });
+    gate.finish();
+    await Promise.all([first, second, third, other]);
+    expect(ran).toEqual(["ana-1", "ana-2", "ana-3", "bia-1"]);
+    expect(roomLockMetrics().totals.rejectedOwner).toBeGreaterThanOrEqual(1);
+    await tick();
+    expect(roomLockPending("COTA")).toBe(false);
+    expect(roomLockOwnerPending("COTA", "ana")).toEqual({ action: 0, recovery: 0 });
+  });
+
+  it("a cota é por usuário, não por conexão: o mesmo dono vale para qualquer socket; a recusa por sala continua com scope \"room\"", async () => {
+    undo = configureRoomLockForTests({ maxQueue: 3, ownerActions: 2, ownerRecoveries: 1, warn: () => {} });
+    const gate = manual();
+    const held = [player("MULTI", 7, () => gate.done), player("MULTI", 7, () => undefined)];
+    const refusedUser = player("MULTI", 7, () => undefined);
+    await expect(refusedUser).rejects.toMatchObject({ scope: "user" });
+    // Outro usuário ocupa a última vaga da sala; o seguinte esbarra na fila cheia (scope "room").
+    const third = player("MULTI", 8, () => undefined);
+    const refusedRoom = player("MULTI", 9, () => undefined);
+    await expect(refusedRoom).rejects.toMatchObject({ scope: "room" });
+    gate.finish();
+    await Promise.all([...held, third]);
+  });
+
+  it("a cota volta quando a operação termina bem, com erro ou lançando de forma síncrona (nada fica preso)", async () => {
+    undo = configureRoomLockForTests({ ownerActions: 1, warn: () => {} });
+    const gate = manual();
+    const holder = withRoomLock("LIBERA", async () => { await gate.done; }, { label: "game_over" });
+    const ok = player("LIBERA", "ana", () => "ok");
+    expect(roomLockOwnerPending("LIBERA", "ana").action).toBe(1);
+    gate.finish();
+    await Promise.all([holder, ok]);
+    await tick();
+    expect(roomLockOwnerPending("LIBERA", "ana")).toEqual({ action: 0, recovery: 0 });
+    // com erro
+    const failing = player("LIBERA", "ana", async () => { throw new Error("falhou"); });
+    await expect(failing).rejects.toThrow("falhou");
+    await tick();
+    expect(roomLockOwnerPending("LIBERA", "ana").action).toBe(0);
+    // síncrona
+    const sync = withRoomLock("LIBERA", () => { throw new Error("sincrono"); }, { label: "play_card", essential: false, owner: "ana" });
+    await expect(sync).rejects.toThrow("sincrono");
+    await tick();
+    expect(roomLockOwnerPending("LIBERA", "ana").action).toBe(0);
+    // depois de tudo isso, ela ainda pode jogar de novo
+    await expect(player("LIBERA", "ana", () => "de novo")).resolves.toBeUndefined();
+  });
+
+  it("a ação que retorna cedo (cancelada pela própria regra) também devolve a cota", async () => {
+    undo = configureRoomLockForTests({ ownerActions: 2, warn: () => {} });
+    const gate = manual();
+    const holder = withRoomLock("CANCELA", async () => { await gate.done; }, { label: "turn_timeout" });
+    const a = withRoomLock("CANCELA", async () => { if (true) return "cancelada: o estado mudou"; }, { label: "play_card", essential: false, owner: "ana" });
+    const b = withRoomLock("CANCELA", async () => "cancelada", { label: "play_card", essential: false, owner: "ana" });
+    expect(roomLockOwnerPending("CANCELA", "ana").action).toBe(2);
+    gate.finish();
+    await Promise.all([holder, a, b]);
+    await tick();
+    expect(roomLockOwnerPending("CANCELA", "ana")).toEqual({ action: 0, recovery: 0 });
+  });
+
+  it("as duas faixas são separadas: sincronizar não gasta a cota de jogadas, e a de recuperação tem o próprio limite", async () => {
+    undo = configureRoomLockForTests({ ownerActions: 1, ownerRecoveries: 2, warn: () => {} });
+    const gate = manual();
+    const ran: string[] = [];
+    const move = player("FAIXAS", "ana", async () => { await gate.done; ran.push("jogada"); });
+    // A faixa de ações está cheia; a de recuperação ainda aceita 2.
+    await expect(player("FAIXAS", "ana", () => undefined)).rejects.toMatchObject({ scope: "user" });
+    const sync1 = player("FAIXAS", "ana", () => { ran.push("sync-1"); }, { lane: "recovery", label: "sync_game_state" });
+    const sync2 = player("FAIXAS", "ana", () => { ran.push("sync-2"); }, { lane: "recovery", label: "reconnect_game" });
+    expect(roomLockOwnerPending("FAIXAS", "ana")).toEqual({ action: 1, recovery: 2 });
+    await expect(player("FAIXAS", "ana", () => undefined, { lane: "recovery", label: "sync_game_state" })).rejects.toMatchObject({ scope: "user" });
+    gate.finish();
+    await Promise.all([move, sync1, sync2]);
+    expect(ran).toEqual(["jogada", "sync-1", "sync-2"]);
+  });
+
+  it("operação interna e essencial ignora a cota (e nunca é contada contra ninguém), mesmo com o dono na fila cheio", async () => {
+    undo = configureRoomLockForTests({ ownerActions: 1, warn: () => {} });
+    const gate = manual();
+    const ran: string[] = [];
+    const move = player("INTERNA", "ana", async () => { await gate.done; ran.push("jogada"); });
+    // `owner` informado numa operação essencial (padrão) não conta nem é recusado.
+    const timeout = withRoomLock("INTERNA", async () => { ran.push("timeout"); }, { label: "turn_timeout", owner: "ana" });
+    const nextHand = withRoomLock("INTERNA", async () => { ran.push("proxima-mao"); }, { label: "next_hand" });
+    expect(roomLockOwnerPending("INTERNA", "ana")).toEqual({ action: 1, recovery: 0 });
+    await expect(player("INTERNA", "ana", () => undefined)).rejects.toMatchObject({ scope: "user" });
+    gate.finish();
+    await Promise.all([move, timeout, nextHand]);
+    expect(ran).toEqual(["jogada", "timeout", "proxima-mao"]);
+  });
+
+  it("sem dono, vale só a fila da sala (compatível com quem ainda não informa o usuário)", async () => {
+    undo = configureRoomLockForTests({ maxQueue: 4, ownerActions: 1, warn: () => {} });
+    const gate = manual();
+    const runs = [0, 1, 2].map(n => withRoomLock("SEMDONO", async () => { if (n === 0) await gate.done; }, { label: "play_card", essential: false }));
+    expect(roomLockStats("SEMDONO")!.depth).toBe(3);
+    gate.finish();
+    await Promise.all(runs);
+  });
+
+  it("o observador de sala travada recebe o desfecho: \"ok\" quando a operação terminou, \"error\" quando lançou", async () => {
+    undo = configureRoomLockForTests({ stuckMs: 30, warn: () => {} });
+    const frees: string[] = [];
+    setRoomLockObserver({ onFree: (code, label, _forMs, outcome) => frees.push(`${code}:${label}:${outcome}`) });
+    await withRoomLock("DESFECHO-A", async () => { await new Promise(resolve => setTimeout(resolve, 80)); }, { label: "lenta-ok" });
+    await expect(withRoomLock("DESFECHO-B", async () => { await new Promise(resolve => setTimeout(resolve, 80)); throw new Error("quebrou"); }, { label: "lenta-erro" })).rejects.toThrow("quebrou");
+    expect(frees).toEqual(["DESFECHO-A:lenta-ok:ok", "DESFECHO-B:lenta-erro:error"]);
   });
 });

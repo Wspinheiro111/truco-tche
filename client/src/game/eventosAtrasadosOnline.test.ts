@@ -277,7 +277,9 @@ describe("candidato 10: a sondagem de estado não empilha pedidos na fila da mes
     w.advance(1200);
     w.tick();
     expect(w.emitted).toHaveLength(2);
-    expect(w.emitted[1]).toEqual({ event: "sync_game_state", data: { roomCode: "MESA01" } });
+    // P3-23-28: o pedido leva o número, e o número é novo em cada pedido.
+    expect(w.emitted[1]).toEqual({ event: "sync_game_state", data: { roomCode: "MESA01", requestId: expect.stringMatching(/^r\d+-[a-z0-9]+$/) } });
+    expect((w.emitted[1] as { data: { requestId: string } }).data.requestId).not.toBe((w.emitted[0] as { data: { requestId: string } }).data.requestId);
   });
 
   it("resposta que nunca chega: depois de 8 s a sondagem pede de novo", () => {

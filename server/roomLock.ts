@@ -32,6 +32,19 @@
  *    essenciais por padrão e sempre entram;
  *  - quando a fila esvazia, tudo o que era da sala sai da memória.
  *
+ * Cota por usuário (P2-23-26):
+ *  - a fila da sala é de todos, mas cada participante tem a sua parte: uma ação de jogador entra com
+ *    o `owner` (o usuário autenticado, NÃO o socket: várias conexões do mesmo usuário dividem a
+ *    mesma cota) e uma faixa (`action`: jogadas e negociações; `recovery`: sincronização e
+ *    reconexão). Passada a cota da faixa, a ação é recusada na hora (`RoomBusyError`, escopo
+ *    "user"), mesmo com a fila da sala ainda livre. A cota volta quando a operação termina, bem,
+ *    com erro ou cancelada. Um usuário (com quantas conexões tiver) ocupa no máximo
+ *    `ROOM_LOCK_OWNER_ACTIONS` + `ROOM_LOCK_OWNER_RECOVERIES` = 3 + 2 = 5 das 32 vagas; a soma de todos
+ *    os assentos (6 em trios: 6 × 5 = 30 de 32) fica abaixo da fila, então ninguém consegue ocupar o
+ *    lugar de outro participante;
+ *  - as operações internas essenciais (tempo esgotado, próxima mão, fim, recuperação) não têm cota e
+ *    nunca dependem dela;
+ *
  * Operação que nunca termina (P3-23-21):
  *  - a trava NUNCA é solta por tempo: soltá-la deixaria a operação seguinte gravar enquanto a
  *    antiga ainda pode gravar. Quem protege a partida é a versão do snapshot no banco, e quem
@@ -61,11 +74,21 @@ export const ROOM_LOCK_STUCK_MS = 30_000;
  * dezena; o teto torna o limite explícito para quem chamar `withRoomLock` sem o controlador.
  */
 export const ROOM_LOCK_MAX_INTERNAL = 4 * ROOM_LOCK_MAX_QUEUE;
+/**
+ * Cota por usuário na fila de UMA sala (P2-23-26): ações pendentes (jogadas, Truco, Envido, Flor,
+ * desistência) e pedidos de recuperação (sincronização, reconexão). Um cliente honesto raramente
+ * tem mais de uma ação pendente; a cota existe para um participante com cliente modificado não
+ * ocupar a fila inteira e fazer a ação legítima do adversário ser recusada.
+ */
+export const ROOM_LOCK_OWNER_ACTIONS = 3;
+export const ROOM_LOCK_OWNER_RECOVERIES = 2;
 
 /** A fila da sala já está cheia: a ação do jogador foi recusada sem rodar. */
 export class RoomBusyError extends Error {
-  constructor(readonly code: string, readonly depth: number, readonly label: string) {
-    super(`sala ${code}: fila cheia (${depth} operações); "${label}" recusada`);
+  constructor(readonly code: string, readonly depth: number, readonly label: string, readonly scope: "room" | "user" = "room") {
+    super(scope === "user"
+      ? `sala ${code}: o usuário já tem ações demais na fila (${depth} na sala); "${label}" recusada`
+      : `sala ${code}: fila cheia (${depth} operações); "${label}" recusada`);
     this.name = "RoomBusyError";
   }
 }
@@ -75,12 +98,24 @@ export type RoomLockOptions = {
   label?: string;
   /** false: ação de jogador, recusada se a fila estiver cheia. Padrão: true (operação interna). */
   essential?: boolean;
+  /**
+   * P2-23-26: o usuário autenticado dono da ação (só para `essential: false`). A ação é recusada na
+   * hora se ele já tem a cota da faixa na fila desta sala. Sem `owner`, só vale a fila da sala.
+   */
+  owner?: string | number;
+  /** Faixa da cota do dono: `action` (padrão) ou `recovery` (sincronização e reconexão). */
+  lane?: "action" | "recovery";
 };
 
 /** Quem precisa saber que uma sala travou e que voltou a andar (o servidor avisa os jogadores). */
 export type RoomLockObserver = {
   onStuck?: (code: string, label: string, forMs: number, waiting: number) => void;
-  onFree?: (code: string, label: string, forMs: number) => void;
+  /**
+   * A operação que travou a sala terminou. `outcome` diz como: "ok" (resolveu) ou "error" (lançou).
+   * Terminar NÃO prova que a partida se recuperou (P3-23-29): quem avisa os jogadores confere antes
+   * se o estado da sala está confirmado.
+   */
+  onFree?: (code: string, label: string, forMs: number, outcome: "ok" | "error") => void;
 };
 
 type RoomQueue = {
@@ -88,6 +123,8 @@ type RoomQueue = {
   depth: number;
   running: { label: string; since: number } | null;
   stuck: boolean;
+  /** Ações de jogador pendentes (esperando ou em andamento) por dono e faixa (P2-23-26). */
+  owners: Map<string | number, { action: number; recovery: number }>;
   completed: number;
   failed: number;
   rejected: number;
@@ -97,8 +134,8 @@ type RoomQueue = {
 };
 
 const queues = new Map<string, RoomQueue>();
-const totals = { completed: 0, failed: 0, rejected: 0, rejectedInternal: 0, slow: 0, stuck: 0, maxWaitMs: 0, maxDurationMs: 0 };
-let limits = { maxQueue: ROOM_LOCK_MAX_QUEUE, maxInternal: ROOM_LOCK_MAX_INTERNAL, slowMs: ROOM_LOCK_SLOW_MS, stuckMs: ROOM_LOCK_STUCK_MS };
+const totals = { completed: 0, failed: 0, rejected: 0, rejectedInternal: 0, rejectedOwner: 0, slow: 0, stuck: 0, maxWaitMs: 0, maxDurationMs: 0 };
+let limits = { maxQueue: ROOM_LOCK_MAX_QUEUE, maxInternal: ROOM_LOCK_MAX_INTERNAL, slowMs: ROOM_LOCK_SLOW_MS, stuckMs: ROOM_LOCK_STUCK_MS, ownerActions: ROOM_LOCK_OWNER_ACTIONS, ownerRecoveries: ROOM_LOCK_OWNER_RECOVERIES };
 let warn: (message: string) => void = message => console.warn(message);
 let observer: RoomLockObserver = {};
 
@@ -108,13 +145,15 @@ export function setRoomLockObserver(next: RoomLockObserver) {
 }
 
 /** Para os testes: troca os limites e o destino dos avisos (devolve a função que desfaz). */
-export function configureRoomLockForTests(options: { maxQueue?: number; maxInternal?: number; slowMs?: number; stuckMs?: number; warn?: (message: string) => void }) {
+export function configureRoomLockForTests(options: { maxQueue?: number; maxInternal?: number; slowMs?: number; stuckMs?: number; ownerActions?: number; ownerRecoveries?: number; warn?: (message: string) => void }) {
   const previous = { limits, warn };
   limits = {
     maxQueue: options.maxQueue ?? limits.maxQueue,
     maxInternal: options.maxInternal ?? limits.maxInternal,
     slowMs: options.slowMs ?? limits.slowMs,
     stuckMs: options.stuckMs ?? limits.stuckMs,
+    ownerActions: options.ownerActions ?? limits.ownerActions,
+    ownerRecoveries: options.ownerRecoveries ?? limits.ownerRecoveries,
   };
   if (options.warn) warn = options.warn;
   return () => { limits = previous.limits; warn = previous.warn; };
@@ -123,6 +162,11 @@ export function configureRoomLockForTests(options: { maxQueue?: number; maxInter
 /** Operações da sala `code` esperando ou em andamento (para os testes e o monitoramento). */
 export function roomLockPending(code: string): boolean {
   return queues.has(code);
+}
+
+/** Ações de jogador pendentes de `owner` na sala `code`, por faixa (para os testes e o monitoramento). */
+export function roomLockOwnerPending(code: string, owner: string | number) {
+  return { ...(queues.get(code)?.owners.get(owner) ?? { action: 0, recovery: 0 }) };
 }
 
 /** A fila de uma sala agora: profundidade, operação em andamento (há quanto tempo) e totais. */
@@ -179,6 +223,19 @@ export function withRoomLock<T>(code: string | null | undefined, operation: () =
     warn(`[RoomLock] sala ${code}: fila cheia (${existing.depth}); "${label}" recusada`);
     return Promise.reject(new RoomBusyError(code, existing.depth, label));
   }
+  // P2-23-26: a cota do usuário na sala. Vale só para ação de jogador com dono; a interna não depende dela.
+  const lane = options.lane ?? "action";
+  const owner = options.essential === false ? options.owner : undefined;
+  if (existing && owner !== undefined) {
+    const used = existing.owners.get(owner)?.[lane] ?? 0;
+    if (used >= (lane === "recovery" ? limits.ownerRecoveries : limits.ownerActions)) {
+      existing.rejected += 1;
+      totals.rejected += 1;
+      totals.rejectedOwner += 1;
+      warn(`[RoomLock] sala ${code}: usuário ${String(owner)} já tem ${used} ${lane === "recovery" ? "pedidos de recuperação" : "ações"} na fila; "${label}" recusada`);
+      return Promise.reject(new RoomBusyError(code, existing.depth, label, "user"));
+    }
+  }
   // Operação interna além do teto: recusada sem rodar. Quem a chamou (o controlador de tarefas)
   // trata como falha e tenta de novo; nada fica esperando sem limite.
   if (existing && options.essential !== false && existing.depth >= limits.maxInternal) {
@@ -189,10 +246,15 @@ export function withRoomLock<T>(code: string | null | undefined, operation: () =
     return Promise.reject(new RoomBusyError(code, existing.depth, label));
   }
   const queue: RoomQueue = existing ?? {
-    tail: Promise.resolve(), depth: 0, running: null, stuck: false, completed: 0, failed: 0, rejected: 0, maxWaitMs: 0, maxDurationMs: 0, slowReported: 0,
+    tail: Promise.resolve(), depth: 0, running: null, stuck: false, owners: new Map(), completed: 0, failed: 0, rejected: 0, maxWaitMs: 0, maxDurationMs: 0, slowReported: 0,
   };
   if (!existing) queues.set(code, queue);
   queue.depth += 1;
+  if (owner !== undefined) {
+    const slot = queue.owners.get(owner) ?? { action: 0, recovery: 0 };
+    slot[lane] += 1;
+    queue.owners.set(owner, slot);
+  }
   const enqueuedAt = Date.now();
   const previous = queue.tail;
   // A anterior terminando bem ou mal libera a seguinte.
@@ -217,12 +279,14 @@ export function withRoomLock<T>(code: string | null | undefined, operation: () =
       try { observer.onStuck?.(code, label, Date.now() - startedAt, Math.max(0, queue.depth - 1)); } catch (error) { console.error("[RoomLock] observador:", error); }
     }, limits.stuckMs);
     stuck.unref?.();
+    let outcome: "ok" | "error" = "ok";
     try {
       const value = await operation();
       queue.completed += 1;
       totals.completed += 1;
       return value;
     } catch (error) {
+      outcome = "error";
       queue.failed += 1;
       totals.failed += 1;
       throw error;
@@ -232,7 +296,7 @@ export function withRoomLock<T>(code: string | null | undefined, operation: () =
       const durationMs = Date.now() - startedAt;
       if (queue.stuck) {
         queue.stuck = false;
-        try { observer.onFree?.(code, label, durationMs); } catch (error) { console.error("[RoomLock] observador:", error); }
+        try { observer.onFree?.(code, label, durationMs, outcome); } catch (error) { console.error("[RoomLock] observador:", error); }
       }
       queue.maxDurationMs = Math.max(queue.maxDurationMs, durationMs);
       totals.maxDurationMs = Math.max(totals.maxDurationMs, durationMs);
@@ -243,6 +307,14 @@ export function withRoomLock<T>(code: string | null | undefined, operation: () =
   queue.tail = tail;
   void tail.then(() => {
     queue.depth -= 1;
+    // A cota volta quando a operação termina: bem, com erro ou cancelada pela própria ação.
+    if (owner !== undefined) {
+      const slot = queue.owners.get(owner);
+      if (slot) {
+        slot[lane] -= 1;
+        if (slot.action <= 0 && slot.recovery <= 0) queue.owners.delete(owner);
+      }
+    }
     if (queue.depth === 0 && queues.get(code) === queue) queues.delete(code);
   });
   return run;

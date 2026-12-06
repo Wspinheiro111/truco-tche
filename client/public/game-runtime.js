@@ -81,18 +81,42 @@ function isMyOnlineTable(code) {
  */
 var onlineTableRequests = new Set();
 var TABLE_REQUEST_TTL_MS = 15 * 1000;
+/**
+ * P3-23-28. Cada pedido tem um número (`id`, que vai ao servidor e volta no estado de resposta) e a
+ * geração da navegação em que nasceu. A geração sobe quando a mesa ativa muda de verdade (entrou em
+ * outra, saiu, nova partida): um pedido de uma navegação anterior não autoriza mais nenhuma troca de
+ * mesa, e uma resposta atrasada não é aceita só porque OUTRO pedido, mais novo, ainda está aberto:
+ * a resposta tem de trazer o número de um pedido que ainda vale.
+ */
+var onlineNavigationGen = 0;
+var onlineNavigationRoom = null;
+var onlineRequestSeq = 0;
+function trackOnlineNavigation() {
+  const current = sioRoom ? String(sioRoom) : null;
+  if (current === onlineNavigationRoom) return;
+  onlineNavigationRoom = current;
+  onlineNavigationGen += 1;
+}
 function beginOnlineTableRequest(kind, room) {
-  const token = { kind, room: room ? String(room) : null, at: Date.now() };
+  onlineRequestSeq += 1;
+  const token = { id: 'r' + onlineRequestSeq + '-' + Date.now().toString(36), kind, room: room ? String(room) : null, at: Date.now(), gen: onlineNavigationGen };
   onlineTableRequests.add(token);
   return token;
 }
 function endOnlineTableRequest(token) {
   onlineTableRequests.delete(token);
 }
-function mayChooseOnlineTable() {
+/**
+ * A resposta (`requestId`, o que o servidor devolveu no estado) pode trocar a mesa ativa? Só se
+ * for a resposta a um pedido DESTA navegação em que o servidor escolhe a mesa. Sem `requestId`
+ * (servidor antigo, que não o devolve) vale qualquer pedido assim desta navegação.
+ */
+function mayChooseOnlineTable(requestId) {
   const now = Date.now();
   for (const token of Array.from(onlineTableRequests)) {
     if (now - token.at > TABLE_REQUEST_TTL_MS) { onlineTableRequests.delete(token); continue; }
+    if (token.gen !== onlineNavigationGen) continue;
+    if (requestId && token.id !== String(requestId)) continue;
     if (token.kind === 'reconnect' || !token.room) return true;
   }
   return false;
@@ -6142,6 +6166,8 @@ var sioReconnectTimer = null;
 var sioOpponentGracePeriod = null; // countdown timer for opponent walkover
 var sioStateSyncTimer = null;
 if (!sioRoom) sioRoom = sessionStorage.getItem('truco_active_room') || null;
+// P3-23-28: a mesa restaurada da sessão é a primeira navegação; sair dela depois conta como mudança.
+trackOnlineNavigation();
 const SIO_MAX_RECONNECT_ATTEMPTS = 8;
 
 // ── Connection status banner ──
@@ -6186,7 +6212,7 @@ function tryRejoinGame() {
   const user = window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null);
   if (!user || !sio || !sioConnected || !sioAuthenticated) return;
   const request = beginOnlineTableRequest('reconnect');
-  sio.emit('reconnect_game', {}, (res) => {
+  sio.emit('reconnect_game', { requestId: request.id }, (res) => {
     endOnlineTableRequest(request);
     if (res && res.success) {
       sioRoom = res.roomCode;
@@ -6215,7 +6241,7 @@ function syncOnlineStateNow() {
   // A mesa que este cliente ocupa: se ela acabou noutra instância, o fim gravado chega por aqui.
   // A resposta só troca a mesa se o pedido deixou o servidor escolhê-la (sem mesa nomeada).
   const request = beginOnlineTableRequest('sync', sioRoom || null);
-  sio.emit('sync_game_state', { roomCode: sioRoom || undefined }, () => endOnlineTableRequest(request));
+  sio.emit('sync_game_state', { roomCode: sioRoom || undefined, requestId: request.id }, () => endOnlineTableRequest(request));
 }
 
 // A sondagem periódica não empilha pedidos (candidato 10 da revisão da rodada 3): cada sincronização
@@ -6371,6 +6397,7 @@ function resetSocketSession() {
   sioGameState = null;
   sioRoom = null;
   sioRole = null;
+  trackOnlineNavigation();
   onlineTableRequests.clear();
   expectedOnlineTables.clear();
   sessionStorage.removeItem('truco_active_room');
@@ -6498,7 +6525,8 @@ function ensureSocket() {
     // uma mesa pedida ou a resposta a um desses pedidos.
     const stateRoom = data && data.roomCode ? String(data.roomCode) : null;
     if (!isMyOnlineTable(stateRoom)) {
-      if (!(stateRoom && (data.synchronized || data.reconnected) && mayChooseOnlineTable())) return;
+      // P3-23-28: a resposta é a de um pedido desta navegação (o servidor devolve o número do pedido).
+      if (!(stateRoom && (data.synchronized || data.reconnected) && mayChooseOnlineTable(data.requestId))) return;
     }
     // Estado antigo depois de um mais novo, na mesma mesa (1×1 ou equipes): descarta antes de
     // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
@@ -6771,6 +6799,7 @@ function ensureSocket() {
     if (sioRoom && String(sioRoom) !== timedOut) { toast('⏰ Nenhum adversário entrou em 15 minutos. A sala foi fechada.', 'warn'); return; }
     stopRoomCountdown();
     sioRoom = null;
+    trackOnlineNavigation();
     sioRole = null;
     // Resetar nova tela de espera
     var owNameOpp = document.getElementById('ow-name-opp');
@@ -6975,7 +7004,7 @@ function ensureSocket() {
       };
       const fallback = setTimeout(proceed, 4000);
       const closing = beginOnlineTableRequest('sync', sioRoom);
-      sio.emit('sync_game_state', { roomCode: sioRoom }, () => { endOnlineTableRequest(closing); clearTimeout(fallback); proceed(); });
+      sio.emit('sync_game_state', { roomCode: sioRoom, requestId: closing.id }, () => { endOnlineTableRequest(closing); clearTimeout(fallback); proceed(); });
       return;
     }
     // O papel na mesa decide quem vê "Vitória" no fim, como nas outras entradas.
@@ -6995,7 +7024,7 @@ function ensureSocket() {
       show('online-game');
       tournamentEntry.busy = true;
       const joining = beginOnlineTableRequest('reconnect');
-      sio.emit('reconnect_game', {}, (result) => {
+      sio.emit('reconnect_game', { requestId: joining.id }, (result) => {
         endOnlineTableRequest(joining);
         tournamentEntry.busy = false;
         if (!result?.success) {
@@ -7030,7 +7059,7 @@ function ensureSocket() {
       // persistido entrega a mão assim que a partida for iniciada.
       setTimeout(() => {
         const later = beginOnlineTableRequest('reconnect');
-        sio.emit('reconnect_game', {}, () => endOnlineTableRequest(later));
+        sio.emit('reconnect_game', { requestId: later.id }, () => endOnlineTableRequest(later));
       }, 1200);
     });
   }
@@ -7205,6 +7234,7 @@ function leaveOnlineLobby() {
   if (sioRoom && sioRole === 'p1' && sio && !sioGameActive) {
     sio.emit('cancel_room');
     sioRoom = null;
+    trackOnlineNavigation();
     sioRole = null;
     // Resetar UI
     var rd = document.getElementById('sio-room-display');
@@ -9543,6 +9573,7 @@ function dropRetiredSocket() {
 // O jogador entrou em outra mesa: o resultado pendente da mesa deixada não aparece mais, nem
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
+  trackOnlineNavigation();
   if (!awaitingLeftResult) return;
   awaitingLeftResult = null;
   if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
@@ -9575,6 +9606,7 @@ function releaseOnlineTable() {
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);
   sioRoom = null;
+  trackOnlineNavigation();
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();
   for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick', 'm-online-envido-result']) closeOnlineModal(modal);

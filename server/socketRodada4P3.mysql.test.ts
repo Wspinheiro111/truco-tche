@@ -207,7 +207,7 @@ describe.skipIf(!mysqlTestUrl)("rodada 4 do PR 23, P3 (MySQL real, sockets de ve
 
   it("P3-23-21: a operação que não termina segura a sala sem soltar a trava; os jogadores são avisados; as ações além da fila são recusadas; ao terminar vale UMA jogada", async () => {
     const { code, host, guest, first, second } = await openMatch();
-    const undoLock = configureRoomLockForTests({ maxQueue: 4, stuckMs: 250, warn: () => {} });
+    const undoLock = configureRoomLockForTests({ maxQueue: 4, stuckMs: 250, ownerActions: 99, warn: () => {} });
     try {
       const versionBefore = await version(code);
       const card = first.last().myHand[0].id;

@@ -609,7 +609,7 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
       await sleep(100);
       expect(roomLockStats(code)).toMatchObject({ depth: 2, waiting: 1, running: { label: "play_card" } });
       const refused = await second.client.timeout(10000).emitWithAck("call_truco", {});
-      expect(refused).toEqual({ error: "A mesa está com muitas ações na fila. Aguarde um instante e tente de novo.", code: "room_busy" });
+      expect(refused).toEqual({ error: "A mesa está com muitas ações na fila. Aguarde um instante e tente de novo.", code: "room_busy", scope: "room" });
       gate.open();
       expect(await firstAck).toEqual({ ok: true });
       expect(await queued).toEqual({ ok: true });
