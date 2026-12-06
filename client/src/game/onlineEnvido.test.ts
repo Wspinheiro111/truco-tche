@@ -69,6 +69,10 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
     sio: { disconnect: () => {}, on: (event: string, fn: unknown) => { handlers[event] = fn; } },
     sioReconnectTimer: null, dropRetiredSocket: () => {}, _sioAuthCallbacks: [], toast: () => {},
     window: { saveLocalUser: () => {} },
+    // Rodada 4 do PR #23: liberar a mesa e encerrar a sessão também limpam as mesas esperadas e os pedidos de mesa.
+    forgetExpectedOnlineTable: () => {}, expectedOnlineTables: new Map(), onlineTableRequests: new Set(),
+    // Rodada 5 do PR #23: liberar a mesa e encerrar a sessão também avisam a navegação (P3-23-28); aqui só o aviso importa.
+    trackOnlineNavigation: () => {},
     ...extra,
   };
   vm.createContext(context);

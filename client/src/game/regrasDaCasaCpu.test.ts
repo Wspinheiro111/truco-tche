@@ -25,7 +25,7 @@ const NAMES = [
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
   "openEnvidoPick", "humanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
-  "aiCallFlor", "aiRespondFlor",
+  "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
 ];
 const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
@@ -64,7 +64,7 @@ function game(over: Record<string, unknown> = {}): Game {
     phase: "playing", turn: "hu", handMano: "hu", target: 12, score: { hu: 0, ai: 0 },
     envChain: [], envBet: 0, envChal: null, lastEnvChal: null, envRes: false, envPts: { hu: 20, ai: 20 },
     florChain: [], flBet: 0, florChal: null, hFlor: { hu: false, ai: false }, trucoPendEnv: false,
-    table: [], pfirst: { hu: false, ai: false }, truChal: null,
+    table: [], rw: [], handNo: 1, pfirst: { hu: false, ai: false }, truChal: null,
     char: { name: "Bagual", eThr: 25, bluff: 0.5 },
     ...over,
   })}`) as Record<string, any>;
@@ -93,7 +93,7 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
           // Você canta tudo (o computador só aceita): primeiro humanEnvido, depois os aumentos.
           const g = game({ score: { hu: start[0], ai: start[1] }, envPts: { hu: winner === "hu" ? 31 : 20, ai: winner === "ai" ? 31 : 20 } });
           g.run(`humanEnvido(${JSON.stringify(chain[0])})`);
-          for (const action of chain.slice(1)) g.run(`TT_G.lastEnvChal='ai';humanCounter(${JSON.stringify(action)})`);
+          for (const action of chain.slice(1)) g.run(`TT_G.lastEnvChal='ai';TT_G.turn='hu';humanCounter(${JSON.stringify(action)})`);
           expect(g.TT_G.envChain).toEqual(chain);
           g.drop();
           g.run("resolveEnvido(true)"); g.flush();
@@ -105,7 +105,7 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
       it(`envido ${chain.join("+")} recusado; placar ${start.join("x")}`, () => {
         const g = game({ score: { hu: start[0], ai: start[1] } });
         g.run(`humanEnvido(${JSON.stringify(chain[0])})`);
-        for (const action of chain.slice(1)) g.run(`TT_G.lastEnvChal='ai';humanCounter(${JSON.stringify(action)})`);
+        for (const action of chain.slice(1)) g.run(`TT_G.lastEnvChal='ai';TT_G.turn='hu';humanCounter(${JSON.stringify(action)})`);
         g.drop();
         g.run("resolveEnvido(false)"); g.flush();
         expect(g.TT_G.score.hu).toBe(start[0] + refused);
@@ -135,7 +135,7 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
   });
 
   it("a falta envido do computador aparece como 'Vale a partida' e fecha a partida exatamente na meta", () => {
-    const g = game({ score: { hu: 9, ai: 2 }, envPts: { hu: 33, ai: 30 }, envChain: ["real_envido"], envBet: 3, envChal: "hu", lastEnvChal: "hu", phase: "envido_neg" });
+    const g = game({ score: { hu: 9, ai: 2 }, envPts: { hu: 33, ai: 30 }, envChain: ["real_envido"], envBet: 3, envChal: "hu", lastEnvChal: "hu", phase: "envido_neg", turn: "ai" });
     g.random = 0;
     g.run("aiRespondEnvido()");
     expect(g.TT_G.envChain).toEqual(["real_envido", "falta_envido"]);
@@ -150,9 +150,9 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
     g.run("humanEnvido('envido2')");
     expect(g.TT_G.envChain).toEqual([]);
     g.run("humanEnvido('real_envido')");
-    g.run("TT_G.lastEnvChal='ai';humanCounter('envido2')");
+    g.run("TT_G.lastEnvChal='ai';TT_G.turn='hu';humanCounter('envido2')");
     expect(g.TT_G.envChain).toEqual(["real_envido"]);
-    g.run("TT_G.lastEnvChal='hu';humanCounter('falta_envido')"); // não é a vez de quem cantou
+    g.run("TT_G.lastEnvChal='hu';TT_G.turn='hu';humanCounter('falta_envido')"); // não é a vez de quem cantou
     expect(g.TT_G.envChain).toEqual(["real_envido"]);
   });
 

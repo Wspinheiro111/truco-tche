@@ -127,6 +127,15 @@ export type GuardOptions = {
 export const SESSION_REVOKED_MESSAGE = "Sua sessão foi encerrada. Entre de novo para continuar.";
 export const SESSION_UNVERIFIABLE_MESSAGE = "Não foi possível conferir sua sessão agora. Tente de novo em instantes.";
 
+let activeEvent: string | null = null;
+/**
+ * O evento cujo handler está rodando agora, só durante a parte síncrona da chamada (antes do
+ * primeiro await). Serve de rótulo para o log e as métricas da fila da sala (P3-23-09).
+ */
+export function currentSocketEvent(): string | null {
+  return activeEvent;
+}
+
 export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options: GuardOptions = {}) {
   const on = socket.on.bind(socket);
   let queue: Promise<unknown> = Promise.resolve();
@@ -170,7 +179,10 @@ export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options
             if (refusal) socket.emit("request_error", { event, ...refusal } satisfies SocketErrorPayload);
           });
         }
-        const result = handler(...args);
+        const previousEvent = activeEvent;
+        activeEvent = event;
+        let result: unknown;
+        try { result = handler(...args); } finally { activeEvent = previousEvent; }
         if (result && typeof (result as Promise<unknown>).catch === "function") (result as Promise<unknown>).catch(fail);
       } catch (error) {
         fail(error);
