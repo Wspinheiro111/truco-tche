@@ -64,6 +64,8 @@ function world(opts: { room?: string | null; role?: string } = {}) {
     clearOnlineResolvedTrick: spy("limpa-vaza"),
     closeOnlineModal: () => {},
     stopOnlineStateSync: spy("para-sondagem"),
+    // Rodada 6 do PR #28 (P3-028-R5-01): liberar a mesa também tira o painel das cartas mostradas.
+    forgetOnlineShowdown: () => {},
     startTournamentMatchMonitor: () => {},
     stopTournamentMatchMonitor: () => {},
     toast: (text: string) => { effects.push(`aviso:${text}`); },

@@ -264,9 +264,9 @@ function aiPlay(card){
   if(bks&&bks.children[0])bks.children[0].classList.add('fly');
   const idx=TT_G.aiHand.findIndex(c=>c.id===card.id);
   TT_G.aiHand.splice(idx<0?0:idx,1);
-  // Replay recording
+  // Replay: só o que é público (a carta jogada), nunca as cartas que ficam na mão (P2-028-R5-02).
   if(!TT_G.replay)TT_G.replay=[];
-  TT_G.replay.push({type:'card_played',data:{player:'ai',card,huCards:[...TT_G.pHand],aiCards:[...TT_G.aiHand]},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+  TT_G.replay.push({type:'card_played',data:{player:'ai',card:{...card},hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
   TT_G.table.push({card,player:'ai'});TT_G.pfirst.ai=true;TT_G.turn='hu';
   renderAll();setPh('\u25b6 Sua vez','ph-play');startTimer();
   // Só resolve a rodada se o humano já jogou também
@@ -423,7 +423,11 @@ function saveMatchHistory(entry){
   if(!entry.replay&&TT_G.replay){
     entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char,finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};
   }
+  // Privacidade (P2-028-R5-02): o histórico guarda só o que foi público na partida (cartas jogadas, placar,
+  // cantos) e as cartas mostradas no fim das mãos; entradas antigas, com as mãos inteiras, são limpas aqui.
+  if(entry.replay&&typeof entry.replay==='object')entry.replay={...entry.replay,events:cpuReplayPublic(entry.replay.events)};
   const h=loadLocalHistory();
+  h.forEach(e=>{if(e.replay&&typeof e.replay==='object')e.replay.events=cpuReplayPublic(e.replay.events);});
   h.unshift(entry);
   if(h.length>30)h.splice(30);
   localStorage.setItem('truco_hist',JSON.stringify(h));
@@ -873,9 +877,9 @@ function humanPlay(idx){
   markAction('jogada');
   stopTimer();SFX.card();
   const card=TT_G.pHand.splice(idx,1)[0];
-  // Replay recording
+  // Replay: só o que é público (a carta jogada), nunca as cartas que ficam na mão (P2-028-R5-02).
   if(!TT_G.replay)TT_G.replay=[];
-  TT_G.replay.push({type:'card_played',data:{player:'hu',card,huCards:[...TT_G.pHand],aiCards:TT_G.aiHand.map(c=>({...c}))},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+  TT_G.replay.push({type:'card_played',data:{player:'hu',card:{...card},hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
   TT_G.table.push({card,player:'hu'});TT_G.pfirst.hu=true;
   // Online mode: send move to opponent
   if(TT_G.isOnline){
@@ -925,12 +929,12 @@ function checkRound(){
     renderPips();
     // Record round end for replay
     if(!TT_G.replay)TT_G.replay=[];
-    TT_G.replay.push({type:'round_end',data:{winner,rw:[...TT_G.rw]},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+    TT_G.replay.push({type:'round_end',data:{winner,rw:[...TT_G.rw],hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
     const hw=handWinner();
     if(hw){
       const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;
       // Record hand end
-      TT_G.replay.push({type:'hand_end',data:{winner:hw,pts},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+      TT_G.replay.push({type:'hand_end',data:{winner:hw,pts,hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
       addHist((hw==='hu'?'Você':aiNameHtml())+' ganhou a mão! +'+pts+'pt');
       toast(hw==='hu'?'Mão sua! +'+pts+' 🏆':aiName()+' ganhou +'+pts,hw==='hu'?'win':'lose');
       if(hw==='hu')SFX.win();else SFX.lose();
@@ -1136,6 +1140,8 @@ function endGame(winner){
   }
   
   score.textContent=TT_G.score.hu+' × '+TT_G.score.ai;
+  // Regra da casa de 06/12: as cartas mostradas da última mão vão dentro da tela de fim, por cima de tudo.
+  try{ cpuShowdownGameOver(); }catch(e){ console.error('cartas na tela de fim',e); }
   // Save match to server DB
   try{
     const dur=_gameStart?Math.round((Date.now()-_gameStart)/1000):undefined;
@@ -1255,6 +1261,8 @@ function cpuShowdownReveal(){
   fresh.forEach(e=>{
     e.shown=true;
     addHist(`${e.who==='hu'?'Você':aiNameHtml()} mostrou ${e.kind==='flor'?'a flor':'o envido'} (${e.points}): ${e.cards.map(cpuCardName).join(', ')}`);
+    // O replay guarda só estas cartas (as que a regra manda mostrar), e só agora, no fim da mão (P2-028-R5-02).
+    if(Array.isArray(TT_G.replay))TT_G.replay.push({type:'showdown',data:{who:e.who,kind:e.kind,points:e.points,cards:e.cards.map(c=>({...c})),hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...(TT_G.rw||[])]});
   });
   const call=document.getElementById('g2-call');
   if(!call||!call.parentNode||typeof document.createElement!=='function')return;
@@ -1281,6 +1289,75 @@ function cpuShowdownReveal(){
 function cpuShowdownSync(){
   const box=document.getElementById('g2-show');
   if(box&&box.dataset&&box.dataset.hand!==String((TT_G.handNo||1)-1))box.classList.add('hidden');
+}
+// No fim da partida a tela de fim (m-go) cobre a mesa e o quadro acima: as cartas mostradas da última mão (a falta
+// envido ou a contra-flor e o resto que fecharam a partida, por exemplo) entram dentro da própria tela de fim,
+// logo abaixo do placar, para nada cobri-las (P2-028-R5-03). Só as de TT_G.showdown (zerado a cada distribuição).
+function cpuShowdownGameOver(){
+  const old=document.getElementById('go-show');
+  if(old&&old.parentNode)old.parentNode.removeChild(old);
+  const list=(TT_G.showdown||[]).filter(e=>e&&Array.isArray(e.cards)&&e.cards.length);
+  const score=document.getElementById('go-score');
+  const wrap=score&&score.parentNode;
+  if(!list.length||!wrap||!wrap.parentNode||typeof document.createElement!=='function')return;
+  const box=document.createElement('div');box.id='go-show';box.className='go-show';
+  const ttl=document.createElement('div');ttl.className='go-show-ttl';ttl.textContent='Cartas mostradas';
+  box.appendChild(ttl);
+  list.forEach(e=>{
+    const row=document.createElement('div');row.className='go-show-row';row.dataset.showdown=e.who;
+    const lb=document.createElement('span');lb.className='go-show-lbl';
+    lb.textContent=`${e.who==='hu'?'Tu':aiName()} · ${e.kind==='flor'?'Flor':'Envido'} ${e.points}`;
+    row.appendChild(lb);
+    const cards=document.createElement('div');cards.className='go-show-cards';
+    e.cards.forEach(c=>{const d=document.createElement('div');d.className='tc';renderReadableCard(d,c,true);cards.appendChild(d);});
+    row.appendChild(cards);box.appendChild(row);
+  });
+  wrap.parentNode.insertBefore(box,wrap.nextSibling);
+}
+
+// ──── Privacidade no jogo contra o computador (P2-028-R5-02) ────
+// Limitação de nascença: contra o computador o jogo inteiro roda no navegador, então a mão da máquina, os pontos
+// e a flor dela estão na memória da página (e na gravação da partida inacabada, truco_save, que precisa deles para
+// retomar). A garantia aqui é que o jogo nunca MOSTRA nada disso antes de a regra permitir: na mesa a máquina só
+// tem as costas das cartas; o replay e o histórico (truco_hist) guardam só o público (cartas jogadas, placar,
+// cantos) e as cartas mostradas no fim de cada mão; o replay só abre com a partida terminada. Não é segredo contra
+// quem abre as ferramentas do navegador. No jogo online é diferente: o servidor nunca manda o que é privado.
+// A IA decide só com o que é dela (a mão, os pontos e a flor dela; o que você já jogou ou cantou).
+// O que o replay pode guardar: carta jogada (de quem, qual, de que mão), fim de vaza e de mão, e as cartas mostradas
+// no fim da mão. Qualquer outra coisa com cartas (as mãos inteiras de replays antigos) sai.
+function cpuReplayPublic(events){
+  const prim=v=>v==null||typeof v!=='object'?v:undefined;
+  return(Array.isArray(events)?events:[]).filter(ev=>ev&&typeof ev==='object').map(ev=>{
+    const d=ev.data&&typeof ev.data==='object'?ev.data:{};
+    const card=c=>c&&typeof c==='object'?{id:c.id,rank:c.rank,suit:c.suit}:null;
+    let data;
+    if(ev.type==='card_played')data={player:d.player,card:card(d.card),hand:d.hand};
+    else if(ev.type==='showdown')data={who:d.who,kind:d.kind,points:d.points,cards:(Array.isArray(d.cards)?d.cards:[]).map(card).filter(Boolean),hand:d.hand};
+    else data={winner:prim(d.winner),pts:prim(d.pts),hand:prim(d.hand),player:prim(d.player),action:prim(d.action),bet:prim(d.bet),rw:Array.isArray(d.rw)?d.rw.filter(x=>typeof x==='string'):undefined};
+    return{type:ev.type,data,ts:ev.ts,score:ev.score&&typeof ev.score==='object'?{...ev.score}:ev.score,rw:Array.isArray(ev.rw)?[...ev.rw]:[]};
+  });
+}
+// A mesa de um momento do replay: as cartas já jogadas na mão daquele evento e, depois do fim dela, as mostradas.
+function cpuReplayTable(events,idx){
+  const list=Array.isArray(events)?events:[];
+  const out={ai:[],hu:[]};
+  const ev=list[idx];
+  if(!ev)return out;
+  const handOf=e=>e&&e.data?e.data.hand:undefined;
+  const h=handOf(ev);
+  let start=0;
+  for(let i=idx-1;i>=0;i--){
+    const e=list[i];
+    // Sem o número da mão (replay antigo), a mão anterior acaba no último "Mão encerrada".
+    if(h===undefined?e.type==='hand_end':handOf(e)!==undefined&&handOf(e)!==h){start=i+1;break;}
+  }
+  const add=(p,c)=>{if((p==='ai'||p==='hu')&&c&&!out[p].some(k=>k.rank===c.rank&&k.suit===c.suit))out[p].push(c);};
+  list.slice(start,idx+1).forEach(e=>{
+    const d=e.data||{};
+    if(e.type==='card_played')add(d.player,d.card);
+    else if(e.type==='showdown'&&Array.isArray(d.cards))d.cards.forEach(c=>add(d.who,c));
+  });
+  return out;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -4446,9 +4523,11 @@ function recordEvent(type, data = {}) {
 }
 
 function openReplayFromGO() {
+  // Privacidade (P2-028-R5-02): o replay da partida em andamento não abre; só o de uma partida terminada.
+  if (TT_G.phase !== 'game_over') { toast('O replay abre quando a partida termina', 'info'); return; }
   closeModal('m-go');
   if (!TT_G.replay || !TT_G.replay.length) { toast('Sem replay disponível', 'info'); return; }
-  _replayData = { events: TT_G.replay, char: TT_G.char, finalScore: { ...TT_G.score }, hist: [...(TT_G.hist||[])] };
+  _replayData = { events: cpuReplayPublic(TT_G.replay), char: TT_G.char, finalScore: { ...TT_G.score }, hist: [...(TT_G.hist||[])] };
   _replayCursor = 0;
   show('replay-scr');
   renderReplay();
@@ -4458,7 +4537,7 @@ function openReplayFromHistory(idx) {
   const h = loadLocalHistory();
   const entry = h[idx];
   if (!entry || !entry.replay) { toast('Replay não disponível para esta partida', 'info'); return; }
-  _replayData = entry.replay;
+  _replayData = { ...entry.replay, events: cpuReplayPublic(entry.replay.events) };
   _replayCursor = 0;
   show('replay-scr');
   renderReplay();
@@ -4487,14 +4566,20 @@ function renderReplayFrame(idx) {
   if (!events[idx]) return;
   const ev = events[idx];
 
-  document.getElementById('rp-ai-cards').innerHTML = (ev.data.aiCards || []).map(c =>
-    `<div class="replay-mini-card"><img src="${cimg(c)}" alt="${c.rank} ${c.suit}"></div>`
-  ).join('');
-  document.getElementById('rp-hu-cards').innerHTML = (ev.data.huCards || []).map(c =>
-    `<div class="replay-mini-card"><img src="${cimg(c)}" alt="${c.rank} ${c.suit}"></div>`
-  ).join('');
+  // Privacidade (P2-028-R5-02): o quadro mostra só as cartas já jogadas nesta mão e, no fim dela, as mostradas.
+  const mesa = cpuReplayTable(events, idx);
+  ['ai', 'hu'].forEach(p => {
+    const row = document.getElementById(p === 'ai' ? 'rp-ai-cards' : 'rp-hu-cards');
+    if (!row) return;
+    row.innerHTML = '';
+    mesa[p].forEach(c => {
+      const d = document.createElement('div'); d.className = 'replay-mini-card';
+      const img = document.createElement('img'); img.src = cimg(c); img.alt = `${c.rank} ${c.suit}`;
+      d.appendChild(img); row.appendChild(d);
+    });
+  });
 
-  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada' };
+  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada', showdown:'Cartas mostradas' };
   document.querySelector('.replay-info').innerHTML =
     `Evento ${idx+1}/${events.length}: <strong>${typeLabels[ev.type]||ev.type}</strong> · Placar: ${ev.score?.hu||0}×${ev.score?.ai||0}`;
 }
@@ -9077,8 +9162,10 @@ function renderTeamSeats(state) {
 function normalizeTeamStateForTable(state) {
   const myTeam = state.team;
   const opponentTeam = myTeam === 'A' ? 'B' : 'A';
-  const hasTeamFlor = Object.entries(state.hasFlor || {}).some(([role, hasFlor]) => state.teams?.[role] === myTeam && hasFlor);
+  // Cada um só sabe da própria flor (W9, 06/12): o Envido só some para quem tem flor.
+  const hasOwnFlor = Boolean(state.hasFlor?.[state.myRole]);
   const isMyTurn = state.turn === state.myRole && state.phase === 'playing';
+  const anyPlayedFirst = Object.values(state.playedFirst || {}).some(Boolean);
   return {
     ...state,
     score: { p1: state.score?.[myTeam] || 0, p2: state.score?.[opponentTeam] || 0 },
@@ -9088,8 +9175,10 @@ function normalizeTeamStateForTable(state) {
     opponentName: `Equipe ${opponentTeam}`,
     roundWins: (state.roundWins || []).map(result => result === myTeam ? 'p1' : result === opponentTeam ? 'p2' : result),
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
-    canEnvido: isMyTurn && !state.envidoResolved && !state.playedFirst?.[state.turn] && !hasTeamFlor,
-    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved,
+    // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
+    // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
+    canEnvido: isMyTurn && !state.envidoResolved && !anyPlayedFirst && !hasOwnFlor,
+    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && !anyPlayedFirst && !(state.florChain || []).length,
   };
 }
 
@@ -9542,6 +9631,7 @@ var lastOnlineEnvidoReveal = null;
 function forgetOnlineEnvidoReveal() {
   lastOnlineEnvidoReveal = null;
   closeOnlineModal('m-online-envido-result');
+  forgetOnlineShowdown();
 }
 
 function showOnlineEnvidoResult(data) {
@@ -9587,16 +9677,39 @@ function showOnlineEnvidoResult(data) {
 // (quem ganhou o envido; quem tem flor na flor aceita ou que valeu direto). O servidor só manda as cartas
 // (showdown) nessa hora. Não bloqueia a mesa e aparece uma vez por mão.
 var lastOnlineShowdownKey = null;
+function onlineShowdownEntries(state) {
+  return Array.isArray(state?.showdown) ? state.showdown.filter(entry => entry && Array.isArray(entry.cards) && entry.cards.length) : [];
+}
+// Uma linha por quem mostra (nome como texto, nunca HTML) e as cartas dele.
+function appendOnlineShowdownRows(parent, state, entries) {
+  const nameOf = role => state.isTeamGame
+    ? (state.participants?.find(p => p.role === role)?.userName || 'Jogador')
+    : role === state.myRole ? 'Tu' : (state.opponentName || 'Adversário');
+  for (const entry of entries) {
+    const line = document.createElement('div'); line.className = 'sh-sub';
+    line.textContent = `${nameOf(entry.player)}: ${entry.kind === 'flor' ? 'Flor' : 'Envido'} ${Number(entry.points) || 0}`;
+    const row = document.createElement('div'); row.className = 'g2-pair og-show-cards'; row.dataset.showdown = entry.player;
+    for (const card of entry.cards) {
+      const face = document.createElement('div'); face.className = 'tc';
+      renderReadableCard(face, card, true);
+      row.appendChild(face);
+    }
+    parent.append(line, row);
+  }
+}
+// Sair da conta, trocar de sessão ou deixar a mesa: o painel e a identidade da última revelação não passam
+// para a próxima mesa (P3-028-R5-01). O fim normal leva as cartas para a tela de fim (showOnlineGameOver).
+function forgetOnlineShowdown() {
+  lastOnlineShowdownKey = null;
+  closeOnlineModal('m-online-showdown');
+}
 function showOnlineShowdown(state) {
   if (!state || (state.phase !== 'between_hands' && state.phase !== 'game_over')) return;
-  const entries = Array.isArray(state.showdown) ? state.showdown.filter(entry => entry && Array.isArray(entry.cards) && entry.cards.length) : [];
+  const entries = onlineShowdownEntries(state);
   if (!entries.length) return;
   const key = JSON.stringify([state.roomCode, state.handMano, state.score, entries.map(entry => [entry.player, entry.kind, entry.cards.map(card => card.id)])]);
   if (key === lastOnlineShowdownKey) return;
   lastOnlineShowdownKey = key;
-  const nameOf = role => state.isTeamGame
-    ? (state.participants?.find(p => p.role === role)?.userName || 'Jogador')
-    : role === state.myRole ? 'Tu' : (state.opponentName || 'Adversário');
   const id = 'm-online-showdown';
   document.getElementById(id)?.remove();
   const modal = document.createElement('div');
@@ -9607,17 +9720,7 @@ function showOnlineShowdown(state) {
   sheet.style.cssText = `${ONLINE_ENVIDO_SHEET};pointer-events:none`;
   const title = document.createElement('div'); title.className = 'sh-ttl'; title.textContent = 'Cartas na mesa';
   sheet.appendChild(title);
-  for (const entry of entries) {
-    const line = document.createElement('div'); line.className = 'sh-sub';
-    line.textContent = `${nameOf(entry.player)}: ${entry.kind === 'flor' ? 'Flor' : 'Envido'} ${Number(entry.points) || 0}`;
-    const row = document.createElement('div'); row.className = 'g2-pair'; row.dataset.showdown = entry.player;
-    for (const card of entry.cards) {
-      const face = document.createElement('div'); face.className = 'tc';
-      renderReadableCard(face, card, true);
-      row.appendChild(face);
-    }
-    sheet.append(line, row);
-  }
+  appendOnlineShowdownRows(sheet, state, entries);
   const ok = document.createElement('div'); ok.className = 'mbtns';
   const button = document.createElement('button'); button.className = 'mb mb-yes'; button.type = 'button';
   button.style.pointerEvents = 'auto'; button.textContent = 'Ok';
@@ -9724,6 +9827,14 @@ function showOnlineGameOver(isWin, data, youLeft = false) {
   // aqui também.
   const envidoLine = onlineEnvidoLineFor(lastOnlineEnvidoReveal, data, youLeft);
   lastOnlineEnvidoReveal = null;
+  // As cartas que provam a última aposta (falta envido, contra-flor e o resto...) vão dentro da tela de fim,
+  // para nada cobri-las: só as do fim desta partida (mesma sala, vencedor e placar), sem saída nem W.O.
+  const finalState = sioGameState;
+  const sameScore = s => s && data.score && Object.keys(data.score).every(k => Number(s[k]) === Number(data.score[k]));
+  const finalCards = !youLeft && !data.left && !data.isWalkover && finalState && finalState.phase === 'game_over'
+    && data.roomCode && String(finalState.roomCode) === String(data.roomCode) && sameScore(finalState.score)
+    ? onlineShowdownEntries(finalState) : [];
+  closeOnlineModal('m-online-showdown');
   const score = data.score || {};
   const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];
   const reason = youLeft
@@ -9737,12 +9848,15 @@ function showOnlineGameOver(isWin, data, youLeft = false) {
         <div style="font-size:1.5rem;font-weight:900;margin:.5rem 0">${scores.join(' × ')}</div>
         ${reason ? `<div class="sh-sub">${reason}</div>` : ''}
         ${envidoLine ? `<div class="sh-sub" id="og-gameover-envido">${envidoLine}</div>` : ''}
+        ${finalCards.length ? `<div id="og-gameover-showdown" style="margin-top:.6rem"><div class="sh-sub"><strong>Cartas mostradas</strong></div></div>` : ''}
         <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem">
           <button onclick="closeOnlineModal('m-online-gameover');openOnlineLobby()" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
         </div>
       </div>
     </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  const cardsBox = finalCards.length ? document.getElementById('og-gameover-showdown') : null;
+  if (cardsBox) appendOnlineShowdownRows(cardsBox, finalState, finalCards);
 }
 
 // ── Chat ──
@@ -9878,6 +9992,7 @@ function releaseOnlineTable() {
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();
   for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick', 'm-online-envido-result']) closeOnlineModal(modal);
+  forgetOnlineShowdown();
 }
 function confirmLeaveOnlineMatch() {
   if (!sioGameActive) {

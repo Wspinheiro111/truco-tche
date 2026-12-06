@@ -988,7 +988,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // 32 leituras por campo: as 16 da conta "meta menos o maior placar" saíram com as regras da casa (falta e resto
     // valem a partida e a tela diz "Vale a partida"). 16 leituras por colchete: as duas a mais são a Falta Envido e a Contra-Flor e o Resto aceitas, que leem o placar
     // do vencedor para fechar a partida (regras da casa).
-    expect(scoreUses).toEqual({ membro: 32, "membro[]": 16, SpreadAssignment: 8 });
+    // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): uma cópia a mais (9), a do placar no evento "cartas mostradas" do replay.
+    expect(scoreUses).toEqual({ membro: 32, "membro[]": 16, SpreadAssignment: 9 });
     expect(gameBrackets).toEqual([]);
 
     // O jogo é montado de uma vez, só com campos comuns (sem `get`, `set`, método nem `...`), e o placar nasce 0×0.
@@ -1132,9 +1133,13 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(writeTargets(endGameFunction).filter(item => item.path === "winner" || item.path === "duration")).toEqual([]);
     expect(functionBody(game, "endGame")).toContain("const duration=_gameStart?Math.round((Date.now()-_gameStart)/1000)+'s':'--';saveMatchHistory({ts:");
     // E o texto de saveMatchHistory inteiro: o placar entra no histórico como chegou, sem ser reescrito.
+    // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): o replay gravado (e o das entradas antigas) passa por
+    // cpuReplayPublic, que deixa só o público e as cartas mostradas; o placar e o resto do registro não mudam.
     expect(functionBody(game, "saveMatchHistory")).toBe(
       "function saveMatchHistory(entry){if(!entry.replay&&TT_G.replay){entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char," +
-        "finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};}const h=loadLocalHistory();h.unshift(entry);" +
+        "finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};}" +
+        "if(entry.replay&&typeof entry.replay==='object')entry.replay={...entry.replay,events:cpuReplayPublic(entry.replay.events)};" +
+        "const h=loadLocalHistory();h.forEach(e=>{if(e.replay&&typeof e.replay==='object')e.replay.events=cpuReplayPublic(e.replay.events);});h.unshift(entry);" +
         "if(h.length>30)h.splice(30);localStorage.setItem('truco_hist',JSON.stringify(h));}",
     );
 

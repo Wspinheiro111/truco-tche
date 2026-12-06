@@ -93,3 +93,39 @@ describe("cartas na mesa no fim da mão (online)", () => {
     expect(h.cards(h.body[0])).toHaveLength(6);
   });
 });
+
+// P3-028-R5-03: nas duplas e trios, os botões de Envido e Flor seguem as condições do motor (callTeamEnvido e
+// callTeamFlor): ninguém jogou a 1ª carta, nada resolvido, envido sem flor na própria equipe, flor uma vez.
+describe("botões de Envido e Flor nas equipes", () => {
+  const from = runtime.indexOf("function normalizeTeamStateForTable(");
+  const to = runtime.indexOf("\n}\n", from) + 3;
+  const context: Record<string, unknown> = {};
+  vm.createContext(context);
+  vm.runInContext(runtime.slice(from, to), context);
+  const normalize = vm.runInContext("normalizeTeamStateForTable", context) as (s: unknown) => { canEnvido: boolean; canFlor: boolean };
+  const teams = { p1: "A", p2: "B", p3: "A", p4: "B" };
+  const base = (extra: Record<string, unknown> = {}) => ({
+    team: "A", myRole: "p3", turn: "p3", phase: "playing", teams, score: { A: 0, B: 0 }, roundWins: [], trucoLevel: 1,
+    envidoResolved: false, florChain: [], hasFlor: { p1: false, p3: false }, playedFirst: { p1: false, p2: false, p3: false, p4: false }, ...extra,
+  });
+
+  it("na vez, antes de qualquer carta: Envido sim; Flor só com flor", () => {
+    expect(normalize(base())).toMatchObject({ canEnvido: true, canFlor: false });
+    expect(normalize(base({ hasFlor: { p1: false, p3: true } }))).toMatchObject({ canEnvido: false, canFlor: true });
+  });
+
+  it("depois que qualquer jogador jogou a 1ª carta (mesmo outro, não o da vez), nem Envido nem Flor", () => {
+    for (const who of ["p1", "p2", "p4"]) {
+      const played = { p1: false, p2: false, p3: false, p4: false, [who]: true };
+      expect(normalize(base({ playedFirst: played }))).toMatchObject({ canEnvido: false });
+      expect(normalize(base({ playedFirst: played, hasFlor: { p3: true } }))).toMatchObject({ canFlor: false });
+    }
+  });
+
+  it("só a própria flor tira o Envido (a do parceiro nem chega, W9 06/12); flor já cantada ou resolvida tira a Flor", () => {
+    expect(normalize(base({ hasFlor: { p1: true, p3: false } })).canEnvido).toBe(true);
+    expect(normalize(base({ hasFlor: { p3: true } })).canEnvido).toBe(false);
+    expect(normalize(base({ hasFlor: { p3: true }, florChain: ["flor"] })).canFlor).toBe(false);
+    expect(normalize(base({ hasFlor: { p3: true }, envidoResolved: true })).canFlor).toBe(false);
+  });
+});

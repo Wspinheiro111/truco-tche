@@ -4,6 +4,9 @@ SCENARIO=envido: p1 (7 e 6 de Copas, 33) pede Envido; p2 (5 e 4 de Ouros, 29) qu
 depois do Quero, ninguém recebe os pontos nem as cartas do outro (estado do Socket.IO e tela), nem depois de
 recarregar. A mão acaba (p2 corre) e só então aparecem as cartas de quem ganhou o envido (p1), e só as dele.
 
+SCENARIO=falta: p1 pede Falta Envido e p2 quer: a partida acaba no Envido e as cartas de quem ganhou (p1)
+aparecem dentro da tela de fim, sem nada por cima (rodada 6, P2-028-R5-03).
+
 SCENARIO=flor: p1 sem flor pede Envido; p2 tem flor: a flor dele vale 3 na hora, o envido cai, ninguém
 responde nada. Durante a mão nada das cartas de p2 aparece para p1; no fim da mão, as 3 cartas da flor.
 
@@ -22,6 +25,7 @@ BASE = os.environ.get("BASE_URL", "http://localhost:3000").rstrip("/")
 SCENARIO = os.environ.get("SCENARIO", "envido")
 TIMEOUT = 15_000
 HANDS = {
+    "falta": [["7-Copas", "6-Copas", "1-Bastos"], ["5-Ouros", "4-Ouros", "12-Espadas"]],
     "envido": [["7-Copas", "6-Copas", "1-Bastos"], ["5-Ouros", "4-Ouros", "12-Espadas"]],
     "flor": [["7-Copas", "6-Copas", "1-Bastos"], ["5-Ouros", "4-Ouros", "12-Ouros"]],
 }
@@ -85,6 +89,23 @@ def main():
         assert host.evaluate(STATE)["oppFlor"] is False
         expect(host.locator("#og-actions .sb-envido")).to_be_visible()
         host.locator("#og-actions .sb-envido").click()
+        if SCENARIO == "falta":
+            host.locator("#m-online-envido-pick").get_by_role("button", name="Falta Envido", exact=True).click()
+            expect(guest.locator("#m-online-envido")).to_be_visible()
+            private_ok(guest, p1_hand)
+            guest.locator("#m-online-envido").get_by_role("button", name="Quero", exact=True).click()
+            for page in pages:
+                expect(page.locator("#m-online-gameover")).to_be_visible()
+                box = page.locator("#m-online-gameover #og-gameover-showdown")
+                expect(box).to_be_visible()
+                assert box.locator(".tc").count() == 2, f"cartas na tela de fim: {box.inner_text()}"
+                expect(box.locator(".tc").last).to_be_visible()
+                assert "Envido 33" in box.inner_text() and "29" not in box.inner_text(), box.inner_text()
+            guest.screenshot(path=os.environ.get("SHOT", "/tmp/fim-falta.png"))
+            print("falta: a partida acabou no Falta Envido e as 2 cartas de p1 aparecem na tela de fim, para os dois", flush=True)
+            browser.close()
+            print("falta: OK", flush=True)
+            return
         host.locator("#m-online-envido-pick").get_by_role("button", name="Envido", exact=True).click()
 
         if SCENARIO == "envido":

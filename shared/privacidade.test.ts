@@ -140,7 +140,7 @@ describe.each(["2v2", "3v3"] as TeamMode[])("privacidade %s", mode => {
     return { ...s, phase: "playing", turn: "p1", handMano: "p1", score: { A: 0, B: 0 } };
   };
 
-  it("envido: pontos dos adversários escondidos antes, durante e depois; no fim, só quem ganhou mostra", () => {
+  it("envido: pontos de todos os outros (adversários e parceiros, W9 06/12) escondidos antes, durante e depois; no fim, só quem ganhou mostra", () => {
     const start = table();
     const pending = callTeamEnvido(start, "p1", "envido");
     const accepted = acceptTeamEnvido(pending, pending.turn).state;
@@ -149,7 +149,7 @@ describe.each(["2v2", "3v3"] as TeamMode[])("privacidade %s", mode => {
       for (const viewer of st.playerOrder) {
         const view = getTeamPlayerView(st, viewer);
         expect(view.showdown).toEqual([]);
-        for (const p of st.playerOrder) expect(view.envidoPoints[p]).toBe(st.teams[p] === st.teams[viewer] ? st.envidoPoints[p] : 0);
+        for (const p of st.playerOrder) expect(view.envidoPoints[p]).toBe(p === viewer ? st.envidoPoints[p] : 0);
       }
     }
     // O maior envido da mesa é o do último jogador (pontos crescentes na ordem).
@@ -159,7 +159,7 @@ describe.each(["2v2", "3v3"] as TeamMode[])("privacidade %s", mode => {
         const view = getTeamPlayerView(end, viewer);
         expect(view.showdown!.map(e => [e.player, e.kind, e.points])).toEqual([[best, "envido", end.envidoPoints[best]]]);
         for (const p of end.playerOrder) {
-          expect(view.envidoPoints[p]).toBe(p === best || end.teams[p] === end.teams[viewer] ? end.envidoPoints[p] : 0);
+          expect(view.envidoPoints[p]).toBe(p === best || p === viewer ? end.envidoPoints[p] : 0);
         }
       }
     }
@@ -189,8 +189,79 @@ describe.each(["2v2", "3v3"] as TeamMode[])("privacidade %s", mode => {
     expect(getTeamPlayerView({ ...s, phase: "between_hands" }, "p1").showdown!.map(e => e.player)).toEqual([last]);
   });
 
-  it("equipe com flor canta a flor, não o envido", () => {
+  it("quem tem flor canta a flor, não o envido; com flor só do parceiro, o parceiro canta a flor (que vale 3 sem flor do outro lado)", () => {
     expect(() => callTeamEnvido(table(["p1"]), "p1", "envido")).toThrow();
-    expect(() => callTeamEnvido(table(["p3"]), "p1", "envido")).toThrow();
+    const s = callTeamEnvido(table(["p3"]), "p1", "envido");
+    expect(s).toMatchObject({ phase: "playing", florCaller: "p3", florChain: ["flor"], envidoChain: [], score: { A: 3, B: 0 } });
+    // Parceiro e adversário com flor: canta o primeiro na ordem da mesa depois de quem pediu (p2), e a flor do
+    // parceiro (p3) abre a negociação.
+    const both = callTeamEnvido(table(["p2", "p3"]), "p1", "envido");
+    expect(both).toMatchObject({ phase: "flor_neg", florCaller: "p2", florChain: ["flor"], envidoChain: [] });
+  });
+
+  it("parceiros não veem a flor nem os pontos um do outro durante a mão", () => {
+    const s = table(["p3"]);
+    const view = getTeamPlayerView(s, "p1");
+    expect(view.hasFlor.p3).toBe(false);
+    expect(view.envidoPoints.p3).toBe(0);
+    expect(getTeamPlayerView(s, "p3").hasFlor.p3).toBe(true);
+    expect(stable(getTeamPlayerView(s, "p1"))).toEqual(stable(getTeamPlayerView(table(), "p1")));
+  });
+});
+
+// P3-028-R5-02: mãos reais (baralho fixo), várias flores na mesma equipe: naipes, valores, quantidade e quem mostra.
+describe.each(["2v2", "3v3"] as TeamMode[])("cartas mostradas com mãos reais, %s", mode => {
+  const SEATS: Record<TeamMode, string[][]> = {
+    // A: p1 flor de Espadas (26), p3 flor de Copas (38), p5 sem flor. B: p2 flor de Ouros (20), p4 e p6 sem flor.
+    "2v2": [["1-Espadas", "2-Espadas", "3-Espadas"], ["10-Ouros", "11-Ouros", "12-Ouros"], ["5-Copas", "6-Copas", "7-Copas"], ["4-Bastos", "5-Bastos", "1-Ouros"]],
+    "3v3": [["1-Espadas", "2-Espadas", "3-Espadas"], ["10-Ouros", "11-Ouros", "12-Ouros"], ["5-Copas", "6-Copas", "7-Copas"], ["4-Bastos", "5-Bastos", "1-Ouros"],
+      ["6-Bastos", "7-Espadas", "2-Ouros"], ["3-Bastos", "4-Copas", "10-Espadas"]],
+  };
+  const dealTeam = (hands: string[][]) => {
+    const base = makeDeck();
+    const used = hands.flat();
+    const deck = [...used.map(id => base.find(c => c.id === id)!), ...base.filter(c => !used.includes(c.id))];
+    return { ...dealTeamHand(createTeamGameState(mode, 1), deck), turn: "p1" as TeamPlayer, handMano: "p1" as TeamPlayer };
+  };
+  const shownOf = (s: TeamGameState, viewer: TeamPlayer) =>
+    getTeamPlayerView({ ...s, phase: "between_hands" }, viewer).showdown!.map(e => [e.player, e.kind, e.points, ids(e.cards)]);
+
+  it("flor dos dois lados aceita: todos os que têm flor mostram as 3 cartas, com os pontos certos; o vencedor segue a melhor flor", () => {
+    const s = dealTeam(SEATS[mode]);
+    expect(s.hasFlor).toMatchObject({ p1: true, p2: true, p3: true, p4: false });
+    expect(s.envidoPoints).toMatchObject({ p1: 26, p2: 20, p3: 38 });
+    const result = acceptTeamFlor(callTeamFlor(s, "p1", "flor"), "p2");
+    expect(result).toMatchObject({ florWinner: "A", points: 3 });
+    const expected = [
+      ["p1", "flor", 26, ["1-Espadas", "2-Espadas", "3-Espadas"]],
+      ["p2", "flor", 20, ["10-Ouros", "11-Ouros", "12-Ouros"]],
+      ["p3", "flor", 38, ["5-Copas", "6-Copas", "7-Copas"]],
+    ];
+    for (const viewer of s.playerOrder) expect(shownOf(result.state, viewer)).toEqual(expected);
+    // Durante a mão, nada.
+    for (const viewer of s.playerOrder) expect(getTeamPlayerView(result.state, viewer).showdown).toEqual([]);
+  });
+
+  it("flor direta com duas flores na mesma equipe: as duas mostram; ninguém de fora", () => {
+    const hands = SEATS[mode].map(hand => [...hand]);
+    hands[1] = ["10-Ouros", "11-Bastos", "12-Espadas"]; // B sem flor
+    const s = dealTeam(hands);
+    const direct = callTeamFlor(s, "p1", "flor");
+    expect(direct).toMatchObject({ phase: "playing", score: { A: 3, B: 0 } });
+    expect(shownOf(direct, "p2")).toEqual([
+      ["p1", "flor", 26, ["1-Espadas", "2-Espadas", "3-Espadas"]],
+      ["p3", "flor", 38, ["5-Copas", "6-Copas", "7-Copas"]],
+    ]);
+  });
+
+  it("envido com mãos reais: só o jogador que ganhou mostra as 2 cartas do mesmo naipe, com os pontos", () => {
+    // Ninguém com flor: p1 com 7 e 6 de Copas (33) é o maior envido da mesa.
+    const hands = SEATS[mode].map((hand, i) => (i === 0 ? ["7-Copas", "6-Copas", "1-Bastos"] : i === 2 ? ["5-Ouros", "4-Ouros", "12-Espadas"] : i === 1 ? ["10-Ouros", "11-Bastos", "12-Copas"] : hand));
+    const s = dealTeam(hands);
+    expect(Object.values(s.hasFlor).some(Boolean)).toBe(false);
+    const pending = callTeamEnvido(s, "p1", "envido");
+    const result = acceptTeamEnvido(pending, pending.turn);
+    expect(result.envidoWinner).toBe("A");
+    for (const viewer of s.playerOrder) expect(shownOf(result.state, viewer)).toEqual([["p1", "envido", 33, ["6-Copas", "7-Copas"]]]);
   });
 });

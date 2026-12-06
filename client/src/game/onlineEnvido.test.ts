@@ -604,3 +604,56 @@ describe("painel da Flor online: aumento de quem tem flor e volta da negociaçã
     expect(kept.removed).toBe(false);
   });
 });
+
+// Rodada 6 do PR #28 (P2-028-R5-03 e P3-028-R5-01): as cartas que provam a aposta que fechou a partida vão
+// dentro da tela de fim (nada as cobre); o painel e a identidade da revelação somem ao deixar a mesa ou a sessão.
+describe("cartas mostradas na tela de fim e o ciclo de vida do painel", () => {
+  const proof = [{ player: "p2", kind: "envido", points: 33, cards: [card(7, "Ouros"), card(6, "Ouros")] }];
+  const ended = (extra: Record<string, unknown> = {}) => myState({ phase: "game_over", winner: "p2", score: { p1: 0, p2: 12 }, showdown: proof, ...extra });
+  const shown: string[] = [];
+  const withCards = { renderReadableCard: (_el: unknown, c: { id: string }) => { shown.push(c.id); } };
+  const end = { winner: "p2", score: { p1: 0, p2: 12 }, roomCode: "SALA1" };
+
+  it("falta envido que fecha a partida: as cartas de quem ganhou ficam dentro da tela de fim, e o painel separado sai", () => {
+    shown.length = 0;
+    const h = load(ended(), withCards);
+    // O DOM de mentira só guarda o id de fora de cada HTML inserido: a caixa de dentro vem por aqui.
+    const doc = h.context.document as { getElementById: (id: string) => unknown };
+    const byId = doc.getElementById;
+    const box = { append: () => {}, appendChild: () => {} };
+    doc.getElementById = (id: string) => (id === "og-gameover-showdown" && h.nodes.get("m-online-gameover")?.html.includes(id) ? box : byId(id));
+    h.call("releaseOnlineTable");
+    h.call("showOnlineGameOver", true, end);
+    expect(h.nodes.get("m-online-gameover")!.html).toContain('id="og-gameover-showdown"');
+    expect(shown).toEqual(["7-Ouros", "6-Ouros"]);
+    expect(h.nodes.has("m-online-showdown")).toBe(false);
+  });
+
+  it("fim de outra sala, com outro placar, por saída ou W.O.: sem cartas", () => {
+    for (const [state, data, youLeft] of [
+      [ended({ roomCode: "SALA2" }), end, false],
+      [ended(), { ...end, score: { p1: 0, p2: 13 } }, false],
+      [ended(), { ...end, left: true }, false],
+      [ended(), { ...end, isWalkover: true }, false],
+      [ended(), end, true],
+      [ended({ showdown: [] }), end, false],
+    ] as const) {
+      shown.length = 0;
+      const h = load(state as Record<string, unknown>, withCards);
+      h.call("showOnlineGameOver", true, data, youLeft);
+      expect(h.nodes.get("m-online-gameover")!.html).not.toContain("og-gameover-showdown");
+      expect(shown).toEqual([]);
+    }
+  });
+
+  it("deixar a mesa e encerrar a sessão tiram o painel e zeram a identidade da revelação", () => {
+    for (const leave of ["releaseOnlineTable", "resetSocketSession"]) {
+      const h = load(ended(), withCards);
+      h.context.document.body.insertAdjacentHTML("beforeend", '<div id="m-online-showdown"></div>');
+      vm.runInContext("lastOnlineShowdownKey = 'chave-antiga'", h.context);
+      h.call(leave);
+      expect(h.nodes.has("m-online-showdown")).toBe(false);
+      expect(vm.runInContext("lastOnlineShowdownKey", h.context)).toBeNull();
+    }
+  });
+});

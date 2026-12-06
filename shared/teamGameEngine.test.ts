@@ -62,9 +62,10 @@ describe("team game engine", () => {
       for (const viewer of state.playerOrder) {
         const view = getTeamPlayerView(state, viewer);
         for (const slot of state.playerOrder) {
-          const sameTeam = state.teams[slot] === state.teams[viewer];
-          expect(view.hasFlor[slot]).toBe(sameTeam ? state.hasFlor[slot] : false);
-          expect(view.envidoPoints[slot]).toBe(sameTeam ? state.envidoPoints[slot] : 0);
+          // W9, 06/12: cada um só vê a própria flor e os próprios pontos, nem os do parceiro.
+          const self = slot === viewer;
+          expect(view.hasFlor[slot]).toBe(self ? state.hasFlor[slot] : false);
+          expect(view.envidoPoints[slot]).toBe(self ? state.envidoPoints[slot] : 0);
           if (slot !== viewer) {
             expect(view.hands[slot]).toEqual([]);
             for (const card of state.hands[slot]) expect(view.myHand.map(own => own.id)).not.toContain(card.id);

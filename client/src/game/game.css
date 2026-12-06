@@ -660,6 +660,14 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .go-rw{background:var(--surf2);border:1px solid var(--bdr);border-radius:var(--r);padding:.35rem .65rem;text-align:center;min-width:60px}
 .go-rv{font-size:.9rem;font-weight:700;color:var(--gold-d)}
 .go-rl{font-size:.52rem;color:var(--txt3);letter-spacing:.08em;text-transform:uppercase}
+/* cartas mostradas na tela de fim (regra da casa de 06/12, P2-028-R5-03): dentro do cartão, nada as cobre */
+.go-modal:has(#go-show){overflow-y:auto;align-items:safe center}
+.go-show{background:var(--surf2);border:1px solid var(--gold-bdr,var(--bdr));border-radius:var(--r);padding:.45rem .6rem;margin:-.3rem 0 .8rem;display:flex;flex-direction:column;gap:.35rem}
+.go-show-ttl{font-size:.58rem;color:var(--gold-d,var(--txt3));text-transform:uppercase;letter-spacing:.1em;font-weight:800}
+.go-show-row{display:flex;flex-direction:column;align-items:center;gap:.25rem}
+.go-show-lbl{font-size:.72rem;font-weight:700;color:var(--txt)}
+.go-show-cards{display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap}
+.go-show .tc{width:44px;height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
 .go-btns{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.8rem}
 .go-btn-rematch{background:linear-gradient(135deg,#b8860b,#d4a018);color:#fff;border:none;border-radius:var(--r);padding:.75rem .5rem;font-family:inherit;font-size:.88rem;font-weight:800;cursor:pointer;transition:all .15s;box-shadow:0 4px 14px rgba(184,134,11,.35)}
 .go-btn-rematch:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(184,134,11,.5)}
@@ -2679,3 +2687,6 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   #m-auth .la-row{flex-direction:column;gap:.75rem}
   #m-auth .la-header{padding:.85rem 2.2rem .8rem}
 }
+/* Cartas mostradas no fim da mão e na tela de fim online (regra da casa, 06/12): lado a lado, no centro. */
+.og-show-cards{display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap;margin:.25rem 0 .5rem}
+.og-show-cards .tc{width:44px;height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
