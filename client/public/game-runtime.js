@@ -976,22 +976,11 @@ function aiName(){return (TT_G&&TT_G.char&&TT_G.char.name)||'Adversário';}
 function aiNameHtml(){return String(aiName()).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let _tt=null;
 
-/* ──── ENVIDO SCORING RULES ────
-  Chain: envido → real_envido → falta_envido
-
-  Refuse points (to CHALLENGER):
-    envido direct            → 1pt
-    real_envido direct       → 1pt
-    real_envido after envido → 2pts
-    falta after real         → 5pts
-    falta direct             → 1pt
-    envido_envido            → 2pts
-
-  Accept bet (accumulated):
-    envido                   → 2pts
-    real_envido direct       → 3pts
-    envido+real              → 5pts
-    falta_envido             → target - max(score)
+/* ──── REGRAS DA CASA (envido e flor) ────
+  Aceito: envido 2 · envido-envido 4 · real envido direto 3 · real envido depois de envido 5 (valor final)
+          · falta envido ganha a partida. Flor 3 · contra flor 6 · contra flor e o resto ganha a partida.
+  Não quero: quem recusa perde o que já estava aceito antes do último aumento (1 se não havia nada).
+  Ordem: envido → envido-envido → real envido → falta envido; flor → contra flor → contra flor e o resto.
 */
 // Valor aceito de uma cadeia (falta envido: -1, ganha a partida). Mesmas regras do jogo online.
 function cpuEnvidoBet(chain){
@@ -1000,6 +989,30 @@ function cpuEnvidoBet(chain){
   if(chain.includes('real_envido'))return envidos>0?5:3;
   return envidos*2;
 }
+// Cantos de envido que ainda podem vir (mesma ordem do jogo online).
+function cpuNextEnvido(chain){
+  const last=chain[chain.length-1];
+  if(!last)return['envido','real_envido','falta_envido'];
+  if(last==='envido')return['envido2','real_envido','falta_envido'];
+  if(last==='envido2')return['real_envido','falta_envido'];
+  if(last==='real_envido')return['falta_envido'];
+  return[];
+}
+// Flor 3, contra flor 6, contra flor e o resto -1 (ganha a partida). Vale o último canto.
+function cpuFlorBet(chain){
+  const last=chain[chain.length-1];
+  return last==='contra_flor_resto'?-1:last==='contra_flor'?6:last==='flor'?3:0;
+}
+// Cantos de flor que ainda podem vir: flor, contra flor, contra flor e o resto, e nada depois.
+function cpuNextFlor(chain){
+  if(!chain.length)return['flor'];
+  if(chain.length===1&&chain[0]==='flor')return['contra_flor'];
+  if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];
+  return[];
+}
+// O valor em jogo como texto: a falta envido e a contra flor e o resto valem a partida.
+function cpuBetText(bet){return bet<0?'Vale a partida':bet+'pts';}
+const CPU_CANTO={envido:'Envido',envido2:'Envido-Envido',real_envido:'Real Envido',falta_envido:'Falta Envido',flor:'Flor',contra_flor:'Contra-Flor',contra_flor_resto:'Contra-Flor e o Resto'};
 // Não quero: quem recusa perde o que já estava aceito antes do último aumento.
 function envRefusePts(){
   const chain=TT_G.envChain;
@@ -1455,24 +1468,12 @@ function renderAll(){renderScores();renderPips();renderAICards();renderHand();re
 function openEnvidoPick(){
   stopTimer();SFX.envido();
   document.getElementById('mep-pts').textContent=TT_G.envPts.hu;
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;
-  const last=TT_G.envChain[TT_G.envChain.length-1];
-  const btn=(action,label,apts,rpts)=>
+  const chain=TT_G.envChain,rpts=Math.max(1,cpuEnvidoBet(chain));
+  const btn=action=>
     `<button class="mb mb-raise" onclick="humanEnvido('${action}');closeModal('m-env-pick')">
-      ${label}<span class="mb-note">Aceito: ${apts}pts · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
+      ${CPU_CANTO[action]}<span class="mb-note">Aceito: ${cpuBetText(cpuEnvidoBet([...chain,action]))} · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
     </button>`;
-  let html='';
-  if(!last){
-    html+=btn('envido','Envido',2,1);
-    html+=btn('real_envido','Real Envido',3,1);
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,1);
-  }else if(last==='envido'){
-    html+=btn('real_envido','Real Envido',prev+3,2);
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,2);
-  }else if(last==='real_envido'){
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,TT_G.envChain.length>=2?5:3);
-  }
+  let html=cpuNextEnvido(chain).map(btn).join('');
   html+=`<button class="mb mb-sec" onclick="closeModal('m-env-pick')">Cancelar</button>`;
   document.getElementById('mep-btns').innerHTML=html;
   openModal('m-env-pick');
@@ -1480,14 +1481,13 @@ function openEnvidoPick(){
 
 function humanEnvido(action){
   if(TT_G.lastEnvChal==='hu')return;
+  if(!cpuNextEnvido(TT_G.envChain).includes(action))return;
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const prev=TT_G.envBet;
-  let newBet=action==='envido'?(prev===0?2:prev+2):action==='real_envido'?(prev===0?3:prev+3):Math.max(1,target-maxSc);
-  TT_G.envChain.push(action);TT_G.envBet=newBet;
+  TT_G.envChain.push(action);
+  const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;
   TT_G.envChal='hu';TT_G.lastEnvChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='envido_neg';
-  addHist(`Você cantou ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  addHist(`Você cantou ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
   renderSideBtns();
   showEnvidoReceived(action,newBet);
   setTimeout(aiRespondEnvido,1700);
@@ -1497,11 +1497,13 @@ function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=tr
 
 function humanFlor(action){
   if(TT_G.envRes)return;
-  const pending=TT_G.phase==='truco_neg';
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
-  TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
-  addHist(`Você cantou Flor!`);SFX.flor();
+  // Mesma ordem do jogo online: flor, contra flor, contra flor e o resto. A cadeia é mantida.
+  if(!cpuNextFlor(TT_G.florChain).includes(action))return;
+  if(action!=='flor'&&TT_G.florChal!=='ai')return; // só sobe quem responde
+  if(action==='flor')TT_G.trucoPendEnv=TT_G.phase==='truco_neg';
+  TT_G.florChain.push(action);
+  TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='hu';TT_G.turn='ai';TT_G.phase='flor_neg';
+  addHist(action==='flor'?'Você cantou Flor!':`Você subiu para ${CPU_CANTO[action]}!`);SFX.flor();
   renderSideBtns();bubbleSay('',true);setTimeout(aiRespondFlor,1500);
 }
 
@@ -1565,11 +1567,10 @@ function humanRaiseTruco(lvl){
 //  ENVIDO MODALS
 // ══════════════════════════════════════════════════════════════
 function showEnvidoReceived(action,bet){
-  const titles={envido:'Envido!',real_envido:'Real Envido!',falta_envido:'Falta Envido!'};
-  document.getElementById('me-ttl').textContent=titles[action]||'Envido!';
+  document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   document.getElementById('me-sub').textContent=`Você cantou — ${TT_G.char.name} decide...`;
   document.getElementById('me-mypts').style.display='none';
-  document.getElementById('me-stakes').innerHTML=`<strong>${bet}pts</strong> em jogo · aguardando resposta`;
+  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · aguardando resposta`;
   document.getElementById('me-btns').innerHTML=`
     <div style="text-align:center;padding:.8rem;color:var(--txt3);font-style:italic;font-size:.88rem">
       <span style="font-size:1.4rem">🤔</span><br>
@@ -1580,12 +1581,10 @@ function showEnvidoReceived(action,bet){
 
 function showEnvidoChallenge(action,bet){
   SFX.envido();
-  const titles={envido:'Envido!',real_envido:'Real Envido!',falta_envido:'Falta Envido!',envido_envido:'Envido-Envido!'};
-  document.getElementById('me-ttl').textContent=titles[action]||'Envido!';
+  document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   const refPts=envRefusePts();
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),falta=Math.max(1,target-maxSc);
-  const lastCall=TT_G.envChain[TT_G.envChain.length-1];
-  const chainLen=TT_G.envChain.length;
+  const chain=TT_G.envChain;
+  const chainLen=chain.length;
 
   // Sub-título: indica se é pedido inicial ou aumento
   const isRaise=chainLen>1&&TT_G.lastEnvChal==='ai';
@@ -1599,7 +1598,7 @@ function showEnvidoChallenge(action,bet){
   myPtsEl.innerHTML=`Seus pontos de envido: <strong>${TT_G.envPts.hu}</strong>`;
 
   // Stakes
-  document.getElementById('me-stakes').innerHTML=`<strong>${bet}pts</strong> em jogo · Recusar = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
+  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · Recusar = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
 
   // Botões: aceitar / recusar sempre disponíveis
   let html=`<div class="mb-row">
@@ -1607,28 +1606,16 @@ function showEnvidoChallenge(action,bet){
     <button class="mb mb-no" onclick="resolveEnvido(false);closeModal('m-envido')">Correr (-${refPts}pt${refPts>1?'s':''})</button>
   </div>`;
 
-  // Opções de aumento (só quando é a IA que cantou / subiu)
-  if(TT_G.lastEnvChal==='ai'){
-    if(lastCall==='envido'){
-      // Pode subir para Real Envido ou Falta Envido
-      html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>
-        <button class="mb mb-raise" onclick="humanCounter('real_envido');closeModal('m-envido')">
-          Real Envido!
-          <span class="mb-note">${bet+3}pts em jogo · se recusado = 2pts para você</span>
-        </button>
-        <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
-          Falta Envido!
-          <span class="mb-note">a partida em jogo · se recusado = 2pts para você</span>
-        </button>`;
-    }else if(lastCall==='real_envido'){
-      // Só pode subir para Falta Envido
-      html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>
-        <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
-          Falta Envido!
-          <span class="mb-note">a partida em jogo · se recusado = ${TT_G.envChain.length>=2?5:3}pts para você</span>
-        </button>`;
-    }
-    // Se já é Falta Envido, não há mais como aumentar
+  // Opções de aumento (só quando é a IA que cantou / subiu), na mesma ordem do jogo online:
+  // envido-envido, real envido, falta envido. Se recusarem o aumento, você leva o valor atual.
+  const raises=TT_G.lastEnvChal==='ai'?cpuNextEnvido(chain):[];
+  if(raises.length){
+    const mine=Math.max(1,cpuEnvidoBet(chain));
+    html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>`+raises.map(a=>
+      `<button class="mb mb-raise" onclick="humanCounter('${a}');closeModal('m-envido')">
+          ${CPU_CANTO[a]}!
+          <span class="mb-note">${cpuBetText(cpuEnvidoBet([...chain,a]))} em jogo · se recusado = ${mine}pt${mine>1?'s':''} para você</span>
+        </button>`).join('');
   }
 
   document.getElementById('me-btns').innerHTML=html;
@@ -1637,12 +1624,11 @@ function showEnvidoChallenge(action,bet){
 
 function humanCounter(action){
   // Jogador aumenta o envido da IA
+  if(TT_G.lastEnvChal!=='ai'||!cpuNextEnvido(TT_G.envChain).includes(action))return;
   TT_G.lastEnvChal='hu';TT_G.envChal='hu';
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
-  const newBet=action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2;
-  TT_G.envChain.push(action);TT_G.envBet=newBet;TT_G.turn='ai';
-  addHist(`Você subiu para ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  TT_G.envChain.push(action);
+  const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;TT_G.turn='ai';
+  addHist(`Você subiu para ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
   SFX.envido();
   // Mostrar modal de espera enquanto a IA decide
   renderSideBtns();
@@ -1676,18 +1662,19 @@ function afterEnvido(nextPhase,nextTurn){
 // ══════════════════════════════════════════════════════════════
 function showFlorChallenge(){
   SFX.flor();
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
-  document.getElementById('mf-ttl').textContent='Flor!';
-  document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou Flor!`;
-  document.getElementById('mf-stakes').innerHTML=`<strong>${TT_G.flBet}pts</strong> em jogo · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`;
+  const chain=TT_G.florChain,last=chain[chain.length-1]||'flor';
+  document.getElementById('mf-ttl').textContent=CPU_CANTO[last]+'!';
+  document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou ${CPU_CANTO[last]}!`;
+  document.getElementById('mf-stakes').innerHTML=`<strong>${cpuBetText(TT_G.flBet)}</strong> em jogo · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`;
   let html=`<div class="mb-row">
     <button class="mb mb-yes" onclick="resolveFlor(true);closeModal('m-flor')">Quero!</button>
     <button class="mb mb-no" onclick="resolveFlor(false);closeModal('m-flor')">Não quero (−${florRefusePts()}pts)</button>
   </div>`;
-  if(TT_G.hFlor.hu){
-    html+=`<hr class="divider"><div class="sec-mini">Você também tem Flor!</div>
-      <button class="mb mb-raise" onclick="humanFlor('contra_flor');closeModal('m-flor')">Contra-Flor!<span class="mb-note">6pts em jogo · recusado = 3pts para você</span></button>
-      <button class="mb mb-raise" onclick="humanFlor('contra_flor_resto');closeModal('m-flor')">Contra-Flor e o Resto!<span class="mb-note">${resto}pts em jogo · recusado = 6pts para você</span></button>`;
+  // Só sobe quem tem flor, e só para o próximo canto (nada depois da contra flor e o resto).
+  const raises=TT_G.hFlor.hu?cpuNextFlor(chain):[];
+  if(raises.length){
+    html+=`<hr class="divider"><div class="sec-mini">Você também tem Flor!</div>`+raises.map(a=>
+      `<button class="mb mb-raise" onclick="humanFlor('${a}');closeModal('m-flor')">${CPU_CANTO[a]}!<span class="mb-note">${cpuBetText(cpuFlorBet([...chain,a]))} em jogo · recusado = ${a==='contra_flor_resto'?6:3}pts para você</span></button>`).join('');
   }
   document.getElementById('mf-btns').innerHTML=html;
   openModal('m-flor');
@@ -1913,15 +1900,13 @@ function aiRespondEnvido(){
   if(TT_G.phase!=='envido_neg')return;
   const pts=TT_G.envPts.ai,ch=TT_G.char;
   const last=TT_G.envChain[TT_G.envChain.length-1];
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
 
   // IA sobe de Envido para Real Envido se tiver pontos bons
-  if(TT_G.lastEnvChal==='hu'&&last==='envido'&&pts>=28&&Math.random()<(ch.bluff||0.35)){
-    const newBet=TT_G.envBet+3;
-    TT_G.envChain.push('real_envido');TT_G.envBet=newBet;
+  if(TT_G.lastEnvChal==='hu'&&(last==='envido'||last==='envido2')&&pts>=28&&Math.random()<(ch.bluff||0.35)){
+    TT_G.envChain.push('real_envido');
+    const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} subiu para Real Envido! (${newBet}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} subiu para Real Envido! (${cpuBetText(newBet)})`);
     bubbleSay(slang());
     showEnvidoChallenge('real_envido',newBet);
     return;
@@ -1929,11 +1914,11 @@ function aiRespondEnvido(){
 
   // IA sobe de Real Envido para Falta Envido se tiver pontos muito bons
   if(TT_G.lastEnvChal==='hu'&&last==='real_envido'&&pts>=30&&Math.random()<(ch.bluff||0.25)){
-    TT_G.envChain.push('falta_envido');TT_G.envBet=falta;
+    TT_G.envChain.push('falta_envido');TT_G.envBet=cpuEnvidoBet(TT_G.envChain);
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (${falta}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (Vale a partida)`);
     bubbleSay(slang());
-    showEnvidoChallenge('falta_envido',falta);
+    showEnvidoChallenge('falta_envido',TT_G.envBet);
     return;
   }
 
@@ -1943,8 +1928,8 @@ function aiRespondEnvido(){
 }
 
 function aiCallFlor(){
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
-  TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
+  if(TT_G.envRes||TT_G.florChain.length)return;
+  TT_G.florChain=['flor'];TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
   showFlorChallenge();
 }
@@ -1952,9 +1937,11 @@ function aiCallFlor(){
 function aiRespondFlor(){
   bubbleSay(slang());closeModal('m-flor');
   if(TT_G.hFlor.ai){
-    if(TT_G.envPts.ai>34&&Math.random()<.4){
-      TT_G.florChain.push('contra_flor');TT_G.flBet=6;TT_G.florChal='ai';TT_G.turn='hu';
-      addHist(`${escapeRoomText(TT_G.char.name)} chamou Contra-Flor!`);SFX.flor();showFlorChallenge();
+    // A IA só sobe para o próximo canto; depois da contra flor e o resto, só aceita.
+    const next=cpuNextFlor(TT_G.florChain)[0];
+    if(next&&TT_G.envPts.ai>34&&Math.random()<.4){
+      TT_G.florChain.push(next);TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='ai';TT_G.turn='hu';
+      addHist(`${escapeRoomText(TT_G.char.name)} chamou ${CPU_CANTO[next]}!`);SFX.flor();showFlorChallenge();
     }else{resolveFlor(true);}
   }else{resolveFlor(false);}
 }
@@ -3356,9 +3343,12 @@ function runTests() {
   test('Envido direto recusado = 1pt', () => simEnvidoRefuse(['envido']) === 1);
   test('Real Envido direto recusado = 1pt', () => simEnvidoRefuse(['real_envido']) === 1);
   test('Envido→Real recusado = 2pts', () => simEnvidoRefuse(['envido','real_envido']) === 2);
-  test('Real→Falta recusado = 5pts', () => simEnvidoRefuse(['real_envido','falta_envido']) === 5);
+  test('Real→Falta recusado = 3pts', () => simEnvidoRefuse(['real_envido','falta_envido']) === 3);
   test('Falta direta recusada = 1pt', () => simEnvidoRefuse(['falta_envido']) === 1);
-  test('Envido-Envido recusado = 2pts', () => simEnvidoRefuse(['envido_envido']) === 2);
+  test('Envido→Envido recusado = 2pts', () => simEnvidoRefuse(['envido','envido2']) === 2);
+  test('Envido→Envido→Real recusado = 4pts', () => simEnvidoRefuse(['envido','envido2','real_envido']) === 4);
+  test('Envido→Falta recusado = 2pts', () => simEnvidoRefuse(['envido','falta_envido']) === 2);
+  test('Envido→Real→Falta recusado = 5pts', () => simEnvidoRefuse(['envido','real_envido','falta_envido']) === 5);
 
   // ── ELO System ──
   section('Sistema ELO');
@@ -9140,7 +9130,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null) {
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
         ${mine}
-        <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
+        <div class="sh-stakes">${data.action === 'falta_envido' || data.action === 'contra_flor_resto' ? '<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
         <div class="mbtns">
           <button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>
           ${raises.map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}

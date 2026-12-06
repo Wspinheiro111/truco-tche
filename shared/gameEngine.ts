@@ -285,6 +285,14 @@ export function getFlorBet(chain: string[]): number {
   return last === 'flor' ? 3 : 0;
 }
 
+// Cantos de flor que ainda podem vir: flor, depois contra flor, depois contra flor e o resto.
+export function nextFlorActions(chain: string[]): string[] {
+  if (chain.length === 0) return ['flor'];
+  if (chain.length === 1 && chain[0] === 'flor') return ['contra_flor'];
+  if (chain.length === 2 && chain[1] === 'contra_flor') return ['contra_flor_resto'];
+  return [];
+}
+
 export function getFlorRefusalPoints(chain: string[]): number {
   if (chain.length <= 1) return 3;
   return chain.length === 2 ? 3 : 6;
@@ -620,7 +628,8 @@ export function acceptEnvido(
     : state.envidoPoints.p2 > state.envidoPoints.p1
       ? 'p2'
       : state.handMano;
-  const actualBet = bet === -1
+  // Falta envido ganha a partida: o vencedor leva só o que falta para a meta.
+  const actualBet = getEnvidoBet(state.envidoChain) === -1
     ? Math.max(0, state.target - state.score[winner])
     : bet;
   const newScore = { ...state.score };
@@ -739,7 +748,8 @@ export function acceptFlor(
     : state.envidoPoints.p2 > state.envidoPoints.p1
       ? 'p2'
       : state.handMano;
-  const actualBet = bet === -1
+  // Contra flor e o resto ganha a partida: o vencedor leva só o que falta para a meta.
+  const actualBet = getFlorBet(state.florChain) === -1
     ? Math.max(0, state.target - state.score[winner])
     : bet;
   const newScore = { ...state.score };

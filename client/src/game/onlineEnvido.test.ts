@@ -100,7 +100,9 @@ describe("pedido de Envido na mesa online", () => {
     expect(modal).toBeTruthy();
     expect(modal!.html).toContain("Falta Envido");
     expect(modal!.html).toContain("Seus pontos de envido: <strong>33</strong>");
-    expect(modal!.html).toContain("12 pontos</strong> em jogo");
+    // Regras da casa: a falta envido vale a partida, então o painel não promete um número de pontos.
+    expect(modal!.html).toContain("<strong>Vale a partida</strong>");
+    expect(modal!.html).not.toContain("12 pontos");
     // Fundo translúcido no lugar do couro opaco de .modal, e o painel no meio da tela.
     expect(modal!.html).toMatch(/class="modal" id="m-online-envido"[^>]*style="background:rgba\(10,6,2,\.38\)[^"]*align-items:center/);
   });
@@ -314,9 +316,9 @@ describe("painel de Envido já aberto na volta da negociação (1×1)", () => {
   });
 
   it("painel antigo, mesma ação e outro valor: dá lugar ao atual", () => {
-    const h = opened(pending({ envidoChain: ["falta_envido"], envidoBet: 12 }), { ...ask, action: "falta_envido", bet: 12 });
-    h.call("restorePendingOnlineNegotiation", pending({ envidoChain: ["falta_envido"], envidoBet: 9 }));
-    expect(h.nodes.get("m-online-envido")!.html).toContain("9 pontos</strong> em jogo");
+    const h = opened(pending({ envidoChain: ["real_envido"], envidoBet: 3 }), { ...ask, action: "real_envido", bet: 3 });
+    h.call("restorePendingOnlineNegotiation", pending({ envidoChain: ["real_envido"], envidoBet: 5 }));
+    expect(h.nodes.get("m-online-envido")!.html).toContain("5 pontos</strong> em jogo");
   });
 
   it("painel que já mostra o atual: fica o mesmo, sem recriar", () => {
