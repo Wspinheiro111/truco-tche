@@ -13,6 +13,7 @@ import {
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
+import { returnCancelsWalkover } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
@@ -3825,18 +3826,15 @@ function armWalkover(
     const persisted = await getActiveOnlineGameByRoom(roomCode);
     const reconnectedAt = player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt;
     const markMs = reconnectedAt ? new Date(reconnectedAt).getTime() : 0;
-    // A coluna guarda segundos, e o MySQL ARREDONDA o que recebe em milissegundos (09,7 s vira 10 s; 09,4 s
-    // vira 09 s). Uma marca que ESTA instância gravou para uma volta anterior a esta queda (ela sabe a
-    // ordem em milissegundos) não prova que o jogador voltou DEPOIS de cair de novo: a marca do banco é a
-    // nossa se está a menos de 1 s dela, para cima (arredondou) ou para baixo (truncou).
-    const ownMark = room.returnMarkedAt?.get(player);
-    const ownEarlierReturn = ownMark !== undefined && ownMark < disconnectedAt && Math.abs(markMs - ownMark) < 1_000;
-    const reconnectedElsewhere = Boolean(
-      persisted?.status === "active" &&
-      reconnectedAt &&
-      markMs >= Math.floor(disconnectedAt / 1_000) * 1_000 &&
-      !ownEarlierReturn,
-    );
+    // A coluna guarda segundos, e o MySQL ARREDONDA o que recebe em milissegundos; uma marca que ESTA
+    // instância gravou para uma volta anterior (ou simultânea) a esta queda não prova uma volta DEPOIS
+    // dela. A regra inteira, com a tolerância de 1 s, está em server/returnMark.ts.
+    const reconnectedElsewhere = returnCancelsWalkover({
+      active: persisted?.status === "active",
+      markMs,
+      disconnectedAt,
+      ownMark: room.returnMarkedAt?.get(player),
+    });
     if (reconnectedElsewhere) {
       room.state = JSON.parse(persisted!.stateJson) as GameState;
       room.snapshotVersion = persisted!.version;
