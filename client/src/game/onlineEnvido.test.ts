@@ -151,13 +151,13 @@ describe("pedido de Envido na mesa online", () => {
 });
 
 describe("resultado do Envido na mesa online", () => {
-  it("mostra os pontos dos dois, sem bloquear a mesa, e some sozinho", () => {
-    const { call, nodes } = load(myState());
-    // Tu (p2) tens 33 e o adversário 27: tu ganhas o Envido de 2.
-    call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2, envidoPoints: { p1: 27, p2: 33 } });
+  it("no meio da mão mostra só o vencedor e os pontos ganhos (regra da casa: privacidade), sem bloquear a mesa, e some sozinho", () => {
+    const { call, nodes } = load(myState({ phase: "playing" }));
+    // Tu (p2) ganhas o Envido de 2. O servidor não manda os pontos dos dois no meio da mão.
+    call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2 });
     const banner = nodes.get("m-online-envido-result")!;
-    expect(banner.html).toContain("Tu: <strong>33</strong>");
-    expect(banner.html).toContain("W9 &#60;Distribuidora&#62;: <strong>27</strong>");
+    expect(banner.html).not.toContain("<strong>27</strong>");
+    expect(banner.html).not.toContain("Tu:");
     expect(banner.html).toContain("Will ganhou 2 pontos");
     expect(banner.html).toContain('role="status"');
     expect(banner.html).toContain("pointer-events:none");
@@ -169,10 +169,28 @@ describe("resultado do Envido na mesa online", () => {
     expect(banner.removed).toBe(true);
   });
 
+  it("mesmo que um servidor antigo mande os pontos no meio da mão, eles não aparecem", () => {
+    const { call, nodes } = load(myState({ phase: "playing" }));
+    call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2, envidoPoints: { p1: 27, p2: 33 } });
+    const html = nodes.get("m-online-envido-result")!.html;
+    expect(html).not.toContain("<strong>33</strong>");
+    expect(html).not.toContain("<strong>27</strong>");
+    expect(html).toContain("Will ganhou 2 pontos");
+  });
+
+  it("Envido que fecha a partida: o aviso traz os pontos de quem ganhou, e só os dele (vencedor confirmado)", () => {
+    const { call, nodes } = load(myState({ phase: "game_over", winner: "p2", score: { p1: 0, p2: 12 } }));
+    // Regra da casa (06/12): quem ganhou o envido prova; quem perdeu não mostra.
+    call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 12, showdown: [{ player: "p2", kind: "envido", points: 33, cards: [{ id: "7-Copas", rank: 7, suit: "Copas", tv: 0, ev: 7 }, { id: "6-Copas", rank: 6, suit: "Copas", tv: 0, ev: 6 }] }] });
+    const html = nodes.get("m-online-envido-result")!.html;
+    expect(html).toContain("Will: <strong>33</strong>");
+    expect(html).not.toContain("27");
+  });
+
   // O servidor manda o estado da mesa antes do envido_resolved: quando o Envido fecha a partida,
   // esse estado já é o fim (fase game_over, vencedor e placar finais). Tu (p2) tens 33 e o
   // adversário 27, então quem ganha o Envido, e a partida quando ele fecha, és tu.
-  const resolved = { accepted: true, winnerName: "Will", points: 12, envidoPoints: { p1: 27, p2: 33 } };
+  const resolved = { accepted: true, winnerName: "Will", points: 12, showdown: [{ player: "p2", kind: "envido", points: 33, cards: [{ id: "7-Copas", rank: 7, suit: "Copas", tv: 0, ev: 7 }, { id: "6-Copas", rank: 6, suit: "Copas", tv: 0, ev: 6 }] }] };
   const endedByEnvido = (score: Record<string, number>) => myState({ phase: "game_over", winner: "p2", score });
   const decisiveEnd = { winner: "p2", score: { p1: 0, p2: 12 }, roomCode: "SALA1" };
   // Ordem do runtime no game_over: libera a mesa e depois mostra a tela de fim.
@@ -182,20 +200,20 @@ describe("resultado do Envido na mesa online", () => {
     return h.nodes.get("m-online-gameover")!.html;
   };
 
-  it("Falta Envido que fecha a partida a 0 × 0: a tela de fim traz os pontos dos dois", () => {
+  it("Falta Envido que fecha a partida a 0 × 0: a tela de fim traz os pontos de quem ganhou", () => {
     const h = load(endedByEnvido({ p1: 0, p2: 12 }));
     h.call("showOnlineEnvidoResult", resolved);
     const html = gameOver(h, true, { ...decisiveEnd, isWalkover: false, left: false });
     expect(h.nodes.has("m-online-envido-result")).toBe(false);
     expect(html).toContain("0 × 12");
-    expect(html).toContain("Envido: tu 33 × 27 W9 &#60;Distribuidora&#62;");
+    expect(html).toContain("Envido: Will tinha 33");
   });
 
   it("Envido comum que completa os 12: também traz os pontos", () => {
     // Estavas com 10; o Envido de 2 completa os 12.
     const h = load(endedByEnvido({ p1: 3, p2: 12 }));
     h.call("showOnlineEnvidoResult", { ...resolved, points: 2 });
-    expect(gameOver(h, true, { winner: "p2", score: { p1: 3, p2: 12 }, roomCode: "SALA1" })).toContain("Envido: tu 33 × 27");
+    expect(gameOver(h, true, { winner: "p2", score: { p1: 3, p2: 12 }, roomCode: "SALA1" })).toContain("Envido: Will tinha 33");
   });
 
   it("Envido que não fecha a partida, seguido de Truco que fecha: sem a linha do Envido", () => {
@@ -231,7 +249,7 @@ describe("resultado do Envido na mesa online", () => {
     vm.runInContext("Date.now = () => 9e15", h.context);
     // Mesmo formato do fim gravado que o servidor entrega na reconexão (persistedFinishEvent).
     const html = gameOver(h, true, { ...decisiveEnd, winnerName: "Will", isWalkover: false, left: false });
-    expect(html).toContain("Envido: tu 33 × 27");
+    expect(html).toContain("Envido: Will tinha 33");
   });
 
   it("fim de outra sala, sem sala, com outro placar ou outro vencedor: sem a linha", () => {
@@ -411,7 +429,7 @@ describe("aviso do resultado do Envido: não atrapalha a mesa e sai na hora cert
 });
 
 describe("fim da sessão: o aviso e o fim guardado do Envido não passam para a próxima", () => {
-  const resolved = { accepted: true, winnerName: "Will", points: 12, envidoPoints: { p1: 27, p2: 33 } };
+  const resolved = { accepted: true, winnerName: "Will", points: 12, showdown: [{ player: "p2", kind: "envido", points: 33, cards: [{ id: "7-Copas", rank: 7, suit: "Copas", tv: 0, ev: 7 }, { id: "6-Copas", rank: 6, suit: "Copas", tv: 0, ev: 6 }] }] };
   const decisive = () => {
     const h = load(myState({ phase: "game_over", winner: "p2", score: { p1: 0, p2: 12 } }));
     h.call("showOnlineEnvidoResult", resolved);
@@ -442,7 +460,7 @@ describe("fim da sessão: o aviso e o fim guardado do Envido não passam para a 
     const h = decisive();
     h.call("releaseOnlineTable");
     h.call("showOnlineGameOver", true, end);
-    expect(h.nodes.get("m-online-gameover")!.html).toContain("Envido: tu 33 × 27");
+    expect(h.nodes.get("m-online-gameover")!.html).toContain("Envido: Will tinha 33");
   });
 });
 
@@ -466,13 +484,14 @@ describe("painel da Flor online: aumento de quem tem flor e volta da negociaçã
   const buttons = (html: string) => [...html.matchAll(/<button[^>]*>([^<]*)<\/button>/g)].map(m => m[1].trim());
 
   for (const [mode, role, extra] of [["2×2", "p4", { isTeamGame: true }], ["3×3", "p6", { isTeamGame: true }], ["1×1", "p2", {}]] as const) {
-    it(`${mode}: quem tem flor recebe a Flor com a Contra-Flor; quem não tem, sem aumento`, () => {
+    it(`${mode}: quem tem flor recebe a Flor com a Contra-Flor e o Resto direto; quem não tem, sem aumento; sem Não quero`, () => {
       const withFlor = load(florState(role, extra));
       withFlor.call("showOnlineFlorModal", { action: "flor", bet: 3, callerName: "William" });
-      expect(buttons(withFlor.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+      expect(buttons(withFlor.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Contra-Flor e o Resto"]);
       const without = load(florState(role, { ...extra, hasFlor: {} }));
       without.call("showOnlineFlorModal", { action: "flor", bet: 3, callerName: "William" });
-      expect(buttons(without.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Não quero"]);
+      // À flor não se diz Não quero (regras da casa, 06/12); sem flor, só o Quero.
+      expect(buttons(without.nodes.get("m-online-flor")!.html)).toEqual(["Quero"]);
     });
 
     it(`${mode}: na volta da negociação, a Contra-Flor sai do estado que chegou, não do antigo`, () => {
@@ -538,11 +557,11 @@ describe("painel da Flor online: aumento de quem tem flor e volta da negociaçã
   it("2×2: quem tem flor fora da vez pública recupera o painel com a Contra-Flor na volta da negociação", () => {
     const h = load(null);
     h.call("restorePendingOnlineNegotiation", teamFlor("p4"));
-    expect(buttons(h.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+    expect(buttons(h.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Contra-Flor", "Contra-Flor e o Resto"]);
     // O parceiro sem flor, na vez pública, recebe o painel sem aumento.
     const partner = load(null);
     partner.call("restorePendingOnlineNegotiation", teamFlor("p2", { hasFlor: {} }));
-    expect(buttons(partner.nodes.get("m-online-flor")!.html)).toEqual(["Quero", "Não quero"]);
+    expect(buttons(partner.nodes.get("m-online-flor")!.html)).toEqual(["Quero"]);
     // A equipe de quem cantou não recebe painel.
     const caller = load(null);
     caller.call("restorePendingOnlineNegotiation", teamFlor("p3", { hasFlor: {} }));
@@ -571,7 +590,7 @@ describe("painel da Flor online: aumento de quem tem flor e volta da negociaçã
       const now = h.nodes.get("m-online-flor")!;
       expect(stale.removed).toBe(true);
       expect(now).not.toBe(stale);
-      expect(buttons(now.html)).toEqual(["Quero", "Contra-Flor", "Não quero"]);
+      expect(buttons(now.html)).toEqual(["Quero", "Contra-Flor", "Contra-Flor e o Resto"]);
       expect(now.html).toContain("William fez o pedido");
     });
   }

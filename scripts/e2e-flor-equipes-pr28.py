@@ -101,10 +101,18 @@ def main():
                 assert seen == [], f"p{seat} viu flor de B: {seen}"
                 expect(page.locator("#m-online-flor")).to_have_count(0)
         expect(responder.locator("#m-online-flor")).to_be_visible()
-        assert flor_buttons(responder) == ["Quero", "Contra-Flor", "Não quero"], f"p{holder}: {flor_buttons(responder)}"
+        # Regras da casa (06/12): à flor não se diz Não quero; quem tem flor quer, ou sobe (Contra-Flor ou o Resto direto).
+        assert flor_buttons(responder) == ["Quero", "Contra-Flor", "Contra-Flor e o Resto"], f"p{holder}: {flor_buttons(responder)}"
         for seat in range(2, count, 2):
             expect(pages[seat - 1].locator("#m-online-flor")).to_be_visible()
-            assert flor_buttons(pages[seat - 1]) == ["Quero", "Não quero"], f"p{seat} sem flor: {flor_buttons(pages[seat - 1])}"
+            assert flor_buttons(pages[seat - 1]) == ["Quero"], f"p{seat} sem flor: {flor_buttons(pages[seat - 1])}"
+        # Privacidade: durante a negociação, ninguém recebe cartas a mostrar nem pontos nem cartas de quem
+        # não é da sua equipe (o estado é o que chega pelo Socket.IO).
+        for seat, page in enumerate(pages, start=1):
+            leak = page.evaluate("""() => { const s = window.sioGameState; const mine = s.team;
+                const other = Object.entries(s.teams).filter(([r, t]) => t !== mine).map(([r]) => r);
+                return { showdown: s.showdown, points: other.map(r => s.envidoPoints[r]), hands: other.map(r => (s.hands[r] || []).length) }; }""")
+            assert leak["showdown"] == [] and all(p == 0 for p in leak["points"]) and all(h == 0 for h in leak["hands"]), f"p{seat} recebeu algo privado: {leak}"
         # A sincronização periódica do estado (vez pública em p2) não fecha o painel de quem tem flor.
         responder.wait_for_timeout(4000)
         expect(responder.locator("#m-online-flor")).to_have_count(1)
@@ -155,6 +163,14 @@ def main():
         st = host.evaluate(STATE)
         target = 24
         assert st["score"] == {"A": 0, "B": target}, f"placar depois da contra flor e o resto: {st['score']}"
+        # 5. Com o vencedor confirmado, aparecem as cartas na mesa: as 3 de cada lado que tem flor (W9, 06/12).
+        for seat, page in enumerate(pages, start=1):
+            page.wait_for_function("window.sioGameState?.phase === 'game_over'")
+            expect(page.locator("#m-online-showdown")).to_have_count(1)
+            shown = page.evaluate("[...document.querySelectorAll('#m-online-showdown .sh-sub')].map(e => e.textContent)")
+            assert len(shown) == 2 and all("Flor" in line for line in shown), f"p{seat}: {shown}"
+            assert page.locator("#m-online-showdown .tc").count() == 6, f"p{seat}: cartas na mesa"
+        print(f"{MODE}: fim da partida: as cartas das duas flores aparecem para todos", flush=True)
         print(f"{MODE}: flor, contra-flor, contra-flor e o resto, quero: a equipe B (38 de flor) fecha a partida ({st['score']})", flush=True)
         relevant = [e for e in errors if "ResizeObserver" not in e]
         assert not relevant, f"erros na página: {relevant}"

@@ -24,6 +24,18 @@ export interface Card {
 }
 
 export type Player = 'p1' | 'p2';
+
+/**
+ * Regra da casa (W9): no fim da mão, com vencedor, quem ganhou o envido mostra as cartas que dão os pontos;
+ * na flor aceita, todos os que têm flor mostram as 3 cartas. Quem perdeu o envido e quem recusou não mostram.
+ * Fica só no servidor até a mão acabar (getPlayerView / getTeamPlayerView).
+ */
+export interface ShowdownEntry<P extends string = Player> {
+  player: P;
+  kind: 'envido' | 'flor';
+  points: number;
+  cards: Card[];
+}
 export type Phase =
   | 'waiting' | 'playing' | 'truco_neg' | 'envido_neg'
   | 'flor_neg' | 'game_over' | 'between_hands';
@@ -57,6 +69,8 @@ export interface GameState {
   florChain: string[];
   florBet: number;
   florCaller: Player | null;
+  /** Cartas a mostrar no fim da mão (só o servidor tem até lá). Estados gravados antes não têm o campo. */
+  showdown?: ShowdownEntry[];
   trucoPendingEnvido: boolean;
   playedFirst: { p1: boolean; p2: boolean };
   winner: Player | null;
@@ -207,6 +221,25 @@ export function calcEnvido(hand: Card[]): { pts: number; hasFlor: boolean } {
   return { pts: hasFlor ? florPts : max, hasFlor };
 }
 
+/** As cartas que provam os pontos: as 3 da flor, as 2 do mesmo naipe que somam mais, ou a carta de maior valor. */
+export function envidoProofCards(hand: Card[]): Card[] {
+  const bySuit: Record<string, Card[]> = {};
+  for (const c of hand) (bySuit[c.suit] ??= []).push(c);
+  const flor = Object.values(bySuit).find(cards => cards.length === 3);
+  if (flor) return [...flor];
+  let best: Card[] = [];
+  let bestValue = -1;
+  for (const cards of Object.values(bySuit)) {
+    if (cards.length === 2 && cards[0].ev + cards[1].ev > bestValue) {
+      best = [...cards];
+      bestValue = cards[0].ev + cards[1].ev;
+    }
+  }
+  if (best.length) return best;
+  const top = [...hand].sort((a, b) => b.ev - a.ev)[0];
+  return top ? [top] : [];
+}
+
 // ── Hand Winner Logic (best of 3 rounds) ──
 export function determineHandWinner(roundWins: RoundResult[]): Player | null {
   const len = roundWins.length;
@@ -286,16 +319,19 @@ export function getFlorBet(chain: string[]): number {
 }
 
 // Cantos de flor que ainda podem vir: flor, depois contra flor, depois contra flor e o resto.
+// À flor, a Contra-Flor ou a Contra-Flor e o Resto direto (W9); à Contra-Flor, a Contra-Flor e o Resto.
 export function nextFlorActions(chain: string[]): string[] {
   if (chain.length === 0) return ['flor'];
-  if (chain.length === 1 && chain[0] === 'flor') return ['contra_flor'];
+  if (chain.length === 1 && chain[0] === 'flor') return ['contra_flor', 'contra_flor_resto'];
   if (chain.length === 2 && chain[1] === 'contra_flor') return ['contra_flor_resto'];
   return [];
 }
 
+// Não quero: quem recusa perde o que valia antes do último aumento (a flor 3, a Contra-Flor 6). A flor
+// sozinha não se recusa.
 export function getFlorRefusalPoints(chain: string[]): number {
   if (chain.length <= 1) return 3;
-  return chain.length === 2 ? 3 : 6;
+  return getFlorBet(chain.slice(0, -1));
 }
 
 // ── Create Initial Game State ──
@@ -323,6 +359,7 @@ export function createGameState(seed?: number, target?: number): GameState {
     florChain: [],
     florBet: 0,
     florCaller: null,
+    showdown: [],
     trucoPendingEnvido: false,
     playedFirst: { p1: false, p2: false },
     winner: null,
@@ -369,6 +406,7 @@ export function dealHand(state: GameState, deck: Card[] = makeDeckSecure()): Gam
     florChain: [],
     florBet: 0,
     florCaller: null,
+    showdown: [],
     trucoPendingEnvido: false,
     playedFirst: { p1: false, p2: false },
     vira,
@@ -593,11 +631,19 @@ export function callEnvido(
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new GameRuleError('Envido is no longer available after the first card');
   }
-  if (state.hasFlor.p1 || state.hasFlor.p2) {
+  // Quem tem flor canta a flor, não o envido. Só a própria flor conta aqui: o botão de Envido não
+  // pode sumir por causa da flor do adversário (regra da casa: privacidade).
+  if (state.hasFlor[caller]) {
     throw new GameRuleError('Flor has priority over envido');
   }
   if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) {
     throw new GameRuleError('Invalid envido action');
+  }
+  // Regra da casa (W9, flor obrigatória): quem recebe o envido e tem flor canta a flor na hora; o
+  // envido cai e começa a negociação da flor, com a vez de quem pediu o envido.
+  const responder: Player = caller === 'p1' ? 'p2' : 'p1';
+  if (!raising && state.hasFlor[responder]) {
+    return callFlor({ ...state, turn: responder }, responder, 'flor');
   }
   const newChain = [...state.envidoChain, action];
   const bet = getEnvidoBet(newChain);
@@ -634,10 +680,12 @@ export function acceptEnvido(
     : bet;
   const newScore = { ...state.score };
   newScore[winner] += actualBet;
+  // Só quem ganhou mostra as cartas do envido, e só no fim da mão.
+  const showdown: ShowdownEntry[] = [{ player: winner, kind: 'envido', points: state.envidoPoints[winner], cards: envidoProofCards(state.hands[winner]) }];
 
   if (newScore[winner] >= state.target) {
     return {
-      state: { ...state, score: newScore, envidoResolved: true, phase: 'game_over', winner, turnStartedAt: Date.now() },
+      state: { ...state, score: newScore, envidoResolved: true, showdown, phase: 'game_over', winner, turnStartedAt: Date.now() },
       envidoWinner: winner,
       points: actualBet,
       gameWinner: winner,
@@ -649,6 +697,7 @@ export function acceptEnvido(
       ...state,
       score: newScore,
       envidoResolved: true,
+      showdown,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
       turn: state.handMano,
       turnStartedAt: Date.now(),
@@ -709,24 +758,25 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
     if (state.florChain.length > 0 || action !== 'flor') throw new GameRuleError('Flor is already pending');
   } else {
     if (caller === state.florCaller) throw new GameRuleError('Caller cannot raise own flor');
-    const expectedAction = state.florChain.length === 1
-      ? 'contra_flor'
-      : state.florChain.length === 2
-        ? 'contra_flor_resto'
-        : null;
-    if (action !== expectedAction) throw new GameRuleError('Invalid flor raise');
+    // Regras da casa (W9): à flor responde-se com Contra-Flor ou com a Contra-Flor e o Resto direto;
+    // à Contra-Flor, com a Contra-Flor e o Resto.
+    if (!nextFlorActions(state.florChain).includes(action)) throw new GameRuleError('Invalid flor raise');
   }
   const newChain = [...state.florChain, action];
   const bet = getFlorBet(newChain);
-  return {
+  const opponent: Player = caller === 'p1' ? 'p2' : 'p1';
+  const next: GameState = {
     ...state,
     phase: 'flor_neg',
     florChain: newChain,
     florBet: bet === -1 ? state.target : bet,
     florCaller: caller,
-    turn: caller === 'p1' ? 'p2' : 'p1',
+    turn: opponent,
     turnStartedAt: Date.now(),
   };
+  // Flor contra quem não tem flor vale 3 na hora, sem Quero nem Não quero (jogo real, W9).
+  if (isInitialCall && !state.hasFlor[opponent]) return acceptFlor(next).state;
+  return next;
 }
 
 export function acceptFlor(
@@ -754,10 +804,13 @@ export function acceptFlor(
     : bet;
   const newScore = { ...state.score };
   newScore[winner] += actualBet;
+  // Flor aceita (ou que vale direto): todos os que têm flor mostram as 3 cartas no fim da mão.
+  const showdown: ShowdownEntry[] = (['p1', 'p2'] as Player[]).filter(p => state.hasFlor[p])
+    .map(p => ({ player: p, kind: 'flor' as const, points: state.envidoPoints[p], cards: envidoProofCards(state.hands[p]) }));
 
   if (newScore[winner] >= state.target) {
     return {
-      state: { ...state, score: newScore, envidoResolved: true, phase: 'game_over', winner, turnStartedAt: Date.now() },
+      state: { ...state, score: newScore, envidoResolved: true, showdown, phase: 'game_over', winner, turnStartedAt: Date.now() },
       florWinner: winner,
       points: actualBet,
       gameWinner: winner,
@@ -769,6 +822,7 @@ export function acceptFlor(
       ...state,
       score: newScore,
       envidoResolved: true,
+      showdown,
       phase: 'playing',
       turn: state.handMano,
       turnStartedAt: Date.now(),
@@ -788,6 +842,8 @@ export function refuseFlor(
   if (responder && state.turn !== responder) {
     throw new GameRuleError(`Not ${responder}'s turn`);
   }
+  // À flor não se diz Não quero: quem tem flor quer, ou sobe (W9).
+  if (state.florChain.length < 2) throw new GameRuleError('Flor cannot be refused');
   const pts = getFlorRefusalPoints(state.florChain);
   const winner = state.florCaller;
   const newScore = { ...state.score };
@@ -840,6 +896,17 @@ export function fold(
   };
 }
 
+function shownPoints(showdown: ShowdownEntry[] | undefined): { p1: number; p2: number } {
+  const points = { p1: 0, p2: 0 };
+  for (const entry of showdown ?? []) points[entry.player] = entry.points;
+  return points;
+}
+
+/** A mão de truco acabou e tem vencedor: entre mãos ou fim de partida. Só então se revela o que era privado. */
+export function handIsOver(state: { phase: string }): boolean {
+  return state.phase === 'between_hands' || state.phase === 'game_over';
+}
+
 // ── Utility: get player view (hide opponent's cards) ──
 export function getPlayerView(state: GameState, player: Player): Partial<GameState> & { myHand: Card[]; opponentCardCount: number } {
   const other: Player = player === 'p1' ? 'p2' : 'p1';
@@ -861,7 +928,11 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     envidoBet: state.envidoBet,
     envidoCaller: state.envidoCaller,
     envidoResolved: state.envidoResolved,
-    envidoPoints: state.envidoResolved ? state.envidoPoints : { p1: 0, p2: 0 },
+    // Regra da casa (privacidade): os pontos de envido/flor só aparecem com a mão encerrada e vencedor
+    // definido (entre mãos ou fim de partida). Durante a mão, nem depois do Quero.
+    // Com a mão encerrada, só os pontos de quem mostra as cartas (quem ganhou o envido; quem tem flor).
+    envidoPoints: handIsOver(state) ? shownPoints(state.showdown) : { p1: 0, p2: 0 },
+    showdown: handIsOver(state) ? (state.showdown ?? []) : [],
     // A Flor do adversário só aparece quando ele a canta.
     hasFlor: { [player]: state.hasFlor[player], [other]: false } as GameState['hasFlor'],
     florChain: state.florChain,

@@ -71,8 +71,19 @@ describe("team game engine", () => {
           }
         }
       }
-      const resolved = getTeamPlayerView({ ...state, envidoResolved: true }, "p2");
-      expect(resolved.envidoPoints).toEqual(state.envidoPoints);
+      // Regra da casa (privacidade): resolvido no meio da mão, os pontos e as cartas dos adversários seguem
+      // escondidos; com a mão encerrada (entre mãos ou fim de partida), aparecem só os de quem mostra.
+      const shown = { player: "p1" as const, kind: "flor" as const, points: state.envidoPoints.p1, cards: state.hands.p1 };
+      const midHand = getTeamPlayerView({ ...state, envidoResolved: true, showdown: [shown] }, "p2");
+      expect(midHand.envidoPoints.p1).toBe(0);
+      expect(midHand.envidoPoints.p2).toBe(state.envidoPoints.p2);
+      expect(midHand.showdown).toEqual([]);
+      for (const phase of ["between_hands", "game_over"] as const) {
+        const resolved = getTeamPlayerView({ ...state, envidoResolved: true, showdown: [shown], phase }, "p2");
+        expect(resolved.envidoPoints.p1).toBe(state.envidoPoints.p1);
+        expect(resolved.showdown).toEqual([shown]);
+        for (const slot of state.playerOrder.filter(slot => slot !== "p1" && state.teams[slot] === "A")) expect(resolved.envidoPoints[slot]).toBe(0);
+      }
     }
   });
 

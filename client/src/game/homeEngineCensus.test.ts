@@ -774,8 +774,8 @@ describe("última partida", () => {
       // PR #23 (rodada 3, P2-23-12): humanEnvido e humanCounter validam onde o Envido é oferecido antes de qualquer
       // efeito; o canto em si segue a ordem das regras da casa (cpuNextEnvido).
       expect(code).toContain(
-        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!cpuNextEnvido(TT_G.envChain).includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;",
-      );
+        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!cpuNextEnvido(TT_G.envChain).includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu'||TT_G.hFlor.hu)return;",
+      ); // regra da casa (flor obrigatória): quem tem flor canta a flor, não o envido
       expect(code).toContain(
         "function humanCounter(action){if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;if(!cpuNextEnvido(TT_G.envChain).includes(action))return;",
       );
@@ -803,9 +803,11 @@ describe("última partida", () => {
         "function envRefusePts(){const chain=TT_G.envChain;if(!chain||!chain.length)return 1;" +
           "return Math.max(1,cpuEnvidoBet(chain.slice(0,-1)));}",
       );
+      // Regra da casa de 06/12 (flor do jogo real): quem recusa perde o valor antes do último aumento (a flor 3, a
+      // Contra-Flor 6), como getFlorRefusalPoints do motor online; o Resto direto depois da flor recusado vale 3.
       expect(functionBody(code, "florRefusePts")).toBe(
-        "function florRefusePts(){const last=TT_G.florChain[TT_G.florChain.length-1];" +
-          "if(last==='contra_flor_resto')return 6;if(last==='contra_flor')return 3;return 3;}",
+        "function florRefusePts(){const chain=TT_G.florChain||[];if(chain.length<=1)return 3;" +
+          "return cpuFlorBet(chain.slice(0,-1));}",
       );
 
       // 4) Flor aceita: 3, Contra-Flor 6, Contra-Flor e o Resto (o que falta ao vencedor). Só estes lugares escrevem
@@ -817,8 +819,9 @@ describe("última partida", () => {
         "function cpuFlorBet(chain){const last=chain[chain.length-1];" +
           "return last==='contra_flor_resto'?-1:last==='contra_flor'?6:last==='flor'?3:0;}",
       );
+      // Regra da casa de 06/12 (flor do jogo real): à flor responde-se com Contra-Flor ou com a Contra-Flor e o Resto direto.
       expect(functionBody(code, "cpuNextFlor")).toBe(
-        "function cpuNextFlor(chain){if(!chain.length)return['flor'];if(chain.length===1&&chain[0]==='flor')return['contra_flor'];" +
+        "function cpuNextFlor(chain){if(!chain.length)return['flor'];if(chain.length===1&&chain[0]==='flor')return['contra_flor','contra_flor_resto'];" +
           "if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];return[];}",
       );
     });
@@ -871,8 +874,9 @@ describe("última partida", () => {
       expect(dealKeys).toEqual([
         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
-        "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]); // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
+        "florChain", "flBet", "florChal", "showdown", "trucoPendEnv", "pfirst", "bluffing", "replay",
+      ]); // `showdown`: regra da casa de 06/12 (cartas no fim da mão), as cartas que provam os pontos, zeradas a cada mão; não é o placar.
+      // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();

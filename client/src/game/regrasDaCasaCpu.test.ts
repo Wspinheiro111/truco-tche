@@ -26,11 +26,13 @@ const NAMES = [
   "openEnvidoPick", "humanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
   "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
+  // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
+  "cpuFullHand", "cpuProofCards", "cpuShowdownEntry", "cpuCardName", "cpuShowdownReveal", "humanFold",
 ];
 const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
 type Game = {
-  TT_G: Record<string, any>; random: number; ended: string | null; html: Record<string, string>;
+  TT_G: Record<string, any>; random: number; ended: string | null; html: Record<string, string>; hist: string[];
   run: (code: string) => unknown; flush: () => void; drop: () => void;
 };
 
@@ -42,17 +44,17 @@ function game(over: Record<string, unknown> = {}): Game {
     set textContent(v: string) { html[id] = String(v); }, get textContent() { return html[id] ?? ""; },
     set innerHTML(v: string) { html[id] = String(v); }, get innerHTML() { return html[id] ?? ""; },
   });
-  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, run: () => undefined, flush: () => {}, drop: () => {} };
+  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], run: () => undefined, flush: () => {}, drop: () => {} };
   const noop = () => {};
   const ctx: Record<string, unknown> = {
     document: { getElementById: node },
     SFX: new Proxy({}, { get: () => noop }),
     TT_P: { advStats: null }, _coachMode: false, CFG: {},
-    trackStat: noop, addHist: noop, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,
+    trackStat: noop, addHist: (msg: string) => { g.hist.push(String(msg)); }, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: noop,
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
-    endGame: (w: string) => { g.ended = w; },
+    endGame: (w: string) => { g.ended = w; }, confirm: () => true,
     setTimeout: (f: () => void) => { timers.push(f); return 0; },
   };
   ctx.Math = Object.create(Math, { random: { value: () => g.random } });
@@ -81,8 +83,10 @@ const ENVIDO: Array<[string[], number | typeof WIN, number]> = [
   [["envido", "envido2", "falta_envido"], WIN, 4], [["real_envido", "falta_envido"], WIN, 3],
   [["envido", "real_envido", "falta_envido"], WIN, 5], [["envido", "envido2", "real_envido", "falta_envido"], WIN, 5],
 ];
-const FLOR: Array<[string[], number | typeof WIN, number]> = [
-  [["flor"], 3, 3], [["flor", "contra_flor"], 6, 3], [["flor", "contra_flor", "contra_flor_resto"], WIN, 6],
+// Regra da casa de 06/12 (flor do jogo real): a flor sozinha não se recusa (null); a Contra-Flor recusada vale 3 e o
+// Resto depois da Contra-Flor recusado vale 6 (o valor de antes do último aumento).
+const FLOR: Array<[string[], number | typeof WIN, number | null]> = [
+  [["flor"], 3, null], [["flor", "contra_flor"], 6, 3], [["flor", "contra_flor", "contra_flor_resto"], WIN, 6],
 ];
 
 describe("regras da casa contra o computador: cantos de verdade, do canto à resolução", () => {
@@ -174,6 +178,16 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
         expect(g.TT_G.score[winner]).toBe(accepted === WIN ? 12 : before + accepted);
       });
     }
+    if (refused === null) {
+      it(`flor ${chain.join("+")} não se recusa: sem Não quero no painel e resolveFlor(false) não faz nada`, () => {
+        const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
+        florChain(g, chain);
+        expect(g.html["mf-btns"]).not.toContain("resolveFlor(false)");
+        g.run("resolveFlor(false)");
+        expect(g.TT_G).toMatchObject({ phase: "flor_neg", envRes: false, score: { hu: 0, ai: 0 } });
+      });
+      continue;
+    }
     it(`flor ${chain.join("+")} recusada`, () => {
       const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
       florChain(g, chain);
@@ -219,7 +233,7 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
     expect(g.TT_G.florChain).toEqual([]);
     g.drop();
     g.run("aiCallFlor()");
-    g.run("humanFlor('contra_flor_resto')");
+    g.run("humanFlor('flor')"); // a flor já foi cantada: só a Contra-Flor ou o Resto respondem a ela
     expect(g.TT_G.florChain).toEqual(["flor"]);
     g.run("humanFlor('contra_flor')");
     g.drop();
@@ -322,11 +336,285 @@ describe("P3-028-04: negociação completa contra o computador, alternando de ve
     expect(g.TT_G.score).toEqual({ hu: 0, ai: 6 });
   });
 
-  it("flor da IA e você sem flor: nenhum aumento no painel e a flor é da IA (3)", () => {
+  // Regra da casa de 06/12 (flor do jogo real): contra quem não tem flor, a flor vale 3 na hora, sem painel.
+  it("flor da IA e você sem flor: nenhum painel, a flor é da IA (3) na hora", () => {
     const g = game({ hFlor: { hu: false, ai: true }, envPts: { hu: 33, ai: 21 } });
     g.run("aiCallFlor()");
-    expect(g.html["mf-btns"]).not.toContain("humanFlor(");
-    press(g, "mf-btns", "resolveFlor(true)"); g.flush();
+    expect(g.html["mf-btns"]).toBeUndefined();
+    expect(g.TT_G).toMatchObject({ score: { hu: 0, ai: 3 }, envRes: true, phase: "playing" });
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+// Regra da casa de 06/12 (flor do jogo real e cartas no fim da mão), mesma regra do motor online
+// (callFlor, refuseFlor, nextFlorActions, getFlorRefusalPoints, envidoProofCards e ShowdownEntry).
+// ─────────────────────────────────────────────────────────────────────────────────────────────
+const c = (rank: number, suit: string, ev: number) => ({ id: `${rank}-${suit}`, rank, suit, ev, tv: 0 });
+// Máquina: 7 e 6 de Copas (33) e o Ás de Espadas. Você: 5 de Ouros, 4 de Bastos e 12 de Espadas (5).
+const AI_ENVIDO = [c(7, "Copas", 7), c(1, "Espadas", 1), c(6, "Copas", 6)];
+const HU_SEM = [c(5, "Ouros", 5), c(4, "Bastos", 4), c(12, "Espadas", 0)];
+// Flores: a da máquina 7, 6 e 5 de Ouros (38); a sua 3, 2 e 1 de Copas (26).
+const AI_FLOR = [c(7, "Ouros", 7), c(6, "Ouros", 6), c(5, "Ouros", 5)];
+const HU_FLOR = [c(3, "Copas", 3), c(2, "Copas", 2), c(1, "Copas", 1)];
+const names = (cards: Array<{ rank: number; suit: string }>) => cards.map(k => `${k.rank} ${k.suit}`);
+
+describe("regra da casa de 06/12: flor contra quem não tem flor vale 3 na hora", () => {
+  it("a IA canta flor e você não tem: 3 para ela, sem painel e sem resposta", () => {
+    const g = game({ hFlor: { hu: false, ai: true }, envPts: { hu: 31, ai: 25 } });
+    g.run("aiCallFlor()");
+    expect(g.html["mf-btns"]).toBeUndefined();
+    expect(g.TT_G).toMatchObject({ score: { hu: 0, ai: 3 }, envRes: true, phase: "playing", florChain: ["flor"] });
+    g.flush();
     expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+    expect(g.hist.filter(h => /Flor/.test(h))).toEqual(["Bagual cantou Flor!", "Bagual ganhou a Flor! +3pts"]);
+  });
+
+  it("você canta flor e a IA não tem: 3 para você na hora, sem esperar resposta dela", () => {
+    const g = game({ hFlor: { hu: true, ai: false }, envPts: { hu: 26, ai: 33 } });
+    g.run("humanFlor('flor')");
+    expect(g.TT_G).toMatchObject({ score: { hu: 3, ai: 0 }, envRes: true, phase: "playing" });
+    g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 3, ai: 0 });
+    expect(g.hist.filter(h => /Flor/.test(h))).toEqual(["Você cantou Flor!", "Você ganhou a Flor! +3pts"]);
+  });
+
+  it("você canta envido e a IA tem flor: o envido cai e a flor dela vale 3 na hora", () => {
+    const g = game({ hFlor: { hu: false, ai: true }, envPts: { hu: 31, ai: 25 } });
+    g.run("humanEnvido('envido')");
+    expect(g.html["mf-btns"]).toBeUndefined();
+    expect(g.TT_G).toMatchObject({ score: { hu: 0, ai: 3 }, envChain: [], envRes: true, phase: "playing" });
+    expect(g.hist).toEqual(["Você cantou Envido! Bagual tem flor: o envido caiu.", "Bagual cantou Flor!", "Bagual ganhou a Flor! +3pts"]);
+  });
+
+  it("a IA canta envido e você tem flor: o envido cai e a sua flor vale 3 na hora", () => {
+    const g = game({ hFlor: { hu: true, ai: false }, envPts: { hu: 26, ai: 27 } });
+    g.run("aiCallEnvido()");
+    expect(g.TT_G).toMatchObject({ score: { hu: 3, ai: 0 }, envChain: [], envRes: true, phase: "playing" });
+    expect(g.hist).toEqual(["Bagual cantou envido! Você tem flor: o envido caiu.", "Você cantou Flor!", "Você ganhou a Flor! +3pts"]);
+  });
+
+  it("envido na resposta ao Truco da IA, e a IA tem flor: 3 para ela e a pergunta do Truco volta para você", () => {
+    const g = game({ phase: "truco_neg", truChal: "ai", turn: "hu", _trucoAnswered: false, hFlor: { hu: false, ai: true }, envPts: { hu: 31, ai: 25 } });
+    g.run("humanEnvido('envido')");
+    expect(g.TT_G).toMatchObject({ score: { hu: 0, ai: 3 }, envRes: true, phase: "truco_neg", turn: "hu", trucoPendEnv: true });
+  });
+});
+
+describe("regra da casa de 06/12: flor dos dois lados (Quero, Contra-Flor ou Resto; nada de Não quero à flor)", () => {
+  it("a IA canta flor: o painel tem Quero, Contra-Flor e Contra-Flor e o Resto, e nenhum Não quero", () => {
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
+    g.run("aiCallFlor()");
+    const btns = g.html["mf-btns"];
+    expect(btns).toContain("resolveFlor(true)");
+    expect(btns).toContain("humanFlor('contra_flor')");
+    expect(btns).toContain("humanFlor('contra_flor_resto')");
+    expect(btns).not.toContain("resolveFlor(false)");
+    expect(g.html["mf-stakes"]).not.toContain("Recusar");
+    // Recusado = o valor de antes do aumento: a flor, 3, para a Contra-Flor e para o Resto direto.
+    expect(btns.match(/recusado = (\d+)pts/g)).toEqual(["recusado = 3pts", "recusado = 3pts"]);
+    g.run("resolveFlor(false)"); // nem por fora da tela
+    expect(g.TT_G).toMatchObject({ phase: "flor_neg", envRes: false, score: { hu: 0, ai: 0 } });
+  });
+
+  it("você canta flor e a IA tem flor fraca: ela não recusa, aceita", () => {
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 33, ai: 21 } });
+    g.random = 0;
+    g.run("humanFlor('flor')"); g.flush();
+    expect(g.TT_G.florChain).toEqual(["flor"]);
+    expect(g.TT_G.score).toEqual({ hu: 3, ai: 0 });
+    expect(g.hist.some(h => /não-querida/.test(h))).toBe(false);
+  });
+
+  it("Resto direto da flor: a IA canta flor, você vai ao Resto e ela aceita: a partida é de quem tem mais", () => {
+    const g = game({ score: { hu: 4, ai: 7 }, hFlor: { hu: true, ai: true }, envPts: { hu: 37, ai: 30 } });
+    g.run("aiCallFlor()");
+    press(g, "mf-btns", "humanFlor('contra_flor_resto')");
+    expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor_resto"], florChal: "hu", flBet: -1 });
+    g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 12, ai: 7 });
+    expect(g.ended).toBe("hu");
+  });
+
+  it("Resto direto da flor recusado: 3 para quem foi ao Resto (a flor de antes)", () => {
+    // Você canta flor; a IA, com 38, vai direto ao Resto; você não quer.
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 26, ai: 38 } });
+    g.random = 0;
+    g.run("humanFlor('flor')"); g.flush();
+    expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor_resto"], florChal: "ai", turn: "hu" });
+    expect(g.html["mf-btns"]).not.toContain("humanFlor(");
+    expect(g.html["mf-btns"]).toContain("Não quero (−3pts)");
+    press(g, "mf-btns", "resolveFlor(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+  });
+
+  it("Contra-Flor recusada: 3 para quem cantou a Contra-Flor", () => {
+    // Você canta flor; a IA, com 36, sobe para a Contra-Flor; você não quer.
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 26, ai: 36 } });
+    g.random = 0;
+    g.run("humanFlor('flor')"); g.flush();
+    expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor"], florChal: "ai", turn: "hu", flBet: 6 });
+    expect(g.html["mf-stakes"]).toContain("Recusar = 3pts");
+    // Só resta o Resto para subir, e recusá-lo custaria 6 (a Contra-Flor de antes).
+    expect(g.html["mf-btns"]).toContain("recusado = 6pts");
+    press(g, "mf-btns", "resolveFlor(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+  });
+});
+
+describe("regra da casa de 06/12: cartas no fim da mão (só quem prova pontos, e só quando a mão acaba)", () => {
+  it("envido aceito: só o vencedor guarda as cartas dos pontos (as 2 do mesmo naipe)", () => {
+    const g = game({ aiHand: AI_ENVIDO, pHand: HU_SEM, envPts: { hu: 5, ai: 33 } });
+    g.run("humanEnvido('envido')"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 2 });
+    expect(g.TT_G.showdown).toHaveLength(1);
+    expect(g.TT_G.showdown[0]).toMatchObject({ who: "ai", kind: "envido", points: 33 });
+    expect(names(g.TT_G.showdown[0].cards)).toEqual(["7 Copas", "6 Copas"]);
+  });
+
+  it("envido aceito que você ganha: só as suas cartas; sem par de naipe, a carta mais alta", () => {
+    const g = game({ aiHand: [c(4, "Ouros", 4), c(2, "Bastos", 2), c(10, "Copas", 0)], pHand: HU_SEM, envPts: { hu: 5, ai: 4 } });
+    g.run("aiCallEnvido()"); // a IA não cantaria com 4, mas o teste força o canto: o envido vale do mesmo jeito
+    press(g, "me-btns", "resolveEnvido(true)"); g.flush();
+    expect(g.TT_G.showdown).toHaveLength(1);
+    expect(g.TT_G.showdown[0]).toMatchObject({ who: "hu", kind: "envido", points: 5 });
+    expect(names(g.TT_G.showdown[0].cards)).toEqual(["5 Ouros"]);
+  });
+
+  it("envido recusado: ninguém mostra", () => {
+    const g = game({ aiHand: AI_ENVIDO, pHand: HU_SEM, envPts: { hu: 5, ai: 20 } });
+    g.run("humanEnvido('envido')"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 1, ai: 0 });
+    expect(g.TT_G.showdown ?? []).toEqual([]);
+  });
+
+  it("flor dos dois lados aceita: os dois mostram as 3 cartas", () => {
+    const g = game({ aiHand: AI_FLOR, pHand: HU_FLOR, hFlor: { hu: true, ai: true }, envPts: { hu: 26, ai: 38 } });
+    g.run("aiCallFlor()"); press(g, "mf-btns", "resolveFlor(true)");
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+    expect(g.TT_G.showdown.map((e: any) => [e.who, e.kind, e.points, names(e.cards)])).toEqual([
+      ["hu", "flor", 26, ["3 Copas", "2 Copas", "1 Copas"]],
+      ["ai", "flor", 38, ["7 Ouros", "6 Ouros", "5 Ouros"]],
+    ]);
+  });
+
+  it("flor que vale direto: só quem tem flor mostra, mesmo depois de jogar a 1ª carta", () => {
+    // A IA (mão) já jogou a 1ª carta quando você canta flor. Ela não tem flor: só você mostra, as 3.
+    const g = game({ aiHand: AI_ENVIDO.slice(1), table: [{ card: AI_ENVIDO[0], player: "ai" }], pHand: HU_FLOR,
+      hFlor: { hu: true, ai: false }, envPts: { hu: 26, ai: 33 } });
+    g.run("humanFlor('flor')");
+    expect(g.TT_G.showdown.map((e: any) => [e.who, e.kind, names(e.cards)])).toEqual([["hu", "flor", ["3 Copas", "2 Copas", "1 Copas"]]]);
+  });
+
+  it("a carta já jogada na mesa entra nas cartas que provam os pontos", () => {
+    const g = game({ aiHand: AI_FLOR.slice(1), table: [{ card: AI_FLOR[0], player: "ai" }], pHand: HU_SEM,
+      hFlor: { hu: false, ai: true }, envPts: { hu: 5, ai: 38 } });
+    g.run("humanEnvido('envido')"); // a IA tem flor: a flor dela vale 3 na hora
+    expect(g.TT_G.showdown.map((e: any) => [e.who, names(e.cards)])).toEqual([["ai", ["6 Ouros", "5 Ouros", "7 Ouros"]]]);
+  });
+
+  it("flor recusada (Contra-Flor ou Resto não querido): ninguém mostra", () => {
+    const g = game({ aiHand: AI_FLOR, pHand: HU_FLOR, hFlor: { hu: true, ai: true }, envPts: { hu: 26, ai: 38 } });
+    g.random = 0;
+    g.run("humanFlor('flor')"); g.flush();
+    press(g, "mf-btns", "resolveFlor(false)"); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+    expect(g.TT_G.showdown ?? []).toEqual([]);
+  });
+
+  it("durante a mão nada aparece: nem pontos da IA (?) nem cartas; no fim da mão, as cartas, uma vez", () => {
+    const g = game({ aiHand: AI_ENVIDO, pHand: HU_SEM, envPts: { hu: 5, ai: 33 } });
+    g.run("humanEnvido('envido')"); g.flush();
+    expect(g.html["pr-ai"]).toBe("?");
+    expect(g.hist.some(h => /mostrou|Copas/.test(h))).toBe(false);
+    // A mão acaba (você corre): agora a IA mostra o envido que ganhou.
+    g.run("TT_G.phase='playing';TT_G.turn='hu';humanFold()");
+    expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
+    expect(g.hist.filter(h => /mostrou/.test(h))).toEqual(["Bagual mostrou o envido (33): 7 de Copas, 6 de Copas"]);
+    g.run("cpuShowdownReveal()"); // de novo (fim da partida logo depois): não repete
+    expect(g.hist.filter(h => /mostrou/.test(h))).toHaveLength(1);
+  });
+
+  it("as cartas só são reveladas onde a mão acaba (mão decidida, correr, Truco recusado) e no fim da partida", () => {
+    const callers = [...runtime.matchAll(/(?<!function )cpuShowdownReveal\(\)/g)].map(m => {
+      const before = runtime.slice(0, m.index);
+      return before.slice(before.lastIndexOf("\nfunction ") + 10).split("(")[0];
+    });
+    expect(callers.sort()).toEqual(
+      ["aiRespondTruco", "checkRound", "endGame", "humanFold", "refuseTruco"],
+    );
+    // A distribuição zera as cartas guardadas da mão anterior.
+    expect(fn("deal")).toContain("showdown:[]");
+  });
+});
+
+describe("regra da casa: a IA decide só com o que é dela", () => {
+  it("as decisões da IA não leem seus pontos, sua flor nem suas cartas", () => {
+    for (const name of ["aiTurn", "pickCard", "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiAdaptiveAggression", "aiCallTruco"]) {
+      expect(fn(name), name).not.toMatch(/envPts\.hu|envPts\[|hFlor\.hu|pHand|huHand/);
+    }
+  });
+});
+
+describe("regra da casa de 06/12: o quadro das cartas na mesa", () => {
+  // Um DOM mínimo: o bastante para o quadro (criar, inserir depois da faixa do canto, classes e dataset).
+  type El = { id: string; className: string; textContent: string; children: El[]; parentNode: El | null; dataset: Record<string, string>;
+    attrs: Record<string, string>; hidden: boolean; classList: { add(c: string): void; remove(c: string): void };
+    appendChild(e: El): El; insertBefore(e: El, ref: El | null): El; setAttribute(k: string, v: string): void; innerHTML: string;
+    readonly nextSibling: El | null };
+  function el(id = ""): El {
+    const e: El = {
+      id, className: "", textContent: "", children: [], parentNode: null, dataset: {}, attrs: {}, hidden: false,
+      classList: { add: c => { if (c === "hidden") e.hidden = true; }, remove: c => { if (c === "hidden") e.hidden = false; } },
+      appendChild: k => { k.parentNode = e; e.children.push(k); return k; },
+      insertBefore: (k, ref) => { k.parentNode = e; const i = ref ? e.children.indexOf(ref) : -1; if (i < 0) e.children.push(k); else e.children.splice(i, 0, k); return k; },
+      setAttribute: (k, v) => { e.attrs[k] = v; },
+      set innerHTML(_v: string) { e.children = []; }, get innerHTML() { return ""; },
+      get nextSibling() { const p = e.parentNode; return p ? p.children[p.children.indexOf(e) + 1] ?? null : null; },
+    };
+    return e;
+  }
+  const text = (e: El): string => [e.textContent, ...e.children.map(text)].filter(Boolean).join(" ");
+
+  function mesa() {
+    const felt = el("felt");
+    const call = felt.appendChild(el("g2-call"));
+    const play = felt.appendChild(el("g2-play"));
+    const byId = (id: string): El | null => {
+      const find = (e: El): El | null => (e.id === id ? e : e.children.map(find).find(Boolean) ?? null);
+      return find(felt);
+    };
+    const hist: string[] = [];
+    const ctx: Record<string, unknown> = {
+      document: { getElementById: byId, createElement: () => el() },
+      addHist: (m: string) => hist.push(m), aiName: () => "Bagual", aiNameHtml: () => "Bagual",
+      renderReadableCard: (d: El, card: { rank: number; suit: string }) => { d.textContent = `${card.rank} ${card.suit}`; },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(`${["cpuCardName", "cpuShowdownReveal", "cpuShowdownSync"].map(fn).join("\n")}\nvar TT_G={};`, ctx);
+    return { felt, call, play, byId, hist, run: (code: string) => vm.runInContext(code, ctx) };
+  }
+
+  it("aparece depois da faixa do canto, com quem mostrou, o que, os pontos e as cartas; some duas mãos depois", () => {
+    const m = mesa();
+    m.run(`TT_G={handNo:4,showdown:[{who:'ai',kind:'envido',points:33,cards:${JSON.stringify(AI_ENVIDO.filter(k => k.suit === "Copas"))}}]}`);
+    m.run("cpuShowdownReveal()");
+    const box = m.byId("g2-show")!;
+    expect(m.felt.children.map(k => k.id)).toEqual(["g2-call", "g2-show", "g2-play"]);
+    expect(box.hidden).toBe(false);
+    expect(box.attrs).toMatchObject({ role: "status", "aria-live": "polite" });
+    expect(text(box)).toBe("Cartas mostradas · mão 4 Bagual · Envido 33 7 Copas 6 Copas");
+    expect(m.hist).toEqual(["Bagual mostrou o envido (33): 7 de Copas, 6 de Copas"]);
+    // Na mão seguinte o quadro continua; na outra (ou numa partida nova) sai da mesa.
+    m.run("TT_G={handNo:5,showdown:[]};cpuShowdownSync()");
+    expect(box.hidden).toBe(false);
+    m.run("TT_G={handNo:6,showdown:[]};cpuShowdownSync()");
+    expect(box.hidden).toBe(true);
+  });
+
+  it("sem cartas guardadas (envido ou flor recusados, ou nada cantado), nada aparece", () => {
+    const m = mesa();
+    m.run("TT_G={handNo:2,showdown:[]};cpuShowdownReveal()");
+    expect(m.byId("g2-show")).toBeNull();
+    expect(m.hist).toEqual([]);
   });
 });

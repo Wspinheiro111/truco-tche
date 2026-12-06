@@ -2196,6 +2196,18 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #game.g2 .g2-call b{color:var(--g2-gold)}
 #game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;color:var(--g2-ink);border:2px solid var(--g2-gold);font-size:1.25rem}
 
+/* cartas mostradas no fim da mão (regra da casa de 06/12): quem ganhou o envido; na flor, quem tem flor */
+#game.g2 .g2-show{
+  align-self:center;display:flex;flex-direction:column;align-items:center;gap:.3rem;max-width:100%;
+  background:rgba(10,30,18,.88);color:var(--g2-cream);border-radius:14px;padding:.4rem .8rem;
+  font-size:.8rem;box-shadow:0 6px 16px rgba(0,0,0,.35);animation:fadeUp .2s ease;
+}
+#game.g2 .g2-show.hidden{display:none}
+#game.g2 .g2-show-ttl{font-weight:800;color:var(--g2-gold)}
+#game.g2 .g2-show-row{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;justify-content:center}
+#game.g2 .g2-show-lbl{font-weight:700;margin-right:.2rem}
+#game.g2 .g2-show .tc{width:clamp(30px,8vw,42px);height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
+
 /* centro da mesa */
 #game.g2 .g2-play{flex:1;min-height:7rem;display:flex;align-items:center;justify-content:center;gap:clamp(.6rem,3vw,1.6rem);container-type:size}
 /* cartas jogadas cabem no espaço do meio: o nome embaixo nunca encosta nas bolinhas */

@@ -1739,10 +1739,15 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
           case "accept_truco": room.state = acceptTeamTruco(room.state, player); { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_accepted", { roomCode: room.code, level: st0.trucoLevel }); } break;
           case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_refused", { roomCode: room.code, winnerName: `Equipe ${r0!.handWinner}` }); } break;
-          case "call_envido": room.state = callTeamEnvido(room.state, player, data.action || "envido"); { const st0 = room.state!; const r0 = result; announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
+          case "call_envido": { const before = room.state.score; room.state = callTeamEnvido(room.state, player, data.action || "envido"); const st0 = room.state!;
+            // Flor obrigatória: se o envido virou flor (adversário com flor), a equipe de quem pediu recebe a
+            // flor, ou a flor vale 3 na hora quando ninguém dela tem flor.
+            announce = st0.florChain.length > 0
+              ? announceTeamFlor(io, room, st0, before, true)
+              : () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
           case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, teamGame: true }); } break;
           case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
-          case "call_flor": room.state = callTeamFlor(room.state, player, data.action || "flor"); { const st0 = room.state!; const r0 = result; announce = () => { for (const responder of teamFlorResponders(st0)) emitTeamToPlayer(io, room, responder, "flor_called", { action: data.action, bet: st0.florBet, callerName: room.participants.get(player)?.userName }); }; } break;
+          case "call_flor": { const before = room.state.score; room.state = callTeamFlor(room.state, player, data.action || "flor"); announce = announceTeamFlor(io, room, room.state!, before, false); } break;
           case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
           case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
           default: throw new SocketRequestError("Ação de equipe inválida");
@@ -1761,6 +1766,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (cue) io.to(room.code).emit("negotiation_voice", cue);
         if (result?.gameWinner) finishTeamGame(room, result.gameWinner);
         else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`);
+        // A flor que vale 3 na hora (cantada, ou no lugar do envido) pode fechar a partida.
+        else if (!result && room.state.phase === "game_over" && room.state.winner) finishTeamGame(room, room.state.winner);
         cb?.({ ok: true });
       } catch (error) { throw asSocketError(error); }
     }));
@@ -1881,13 +1888,20 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        const before = room.state.score;
         room.state = callEnvido(room.state, player, data.action);
         if (!await persistAndEmitGameState(io, room, `call_envido:${data.action}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const other: Player = player === "p1" ? "p2" : "p1";
-        io.to(room.playerMap[other]).emit("envido_called", { roomCode: room.code,
-          action: data.action, bet: room.state.envidoBet,
-          callerName: room.nameMap[player],
-        });
+        if (room.state.florChain.length > 0) {
+          // Flor obrigatória: o adversário tinha flor e a cantou; o envido caiu. Sem flor de quem pediu, a
+          // flor vale 3 na hora.
+          announceOneVsOneFlor(io, room, before, true);
+        } else {
+          io.to(room.playerMap[other]).emit("envido_called", { roomCode: room.code,
+            action: data.action, bet: room.state.envidoBet,
+            callerName: room.nameMap[player],
+          });
+        }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
     }));
@@ -1905,7 +1919,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           accepted: true,
           winnerName: room.nameMap[result.envidoWinner],
           points: result.points,
-          envidoPoints: room.state.envidoPoints,
+          // Regra da casa (privacidade): as cartas e os pontos de quem ganhou só saem quando o Envido fecha
+          // a partida (vencedor confirmado); no meio da mão, só o vencedor e os pontos ganhos.
+          ...(result.gameWinner && { showdown: room.state.showdown ?? [] }),
         });
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);
         cb?.({ ok: true });
@@ -1935,12 +1951,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        const before = room.state.score;
         room.state = callFlor(room.state, player, data.action);
         if (!await persistAndEmitGameState(io, room, `call_flor:${data.action}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
-        const other: Player = player === "p1" ? "p2" : "p1";
-        io.to(room.playerMap[other]).emit("flor_called", { roomCode: room.code,
-          action: data.action, bet: room.state.florBet,
-        });
+        announceOneVsOneFlor(io, room, before, false);
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
     }));
@@ -3286,6 +3300,37 @@ function announceTeamGameStarted(io: Server, room: TeamRoomData) {
   setTimeout(() => emitTeamGameState(io, room), 150);
 }
 
+// ── Flor cantada (1×1) ──
+// A flor que ficou pendente vai para o adversário. A que valeu na hora (o outro lado não tem flor) já está no
+// placar: todos recebem o resultado, e a partida acaba se ela fechou a meta.
+function announceOneVsOneFlor(io: Server, room: RoomData, before: { p1: number; p2: number }, envidoCancelled: boolean) {
+  const state = room.state!;
+  const caller = state.florCaller!;
+  if (state.phase === "flor_neg") {
+    io.to(room.playerMap[state.turn]).emit("flor_called", { roomCode: room.code,
+      action: state.florChain[state.florChain.length - 1], bet: state.florBet, callerName: room.nameMap[caller],
+      ...(envidoCancelled && { envidoCancelled: true }),
+    });
+    return;
+  }
+  io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, direct: true,
+    winnerName: room.nameMap[caller], points: state.score[caller] - before[caller],
+    ...(envidoCancelled && { envidoCancelled: true }),
+  });
+  if (state.phase === "game_over" && state.winner) finishOnlineGame(io, room, state.winner);
+}
+
+// ── Flor cantada (equipes) ──
+function announceTeamFlor(io: Server, room: TeamRoomData, state: TeamGameState, before: Record<Team, number>, envidoCancelled: boolean): () => void {
+  const caller = state.florCaller!;
+  const callerName = room.participants.get(caller)?.userName;
+  if (state.phase === "flor_neg") {
+    return () => { for (const responder of teamFlorResponders(state)) emitTeamToPlayer(io, room, responder, "flor_called", { action: state.florChain[state.florChain.length - 1], bet: state.florBet, callerName, ...(envidoCancelled && { envidoCancelled: true }) }); };
+  }
+  const team = state.teams[caller];
+  return () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, direct: true, winnerName: `Equipe ${team}`, points: state.score[team] - before[team], teamGame: true, ...(envidoCancelled && { envidoCancelled: true, callerName }) });
+}
+
 // ── Helper: compute which actions a player can take ──
 function computeCanActions(state: GameState, player: Player) {
   const isPlaying = state.phase === 'playing';
@@ -3295,7 +3340,8 @@ function computeCanActions(state: GameState, player: Player) {
     state.lastTrucoCaller !== player;
   const canBidBeforeFirstCard = isPlaying && isMyTurn &&
     !state.envidoResolved && isBeforeFirstCard(state);
-  const canEnvido = canBidBeforeFirstCard && !state.hasFlor.p1 && !state.hasFlor.p2;
+  // Só a própria flor tira o Envido: a flor do adversário não pode aparecer pelo botão (privacidade).
+  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player];
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   return { canTruco, canEnvido, canFlor };
 }

@@ -12,8 +12,10 @@ import {
 
 // Regras da casa (W9): envido 2; envido-envido 4; real envido direto 3; real envido depois de um ou dois
 // envidos 5 (valor final); falta envido ganha a partida. Flor 3; contra flor 6; contra flor e o resto ganha
-// a partida; flor de um lado só fica com quem tem flor. Não quero: quem recusa perde o que estava aceito
-// antes do último aumento. "WIN" = quem vence a aposta fecha a partida exatamente na meta.
+// a partida; flor de um lado só vale 3 na hora (sem Quero nem Não quero); com flor dos dois lados, a flor
+// não se recusa: Quero, Contra-Flor ou Contra-Flor e o Resto direto (W9, 06/12). Não quero: quem recusa perde
+// o que valia antes do último aumento. "WIN" = quem vence a aposta fecha a partida exatamente na meta.
+// Recusada "null": não se pode recusar.
 
 const WIN = "WIN" as const;
 type Value = number | typeof WIN;
@@ -32,9 +34,10 @@ const ENVIDO: Array<[string[], Value, number]> = [
   [["envido", "envido2", "real_envido", "falta_envido"], WIN, 5],
 ];
 
-const FLOR: Array<[string[], Value, number]> = [
-  [["flor"], 3, 3],
+const FLOR: Array<[string[], Value, number | null]> = [
+  [["flor"], 3, null],
   [["flor", "contra_flor"], 6, 3],
+  [["flor", "contra_flor_resto"], WIN, 3],
   [["flor", "contra_flor", "contra_flor_resto"], WIN, 6],
 ];
 
@@ -48,7 +51,7 @@ describe("regras da casa: tabelas", () => {
 
   it.each(FLOR)("flor %j: aceita %s, recusada %i", (chain, accepted, refused) => {
     expect(getFlorBet(chain)).toBe(accepted === WIN ? -1 : accepted);
-    expect(getFlorRefusalPoints(chain)).toBe(refused);
+    if (refused !== null) expect(getFlorRefusalPoints(chain)).toBe(refused);
   });
 
   it("ordem dos cantos", () => {
@@ -58,7 +61,8 @@ describe("regras da casa: tabelas", () => {
     expect(nextEnvidoActions(["real_envido"])).toEqual(["falta_envido"]);
     expect(nextEnvidoActions(["falta_envido"])).toEqual([]);
     expect(nextFlorActions([])).toEqual(["flor"]);
-    expect(nextFlorActions(["flor"])).toEqual(["contra_flor"]);
+    expect(nextFlorActions(["flor"])).toEqual(["contra_flor", "contra_flor_resto"]);
+    expect(nextFlorActions(["flor", "contra_flor_resto"])).toEqual([]);
     expect(nextFlorActions(["flor", "contra_flor"])).toEqual(["contra_flor_resto"]);
     expect(nextFlorActions(["flor", "contra_flor", "contra_flor_resto"])).toEqual([]);
     expect(nextFlorActions(["contra_flor"])).toEqual([]);
@@ -130,6 +134,10 @@ describe("regras da casa: 1x1 online", () => {
         let s = hand1v1(start, { p1: true, p2: true });
         for (const action of chain) s = callFlor(s, s.turn, action);
         const caller = s.florCaller!;
+        if (refused === null) {
+          expect(() => refuseFlor(s, s.turn)).toThrow();
+          return;
+        }
         const result = refuseFlor(s, s.turn);
         expect(result.state.score[caller]).toBe(s.score[caller] + refused);
         expect(() => callFlor(result.state, result.state.turn, "flor")).toThrow();
@@ -137,12 +145,17 @@ describe("regras da casa: 1x1 online", () => {
     }
   }
 
-  it("flor de um lado só fica com quem tem flor, mesmo com envido maior do outro lado", () => {
-    let s: GameState = { ...hand1v1([0, 0], { p1: true, p2: false }), envidoPoints: { p1: 21, p2: 33 } };
-    s = callFlor(s, "p1", "flor");
-    const result = acceptFlor(s, "p2");
-    expect(result.florWinner).toBe("p1");
-    expect(result.points).toBe(3);
+  it("flor de um lado só vale 3 na hora, sem resposta, mesmo com envido maior do outro lado", () => {
+    for (const start of STARTS) {
+      const s: GameState = { ...hand1v1(start, { p1: true, p2: false }), envidoPoints: { p1: 21, p2: 33 } };
+      const flor = callFlor(s, "p1", "flor");
+      expect(flor.phase).toBe("playing");
+      expect(flor.envidoResolved).toBe(true);
+      expect(flor.score).toEqual({ p1: start[0] + 3, p2: start[1] });
+      expect(flor.turn).toBe(flor.handMano);
+      expect(() => acceptFlor(flor, "p2")).toThrow();
+      expect(() => refuseFlor(flor, "p2")).toThrow();
+    }
   });
 
   it("cantos fora de ordem são recusados", () => {
@@ -159,9 +172,14 @@ describe("regras da casa: 1x1 online", () => {
     expect(() => callFlor(f, "p1", "contra_flor")).toThrow();
     const flor = callFlor(f, "p1", "flor");
     expect(() => callFlor(flor, "p2", "flor")).toThrow();
-    expect(() => callFlor(flor, "p2", "contra_flor_resto")).toThrow();
+    expect(() => callFlor(flor, "p1", "contra_flor")).toThrow(); // quem cantou não sobe a própria flor
     const resto = callFlor(callFlor(flor, "p2", "contra_flor"), "p1", "contra_flor_resto");
     expect(() => callFlor(resto, "p2", "contra_flor")).toThrow();
+    // A Contra-Flor e o Resto pode vir direto, em resposta à flor; depois dela, nada.
+    const direct = callFlor(flor, "p2", "contra_flor_resto");
+    expect(direct).toMatchObject({ phase: "flor_neg", florCaller: "p2", turn: "p1", florBet: direct.target });
+    expect(() => callFlor(direct, "p1", "contra_flor")).toThrow();
+    expect(() => callFlor(direct, "p1", "contra_flor_resto")).toThrow();
   });
 });
 
@@ -232,6 +250,10 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
       it(`flor ${chain.join("+")} recusada, placar ${start.join("x")}`, () => {
         let s = playFlor(table(start, ["A", "B"]), chain);
         const team = s.teams[s.florCaller!];
+        if (refused === null) {
+          expect(() => refuseTeamFlor(s, s.turn)).toThrow();
+          return;
+        }
         const result = refuseTeamFlor(s, s.turn);
         expect(result.state.score[team]).toBe(s.score[team] + refused);
         expect(result.state.envidoResolved).toBe(true);
@@ -252,24 +274,31 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     return state;
   }
 
-  it("flor de uma equipe só fica com ela, mesmo com envido maior do outro lado", () => {
-    let s = table([0, 0], ["A"]);
-    const singer = s.playerOrder.find(p => s.hasFlor[p])!;
-    for (const p of s.playerOrder) s.envidoPoints[p] = p === singer ? 21 : 33;
-    s = callTeamFlor({ ...s, turn: singer }, singer, "flor");
-    const result = acceptTeamFlor(s, s.turn);
-    expect(result.florWinner).toBe("A");
-    expect(result.points).toBe(3);
+  it("flor de uma equipe só vale 3 na hora, sem resposta, mesmo com envido maior do outro lado", () => {
+    for (const start of STARTS) {
+      const s = table(start, ["A"]);
+      const singer = s.playerOrder.find(p => s.hasFlor[p])!;
+      for (const p of s.playerOrder) s.envidoPoints[p] = p === singer ? 21 : 33;
+      const flor = callTeamFlor({ ...s, turn: singer }, singer, "flor");
+      expect(flor.phase).toBe("playing");
+      expect(flor.score).toEqual({ A: start[0] + 3, B: start[1] });
+      for (const p of s.playerOrder.filter(p => s.teams[p] === "B")) {
+        expect(() => acceptTeamFlor(flor, p)).toThrow();
+        expect(() => refuseTeamFlor(flor, p)).toThrow();
+      }
+    }
   });
 
   it("flor não pontua duas vezes na mesma mão", () => {
-    let s = table([0, 0], ["A"]);
+    const s = table([0, 0], ["A"]);
     const singer = s.playerOrder.find(p => s.hasFlor[p])!;
-    s = callTeamFlor({ ...s, turn: singer }, singer, "flor");
-    const accepted = acceptTeamFlor(s, s.turn).state;
-    expect(() => callTeamFlor({ ...accepted, turn: singer }, singer, "flor")).toThrow();
-    const refused = refuseTeamFlor(s, s.turn).state;
-    expect(() => callTeamFlor({ ...refused, turn: singer }, singer, "flor")).toThrow();
+    const direct = callTeamFlor({ ...s, turn: singer }, singer, "flor");
+    expect(() => callTeamFlor({ ...direct, turn: singer }, singer, "flor")).toThrow();
+    const both = table([0, 0], ["A", "B"]);
+    const a = both.playerOrder.find(p => both.hasFlor[p] && both.teams[p] === "A")!;
+    const pending = callTeamFlor({ ...both, turn: a }, a, "flor");
+    const accepted = acceptTeamFlor(pending, pending.turn).state;
+    expect(() => callTeamFlor({ ...accepted, turn: a }, a, "flor")).toThrow();
   });
 
   it("cantos de flor fora de ordem são recusados", () => {
@@ -281,8 +310,11 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     expect(() => callTeamFlor(start, a, "inventado")).toThrow();
     const flor = callTeamFlor(start, a, "flor");
     expect(() => callTeamFlor(flor, b, "flor")).toThrow();
-    expect(() => callTeamFlor(flor, b, "contra_flor_resto")).toThrow();
     expect(() => callTeamFlor(flor, b, "inventado")).toThrow();
+    // A Contra-Flor e o Resto pode vir direto, em resposta à flor; depois dela, nada.
+    const direct = callTeamFlor(flor, b, "contra_flor_resto");
+    expect(() => callTeamFlor(direct, a, "contra_flor")).toThrow();
+    expect(() => callTeamFlor(direct, a, "contra_flor_resto")).toThrow();
     const contra = callTeamFlor(flor, b, "contra_flor");
     expect(() => callTeamFlor(contra, a, "contra_flor")).toThrow();
     expect(() => callTeamFlor(contra, a, "flor")).toThrow();
@@ -322,13 +354,12 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     expect(teamFlorResponders(result.state)).toEqual([]);
   });
 
-  it("sem flor do outro lado, a resposta continua com o primeiro adversário", () => {
+  it("sem flor do outro lado, ninguém responde: a flor vale 3 e a vez volta ao mão", () => {
     const s = table([0, 0]);
     s.hasFlor.p1 = true;
     const flor = callTeamFlor({ ...s, turn: "p1" }, "p1", "flor");
-    expect(flor.turn).toBe("p2");
-    const result = acceptTeamFlor(flor, flor.turn);
-    expect(result).toMatchObject({ florWinner: "A", points: 3 });
+    expect(flor).toMatchObject({ phase: "playing", score: { A: 3, B: 0 }, turn: flor.handMano });
+    expect(teamFlorResponders(flor)).toEqual([]);
   });
 
   it("a equipe de quem cantou vê exatamente o mesmo, tenha a flor o primeiro adversário ou o parceiro dele", () => {
