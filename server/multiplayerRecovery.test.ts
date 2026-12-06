@@ -69,6 +69,12 @@ describe("multiplayer recovery client contract", () => {
     const walkoverHandler = server.slice(walkoverStart, server.indexOf("async function endOnlineGame", walkoverStart));
     expect(walkoverStart).toBeGreaterThan(-1);
     expect(walkoverHandler).toContain('player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt');
-    expect(walkoverHandler).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
+    // Rodada 5 (P2-23-24): a decisão "a marca gravada prova uma volta depois da queda?" saiu do armWalkover
+    // para server/returnMark.ts (testada com milissegundos escolhidos em returnMark.test.ts). O armWalkover a
+    // chama com a marca lida do banco e o instante da queda, e a regra do segundo continua conferida aqui.
+    expect(walkoverHandler).toContain("returnCancelsWalkover({");
+    expect(walkoverHandler).toContain("disconnectedAt,");
+    const returnMark = readFileSync(resolve(process.cwd(), "server/returnMark.ts"), "utf8");
+    expect(returnMark).toContain("Math.floor(disconnectedAt / 1_000) * 1_000");
   });
 });
