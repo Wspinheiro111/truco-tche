@@ -6364,12 +6364,16 @@ function restorePendingOnlineNegotiation(state) {
     if (!document.getElementById('m-online-envido')) showOnlineEnvidoModal(envido, state);
   }
   if (state.phase === 'flor_neg') {
-    // Com o estado que acabou de chegar: o painel aberto de antes fica só se mostrar os mesmos aumentos.
-    showOnlineFlorModal({
+    // Com o estado que acabou de chegar, como no Envido: o painel aberto de antes fica só se mostrar o
+    // mesmo canto e os mesmos aumentos; se não, dá lugar ao atual.
+    const flor = {
       action: (state.florChain || []).slice(-1)[0] || 'flor',
       bet: state.florBet,
       callerName: callerName(state.florCaller),
-    }, state);
+    };
+    const open = document.getElementById('m-online-flor');
+    if (open && !onlineFlorPanelCurrent(open, flor, state)) open.remove();
+    if (!document.getElementById('m-online-flor')) showOnlineFlorModal(flor, state);
   }
 }
 
@@ -9457,20 +9461,30 @@ function onlineEnvidoLineFor(reveal, data, youLeft) {
   return same ? reveal.text : '';
 }
 
+// O aumento da Flor que este jogador pode cantar: só quem tem flor sobe, e só para o próximo canto.
+function onlineFlorRaise(action, state) {
+  const hasFlor = state?.hasFlor?.[state?.myRole];
+  return hasFlor && action === 'flor' ? { event: 'call_flor', action: 'contra_flor', label: 'Contra-Flor' } :
+    hasFlor && action === 'contra_flor' ? { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
+}
+
+// O painel da Flor aberto ainda é o da negociação atual: mesmo canto e mesmos aumentos para este jogador.
+function onlineFlorPanelCurrent(open, data, state) {
+  const raise = onlineFlorRaise(data.action, state);
+  return open.dataset.action === data.action && (open.dataset.raises || '') === (raise ? raise.action : '');
+}
+
 // O estado vem explícito na volta à mesa (o sioGameState ainda é o de antes da queda), como no Envido.
 function showOnlineFlorModal(data, state = sioGameState) {
   const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
-  const hasFlor = state?.hasFlor?.[state.myRole];
-  const raise = hasFlor && data.action === 'flor' ? { event: 'call_flor', action: 'contra_flor', label: 'Contra-Flor' } :
-    hasFlor && data.action === 'contra_flor' ? { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
+  const raise = onlineFlorRaise(data.action, state);
   // Um painel aberto com o mesmo canto, mas sem o aumento que este jogador pode fazer (ou com um que
   // ele não pode), dá lugar ao atual.
-  const raises = raise ? raise.action : '';
   const open = document.getElementById('m-online-flor');
-  if (open && open.dataset.action === data.action && (open.dataset.raises || '') !== raises) open.remove();
+  if (open && open.dataset.action === data.action && !onlineFlorPanelCurrent(open, data, state)) open.remove();
   showOnlineSideBid('flor', title, data, raise ? [raise] : []);
   const shown = document.getElementById('m-online-flor');
-  if (shown) shown.dataset.raises = raises;
+  if (shown) shown.dataset.raises = raise ? raise.action : '';
 }
 
 function showOnlineSideBid(kind, title, data, raises = [], envido = null) {
