@@ -86,4 +86,88 @@ describe("ícones gaúchos", () => {
     expect(RUNTIME).not.toMatch(/av\.textContent\s*=\s*TT_G\.char\.av/);
     expect(RUNTIME).not.toContain('<span class="cc-av">${ch.av}</span>');
   });
+
+  describe("rodada 3: o nome do ícone sai só do catálogo", () => {
+    const IMG = /^<img class="tt-av-ico" src="\/icones\/([a-z]+)\.svg" alt="" aria-hidden="true" draggable="false">$/;
+    const icoOf = (html: string) => html.match(IMG)?.[1];
+
+    it("os 8 personagens resolvem pelo objeto, pelo id e pelo emoji", () => {
+      const { charAvatarHTML } = helperContext();
+      for (const ch of CHARS) {
+        expect(icoOf(charAvatarHTML(ch)), ch.id).toBe(ch.ico);
+        expect(icoOf(charAvatarHTML({ id: ch.id })), ch.id).toBe(ch.ico);
+        expect(icoOf(charAvatarHTML(ch.av)), ch.id).toBe(ch.ico);
+      }
+    });
+
+    it("o Curupira antigo vira Pescador pelo id e pelo emoji", () => {
+      const { charAvatarHTML } = helperContext();
+      expect(icoOf(charAvatarHTML({ id: "curupira", av: "🌿" }))).toBe("pescador");
+      expect(icoOf(charAvatarHTML({ id: "curupira" }))).toBe("pescador");
+      expect(icoOf(charAvatarHTML({ av: "🌿" }))).toBe("pescador");
+      expect(icoOf(charAvatarHTML("🌿"))).toBe("pescador");
+    });
+
+    it("id desconhecido com ico arbitrário não injeta nada", () => {
+      const { charAvatarHTML } = helperContext();
+      const evil = 'x" onerror="alert(1)';
+      expect(charAvatarHTML({ id: "nao-existe", ico: evil })).toBe("");
+      expect(charAvatarHTML({ id: "nao-existe", ico: evil, av: "<i>" })).toBe("&lt;i&gt;");
+      expect(charAvatarHTML({ id: "nao-existe", ico: "gauderio" })).toBe("");
+      for (const html of [
+        charAvatarHTML({ id: "nao-existe", ico: evil }),
+        charAvatarHTML({ ico: evil, av: "🤠" }),
+        charAvatarHTML({ id: "gaucho", ico: evil }),
+      ]) {
+        expect(html).not.toContain("onerror");
+        expect(html).not.toContain("alert");
+      }
+      // id do catálogo manda: o ico de fora é ignorado
+      expect(icoOf(charAvatarHTML({ id: CHARS[0].id, ico: evil }))).toBe(CHARS[0].ico);
+    });
+
+    it("objeto desconhecido com emoji válido resolve pelo emoji", () => {
+      const { charAvatarHTML } = helperContext();
+      expect(icoOf(charAvatarHTML({ id: "nao-existe", av: "🧓", ico: "x" }))).toBe("missioneiro");
+      expect(icoOf(charAvatarHTML({ av: "🏇" }))).toBe("pampeano");
+    });
+
+    it("nomes de propriedades do protótipo ficam como texto", () => {
+      const { charAvatarHTML } = helperContext();
+      for (const name of ["constructor", "__proto__", "toString", "hasOwnProperty", "valueOf"]) {
+        expect(charAvatarHTML(name)).toBe(name);
+        expect(charAvatarHTML({ id: name, av: name })).toBe(name);
+      }
+    });
+
+    it("HTML desconhecido segue escapado", () => {
+      const { charAvatarHTML } = helperContext();
+      expect(charAvatarHTML('<img src=x onerror="alert(1)">')).toBe("&lt;img src=x onerror=&quot;alert(1)&quot;&gt;");
+      expect(charAvatarHTML({ id: "?", av: "<script>x</script>" })).toBe("&lt;script&gt;x&lt;/script&gt;");
+      expect(charAvatarHTML(null, "<b>")).toBe("&lt;b&gt;");
+    });
+
+    it("histórico, replay e retomada seguem desenhando o ícone", () => {
+      const { charAvatarHTML } = helperContext();
+      // histórico salvo guarda só o emoji (charAv), inclusive o antigo do Curupira
+      expect(icoOf(charAvatarHTML("🤠"))).toBe("gauderio");
+      expect(icoOf(charAvatarHTML("🌿"))).toBe("pescador");
+      expect(charAvatarHTML("🌐")).toBe("🌐"); // partida online
+      // replay e retomada guardam o personagem serializado, sem o campo ico
+      const salvo = JSON.parse(JSON.stringify({ ...CHARS[3], ico: undefined }));
+      expect(salvo.ico).toBeUndefined();
+      expect(icoOf(charAvatarHTML(salvo))).toBe("missioneiro");
+      const curupiraSalvo = { id: "curupira", name: "Curupira", av: "🌿", loc: "Litoral Gaúcho" };
+      expect(icoOf(charAvatarHTML(curupiraSalvo))).toBe("pescador");
+      // o caminho de retomada (linha do checkSavedGame) usa o CHARS quando acha o id
+      expect(RUNTIME).toContain("const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;");
+      expect(RUNTIME).toContain("_replayData.char ? charAvatarHTML(_replayData.char) : ''");
+      expect(RUNTIME).toContain("${charAvatarHTML(e.charAv)}");
+    });
+
+    it("o runtime não consulta mais tabela de alias por colchete nem confia em .ico de fora", () => {
+      expect(RUNTIME).not.toContain("TT_AV_LEGADO");
+      expect(RUNTIME).not.toMatch(/chOrAv\.ico/);
+    });
+  });
 });

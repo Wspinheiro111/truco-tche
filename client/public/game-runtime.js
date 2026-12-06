@@ -7056,16 +7056,20 @@ function escapeRoomText(value) {
 // Ícones gaúchos dos personagens (SVG desenhados à mão em /icones).
 // O campo `av` segue sendo o emoji salvo no histórico e mandado ao servidor;
 // aqui ele só vira imagem na hora de desenhar. 🌿 era o avatar do antigo Curupira.
-var TT_AV_LEGADO = { '🌿': 'pescador' };
+// O nome do SVG sai só do catálogo CHARS (pelo id ou pelo emoji salvo) ou do
+// emoji antigo do Curupira. Nada que venha de fora escolhe o arquivo.
 function charIconName(chOrAv) {
   if (!chOrAv) return '';
   if (typeof chOrAv === 'object') {
     var byId = CHARS.find(function(c) { return c.id === chOrAv.id; });
-    return (byId && byId.ico) || chOrAv.ico || charIconName(chOrAv.av);
+    if (byId) return byId.ico;
+    return typeof chOrAv.av === 'string' ? charIconName(chOrAv.av) : '';
   }
   var value = String(chOrAv);
   var byAv = CHARS.find(function(c) { return c.av === value; });
-  return (byAv && byAv.ico) || TT_AV_LEGADO[value] || '';
+  if (byAv) return byAv.ico;
+  if (value === '🌿') return 'pescador';
+  return '';
 }
 function charAvatarHTML(chOrAv, fallback) {
   var ico = charIconName(chOrAv);
