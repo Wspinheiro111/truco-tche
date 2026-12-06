@@ -15,10 +15,12 @@ const server = readFileSync(resolve(process.cwd(), "server/socketServer.ts"), "u
 describe("admissão da fila da sala: só o que o jogador pede pode ser recusado", () => {
   it("exatamente três pontos usam essential: false (ações da sala, reconexão e sincronização); as tarefas internas não", () => {
     const marked = Array.from(server.matchAll(/\{[^{}]*essential: false[^{}]*\}/g)).map(match => match[0].replace(/\s+/g, " "));
+    // Rodada 5 do PR #23 (P2-23-26): os mesmos três pontos, agora também com o dono (o usuário autenticado), para a cota
+    // por usuário valer; a reconexão e a sincronização usam a faixa de recuperação. Nenhum ponto saiu nem entrou.
     expect(marked).toEqual([
-      "{ label, essential: false }",
-      '{ label: "reconnect_game", essential: false }',
-      '{ label: "sync_game_state", essential: false }',
+      "{ label, essential: false, owner }",
+      '{ label: "reconnect_game", essential: false, owner: userId, lane: "recovery" }',
+      '{ label: "sync_game_state", essential: false, owner: user.userId, lane: "recovery" }',
     ]);
   });
 });
