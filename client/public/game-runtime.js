@@ -822,7 +822,7 @@ function deal(){
   const thisMano=TT_G.mano;
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
+    target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
@@ -1131,7 +1131,8 @@ function endGame(winner){
     '<div class="go-rw"><div class="go-rv">🪙+'+coinsG+'</div><div class="go-rl">Moedas</div></div>'+
     '<div class="go-rw"><div class="go-rv">'+TT_P.streak+'v</div><div class="go-rl">Sequência</div></div>'+
     '<div class="go-rw"><div class="go-rv">'+newElo+'</div><div class="go-rl">ELO '+(newElo-myElo>=0?'+':'')+(newElo-myElo)+'</div></div>';
-  setTimeout(()=>modal.classList.remove('hidden'),500);
+  // Se a mão final terminou com uma mostra de cartas (correr), a tela de fim espera por ela.
+  setTimeout(()=>modal.classList.remove('hidden'),500+(Number(TT_G._revealWait)||0));
   // Achievements check
   setTimeout(()=>checkAchievements(),800);
   // Supabase sync
@@ -1684,7 +1685,7 @@ function humanFlor(action){
   if(pending)closeModal('m-truco');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
   let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
-  TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
+  TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).hu=true;TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
   addHist(`Você cantou Flor!`);SFX.flor();
   renderSideBtns();bubbleSay('',true);guardedTimeout(aiRespondFlor,1500);
 }
@@ -1699,8 +1700,10 @@ function humanFold(){
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
+  // A mostra das cartas acontece também na última mão: a tela de fim espera por ela (TT_G._revealWait).
+  const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
   renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
-  guardedTimeout(deal,playMachineFoldReveal('hu'));
+  guardedTimeout(deal,revealWait);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1740,8 +1743,9 @@ function refuseTruco(){
   TT_G.score[winner]+=pts;
   addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
   toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
+  const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
   renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
-  guardedTimeout(deal,playMachineFoldReveal('hu'));
+  guardedTimeout(deal,revealWait);
 }
 
 function humanRaiseTruco(lvl){
@@ -2106,8 +2110,9 @@ function aiRespondTruco(){
     TT_G._handEnding=true;
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
+    const revealWait=playMachineFoldReveal('ai');TT_G._revealWait=revealWait;
     renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
-    guardedTimeout(deal,playMachineFoldReveal('ai'));
+    guardedTimeout(deal,revealWait);
   }
 }
 
@@ -2151,7 +2156,7 @@ function aiRespondEnvido(){
 function aiCallFlor(){
   markAction('flor-ia');
   const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
-  TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';TT_G.turn='hu';TT_G.phase='flor_neg';
+  TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
   showFlorChallenge();
 }
@@ -2163,7 +2168,7 @@ function aiRespondFlor(){
   bubbleSay(slang());closeModal('m-flor');
   if(TT_G.hFlor.ai){
     if(TT_G.envPts.ai>34&&Math.random()<.4){
-      TT_G.florChain.push('contra_flor');TT_G.flBet=6;TT_G.florChal='ai';TT_G.turn='hu';
+      TT_G.florChain.push('contra_flor');TT_G.flBet=6;TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';
       addHist(`${escapeRoomText(TT_G.char.name)} chamou Contra-Flor!`);SFX.flor();showFlorChallenge();
     }else{resolveFlor(true);}
   }else{resolveFlor(false);}
@@ -9361,14 +9366,9 @@ function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
 // A Flor vale como resposta ao Truco e ao Envido do adversário. O servidor diz (1×1) se quem tem
 // a vez pode responder com ela; nas equipes a conta sai do estado da equipe.
 function onlineCanAnswerFlor(state) {
-  if (!state) return false;
-  if (!state.isTeamGame) return state.canFlorAnswer === true;
-  return (state.phase === 'truco_neg' || state.phase === 'envido_neg')
-    && state.turn === state.myRole
-    && Boolean(state.hasFlor && state.hasFlor[state.myRole])
-    && !state.envidoResolved
-    && !Object.values(state.playedFirst || {}).some(Boolean)
-    && !(state.florChain || []).length;
+  // O servidor decide (1×1 e equipes, mesma regra do motor): nas equipes qualquer integrante que responde e
+  // tem Flor vê o botão. O cliente não refaz a conta com o assento, que a mesa normaliza para p1.
+  return Boolean(state) && state.canFlorAnswer === true;
 }
 
 function answerOnlineWithFlor(modalId) {
@@ -9521,7 +9521,9 @@ function showOnlineFoldReveal(data) {
 function machineFoldReveal(folder) {
   const dealt = (TT_G.dealt && TT_G.dealt[folder]) || (folder === 'hu' ? TT_G.pHand : TT_G.aiHand);
   const left = (folder === 'hu' ? TT_G.pHand : TT_G.aiHand).length;
-  if (TT_G.florChal === folder && TT_G.hFlor[folder] && dealt.length) return { kind: 'flor', points: calcEnvido(dealt).pts, cards: dealt };
+  // Quem cantou Flor ou subiu a Contra-Flor nesta mão (florSung guarda os dois; florChal é só o último).
+  const sang = Boolean(TT_G.florSung && TT_G.florSung[folder]) || TT_G.florChal === folder;
+  if (sang && TT_G.hFlor[folder] && dealt.length) return { kind: 'flor', points: calcEnvido(dealt).pts, cards: dealt };
   if (TT_G.envWinner === folder && dealt.length) return { kind: 'envido', points: calcEnvido(dealt).pts, cards: envidoCards(dealt) };
   return { kind: 'deck', count: left };
 }
@@ -9706,7 +9708,13 @@ function closeOnlineModal(id) {
   if (el && id === 'm-online-truco' && sioGameState) renderOnlineGame(sioGameState);
 }
 
-function showOnlineGameOver(isWin, data, youLeft = false) {
+function showOnlineGameOver(isWin, data, youLeft = false, waited = 0) {
+  // Quando a desistência entrega o último ponto, a mostra das cartas acontece antes da tela de fim
+  // (o resultado é o mesmo; só espera a mostra sair da tela, no máximo 4 s).
+  if (document.getElementById('fold-reveal') && waited < 4000) {
+    setTimeout(() => showOnlineGameOver(isWin, data, youLeft, waited + 200), 200);
+    return;
+  }
   closeOnlineModal('m-online-gameover');
   closeOnlineModal('m-online-envido-result');
   // Quando o Envido (em geral o Falta Envido) fecha a partida, os pontos dos dois aparecem

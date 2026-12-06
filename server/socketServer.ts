@@ -1856,9 +1856,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!player) return cb?.({ error: "Not in game" });
       try {
         const result = refuseTruco(room.state, player);
-        room.state = result.state;
-        if (!await persistAndEmitGameState(io, room, "refuse_truco")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const reveal = foldReveal(result.state, player);
+        room.state = result.gameWinner ? result.state : { ...result.state, nextHandNotBefore: Date.now() + foldRevealDelayMs(reveal) };
+        if (!await persistAndEmitGameState(io, room, "refuse_truco")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("truco_refused", { roomCode: room.code,
           winnerName: room.nameMap[result.handWinner],
           folder: player,
@@ -1867,7 +1867,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) {
           finishOnlineGame(io, room, result.gameWinner);
         } else {
-          scheduleNextHand(io, room, "next_hand:refuse_truco", foldRevealDelayMs(reveal));
+          scheduleNextHand(io, room, "next_hand:refuse_truco");
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
@@ -2013,9 +2013,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!player) return cb?.({ error: "Not in game" });
       try {
         const result = fold(room.state, player);
-        room.state = handEndedByFold(result);
-        if (!await persistAndEmitGameState(io, room, "fold_hand")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const reveal = foldReveal(result.state, player);
+        room.state = handEndedByFold(result, reveal);
+        if (!await persistAndEmitGameState(io, room, "fold_hand")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         io.to(room.code).emit("player_folded", { roomCode: room.code,
           folderName: room.nameMap[player],
           winnerName: room.nameMap[result.handWinner],
@@ -2025,7 +2025,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (result.gameWinner) {
           finishOnlineGame(io, room, result.gameWinner);
         } else {
-          scheduleNextHand(io, room, "next_hand:fold_hand", foldRevealDelayMs(reveal));
+          scheduleNextHand(io, room, "next_hand:fold_hand");
         }
         cb?.({ ok: true });
       } catch (e) { throw asSocketError(e); }
@@ -3368,7 +3368,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     const timeoutReveal = foldReveal(result.state, currentPlayer);
     const versionRead = room.snapshotVersion;
     room.adopted = null;
-    room.state = handEndedByFold(result);
+    room.state = handEndedByFold(result, timeoutReveal);
     const announceTimeout = () => {
       // Notify both players about the timeout
       io.to(room.code).emit("turn_timeout", { roomCode: room.code,
@@ -3402,7 +3402,7 @@ function startTurnTimer(io: Server, room: RoomData) {
     if (result.gameWinner) {
       finishOnlineGame(io, room, result.gameWinner);
     } else {
-      scheduleNextHand(io, room, "next_hand:turn_timeout", foldRevealDelayMs(timeoutReveal));
+      scheduleNextHand(io, room, "next_hand:turn_timeout");
     }
   }, { label: "turn_timeout" })), remainingMs);
 }
@@ -3430,8 +3430,12 @@ async function persistAndEmitGameState(io: Server, room: RoomData, eventId: stri
  * depois da última carta ou do truco recusado, para a próxima mão ser distribuída uma
  * vez só, pela tarefa `next_hand`.
  */
-function handEndedByFold(result: { state: GameState; gameWinner?: Player }): GameState {
-  return result.gameWinner ? result.state : { ...result.state, phase: "between_hands" };
+function handEndedByFold(result: { state: GameState; gameWinner?: Player }, reveal?: { kind: string }): GameState {
+  if (result.gameWinner) return result.state;
+  // O prazo para a mostra das cartas vai no snapshot (nextHandNotBefore): qualquer instância ou
+  // recuperação que distribua a próxima mão respeita o mesmo horário absoluto (rodada 2, P2-FLOR-03).
+  const notBefore = reveal ? Date.now() + foldRevealDelayMs(reveal) : null;
+  return { ...result.state, phase: "between_hands", nextHandNotBefore: notBefore };
 }
 
 async function dealNextHand(io: Server, room: RoomData, eventId: string) {
@@ -3442,6 +3446,10 @@ async function dealNextHand(io: Server, room: RoomData, eventId: string) {
   // novo sobre ela; sem isso a partida ficava parada entre as mãos (P2-17-18).
   for (let attempt = 0; attempt < NEXT_HAND_ATTEMPTS; attempt++) {
     if (!room.state || room.state.phase !== "between_hands" || room.gameEnded) return;
+    // Um caminho que chegou antes do prazo gravado (recuperação, outra cópia da sala, tarefa refeita)
+    // espera o horário absoluto em vez de distribuir já.
+    const early = (typeof room.state.nextHandNotBefore === "number" ? room.state.nextHandNotBefore : 0) - Date.now();
+    if (early > 0) return scheduleNextHand(io, room, eventId, early);
     room.state = dealHand(room.state);
     const saved = await persistRoomState(room, eventId);
     if (room.state?.phase === "game_over") return deliverPersistedFinish(io, room);
@@ -3665,14 +3673,21 @@ function foldRevealDelayMs(reveal: { kind: string }): number {
   return reveal.kind === "deck" ? 1500 : FOLD_REVEAL_DELAY_MS;
 }
 
+/** Quanto falta para a próxima mão: o prazo absoluto do snapshot (mostra das cartas) vale em todo caminho. */
+function nextHandDelayMs(state: GameState | null | undefined, delayMs = 1500): number {
+  const notBefore = state?.nextHandNotBefore;
+  return typeof notBefore === "number" ? Math.max(delayMs, notBefore - Date.now()) : delayMs;
+}
+
 function scheduleNextHand(io: Server, room: RoomData, eventId: string, delayMs = 1500) {
   // Uma próxima mão marcada por sala nesta instância. Outra instância pode marcar a dela
   // (as duas cópias veem a mão encerrada): a versão do snapshot deixa só uma distribuir.
   if (room.nextHandTimer || room.gameEnded) return;
+  const wait = nextHandDelayMs(room.state, delayMs);
   room.nextHandTimer = setTimeout(() => {
     room.nextHandTimer = null;
     oneVsOneTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextHand(io, room, eventId), { label: "next_hand" }));
-  }, delayMs);
+  }, wait);
 }
 
 /** Fim da partida 1×1: grava o snapshot final, anuncia e grava o resultado. */

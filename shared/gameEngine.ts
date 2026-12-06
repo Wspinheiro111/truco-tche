@@ -66,6 +66,8 @@ export interface GameState {
   envidoWinner?: Player | null;
   /** As três cartas de cada um quando a mão foi dada: o que se mostra ao correr. Só o servidor guarda. */
   dealtHands?: { p1: Card[]; p2: Card[] };
+  /** Horário (ms) antes do qual a próxima mão não pode ser dada: a mostra das cartas de quem correu. Vai no snapshot. */
+  nextHandNotBefore?: number | null;
   playedFirst: { p1: boolean; p2: boolean };
   winner: Player | null;
   seed: number;
@@ -381,6 +383,7 @@ export function dealHand(state: GameState, deck: Card[] = makeDeckSecure()): Gam
     florSungBy: [],
     envidoWinner: null,
     dealtHands: { p1: [...p1Hand], p2: [...p2Hand] },
+    nextHandNotBefore: null,
     playedFirst: { p1: false, p2: false },
     vira,
     turnStartedAt: Date.now(),

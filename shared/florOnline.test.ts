@@ -11,7 +11,7 @@ import {
 } from "./gameEngine";
 import {
   acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco,
-  createTeamGameState, dealTeamHand, refuseTeamFlor, type TeamGameState,
+  canTeamFlorAnswer, createTeamGameState, dealTeamHand, getTeamPlayerView, refuseTeamFlor, type TeamGameState,
 } from "./teamGameEngine";
 
 const FLOR_P1 = ["1-Copas", "2-Copas", "3-Copas"]; // Flor de 26
@@ -336,5 +336,95 @@ describe("Flor online nas equipes", () => {
     const truco = callTeamTruco(state, "p1");
     expect(() => callTeamFlor(truco, "p4", "flor")).toThrow();
     expect(() => callTeamFlor(truco, "p1", "flor")).toThrow();
+  });
+});
+
+// ── Rodada 2 (P2-FLOR-01 e P3-FLOR-05): quem responde com Flor nas equipes, e o encerramento da Flor disputada ──
+function trios(hands: string[][]): TeamGameState {
+  return dealTeamHand(createTeamGameState("3v3", 5), deckWith(hands));
+}
+
+describe("Flor nas equipes: autorização única (servidor e jogador)", () => {
+  // 2×2: equipe A = p1 e p3; equipe B = p2 e p4. O Truco de p1 pergunta a p2, mas só o companheiro p4 tem Flor.
+  const state2 = () => duplas([SEM_FLOR_1, SEM_FLOR_2, SEM_FLOR_3, FLOR_B]);
+
+  it("2×2: com Flor só no companheiro, é ele quem responde; quem está na vez (sem Flor) não, nem a equipe de quem pediu", () => {
+    const truco = callTeamTruco(state2(), "p1");
+    expect(truco.turn).toBe("p2");
+    expect(canTeamFlorAnswer(truco, "p4")).toBe(true);
+    for (const outro of ["p1", "p2", "p3"] as const) expect(canTeamFlorAnswer(truco, outro)).toBe(false);
+    expect(() => callTeamFlor(truco, "p2", "flor")).toThrow("Flor unavailable");
+    expect(() => callTeamFlor(truco, "p3", "flor")).toThrow("Flor unavailable");
+    const answered = callTeamFlor(truco, "p4", "flor");
+    expect(answered.score).toEqual({ A: 0, B: 3 });
+    expect(answered.phase).toBe("truco_neg");
+    expect(answered.turn).toBe("p2"); // a pergunta do Truco volta a quem estava na vez
+  });
+
+  it("2×2: o jogador recebe o canFlorAnswer pronto (sem refazer a conta com o assento, que a mesa normaliza para p1)", () => {
+    const truco = callTeamTruco(state2(), "p1");
+    expect(getTeamPlayerView(truco, "p4").canFlorAnswer).toBe(true);
+    expect(getTeamPlayerView(truco, "p2").canFlorAnswer).toBe(false);
+    expect(getTeamPlayerView(truco, "p1").canFlorAnswer).toBe(false);
+    const envido = callTeamEnvido(state2(), "p1", "envido");
+    expect(getTeamPlayerView(envido, "p4").canFlorAnswer).toBe(true);
+    // A equipe tem Flor: o Envido não se aceita como Envido, nem na vez de quem não tem Flor.
+    expect(() => acceptTeamEnvido(envido, "p2")).toThrow("Flor has priority over envido");
+    expect(getTeamPlayerView(state2(), "p4").canFlorAnswer).toBe(false); // fora de negociação
+  });
+
+  it("2×2: Flor fora da vez e sem negociação continua recusada", () => {
+    const state = duplas([DUPLAS_FLOR_A, SEM_FLOR_1, FLOR_B.map(id => id.replace("Ouros", "Bastos")), SEM_FLOR_3]);
+    expect(state.turn).toBe("p1");
+    expect(() => callTeamFlor(state, "p3", "flor")).toThrow("Flor unavailable"); // p3 tem Flor mas não está na vez
+    expect(callTeamFlor(state, "p1", "flor").score).toEqual({ A: 3, B: 0 }); // B sem Flor: pontos direto
+  });
+
+  it("3×3: com Flor só em p6 (companheiro), p6 responde ao Truco de p1; p2 e p4 não", () => {
+    const state = trios([SEM_FLOR_1, SEM_FLOR_2, SEM_FLOR_3, ["4-Bastos", "5-Copas", "6-Ouros"], ["10-Copas", "11-Ouros", "12-Bastos"], FLOR_B]);
+    const truco = callTeamTruco(state, "p1");
+    expect(state.teams.p6).toBe("B");
+    expect(canTeamFlorAnswer(truco, "p6")).toBe(true);
+    for (const outro of ["p1", "p2", "p3", "p4", "p5"] as const) expect(canTeamFlorAnswer(truco, outro)).toBe(false);
+    expect(getTeamPlayerView(truco, "p6").canFlorAnswer).toBe(true);
+    expect(() => callTeamFlor(truco, "p2", "flor")).toThrow("Flor unavailable");
+    const answered = callTeamFlor(truco, "p6", "flor");
+    expect(answered.score).toEqual({ A: 0, B: 3 });
+    expect(answered.phase).toBe("truco_neg");
+  });
+
+  it("depois de cantada a Flor ninguém mais responde com Flor (uma só na mão)", () => {
+    const truco = callTeamTruco(state2(), "p1");
+    const answered = callTeamFlor(truco, "p4", "flor");
+    expect(canTeamFlorAnswer(answered, "p4")).toBe(false);
+    expect(() => callTeamFlor(answered, "p4", "flor")).toThrow();
+  });
+});
+
+describe("Flor disputada nas equipes: o Envido da mão fica resolvido (P3-FLOR-05)", () => {
+  const setup = (mode: "2v2" | "3v3") => {
+    const hands = mode === "2v2"
+      ? [DUPLAS_FLOR_A, FLOR_B, SEM_FLOR_2, SEM_FLOR_3]
+      : [DUPLAS_FLOR_A, FLOR_B, SEM_FLOR_2, SEM_FLOR_3, ["10-Copas", "11-Ouros", "12-Bastos"], ["4-Bastos", "5-Copas", "6-Ouros"]];
+    return mode === "2v2" ? duplas(hands) : trios(hands);
+  };
+  it.each(["2v2", "3v3"] as const)("%s: aceitar e recusar a Flor encerram o Envido, e nada de Envido sobra para oferecer", mode => {
+    const asked = callTeamFlor(setup(mode), "p1", "flor");
+    expect(asked.phase).toBe("flor_neg");
+    const accepted = acceptTeamFlor(asked, "p2").state;
+    expect(accepted.envidoResolved).toBe(true);
+    expect(accepted.phase).toBe("playing");
+    expect(() => callTeamEnvido(accepted, accepted.turn, "envido")).toThrow();
+    const refused = refuseTeamFlor(asked, "p2").state;
+    expect(refused.envidoResolved).toBe(true);
+    expect(() => callTeamEnvido(refused, refused.turn, "envido")).toThrow();
+  });
+  it("Flor disputada em resposta ao Truco: o Envido fica resolvido e volta a pergunta do Truco", () => {
+    const truco = callTeamTruco(setup("2v2"), "p1");
+    const asked = callTeamFlor(truco, "p2", "flor");
+    const accepted = acceptTeamFlor(asked, "p1").state;
+    expect(accepted.envidoResolved).toBe(true);
+    expect(accepted.phase).toBe("truco_neg");
+    expect(refuseTeamFlor(asked, "p1").state.envidoResolved).toBe(true);
   });
 });

@@ -869,10 +869,10 @@ describe("última partida", () => {
       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
-        "target", "pHand", "aiHand", "dealt", "envWinner", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
+        "target", "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]); // `dealt` e `envWinner` vêm do PR da Flor online (as cartas dadas e quem ganhou o Envido, só para mostrar ao correr; não mexem no placar). `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
+      ]); // `dealt`, `envWinner` e `florSung` vêm do PR da Flor online (as cartas dadas, quem ganhou o Envido e quem cantou Flor, só para mostrar ao correr; não mexem no placar). `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
@@ -1057,7 +1057,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
-    expect(timerKinds).toEqual({ ArrowFunction: 59, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    expect(timerKinds).toEqual({ ArrowFunction: 60, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    // O 60º Arrow é a espera da tela de fim online pela mostra das cartas (`setTimeout(() => showOnlineGameOver(...), 200)`, rodada 2 do PR da Flor, P3-FLOR-06); não recebe texto nem toca no jogo.
     // Os três a mais que o PR #23 vêm da mostra das cartas de quem corre (`setTimeout(done, …)` em playFoldReveal: três saídas do mesmo remover da tela); nenhum recebe texto nem toca no jogo.
     // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporizadores, as mesmas funções): passaram a ser marcados por guardedTimeout.
     expect(guardWrapperTimers).toBe(1);

@@ -226,8 +226,11 @@ async function run() {
     check("5c. correr do Truco sem Flor nem Envido ganho: cartas ao baralho", refuse?.ok === true && r1?.reveal?.kind === "deck" && r1.reveal.count === 3 && r1.folder === "p2", JSON.stringify(r1?.reveal));
     // a próxima mão só vem depois do intervalo curto (1,5 s) quando é baralho
     const t0 = Date.now();
-    await p1.waitFor(() => p1.state.phase === "playing" && p1.state.score.p1 === 1 && p1.state.table.length === 0, 6000);
-    check("5d. a próxima mão é dada em ~1,5 s (baralho)", Date.now() - t0 < 4000, `${Date.now() - t0} ms ${JSON.stringify({ ph: p1.state.phase, s: p1.state.score, tb: p1.state.table.length, v: p1.state.version })}`);
+    const v0 = p1.state.version;
+    const dealt = await p1.waitFor(() => p1.state.phase === "playing" && p1.state.score.p1 === 1 && p1.state.table.length === 0 && p1.state.version > v0, 6000);
+    const waited5 = Date.now() - t0;
+    // Limites dos dois lados: nem antes do intervalo curto (≥ 1,2 s) nem depois de 4 s.
+    check("5d. a próxima mão é dada em ~1,5 s (baralho)", dealt && waited5 >= 1200 && waited5 < 4000 && p1.state.version > v0, `${waited5} ms ${JSON.stringify({ dealt, ph: p1.state.phase, s: p1.state.score, tb: p1.state.table.length, v: p1.state.version, v0 })}`);
   }
 
   // ── 6. Flor cantada e depois correr do Truco: mostra a Flor, e a próxima mão espera a mostra ──
@@ -246,12 +249,14 @@ async function run() {
     await p1.emit("refuse_truco", {});
     await p2.waitFor(() => p2.count("truco_refused") > 0);
     const r2 = p2.last("truco_refused");
-    const hand = [...(p1.state.myHand || [])];
     check("6a. correr do Truco depois de cantar Flor mostra a Flor", r2?.reveal?.kind === "flor" && r2.reveal.cards.length === 3 && vezDeP2?.ok === true, JSON.stringify(r2?.reveal?.cards?.map((c: any) => c.id)));
-    await p2.waitFor(() => p2.state.phase === "playing" && p2.state.table.length === 0 && p2.state.roundWins.length === 0 && p2.state.score.p1 >= 4, 8000);
+    // Placar certo: p1 fez 3 pela Flor e p2 ganhou 1 pela recusa do Truco (3×1), nunca 4×0.
+    const v0 = p2.state.version;
+    const score6 = JSON.stringify(p2.state.score);
+    check("6a2. placar 3×1 depois da recusa (3 da Flor de p1, 1 do Truco recusado)", p2.state.score.p1 === 3 && p2.state.score.p2 === 1, score6);
+    const dealt = await p2.waitFor(() => p2.state.phase === "playing" && p2.state.table.length === 0 && p2.state.roundWins.length === 0 && p2.state.version > v0, 8000);
     const waited = Date.now() - t0;
-    check("6b. a próxima mão espera a mostra da Flor (≥ 3 s)", waited >= 2800, `${waited} ms`);
-    void hand;
+    check("6b. a próxima mão espera a mostra da Flor (3 s a 5,5 s) e vem com placar 3×1", dealt && waited >= 3000 && waited < 5500 && p2.state.score.p1 === 3 && p2.state.score.p2 === 1, `${waited} ms ${JSON.stringify({ dealt, v0, v: p2.state.version, s: p2.state.score })}`);
   } else check("6. segunda mesa com Flor só do anfitrião", false, "nenhuma mesa sorteada");
 }
 

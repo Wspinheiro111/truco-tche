@@ -85,25 +85,17 @@ function loadHelpers(extra: Record<string, unknown> = {}) {
 
 describe("quem pode responder com Flor (online)", () => {
   const { call } = loadHelpers();
-  it("1×1: vale o que o servidor manda (canFlorAnswer)", () => {
+  it("o servidor decide (1×1 e equipes: mesma regra do motor); o cliente só lê canFlorAnswer", () => {
     expect(call("onlineCanAnswerFlor", { canFlorAnswer: true })).toBe(true);
+    expect(call("onlineCanAnswerFlor", { isTeamGame: true, canFlorAnswer: true })).toBe(true);
+    expect(call("onlineCanAnswerFlor", { isTeamGame: true, canFlorAnswer: false, myRole: "p1", turn: "p1", hasFlor: { p1: true } })).toBe(false);
     expect(call("onlineCanAnswerFlor", { canFlorAnswer: false })).toBe(false);
     expect(call("onlineCanAnswerFlor", {})).toBe(false);
     expect(call("onlineCanAnswerFlor", null)).toBe(false);
   });
-  const team = (extra: Record<string, unknown> = {}) => ({
-    isTeamGame: true, phase: "truco_neg", turn: "p3", myRole: "p3", hasFlor: { p3: true }, envidoResolved: false,
-    playedFirst: {}, florChain: [], ...extra,
-  });
-  it("equipes (2×2 e 3×3): só na vez de quem tem Flor, com Truco ou Envido na mesa, sem Envido resolvido nem Flor já cantada", () => {
-    expect(call("onlineCanAnswerFlor", team())).toBe(true);
-    expect(call("onlineCanAnswerFlor", team({ phase: "envido_neg" }))).toBe(true);
-    expect(call("onlineCanAnswerFlor", team({ phase: "playing" }))).toBe(false);
-    expect(call("onlineCanAnswerFlor", team({ turn: "p1" }))).toBe(false);
-    expect(call("onlineCanAnswerFlor", team({ hasFlor: { p3: false } }))).toBe(false);
-    expect(call("onlineCanAnswerFlor", team({ envidoResolved: true }))).toBe(false);
-    expect(call("onlineCanAnswerFlor", team({ playedFirst: { p3: true } }))).toBe(false);
-    expect(call("onlineCanAnswerFlor", team({ florChain: ["flor"] }))).toBe(false);
+  it("a mesa de equipes mantém canFlorAnswer ao normalizar o assento para p1 (P2-FLOR-01)", () => {
+    expect(runtime).toContain("canFlorAnswer: onlineCanAnswerFlor(state),");
+    expect(runtime).not.toMatch(/state\.turn === state\.myRole\s*\n\s*&& Boolean\(state\.hasFlor/);
   });
 });
 
@@ -241,6 +233,36 @@ describe("contra a máquina: quem corre mostra só o que cantou", () => {
     const none = world({});
     expect(none.call("machineFoldReveal", "ai")).toEqual({ kind: "deck", count: 2 });
   });
+  // P2-FLOR-02: quem cantou Flor ou Contra-Flor na mão mostra a Flor, mesmo que florChal já tenha passado para o outro lado.
+  it("Flor do jogador e Contra-Flor da máquina (florChal = ai): os DOIS mostram a Flor ao correr", () => {
+    const { call } = world({ hFlor: { hu: true, ai: true }, florChal: "ai", florSung: { hu: true, ai: true } });
+    expect(call("machineFoldReveal", "hu")).toMatchObject({ kind: "flor" });
+    expect(call("machineFoldReveal", "ai")).toMatchObject({ kind: "flor" });
+  });
+  it("Flor da máquina e Contra-Flor do jogador (florChal = hu): os DOIS mostram a Flor ao correr", () => {
+    const { call } = world({ hFlor: { hu: true, ai: true }, florChal: "hu", florSung: { hu: true, ai: true } });
+    expect(call("machineFoldReveal", "ai")).toMatchObject({ kind: "flor" });
+    expect(call("machineFoldReveal", "hu")).toMatchObject({ kind: "flor" });
+  });
+  it("tem Flor mas não cantou (florSung falso, florChal nulo): vai ao baralho; quem cantou só ele mostra", () => {
+    const { call } = world({ hFlor: { hu: true, ai: true }, florChal: null, florSung: { hu: false, ai: false } });
+    expect(call("machineFoldReveal", "hu")).toMatchObject({ kind: "deck" });
+    const one = world({ hFlor: { hu: true, ai: true }, florChal: null, florSung: { hu: false, ai: true } });
+    expect(one.call("machineFoldReveal", "ai")).toMatchObject({ kind: "flor" });
+    expect(one.call("machineFoldReveal", "hu")).toMatchObject({ kind: "deck" });
+  });
+  it("a mão nova zera florSung (não vaza de uma mão para a outra)", () => {
+    expect(runtime).toMatch(/florSung:\{hu:false,ai:false\}/);
+  });
+  // P3-FLOR-06: o tempo devolvido por playMachineFoldReveal cobre a mostra (fim de partida espera por ele).
+  it("playMachineFoldReveal devolve pelo menos a duração da mostra (Flor > 1,2 s) e nunca menos de 1,2 s", () => {
+    const { call, dom } = loadHelpers({ TT_G: { dealt: { hu: dealt, ai: dealt }, pHand: [], aiHand: [], hFlor: { hu: true, ai: false }, florChal: "hu", florSung: { hu: true, ai: false }, envWinner: null } });
+    void dom;
+    const flor = call("playMachineFoldReveal", "hu") as number;
+    expect(flor).toBeGreaterThan(2500);
+    const deck = loadHelpers({ TT_G: { dealt: { hu: dealt, ai: dealt }, pHand: [dealt[0]], aiHand: [], hFlor: { hu: false, ai: false }, florChal: null, florSung: { hu: false, ai: false }, envWinner: null } });
+    expect(deck.call("playMachineFoldReveal", "hu") as number).toBeGreaterThanOrEqual(1200);
+  });
 });
 
 describe("ligações no jogo (texto do runtime)", () => {
@@ -254,6 +276,10 @@ describe("ligações no jogo (texto do runtime)", () => {
     // atalho F: vale na vez do jogador e também com a pergunta do Truco aberta
     expect(runtime).toContain("||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;");
     expect(runtime).not.toMatch(/sideBtn\('sb-flor'[^\n]*trucoAnswer/);
-    expect(runtime.match(/guardedTimeout\(deal,playMachineFoldReveal\('(hu|ai)'\)\)/g)?.length).toBe(3);
+    expect(runtime.match(/const revealWait=playMachineFoldReveal\('(hu|ai)'\);TT_G\._revealWait=revealWait;/g)?.length).toBe(3);
+    // última mão: a tela de fim (m-go) espera a mostra; o resultado e a premiação não mudam
+    expect(runtime).toContain("setTimeout(()=>modal.classList.remove('hidden'),500+(Number(TT_G._revealWait)||0));");
+    // online: o fim de partida por correr espera a mostra (#fold-reveal) antes de abrir a tela final
+    expect(runtime).toMatch(/function showOnlineGameOver\(isWin, data, youLeft = false, waited = 0\)[\s\S]{0,600}fold-reveal/);
   });
 });
