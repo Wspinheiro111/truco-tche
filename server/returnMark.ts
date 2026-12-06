@@ -1,4 +1,49 @@
 /**
+ * P2-23-30 (rodada 6). A IDENTIDADE da volta: uma geração por assento, gravada DENTRO do snapshot.
+ *
+ * A regra da rodada 5 comparava instantes (a marca em segundos do banco contra os milissegundos da própria
+ * instância) e confundia a volta legítima de outra instância, no mesmo segundo, com uma volta anterior da
+ * própria instância. Instantes não distinguem duas voltas que caem a menos de 1 s uma da outra; a identidade sim.
+ *
+ *  - Cada volta gravada soma 1 à geração do assento (`onlinePresence.p1` / `.p2`, dentro do `stateJson`;
+ *    sem coluna nova). A gravação é por versão otimista: duas voltas nunca gravam a mesma geração, e a
+ *    sequência das gerações é a ordem das voltas gravadas, sem relógio.
+ *  - Quem guarda o prazo de uma queda anota a geração que conhecia ao cair. No vencimento, uma geração
+ *    gravada que ele não conhece e que ele mesmo não gravou é uma volta de OUTRA instância depois da queda.
+ *  - As gerações que a própria instância gravou depois da queda (a volta que estava pendente quando a
+ *    conexão caiu e só chegou ao banco depois) não são voltas depois da queda.
+ *  - Sem identidade no snapshot (partida gravada por uma versão anterior), vale a regra do tempo abaixo.
+ */
+export const PRESENCE_KEY = "onlinePresence";
+
+type Seat = "p1" | "p2";
+
+/** A geração de retorno gravada no estado para o assento, ou undefined se o estado não traz identidade. */
+export function returnGenerationOf(state: unknown, seat: Seat): number | undefined {
+  const meta = state && typeof state === "object" ? (state as Record<string, unknown>)[PRESENCE_KEY] : undefined;
+  const value = meta && typeof meta === "object" ? (meta as Record<string, unknown>)[seat] : undefined;
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** Uma cópia do estado com a geração do assento trocada (as gerações do outro assento ficam). */
+export function withReturnGeneration<S extends object>(state: S, seat: Seat, generation: number): S {
+  const meta = (state as Record<string, unknown>)[PRESENCE_KEY];
+  const current = meta && typeof meta === "object" ? meta as Record<string, unknown> : {};
+  return { ...state, [PRESENCE_KEY]: { ...current, [seat]: generation } };
+}
+
+/**
+ * Houve uma volta, de OUTRA instância, depois do que quem guarda o prazo conhecia? As gerações de
+ * `known + 1` até `stored` são as voltas gravadas desde então; as que a própria instância gravou (`own`)
+ * não contam. Sobrando alguma, é uma volta de outra instância.
+ */
+export function otherReturnAfter(known: number, stored: number, own: Iterable<number> = []): boolean {
+  const mine = new Set(own);
+  for (let generation = known + 1; generation <= stored; generation++) if (!mine.has(generation)) return true;
+  return false;
+}
+
+/**
  * P2-23-24 (rodada 5). A decisão do W.O. a partir da marca de retorno, sem nada de servidor.
  *
  * A instância que guarda o prazo de reconexão de um jogador lê a marca gravada no banco
@@ -26,13 +71,21 @@ export function isOwnEarlierReturn(ownMark: number | undefined, markMs: number, 
 }
 
 /**
- * A marca gravada prova que o jogador voltou depois desta queda (por outra instância ou por esta, mais
- * tarde), então o W.O. não vale? `markMs` é 0 quando não há marca; `active` é a partida ainda ativa no banco.
+ * A volta gravada prova que o jogador voltou depois desta queda (por outra instância), então o W.O. não vale?
+ * `active` é a partida ainda ativa no banco.
+ *
+ * Com identidade (`stored` é a geração gravada no snapshot), a decisão é pela identidade: `known` é a geração
+ * que a instância conhecia ao cair (0 se nenhuma) e `own` as que ela mesma gravou depois; o tempo não entra.
+ * Sem identidade no snapshot, vale a regra da marca em segundos (`markMs` é 0 quando não há marca).
  */
-export function returnCancelsWalkover(input: { active: boolean; markMs: number; disconnectedAt: number; ownMark?: number }): boolean {
-  const { active, markMs, disconnectedAt, ownMark } = input;
-  return active
-    && markMs > 0
+export function returnCancelsWalkover(input: {
+  active: boolean; markMs: number; disconnectedAt: number; ownMark?: number;
+  known?: number; stored?: number; own?: Iterable<number>;
+}): boolean {
+  const { active, markMs, disconnectedAt, ownMark, known, stored, own } = input;
+  if (!active) return false;
+  if (stored !== undefined) return otherReturnAfter(known ?? 0, stored, own);
+  return markMs > 0
     && markMs >= Math.floor(disconnectedAt / 1_000) * 1_000
     && !isOwnEarlierReturn(ownMark, markMs, disconnectedAt);
 }

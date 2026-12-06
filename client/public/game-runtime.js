@@ -107,6 +107,34 @@ function endOnlineTableRequest(token) {
   onlineTableRequests.delete(token);
 }
 /**
+ * P2-23-31. O estado de resposta chega ANTES do callback do mesmo pedido e, se o servidor pôs o jogador
+ * noutra mesa, já mudou a navegação (geração nova). Isso não pode invalidar o próprio pedido: a mudança
+ * foi a resposta dele. O pedido guarda a geração e a mesa em que a resposta dele o deixou.
+ * `genBefore` é a geração de antes dessa mudança: só os pedidos daquela navegação contam (um pedido de
+ * uma navegação anterior, A→B→A, nunca é dado como respondido). Sem número no estado (servidor antigo),
+ * vale para os pedidos daquela navegação.
+ */
+function noteOnlineRequestAnswered(requestId, room, genBefore) {
+  if (!room) return;
+  for (const token of onlineTableRequests) {
+    if (token.gen !== genBefore) continue;
+    if (requestId && token.id !== String(requestId)) continue;
+    token.answeredGen = onlineNavigationGen;
+    token.answeredRoom = String(room);
+  }
+}
+/**
+ * P2-23-31. O callback de um pedido pode mexer na mesa, no papel, na partida ativa ou na tela? Só se a
+ * navegação não mudou desde o pedido, ou se a única mudança foi a resposta dele para esta mesma mesa.
+ * Uma saída definitiva, outra mesa, uma partida nova ou um pedido mais novo que já trocou a mesa
+ * deixam o callback antigo sem efeito.
+ */
+function onlineRequestStillValid(token, room) {
+  if (!token) return false;
+  if (token.gen === onlineNavigationGen) return true;
+  return token.answeredGen === onlineNavigationGen && !!room && token.answeredRoom === String(room);
+}
+/**
  * A resposta (`requestId`, o que o servidor devolveu no estado) pode trocar a mesa ativa? Só se
  * for a resposta a um pedido DESTA navegação em que o servidor escolhe a mesa. Sem `requestId`
  * (servidor antigo, que não o devolve) vale qualquer pedido assim desta navegação.
@@ -6214,6 +6242,8 @@ function tryRejoinGame() {
   const request = beginOnlineTableRequest('reconnect');
   sio.emit('reconnect_game', { requestId: request.id }, (res) => {
     endOnlineTableRequest(request);
+    // P2-23-31: resposta de uma navegação que já acabou (saída, outra mesa, partida nova): nada muda.
+    if (!onlineRequestStillValid(request, res && res.success ? res.roomCode : null)) return;
     if (res && res.success) {
       sioRoom = res.roomCode;
       noteOnlineTableEntered();
@@ -6288,8 +6318,10 @@ function stopOnlineStateSync() {
 
 function recoverWaitingRoom() {
   if (!sio || !sioConnected || !sioAuthenticated || sioGameActive) return;
+  // P2-23-31: a sala recuperada só entra se a navegação ainda é a do pedido.
+  const navigationGen = onlineNavigationGen;
   sio.emit('recover_waiting_room', {}, (res) => {
-    if (!res?.found) return;
+    if (!res?.found || navigationGen !== onlineNavigationGen) return;
     sioRoom = res.code;
     noteOnlineTableEntered();
     sioRole = 'p1';
@@ -6532,7 +6564,14 @@ function ensureSocket() {
     // qualquer efeito colateral (mesa atual, presença). Os dois lados precisam trazer versão
     // numérica; sem versão (servidor antigo) nada é descartado.
     if (sioGameState && data && sioGameState.roomCode === data.roomCode && typeof data.version === 'number' && typeof sioGameState.version === 'number' && data.version < sioGameState.version) return;
-    if (data.roomCode) { sioRoom = data.roomCode; noteOnlineTableEntered(); forgetExpectedOnlineTable(data.roomCode); }
+    if (data.roomCode) {
+      const genBefore = onlineNavigationGen;
+      sioRoom = data.roomCode;
+      noteOnlineTableEntered();
+      forgetExpectedOnlineTable(data.roomCode);
+      // P2-23-31: a resposta a um pedido desta navegação; o callback dele ainda vale para esta mesa.
+      if (data.reconnected || data.synchronized) noteOnlineRequestAnswered(data.requestId, data.roomCode, genBefore);
+    }
     if (data && (data.reconnected || data.synchronized)) {
       sioGameActive = true;
       if (document.getElementById('online-game') && !document.getElementById('online-game').classList.contains('on')) show('online-game');
@@ -7027,6 +7066,11 @@ function ensureSocket() {
       sio.emit('reconnect_game', { requestId: joining.id }, (result) => {
         endOnlineTableRequest(joining);
         tournamentEntry.busy = false;
+        // P2-23-31: a resposta atrasada não senta o jogador numa mesa que ele já deixou (outra mesa,
+        // saída, partida nova), nem numa mesa diferente da do confronto.
+        const seatRoom = result?.success ? String(result.roomCode || data.roomCode) : null;
+        if (seatRoom && seatRoom !== String(data.roomCode)) return;
+        if (!onlineRequestStillValid(joining, seatRoom) || tournamentEntry.room !== data.roomCode) return;
         if (!result?.success) {
           if (!tournamentEntry.warned) toast('Confronto iniciado; sincronizando a mesa...', 'info');
           tournamentEntry.warned = true;
@@ -7044,8 +7088,12 @@ function ensureSocket() {
       ? (done) => sio.emit('recover_waiting_room', { code: data.roomCode }, done)
       : (done) => sio.emit('join_room', { code: data.roomCode }, done);
     tournamentEntry.busy = true;
+    const entryGen = onlineNavigationGen;
     enterMatch((result) => {
       tournamentEntry.busy = false;
+      // P2-23-31: a navegação mudou enquanto a sala do confronto respondia: nada muda; a consulta
+      // periódica do campeonato tenta de novo, se o confronto ainda for dele.
+      if (entryGen !== onlineNavigationGen || tournamentEntry.room !== data.roomCode) return;
       if (result?.error || result?.found === false) {
         if (!tournamentEntry.warned) toast(result?.error || 'Não foi possível preparar teu confronto do torneio.', 'warn');
         tournamentEntry.warned = true;

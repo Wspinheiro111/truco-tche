@@ -8,12 +8,22 @@
  * qualquer valor que um snapshot antigo VÁLIDO já teve (campos opcionais, placar além da meta,
  * qualquer fase do motor): só recusa o que nenhuma versão do servidor grava.
  *
+ * P3-23-32 (rodada 6). Mais duas invariantes que toda versão do servidor sempre gravou:
+ *  - o relógio da vez: `turnStartedAt` e `turnTimeoutMs` existem desde o primeiro snapshot (motor 1×1 e de
+ *    equipes, desde a migração de 2026-08-13) e são números positivos. Numa fase em que a vez corre
+ *    (jogo, negociações, entre mãos) eles são obrigatórios: sem eles o prazo da vez não tem como ser
+ *    calculado. Na espera e no fim, se vierem, têm de ser válidos;
+ *  - a situação da linha e a fase concordam nos DOIS sentidos: linha encerrada só com a partida
+ *    encerrada, e linha ATIVA nunca com a partida encerrada (toda gravação deriva a situação da fase).
+ *
  * Devolve o motivo (texto, para o log e os testes) ou `null` quando o conteúdo é aceito.
  */
 
 export type StoredKind = "1v1" | "team";
 
 const PHASES = new Set(["waiting", "playing", "truco_neg", "envido_neg", "flor_neg", "game_over", "between_hands"]);
+/** As fases em que a vez corre: o relógio da vez é obrigatório. */
+const CLOCKED_PHASES = new Set(["playing", "truco_neg", "envido_neg", "flor_neg", "between_hands"]);
 const MAX_HAND = 3;
 const MAX_SCORE = 999;
 const TEAM_MODES: Record<string, number> = { "2v2": 4, "3v3": 6 };
@@ -66,7 +76,11 @@ export function storedStateProblem(value: unknown, expected?: StoredKind, status
   if (!value.roundWins.every(result => typeof result === "string" && (result === "draw" || sides.includes(result)))) return "vaza inválida";
   if (typeof value.trucoLevel !== "number" || !Number.isInteger(value.trucoLevel) || value.trucoLevel < 1 || value.trucoLevel > 4) return "nível do Truco inválido";
   for (const field of ["turnStartedAt", "turnTimeoutMs"] as const) {
-    if (value[field] !== undefined && (typeof value[field] !== "number" || !Number.isFinite(value[field] as number))) return `${field} inválido`;
+    if (value[field] === undefined || value[field] === null) {
+      if (CLOCKED_PHASES.has(value.phase)) return `${field} ausente numa partida em andamento`;
+      continue;
+    }
+    if (typeof value[field] !== "number" || !Number.isFinite(value[field] as number) || (value[field] as number) <= 0) return `${field} inválido`;
   }
 
   // Encerramento: com a partida encerrada há um vencedor do lado certo; sem ela, não há.
@@ -76,5 +90,6 @@ export function storedStateProblem(value: unknown, expected?: StoredKind, status
     return "vencedor numa partida em andamento";
   }
   if (status === "finished" && !over) return "linha encerrada com a partida em andamento";
+  if (status === "active" && over) return "linha ativa com a partida encerrada";
   return null;
 }

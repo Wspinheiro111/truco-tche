@@ -102,17 +102,73 @@ describe("P3-23-27: o que o motor real grava sempre é aceito (nenhum snapshot v
     const waiting = engine.createGameState(7);
     expect(storedStateProblem(waiting, "1v1", "active")).toBeNull();
     expect(storedStateProblem(teamEngine.createTeamGameState("2v2", 7), "team", "active")).toBeNull();
-    // Snapshot antigo: sem `turnStartedAt`/`turnTimeoutMs` (campos que nem toda versão gravou).
+    // P3-23-32 (rodada 6): o relógio da vez (`turnStartedAt`/`turnTimeoutMs`) existe em todo snapshot já gravado
+    // (o motor o tem desde 2026-08-13; a tabela de snapshots é de 2026-08-15). Na espera e no fim, a ausência
+    // continua aceita; numa fase em que a vez corre, não (ver os casos recusados abaixo).
     const old: Any = clone(engine.dealHand(engine.createGameState(9), engine.makeDeckSeeded(9)));
     delete old.turnStartedAt;
     delete old.turnTimeoutMs;
-    expect(storedStateProblem(old, "1v1", "active")).toBeNull();
-    // Placar acima da meta (o motor não corta o placar) e encerramento com vencedor.
+    const waitingWithoutClock: Any = clone(waiting);
+    delete waitingWithoutClock.turnStartedAt;
+    delete waitingWithoutClock.turnTimeoutMs;
+    expect(storedStateProblem(waitingWithoutClock, "1v1", "active")).toBeNull();
+    // Placar acima da meta (o motor não corta o placar) e encerramento com vencedor, com e sem o relógio.
     const over: Any = { ...clone(old), phase: "game_over", winner: "p2", score: { p1: 9, p2: 15 } };
     expect(storedStateProblem(over, "1v1", "finished")).toBeNull();
+    expect(storedStateProblem({ ...over, turnStartedAt: 1_700_000_000_000, turnTimeoutMs: 30_000 }, "1v1", "finished")).toBeNull();
     // Sem pedir o tipo esperado (leitura sem contexto) o validador aceita os dois tipos.
-    expect(storedStateProblem(old)).toBeNull();
+    expect(storedStateProblem(clone(engine.dealHand(engine.createGameState(9), engine.makeDeckSeeded(9))))).toBeNull();
     expect(storedStateProblem(teamEngine.dealTeamHand(teamEngine.createTeamGameState("3v3", 3), engine.makeDeckSeeded(3)))).toBeNull();
+  });
+});
+
+describe("P3-23-32: snapshot incompleto ou incoerente com a situação da linha é recusado", () => {
+  const playing = (): Any => clone(engine.dealHand(engine.createGameState(21), engine.makeDeckSeeded(21)));
+  const team = (): Any => clone(teamEngine.dealTeamHand(teamEngine.createTeamGameState("2v2", 21), engine.makeDeckSeeded(21)));
+
+  it("o exemplo do parecer: partida em andamento sem o relógio da vez", () => {
+    const state = { phase: "playing", turn: "p1", score: { p1: 0, p2: 0 }, hands: { p1: [], p2: [] }, table: [], roundWins: [], trucoLevel: 1 };
+    expect(storedStateProblem(state, "1v1", "active")).toMatch(/turnStartedAt ausente/);
+    expect(storedStateProblem({ ...state, turnStartedAt: 1_700_000_000_000 }, "1v1", "active")).toMatch(/turnTimeoutMs ausente/);
+    expect(storedStateProblem({ ...state, turnStartedAt: 1_700_000_000_000, turnTimeoutMs: 30_000 }, "1v1", "active")).toBeNull();
+  });
+
+  it("o exemplo do parecer: linha ATIVA com a partida encerrada (fim com vencedor)", () => {
+    const over = { ...playing(), phase: "game_over", winner: "p1" };
+    expect(storedStateProblem(over, "1v1", "active")).toMatch(/linha ativa com a partida encerrada/);
+    expect(storedStateProblem({ ...team(), phase: "game_over", winner: "A" }, "team", "active")).toMatch(/linha ativa/);
+    // Os dois sentidos: encerrada na linha exige o fim no estado, e o fim no estado exige a linha encerrada.
+    expect(storedStateProblem(over, "1v1", "finished")).toBeNull();
+    expect(storedStateProblem(playing(), "1v1", "finished")).toMatch(/encerrada com a partida em andamento/);
+    // Outra situação de linha (abandonada) e leitura sem a situação: como antes.
+    expect(storedStateProblem(over, "1v1", "abandoned")).toBeNull();
+    expect(storedStateProblem(over, "1v1")).toBeNull();
+  });
+
+  it.each(["playing", "truco_neg", "envido_neg", "flor_neg", "between_hands"])("fase %s: sem turnStartedAt ou sem turnTimeoutMs, recusado (1×1 e equipes)", phase => {
+    for (const field of ["turnStartedAt", "turnTimeoutMs"]) {
+      const single: Any = { ...playing(), phase };
+      delete single[field];
+      expect(storedStateProblem(single, "1v1", "active"), `1×1 ${field}`).toMatch(/ausente numa partida em andamento/);
+      const group: Any = { ...team(), phase };
+      group[field] = null;
+      expect(storedStateProblem(group, "team", "active"), `equipes ${field}`).toMatch(/ausente numa partida em andamento/);
+    }
+  });
+
+  it.each([
+    ["turnStartedAt zero", { turnStartedAt: 0 }],
+    ["turnStartedAt negativo", { turnStartedAt: -5 }],
+    ["turnTimeoutMs zero", { turnTimeoutMs: 0 }],
+    ["turnTimeoutMs negativo", { turnTimeoutMs: -30_000 }],
+    ["turnTimeoutMs NaN", { turnTimeoutMs: Number.NaN }],
+  ] as const)("relógio inválido: %s", (_label, patch) => {
+    expect(storedStateProblem({ ...playing(), ...patch }, "1v1", "active")).toMatch(/inválido/);
+    expect(storedStateProblem({ ...engine.createGameState(3), ...patch }, "1v1", "active"), "na espera, se vier, também tem de valer").toMatch(/inválido/);
+  });
+
+  it("a identidade da volta (P2-23-30, `onlinePresence`) não muda o que é aceito", () => {
+    expect(storedStateProblem({ ...playing(), onlinePresence: { p1: 3 } }, "1v1", "active")).toBeNull();
   });
 });
 

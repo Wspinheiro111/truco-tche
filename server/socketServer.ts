@@ -13,7 +13,7 @@ import {
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
-import { returnCancelsWalkover } from "./returnMark";
+import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
@@ -61,7 +61,7 @@ interface RoomData {
   spectators: Set<string>;
   tournamentId: number | null;
   // Reconnection support
-  disconnectedPlayers: Map<Player, { userId: number; userName: string; disconnectedAt: number; timer: ReturnType<typeof setTimeout>; extended?: boolean; deadline: number }>;
+  disconnectedPlayers: Map<Player, { userId: number; userName: string; disconnectedAt: number; timer: ReturnType<typeof setTimeout>; extended?: boolean; deadline: number; knownReturn?: number }>;
   // Waiting timeout (auto-close if no guest joins)
   waitingTimer: ReturnType<typeof setTimeout> | null;
   waitingStartedAt: number;
@@ -103,6 +103,14 @@ interface RoomData {
   returnPending?: Map<Player, Date>;
   /** A hora (ms) da última marca de retorno que ESTA instância gravou e confirmou, por papel. */
   returnMarkedAt?: Map<Player, number>;
+  /**
+   * P2-23-30. A geração de retorno que a sala conhecia quando a volta PENDENTE (`returnPending`) começou.
+   * Se a sala passa a conhecer uma geração maior antes de gravá-la, outra instância gravou uma volta
+   * depois: a tarefa antiga desiste (nunca grava por cima de uma volta mais nova).
+   */
+  returnBase?: Map<Player, number>;
+  /** P2-23-30. As gerações de retorno que ESTA instância gravou (e confirmou), por papel. */
+  ownReturnGens?: Map<Player, Set<number>>;
 }
 
 type TeamParticipant = { userId: number; userName: string; seat: number; team: Team; socketId: string | null };
@@ -636,6 +644,12 @@ function adoptPersistedFinish(
   return true;
 }
 
+/** P2-23-30. Esta instância gravou a volta de geração `generation` do assento (e a confirmou). */
+function noteOwnReturn(room: RoomData, role: Player, generation: number) {
+  const own = room.ownReturnGens ?? (room.ownReturnGens = new Map());
+  own.set(role, (own.get(role) ?? new Set<number>()).add(generation));
+}
+
 async function persistRoomState(room: RoomData, eventId: string): Promise<boolean> {
   if (!room.state || room.snapshotVersion === null) return true;
   // Memória sem confirmação (gravação anterior indeterminada): relê o banco, e a mudança
@@ -646,7 +660,12 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
   // voltou depois) não pode parecer uma volta posterior a uma nova queda do mesmo jogador (P2-23-24).
   const reconnectRole: Player | null = eventId === "reconnect:p1" ? "p1" : eventId === "reconnect:p2" ? "p2" : null;
   const reconnectAt = reconnectRole ? room.returnPending?.get(reconnectRole) ?? new Date() : undefined;
-  const final = stateJsonWithResult(room.state, () => newOnlineResultObligation({
+  // P2-23-30: cada volta gravada soma 1 à geração do assento, dentro do snapshot. A conta parte do que a sala
+  // tem CONFIRMADO (a gravação é por versão: a mesma versão nunca recebe duas gerações); a memória só passa a
+  // ter a geração nova depois que a gravação deu certo.
+  const returnGeneration = reconnectRole ? (returnGenerationOf(room.state, reconnectRole) ?? 0) + 1 : undefined;
+  const written = reconnectRole && returnGeneration !== undefined ? withReturnGeneration(room.state, reconnectRole, returnGeneration) : room.state;
+  const final = stateJsonWithResult(written, () => newOnlineResultObligation({
       kind: "1v1",
       winner: room.state!.winner!,
       isWalkover: room.resultWalkover === true,
@@ -667,12 +686,19 @@ async function persistRoomState(room: RoomData, eventId: string): Promise<boolea
     });
   } catch (error) {
     const mark = reconnectRole && reconnectAt ? { column: reconnectRole === "p1" ? "player1ReconnectedAt" as const : "player2ReconnectedAt" as const, since: reconnectAt } : undefined;
-    if (await writeLandedDespiteError(room, expectedVersion, eventId, final.json, mark)) return true;
+    if (await writeLandedDespiteError(room, expectedVersion, eventId, final.json, mark)) {
+      if (reconnectRole && returnGeneration !== undefined) noteOwnReturn(room, reconnectRole, returnGeneration);
+      return true;
+    }
     throw error;
   }
   if (persisted) {
     room.snapshotVersion += 1;
     if (final.obligation) room.resultObligation = final.obligation;
+    if (reconnectRole && returnGeneration !== undefined) {
+      (room.state as unknown as Record<string, unknown>)[PRESENCE_KEY] = (written as unknown as Record<string, unknown>)[PRESENCE_KEY];
+      noteOwnReturn(room, reconnectRole, returnGeneration);
+    }
     return true;
   }
   // P2-23-25: a versão esperada não foi gravada. A memória fica com o que o banco CONFIRMA (a partida
@@ -2514,7 +2540,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const held = arrivalRoom && arrivalRole ? arrivalRoom.disconnectedPlayers.get(arrivalRole) : undefined;
       if (arrivalRoom && arrivalRole && held && !held.extended) {
         clearTimeout(held.timer);
-        armWalkover(io, arrivalRoom, arrivalRole, held.userId, held.userName, held.disconnectedAt, RECONNECT_GRACE_MS, true);
+        armWalkover(io, arrivalRoom, arrivalRole, held.userId, held.userName, held.disconnectedAt, RECONNECT_GRACE_MS, true, held.knownReturn);
       }
       const lockCode = knownCode && rooms.get(knownCode)?.state ? knownCode : (await snapshotForUser(userId))?.roomCode ?? knownCode;
       return admitted(cb, withRoomLock(lockCode, async () => {
@@ -3751,14 +3777,24 @@ const RETURN_MARK_ATTEMPTS = 5;
  * sincronização ou reconexão grava de novo, e `scheduleReturnMark` insiste em segundo plano.
  * `returnAt`: a hora do retorno (a de uma tentativa anterior, nas repetições).
  */
-async function recordReturn(room: RoomData, role: Player, returnAt: Date = new Date()): Promise<boolean> {
+async function recordReturn(room: RoomData, role: Player, returnAt?: Date): Promise<boolean> {
   const pending = room.returnPending ?? (room.returnPending = new Map());
-  pending.set(role, returnAt);
+  const base = room.returnBase ?? (room.returnBase = new Map());
+  // Uma volta NOVA (sem hora dada) parte da geração que a sala conhece agora; a repetição de uma volta
+  // pendente (`returnAt` dado) mantém a geração em que ela começou.
+  const at = returnAt ?? new Date();
+  pending.set(role, at);
+  if (returnAt === undefined || !base.has(role)) base.set(role, returnGenerationOf(room.state, role) ?? 0);
   for (let attempt = 0; attempt < RETURN_MARK_ATTEMPTS; attempt++) {
-    if (!room.state || (room.state.phase as string) === "game_over") { pending.delete(role); return false; }
+    if (!room.state || (room.state.phase as string) === "game_over") { pending.delete(role); base.delete(role); return false; }
+    // P2-23-30: uma gravação perdida adotou o banco, e o banco já tem uma volta MAIS NOVA deste assento (de outra
+    // instância): esta volta, mais velha, não grava por cima dela nem soma uma geração depois dela. A volta
+    // gravada pela outra instância é a que vale para quem espera o prazo.
+    if ((returnGenerationOf(room.state, role) ?? 0) > (base.get(role) ?? 0)) { pending.delete(role); base.delete(role); return true; }
     if (await persistRoomState(room, `reconnect:${role}`)) {
       pending.delete(role);
-      (room.returnMarkedAt ?? (room.returnMarkedAt = new Map())).set(role, returnAt.getTime());
+      base.delete(role);
+      (room.returnMarkedAt ?? (room.returnMarkedAt = new Map())).set(role, at.getTime());
       return true;
     }
   }
@@ -3810,8 +3846,14 @@ async function recordReturnOrRetry(io: Server, room: RoomData, role: Player): Pr
 function armWalkover(
   io: Server, room: RoomData, player: Player, userId: number, userName: string,
   disconnectedAt: number, delayMs = RECONNECT_GRACE_MS, extended = false,
+  // P2-23-30: a geração de retorno que a sala conhecia quando o jogador caiu. As repetições do mesmo prazo
+  // (tentativa nova, reinício na reconexão recusada) levam a geração da queda original.
+  knownReturn: number = returnGenerationOf(room.state, player) ?? 0,
 ) {
   const roomCode = room.code;
+  // As gerações que esta instância gravou até a queda já estão contadas em `knownReturn`.
+  const ownGens = room.ownReturnGens?.get(player);
+  if (ownGens) ownGens.forEach(generation => { if (generation <= knownReturn) ownGens.delete(generation); });
   const timer: ReturnType<typeof setTimeout> = setTimeout(() => oneVsOneTasks(io, room).run(`reconnect_grace:${player}`, () => withRoomLock(roomCode, async () => {
     const pending = room.disconnectedPlayers.get(player);
     // Prazo trocado ou cancelado enquanto esperava a vez na fila: este não vale mais.
@@ -3826,14 +3868,20 @@ function armWalkover(
     const persisted = await getActiveOnlineGameByRoom(roomCode);
     const reconnectedAt = player === "p1" ? persisted?.player1ReconnectedAt : persisted?.player2ReconnectedAt;
     const markMs = reconnectedAt ? new Date(reconnectedAt).getTime() : 0;
-    // A coluna guarda segundos, e o MySQL ARREDONDA o que recebe em milissegundos; uma marca que ESTA
-    // instância gravou para uma volta anterior (ou simultânea) a esta queda não prova uma volta DEPOIS
-    // dela. A regra inteira, com a tolerância de 1 s, está em server/returnMark.ts.
+    // P2-23-30: a decisão é pela IDENTIDADE da volta (a geração gravada no snapshot), não pela proximidade
+    // de instantes: a coluna guarda segundos e o MySQL arredonda, e duas voltas no mesmo segundo não se
+    // distinguem por ela. Sem identidade no snapshot (gravado por uma versão anterior), vale a regra do
+    // tempo (marca em segundos, tolerância de 1 s). Tudo em server/returnMark.ts.
+    let storedReturn: number | undefined;
+    try { storedReturn = persisted ? returnGenerationOf(JSON.parse(persisted.stateJson), player) : undefined; } catch { storedReturn = undefined; }
     const reconnectedElsewhere = returnCancelsWalkover({
       active: persisted?.status === "active",
       markMs,
       disconnectedAt,
       ownMark: room.returnMarkedAt?.get(player),
+      known: knownReturn,
+      stored: storedReturn,
+      own: room.ownReturnGens?.get(player),
     });
     if (reconnectedElsewhere) {
       room.state = JSON.parse(persisted!.stateJson) as GameState;
@@ -3847,7 +3895,7 @@ function armWalkover(
       // Fim não gravado (banco fora ou outra instância): nada foi anunciado. Se a partida
       // segue ativa, tenta de novo em instantes; senão a mesa já recebeu o fim gravado.
       if (room.state && (room.state.phase as string) !== "game_over" && room.disconnectedPlayers.get(player)?.timer === timer) {
-        armWalkover(io, room, player, userId, userName, disconnectedAt, WALKOVER_RETRY_MS, true);
+        armWalkover(io, room, player, userId, userName, disconnectedAt, WALKOVER_RETRY_MS, true, knownReturn);
       } else {
         room.disconnectedPlayers.delete(player);
       }
@@ -3860,7 +3908,7 @@ function armWalkover(
     userToRoom.delete(userId);
     socketToRoom.delete(room.playerMap[player]);  // ← Clean up socket mapping
   }, { label: "reconnect_grace" })), delayMs);
-  room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt, timer, extended, deadline: Date.now() + delayMs });
+  room.disconnectedPlayers.set(player, { userId, userName, disconnectedAt, timer, extended, deadline: Date.now() + delayMs, knownReturn });
 }
 
 async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalkover = false, left = false) {
