@@ -16,9 +16,15 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const BANNER_ID = "tt-install";
 
 export type InstallPlatform = "ios" | "other";
-/** safari: Safari do iOS; other-browser: Chrome/Firefox/Edge no iOS; in-app: navegador embutido de outro app. */
-export type IosBrowser = "safari" | "other-browser" | "in-app";
-export type InstallBannerKind = "android" | "ios-safari" | "ios-other-browser" | "ios-in-app";
+/**
+ * safari: Safari do iOS; other-browser: Chrome/Firefox/Edge no iOS; in-app: navegador embutido conhecido;
+ * unknown: não dá pra afirmar que é o Safari (WebView de app não catalogado).
+ */
+export type IosBrowser = "safari" | "other-browser" | "in-app" | "unknown";
+export type InstallBannerKind = "android" | "ios-safari" | "ios-other-browser" | "ios-in-app" | "ios-unknown";
+
+/** Menor altura em que o convite ainda é usável; abaixo disso ele espera escondido. */
+export const MIN_BANNER_HEIGHT = 96;
 
 export interface InstallPromptEventLike {
   preventDefault(): void;
@@ -42,7 +48,26 @@ export function detectIosBrowser(userAgent: string): IosBrowser {
     return "in-app";
   }
   if (/CriOS|FxiOS|EdgiOS|OPiOS|OPT\//i.test(userAgent)) return "other-browser";
-  return "safari";
+  // O Safari sempre traz "Version/x" e "Safari/x"; WebViews de apps não catalogados costumam não trazer.
+  if (/Version\/[\d.]+.*Safari\//.test(userAgent)) return "safari";
+  return "unknown";
+}
+
+export interface BannerBox {
+  /** Distância do fundo da tela em px; 0 = posição padrão do CSS. */
+  bottom: number;
+  /** Altura máxima em px: exatamente o espaço que sobra, sem mínimo artificial. */
+  maxHeight: number;
+  /** false quando o espaço é menor que MIN_BANNER_HEIGHT: o convite espera escondido. */
+  fits: boolean;
+}
+
+/** Onde o convite cabe, dada a altura da janela e o topo da barra de baixo da Home (null se não houver). */
+export function computeBannerBox(viewportHeight: number, navTop: number | null): BannerBox {
+  const covers = navTop !== null && navTop < viewportHeight;
+  const bottom = covers ? Math.round(viewportHeight - navTop + 10) : 0;
+  const maxHeight = Math.max(0, Math.floor(covers ? viewportHeight - bottom - 12 : viewportHeight - 24));
+  return { bottom, maxHeight, fits: maxHeight >= MIN_BANNER_HEIGHT };
 }
 
 export function iosDeviceLabel(userAgent: string): "iPad" | "iPhone" {
@@ -115,6 +140,9 @@ export function createInstallController(env: InstallEnv): InstallController {
   let active = false;
   let deferred: InstallPromptEventLike | null = null;
   let memorySnoozeUntil = 0;
+  let installed = false;
+  /** Convite que já devia estar na tela, mas espera a pessoa sair da tela cheia. */
+  let pending: InstallBannerKind | null = null;
 
   const snoozed = (): boolean => memorySnoozeUntil > env.now() || isInstallSnoozed(env.storage, env.now());
 
@@ -124,25 +152,35 @@ export function createInstallController(env: InstallEnv): InstallController {
     snoozeInstall(env.storage, now);
   };
 
+  // Remoção definitiva (instalou, recusou ou descanso ativo). A tela cheia só esconde.
+  const removeForGood = (): void => {
+    pending = null;
+    env.view.remove();
+  };
+
   const sync = (): void => {
-    if (!env.view.isShown()) return;
-    if (env.isStandalone() || snoozed()) {
-      env.view.remove();
+    if (!env.view.isShown()) {
+      // Saiu da tela cheia: mostra o convite que ficou esperando.
+      if (pending && !env.isStandalone()) show(pending);
       return;
     }
-    // Só na tela inicial, nunca por cima de uma partida.
-    env.view.setHidden(!env.homeVisible());
+    if (installed || snoozed()) {
+      removeForGood();
+      return;
+    }
+    // Só na tela inicial, nunca por cima de uma partida, e escondido (não removido) na tela cheia.
+    env.view.setHidden(env.isStandalone() || !env.homeVisible());
   };
 
   const dismiss = (): void => {
     snooze();
-    env.view.remove();
+    removeForGood();
   };
 
   const install = (): void => {
     const promptEvent = deferred;
     deferred = null; // o evento só pode ser usado uma vez
-    env.view.remove();
+    removeForGood();
     if (!promptEvent) return;
     promptEvent.prompt()
       .then(() => promptEvent.userChoice)
@@ -150,33 +188,46 @@ export function createInstallController(env: InstallEnv): InstallController {
       .catch(() => { /* navegador recusou abrir de novo: tenta numa próxima visita */ });
   };
 
-  const show = (kind: InstallBannerKind): void => {
-    if (!active || env.view.isShown() || env.isStandalone() || snoozed()) return;
+  function show(kind: InstallBannerKind): void {
+    if (!active || installed || env.view.isShown() || snoozed()) return;
     if (kind === "android" && !deferred) return;
+    if (env.isStandalone()) {
+      pending = kind; // tela cheia agora: guarda para quando sair
+      return;
+    }
+    pending = null;
     env.view.show(kind, { install, dismiss });
     sync();
-  };
+  }
 
-  const iosKind = (): InstallBannerKind =>
-    env.iosBrowser === "in-app" ? "ios-in-app" : env.iosBrowser === "other-browser" ? "ios-other-browser" : "ios-safari";
+  const iosKind = (): InstallBannerKind => {
+    switch (env.iosBrowser) {
+      case "in-app": return "ios-in-app";
+      case "other-browser": return "ios-other-browser";
+      case "unknown": return "ios-unknown";
+      default: return "ios-safari";
+    }
+  };
 
   return {
     start() {
       // Convite só no celular/tablet; no computador o Chrome mantém o ícone dele na barra.
+      // Aberto já como app (standalone/tela cheia desde o início): não liga.
       if (active || env.isStandalone() || !env.isTouch) return false;
       active = true;
       if (env.platform === "ios") env.schedule(() => show(iosKind()), SHOW_DELAY_MS);
       return true;
     },
     onBeforeInstallPrompt(event) {
-      if (!active || snoozed() || env.isStandalone()) return; // deixa o navegador seguir o padrão dele
+      if (!active || installed || snoozed()) return; // deixa o navegador seguir o padrão dele
       event.preventDefault();
       deferred = event;
       env.schedule(() => show("android"), SHOW_DELAY_MS);
     },
     onAppInstalled() {
+      installed = true;
       deferred = null;
-      env.view.remove();
+      removeForGood();
     },
     onHomeChange: sync,
     onStorageChange(key) {
@@ -239,6 +290,17 @@ function bannerHtml(kind: InstallBannerKind, device: "iPhone" | "iPad"): string 
       </ol>
       <button type="button" class="tti-btn tti-soft" data-tti="ok">Entendi</button>`;
   }
+  if (kind === "ios-unknown") {
+    return `${close}
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
+      <p class="tti-text">A instalação funciona pelo Safari. Se não estiveres nele:</p>
+      <ol>
+        ${step(1, `Se este jogo abriu dentro de outro app, toca no menu <span class="tti-ico">${MORE_ICON}</span> desse app e escolhe <b>Abrir no Safari</b>`)}
+        ${step(2, `No Safari, toca em <b>Compartilhar</b> <span class="tti-ico">${SHARE_ICON}</span> (ou antes no menu ao lado do endereço)`)}
+        ${step(3, `Toca em <b>Adicionar à Tela de Início</b> <span class="tti-ico">${ADD_ICON}</span>`)}
+      </ol>
+      <button type="button" class="tti-btn tti-soft" data-tti="ok">Entendi</button>`;
+  }
   if (kind === "ios-other-browser") {
     return `${close}
       <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
@@ -292,14 +354,15 @@ export function createDomInstallView(onLayoutChange: () => void, device: "iPhone
 
   // Fica logo acima da barra de baixo da Home (Início, Online...), sem cobrir ela,
   // e nunca mais alto que o espaço que sobra (rola por dentro).
+  // Se não sobra espaço usável, espera escondido até sobrar.
   const place = (): void => {
-    if (!el || el.hidden) return;
+    if (!el) return;
     const nav = document.querySelector<HTMLElement>("#home .hm-nav");
     const rect = nav?.getBoundingClientRect();
-    const covers = !!rect && rect.height > 0 && rect.top < window.innerHeight;
-    const bottom = covers ? Math.round(window.innerHeight - rect.top + 10) : 0;
-    el.style.bottom = bottom ? `${bottom}px` : "";
-    el.style.maxHeight = bottom ? `${Math.max(120, window.innerHeight - bottom - 12)}px` : "";
+    const box = computeBannerBox(window.innerHeight, rect && rect.height > 0 ? rect.top : null);
+    el.style.bottom = box.bottom ? `${box.bottom}px` : "";
+    el.style.maxHeight = `${box.maxHeight}px`;
+    el.hidden = !box.fits;
   };
 
   const remove = (): void => {
@@ -342,8 +405,8 @@ export function createDomInstallView(onLayoutChange: () => void, device: "iPhone
     },
     setHidden(hidden) {
       if (!el) return;
-      el.hidden = hidden;
-      place();
+      if (hidden) el.hidden = true;
+      else place();
     },
     remove,
     isShown: () => el !== null,
@@ -393,5 +456,6 @@ export function setupInstallPrompt(): void {
   window.addEventListener("beforeinstallprompt", event => ctrl.onBeforeInstallPrompt(event as unknown as InstallPromptEventLike));
   window.addEventListener("appinstalled", () => ctrl.onAppInstalled());
   window.addEventListener("resize", () => ctrl.onHomeChange());
+  document.addEventListener("fullscreenchange", () => ctrl.onHomeChange());
   window.addEventListener("storage", event => ctrl.onStorageChange(event.key));
 }

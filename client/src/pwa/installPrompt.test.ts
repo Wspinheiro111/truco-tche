@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  computeBannerBox,
   createInstallController,
   detectInstallPlatform,
   detectIosBrowser,
@@ -7,6 +8,7 @@ import {
   iosDeviceLabel,
   isInstallSnoozed,
   isRunningStandalone,
+  MIN_BANNER_HEIGHT,
   SHOW_DELAY_MS,
   snoozeInstall,
   type InstallBannerKind,
@@ -19,6 +21,7 @@ const IPAD_DESKTOP_UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWe
 const ANDROID = "Mozilla/5.0 (Linux; Android 14; SM-A546E) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 const IOS_INSTAGRAM = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 Instagram 330.0.0.0 (iPhone14,5; iOS 17_5)";
 const IOS_FACEBOOK = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 [FBAN/FBIOS;FBAV/460.0.0.0]";
+const IOS_UNKNOWN_WEBVIEW = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148";
 const IOS_CHROME = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) CriOS/131.0.0.0 Mobile/15E148 Safari/604.1";
 
 function memoryStorage() {
@@ -101,6 +104,30 @@ describe("convite de instalação do PWA — funções de apoio", () => {
     expect(detectIosBrowser(IOS_CHROME)).toBe("other-browser");
     expect(detectIosBrowser(IOS_INSTAGRAM)).toBe("in-app");
     expect(detectIosBrowser(IOS_FACEBOOK)).toBe("in-app");
+    expect(detectIosBrowser(IPAD_DESKTOP_UA)).toBe("safari");
+  });
+
+  it("WebView de app não catalogado não é tratado como Safari (P3-027-09)", () => {
+    expect(detectIosBrowser(IOS_UNKNOWN_WEBVIEW)).toBe("unknown");
+  });
+
+  it("altura do convite respeita o espaço real, sem mínimo artificial (P3-027-05)", () => {
+    // Exemplo da auditoria: janela de 250 px e barra de baixo começando em 90 px do topo.
+    const tight = computeBannerBox(250, 90);
+    expect(tight.bottom).toBe(170);
+    expect(tight.maxHeight).toBe(68);
+    expect(tight.bottom + tight.maxHeight).toBeLessThanOrEqual(250);
+    expect(tight.fits).toBe(false); // espera escondido em vez de vazar da tela
+    const normal = computeBannerBox(844, 777);
+    expect(normal.bottom).toBe(77);
+    expect(normal.maxHeight).toBe(844 - 77 - 12);
+    expect(normal.fits).toBe(true);
+    const noNav = computeBannerBox(390, null);
+    expect(noNav.bottom).toBe(0);
+    expect(noNav.maxHeight).toBe(366);
+    expect(computeBannerBox(100, 20).maxHeight).toBe(0); // nunca negativo
+    expect(computeBannerBox(MIN_BANNER_HEIGHT + 24, null).fits).toBe(true);
+    expect(computeBannerBox(MIN_BANNER_HEIGHT + 23, null).fits).toBe(false);
   });
 
   it("não convida quando já está aberto como app, em standalone ou tela cheia", () => {
@@ -290,14 +317,79 @@ describe("convite de instalação do PWA — ciclo completo", () => {
     expect(h.state.shown).toBeNull();
   });
 
-  it("virou app enquanto o convite estava aberto: some na próxima verificação", () => {
+  it("tela cheia com o convite aberto só esconde; ao sair, ele volta (P3-027-08)", () => {
     const h = harness();
     h.controller.start();
     h.controller.onBeforeInstallPrompt(fakePrompt().event);
     h.runTimers();
-    h.state.standalone = true;
+    h.state.standalone = true; // entrou em tela cheia
     h.controller.onHomeChange();
+    expect(h.state.shown).toBe("android");
+    expect(h.state.hidden).toBe(true);
+    h.state.standalone = false; // saiu
+    h.controller.onHomeChange();
+    expect(h.state.shown).toBe("android");
+    expect(h.state.hidden).toBe(false);
+    expect(h.state.shows).toBe(1);
+  });
+
+  it("Android: convite que chegaria durante a tela cheia aparece ao sair (P3-027-08)", async () => {
+    const h = harness();
+    h.controller.start();
+    const p = fakePrompt();
+    h.controller.onBeforeInstallPrompt(p.event);
+    h.state.standalone = true;
+    h.runTimers();
     expect(h.state.shown).toBeNull();
+    h.state.standalone = false;
+    h.controller.onHomeChange();
+    expect(h.state.shown).toBe("android");
+    h.state.actions!.install();
+    await flush();
+    expect(p.calls.prompted).toBe(1); // o evento guardado ainda vale
+  });
+
+  it("iOS: passo a passo agendado durante a tela cheia aparece ao sair (P3-027-08)", () => {
+    const h = harness({ platform: "ios" });
+    h.controller.start();
+    h.state.standalone = true;
+    h.runTimers();
+    expect(h.state.shown).toBeNull();
+    h.state.standalone = false;
+    h.controller.onHomeChange();
+    expect(h.state.shown).toBe("ios-safari");
+  });
+
+  it("tela cheia não ressuscita convite recusado, em descanso ou instalado (P3-027-08)", () => {
+    const fechado = harness();
+    fechado.controller.start();
+    fechado.controller.onBeforeInstallPrompt(fakePrompt().event);
+    fechado.runTimers();
+    fechado.state.standalone = true;
+    fechado.controller.onHomeChange();
+    fechado.state.actions!.dismiss();
+    fechado.state.standalone = false;
+    fechado.controller.onHomeChange();
+    expect(fechado.state.shown).toBeNull();
+
+    const instalado = harness();
+    instalado.controller.start();
+    instalado.controller.onBeforeInstallPrompt(fakePrompt().event);
+    instalado.state.standalone = true;
+    instalado.runTimers(); // ficou esperando a tela cheia acabar
+    instalado.controller.onAppInstalled();
+    instalado.state.standalone = false;
+    instalado.controller.onHomeChange();
+    expect(instalado.state.shown).toBeNull();
+
+    const descanso = harness({ platform: "ios" });
+    descanso.controller.start();
+    descanso.state.standalone = true;
+    descanso.runTimers();
+    snoozeInstall(descanso.env.storage, descanso.state.now); // outra aba fechou
+    descanso.state.standalone = false;
+    descanso.controller.onHomeChange();
+    expect(descanso.state.shown).toBeNull();
   });
 
   it("computador (sem toque): não liga", () => {
@@ -308,8 +400,8 @@ describe("convite de instalação do PWA — ciclo completo", () => {
     expect(p.calls.prevented).toBe(0);
   });
 
-  it("iOS: escolhe o passo a passo certo para Safari, outro navegador e app embutido", () => {
-    for (const [iosBrowser, kind] of [["safari", "ios-safari"], ["other-browser", "ios-other-browser"], ["in-app", "ios-in-app"]] as const) {
+  it("iOS: escolhe o passo a passo certo para Safari, outro navegador, app embutido e navegador desconhecido", () => {
+    for (const [iosBrowser, kind] of [["safari", "ios-safari"], ["other-browser", "ios-other-browser"], ["in-app", "ios-in-app"], ["unknown", "ios-unknown"]] as const) {
       const h = harness({ platform: "ios", iosBrowser });
       h.controller.start();
       expect(h.state.shown).toBeNull();
