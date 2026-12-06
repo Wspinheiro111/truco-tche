@@ -183,7 +183,9 @@ describe("P3-23-23: janela de negociação restaurada é idempotente", () => {
   function negotiationWorld(open: Set<string>) {
     const opened: string[] = [];
     const ctx: Record<string, unknown> = {
-      document: { getElementById: (id: string) => (open.has(id) ? { id } : null) },
+      // O painel do Envido aberto leva a assinatura da negociação (dataset.sig), como no navegador (PR #25).
+      document: { getElementById: (id: string) => (open.has(id) ? { id, dataset: { sig: "mesma-negociacao" }, remove: () => { open.delete(id); } } : null) },
+      onlineEnvidoSignature: () => "mesma-negociacao",
       showOnlineTrucoModal: () => { opened.push("truco"); open.add("m-online-truco"); },
       showOnlineEnvidoModal: () => { opened.push("envido"); open.add("m-online-envido"); },
       showOnlineFlorModal: () => { opened.push("flor"); open.add("m-online-flor"); },
