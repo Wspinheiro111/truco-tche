@@ -199,6 +199,8 @@ function resolveEnvido(accept){
     setTimeout(()=>{
       document.getElementById('pts-reveal').classList.add('hidden');
       if(TT_G.phase==='game_over')return;
+      // Falta Envido aceito ganha a partida: o vencedor leva o que falta para fechar.
+      if(TT_G.envChain.includes('falta_envido'))TT_G.envBet=Math.max(0,TT_G.target-TT_G.score[winner]);
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
       addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
@@ -991,14 +993,18 @@ let _tt=null;
     envido+real              → 5pts
     falta_envido             → target - max(score)
 */
+// Valor aceito de uma cadeia (falta envido: -1, ganha a partida). Mesmas regras do jogo online.
+function cpuEnvidoBet(chain){
+  if(chain.includes('falta_envido'))return -1;
+  const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;
+  if(chain.includes('real_envido'))return envidos>0?5:3;
+  return envidos*2;
+}
+// Não quero: quem recusa perde o que já estava aceito antes do último aumento.
 function envRefusePts(){
   const chain=TT_G.envChain;
   if(!chain||!chain.length)return 1;
-  const last=chain[chain.length-1];
-  if(last==='falta_envido') return chain.length>=2?5:1;
-  if(last==='real_envido')  return chain.length>=2?2:1;
-  if(last==='envido_envido')return 2;
-  return 1; // envido direct
+  return Math.max(1,cpuEnvidoBet(chain.slice(0,-1)));
 }
 function florRefusePts(){
   const last=TT_G.florChain[TT_G.florChain.length-1];
@@ -1465,7 +1471,7 @@ function openEnvidoPick(){
     html+=btn('real_envido','Real Envido',prev+3,2);
     html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,2);
   }else if(last==='real_envido'){
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,5);
+    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,TT_G.envChain.length>=2?5:3);
   }
   html+=`<button class="mb mb-sec" onclick="closeModal('m-env-pick')">Cancelar</button>`;
   document.getElementById('mep-btns').innerHTML=html;
@@ -1612,14 +1618,14 @@ function showEnvidoChallenge(action,bet){
         </button>
         <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
           Falta Envido!
-          <span class="mb-note">${falta}pts em jogo · se recusado = 2pts para você</span>
+          <span class="mb-note">a partida em jogo · se recusado = 2pts para você</span>
         </button>`;
     }else if(lastCall==='real_envido'){
       // Só pode subir para Falta Envido
       html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>
         <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
           Falta Envido!
-          <span class="mb-note">${falta}pts em jogo · se recusado = 5pts para você</span>
+          <span class="mb-note">a partida em jogo · se recusado = ${TT_G.envChain.length>=2?5:3}pts para você</span>
         </button>`;
     }
     // Se já é Falta Envido, não há mais como aumentar
@@ -1693,7 +1699,11 @@ function resolveFlor(accept){
   let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
-    const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
+    // Flor de um lado só: quem tem flor leva. Com flor dos dois lados, vencem os pontos.
+    const fl=TT_G.hFlor||{};
+    const winner=fl.hu!==fl.ai?(fl.hu?'hu':'ai'):TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
+    // Contra-Flor e o Resto aceita ganha a partida.
+    if((TT_G.florChain||[]).includes('contra_flor_resto'))TT_G.flBet=Math.max(0,TT_G.target-TT_G.score[winner]);
     TT_G.score[winner]+=TT_G.flBet;TT_G.envRes=true;
     addHist(`${winner==='hu'?'Você':aiNameHtml()} ganhou a Flor! +${TT_G.flBet}pts`);
     toast(winner==='hu'?`Flor sua! +${TT_G.flBet} 🌸`:`${aiName()} ganhou a Flor +${TT_G.flBet}`,winner==='hu'?'win':'lose');
@@ -9004,9 +9014,15 @@ function respondToOnlineBid(modalId, action, payload = {}) {
 // o sioGameState ainda é o antigo (ou nenhum) nesse momento.
 function showOnlineEnvidoModal(data, state = sioGameState) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
+  // Quem responde pode subir: envido-envido, real envido ou falta envido, conforme o último canto.
+  const raises = ({
+    envido: [['envido2', 'Envido'], ['real_envido', 'Real Envido'], ['falta_envido', 'Falta Envido']],
+    envido2: [['real_envido', 'Real Envido'], ['falta_envido', 'Falta Envido']],
+    real_envido: [['falta_envido', 'Falta Envido']],
+  }[data.action] || []).map(([action, label]) => ({ event: 'call_envido', action, label }));
   // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
-  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data);
-  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) });
+  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, raises);
+  showOnlineSideBid('envido', title, data, raises, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) });
 }
 
 // A negociação que o painel do Envido do 1×1 mostra (sala, quem pediu e o nome exibido,
@@ -9100,12 +9116,12 @@ function onlineEnvidoLineFor(reveal, data, youLeft) {
 function showOnlineFlorModal(data) {
   const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
   const hasFlor = sioGameState?.hasFlor?.[sioGameState.myRole];
-  const raise = hasFlor && data.action === 'flor' ? { action: 'contra_flor', label: 'Contra-Flor' } :
-    hasFlor && data.action === 'contra_flor' ? { action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
-  showOnlineSideBid('flor', title, data, raise);
+  const raise = hasFlor && data.action === 'flor' ? { event: 'call_flor', action: 'contra_flor', label: 'Contra-Flor' } :
+    hasFlor && data.action === 'contra_flor' ? { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
+  showOnlineSideBid('flor', title, data, raise ? [raise] : []);
 }
 
-function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
+function showOnlineSideBid(kind, title, data, raises = [], envido = null) {
   if (typeof title !== 'string') return;
   const id = 'm-online-' + kind;
   const existing = document.getElementById(id);
@@ -9127,7 +9143,7 @@ function showOnlineSideBid(kind, title, data, raise = null, envido = null) {
         <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
         <div class="mbtns">
           <button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>
-          ${raise ? `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', 'call_flor', {action:'${raise.action}'})">${raise.label}</button>` : ''}
+          ${raises.map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
           <button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>
         </div>
       </div>

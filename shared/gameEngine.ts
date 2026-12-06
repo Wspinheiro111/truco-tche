@@ -250,46 +250,39 @@ export function resolveRound(table: TableEntry[]): RoundResult {
 }
 
 // ── Envido Bet Calculation ──
+// Regras da casa: envido 2; envido-envido 4; real envido direto 3; real envido depois
+// de envido (ou de envido-envido) vale 5, valor final; falta envido ganha a partida.
 export function getEnvidoBet(chain: string[]): number {
-  let bet = 0;
-  for (const action of chain) {
-    switch (action) {
-      case 'envido': bet += 2; break;
-      case 'envido2': bet += 2; break;
-      case 'real_envido': bet += 3; break;
-      case 'falta_envido': return -1; // special: rest of points
-      default: break;
-    }
-  }
-  return bet;
+  if (chain.includes('falta_envido')) return -1; // special: wins the match
+  const envidos = chain.filter(a => a === 'envido' || a === 'envido2').length;
+  if (chain.includes('real_envido')) return envidos > 0 ? 5 : 3;
+  return envidos * 2;
 }
 
+// Cantos que ainda podem vir depois da cadeia atual (o primeiro canto e os aumentos).
+export function nextEnvidoActions(chain: string[]): string[] {
+  const last = chain[chain.length - 1];
+  if (!last) return ['envido', 'real_envido', 'falta_envido'];
+  if (last === 'envido') return ['envido2', 'real_envido', 'falta_envido'];
+  if (last === 'envido2') return ['real_envido', 'falta_envido'];
+  if (last === 'real_envido') return ['falta_envido'];
+  return [];
+}
+
+// Não quero: quem recusa perde o que já estava aceito antes do último aumento
+// (1 ponto quando não havia nada aceito).
 export function getEnvidoRefusalPoints(chain: string[]): number {
-  // Points awarded when envido is refused
   if (chain.length === 0) return 0;
-  if (chain.length === 1) return 1;
-  // Sum all but last, then +1
-  let pts = 0;
-  for (let i = 0; i < chain.length - 1; i++) {
-    const a = chain[i];
-    if (a === 'envido' || a === 'envido2') pts += 2;
-    else if (a === 'real_envido') pts += 3;
-  }
-  return pts || 1;
+  return getEnvidoBet(chain.slice(0, -1)) || 1;
 }
 
 // ── Flor Bet Calculation ──
+// Flor 3; contra flor 6; contra flor e o resto ganha a partida. Vale o último canto.
 export function getFlorBet(chain: string[]): number {
-  let bet = 0;
-  for (const action of chain) {
-    switch (action) {
-      case 'flor': bet += 3; break;
-      case 'contra_flor': bet += 6; break;
-      case 'contra_flor_resto': return -1; // rest of points
-      default: break;
-    }
-  }
-  return bet;
+  const last = chain[chain.length - 1];
+  if (last === 'contra_flor_resto') return -1; // special: wins the match
+  if (last === 'contra_flor') return 6;
+  return last === 'flor' ? 3 : 0;
 }
 
 export function getFlorRefusalPoints(chain: string[]): number {
@@ -581,8 +574,13 @@ export function callEnvido(
   caller: Player,
   action: string
 ): GameState {
-  if (state.phase !== 'playing' || state.turn !== caller) {
+  // Quem responde ao envido também pode subir (envido-envido, real envido, falta envido).
+  const raising = state.phase === 'envido_neg';
+  if ((state.phase !== 'playing' && !raising) || state.turn !== caller) {
     throw new GameRuleError(`Not ${caller}'s turn`);
+  }
+  if (raising && caller === state.envidoCaller) {
+    throw new GameRuleError('Caller cannot raise own envido');
   }
   if (state.envidoResolved || !isBeforeFirstCard(state)) {
     throw new GameRuleError('Envido is no longer available after the first card');
@@ -590,7 +588,7 @@ export function callEnvido(
   if (state.hasFlor.p1 || state.hasFlor.p2) {
     throw new GameRuleError('Flor has priority over envido');
   }
-  if (!['envido', 'envido2', 'real_envido', 'falta_envido'].includes(action)) {
+  if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) {
     throw new GameRuleError('Invalid envido action');
   }
   const newChain = [...state.envidoChain, action];
@@ -733,8 +731,10 @@ export function acceptFlor(
     throw new GameRuleError(`Not ${responder}'s turn`);
   }
   const bet = state.florBet;
-  // Flor uses envido points (same hand)
-  const winner: Player = state.envidoPoints.p1 > state.envidoPoints.p2
+  // Flor de um lado só: quem tem flor leva. Com flor dos dois lados, vencem os pontos da flor.
+  const winner: Player = state.hasFlor.p1 !== state.hasFlor.p2
+    ? (state.hasFlor.p1 ? 'p1' : 'p2')
+    : state.envidoPoints.p1 > state.envidoPoints.p2
     ? 'p1'
     : state.envidoPoints.p2 > state.envidoPoints.p1
       ? 'p2'
