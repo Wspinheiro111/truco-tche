@@ -473,6 +473,20 @@ export function canJoinPrivateRoom(isPrivate: boolean, privateInviteeId: number 
   return !isPrivate || privateInviteeId === userId;
 }
 
+/**
+ * P1-005: quem pode ver uma partida de fora (listar ao vivo e assistir). Sala pública: qualquer um, como antes.
+ * Sala particular (convite de amigo, mesa presencial, confronto de campeonato): só quem é dela, isto é, o
+ * anfitrião, o convidado e quem ocupa o lugar de convidado.
+ */
+export function canWatchRoom(
+  room: Pick<RoomData, "isPrivate" | "hostUserId" | "guestUserId" | "privateInviteeId">,
+  userId: number | null | undefined,
+): boolean {
+  if (!room.isPrivate) return true;
+  if (!userId) return false;
+  return room.hostUserId === userId || room.guestUserId === userId || room.privateInviteeId === userId;
+}
+
 let RECONNECT_GRACE_MS = 30_000; // 30 seconds grace period
 let WALKOVER_RETRY_MS = 5_000; // nova tentativa do W.O. quando o fim não pôde ser gravado
 /** Só para testes: encurta o prazo de reconexão e a nova tentativa do W.O. `null` volta ao normal. */
@@ -2109,6 +2123,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on("spectate", (data: { code: string }, cb) => {
       const room = rooms.get(String(data?.code ?? "").toUpperCase());
       if (!room) return cb?.({ error: "Sala não encontrada" });
+      // P1-005: a sala particular só é vista por quem é dela; para os demais, a mesma resposta de sala inexistente.
+      if (!canWatchRoom(room, socketToUser.get(socket.id)?.userId)) return cb?.({ error: "Sala não encontrada" });
       room.spectators.add(socket.id);
       socket.join(room.code);
       if (room.state) {
@@ -2163,8 +2179,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
     // ── List live rooms (partidas em andamento para espectadores) ──
     socket.on("list_live_rooms", (_data, cb) => {
+      const viewerId = socketToUser.get(socket.id)?.userId;
       const liveRooms = Array.from(rooms.values())
         .filter(r => r.state !== null && r.guestSocket) // partidas em andamento
+        .filter(r => canWatchRoom(r, viewerId)) // P1-005: sala particular só para quem é dela
         .map(r => ({
           code: r.code,
           hostName: r.hostName,
