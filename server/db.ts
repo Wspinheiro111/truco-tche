@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } 
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
+import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
 
 import mysql from 'mysql2/promise';
@@ -83,7 +84,9 @@ export async function getChampionTournamentHistory(userId: number): Promise<Cham
   if (!database) return [];
   const tournaments = await database.select().from(onlineTournaments);
   return tournaments.flatMap(tournament => {
-    if (tournament.status !== "completed" || !tournament.championCertificateUrl || !tournament.bracketData) return [];
+    // P1-036-01: o endereço vem da chave e é o da rota protegida, nunca o endereço direto gravado.
+    const certificateUrl = championCertificateLink(tournament.championCertificateKey);
+    if (tournament.status !== "completed" || !certificateUrl || !tournament.bracketData) return [];
     try {
       const bracket = JSON.parse(tournament.bracketData) as { rounds?: Array<Array<{ winnerId?: number | null }>> };
       const winnerId = bracket.rounds?.at(-1)?.[0]?.winnerId;
@@ -93,7 +96,7 @@ export async function getChampionTournamentHistory(userId: number): Promise<Cham
         name: tournament.name,
         prize: tournament.prize,
         completedAt: tournament.completedAt,
-        certificateUrl: tournament.championCertificateUrl,
+        certificateUrl,
       }];
     } catch {
       return [];

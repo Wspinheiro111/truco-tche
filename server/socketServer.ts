@@ -23,6 +23,7 @@ import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
+import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
 import { canUseRoomScope, isLoopbackSocketAddress, parseLocalSocketAuthPayload } from "./socketSecurity";
 import { asSocketError, currentSocketEvent, guardSocketHandlers, SESSION_REVOKED_MESSAGE, SESSION_UNVERIFIABLE_MESSAGE, SocketRequestError } from "./socketGuard";
@@ -2523,7 +2524,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
       try {
         const [tournament] = await (await db()).select().from(onlineTournaments)
           .where(eq(onlineTournaments.id, tournamentId));
-        if (!tournament || tournament.status !== "completed" || !tournament.championCertificateUrl) {
+        // P1-036-01: o endereço entregue é sempre o da rota protegida, montado da chave (linhas antigas
+        // podem ter gravado o endereço direto do armazenamento em championCertificateUrl).
+        const certificateUrl = championCertificateLink(tournament?.championCertificateKey);
+        if (!tournament || tournament.status !== "completed" || !certificateUrl) {
           return cb?.({ error: "Certificado indisponível" });
         }
         const bracket = tournament.bracketData ? JSON.parse(tournament.bracketData) as { rounds?: OnlineTournamentMatch[][] } : null;
@@ -2531,7 +2535,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         if (!finalMatch?.winnerId || finalMatch.winnerId !== user.userId) {
           return cb?.({ error: "Somente o campeão pode acessar este certificado" });
         }
-        cb?.({ certificateUrl: tournament.championCertificateUrl, tournamentName: tournament.name });
+        cb?.({ certificateUrl, tournamentName: tournament.name });
       } catch (error) {
         console.error("[Socket] get_tournament_certificate failed:", error);
         cb?.({ error: "Não foi possível recuperar o certificado" });
@@ -2543,7 +2547,21 @@ export function initSocketServer(httpServer: HttpServer): Server {
       try {
         const d2 = await db();
         const requester = socketToUser.get(socket.id);
-        const tournaments = await d2.select().from(onlineTournaments)
+        // P1-036-04: só os campos que a tela usa. Nunca a chave nem a URL do certificado (linhas antigas podem
+        // ter gravado o endereço direto do armazenamento), nem a chave sorteada (bracketData).
+        const tournaments = await d2.select({
+          id: onlineTournaments.id,
+          creatorId: onlineTournaments.creatorId,
+          name: onlineTournaments.name,
+          maxPlayers: onlineTournaments.maxPlayers,
+          status: onlineTournaments.status,
+          prize: onlineTournaments.prize,
+          scheduledStartAt: onlineTournaments.scheduledStartAt,
+          totalRounds: onlineTournaments.totalRounds,
+          currentRound: onlineTournaments.currentRound,
+          createdAt: onlineTournaments.createdAt,
+          completedAt: onlineTournaments.completedAt,
+        }).from(onlineTournaments)
           .where(requester
             ? sql`(${onlineTournaments.status} IN ('registering', 'active') OR (${onlineTournaments.creatorId} = ${requester.userId} AND ${onlineTournaments.status} = 'completed'))`
             : sql`${onlineTournaments.status} IN ('registering', 'active')`)
