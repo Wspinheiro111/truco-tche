@@ -1486,37 +1486,130 @@ export async function insertMatch(data: InsertMatch) {
   await db.insert(matches).values({ ...data, scorePlayer, scoreOpponent });
 }
 
-export async function getMatchHistory(userId: number, period: 'day' | 'week' | 'month' | 'year' | 'all') {
-  const db = await getDb();
-  if (!db) return [];
+export type MatchPeriod = 'day' | 'week' | 'month' | 'year' | 'all';
 
-  const now = new Date();
-  let since: Date | null = null;
-
-  if (period === 'day') {
-    since = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (period === 'week') {
-    const day = now.getDay();
-    since = new Date(now);
-    since.setDate(now.getDate() - day);
+/** Início do período do histórico (hora local do servidor, como sempre foi); `all` não tem início. */
+export function matchPeriodStart(period: MatchPeriod, now: Date = new Date()): Date | null {
+  if (period === 'day') return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (period === 'week') {
+    const since = new Date(now);
+    since.setDate(now.getDate() - now.getDay());
     since.setHours(0, 0, 0, 0);
-  } else if (period === 'month') {
-    since = new Date(now.getFullYear(), now.getMonth(), 1);
-  } else if (period === 'year') {
-    since = new Date(now.getFullYear(), 0, 1);
+    return since;
   }
+  if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1);
+  if (period === 'year') return new Date(now.getFullYear(), 0, 1);
+  return null;
+}
 
+type MatchReader = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">;
+
+function localMatchConditions(userId: number, since: Date | null) {
   const conditions = [eq(matches.userId, userId)];
   if (since) conditions.push(gte(matches.playedAt, since));
+  return and(...conditions);
+}
 
-  const result = await db
+function selectMatchList(reader: MatchReader, userId: number, since: Date | null) {
+  return reader
     .select()
     .from(matches)
-    .where(and(...conditions))
+    .where(localMatchConditions(userId, since))
     .orderBy(desc(matches.playedAt))
     .limit(200);
+}
 
-  return result;
+/** Lista do histórico: as 200 partidas mais recentes do período (só para mostrar). */
+export async function getMatchHistory(userId: number, period: MatchPeriod) {
+  const db = await getDb();
+  if (!db) return [];
+  return selectMatchList(db, userId, matchPeriodStart(period));
+}
+
+/**
+ * Totais de um conjunto de partidas, calculados no banco sobre TODAS as linhas (P2-006 da
+ * auditoria geral de 2026-12-07): a lista do histórico é limitada, os totais não.
+ * `scored` conta as partidas com os dois números do placar; as somas são só delas.
+ */
+export type MatchTotals = { wins: number; losses: number; scored: number; sumPlayer: number; sumOpponent: number };
+const EMPTY_TOTALS: MatchTotals = { wins: 0, losses: 0, scored: 0, sumPlayer: 0, sumOpponent: 0 };
+function toTotals(row: Record<string, unknown> | undefined): MatchTotals {
+  if (!row) return { ...EMPTY_TOTALS };
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  return { wins: n(row.wins), losses: n(row.losses), scored: n(row.scored), sumPlayer: n(row.sumPlayer), sumOpponent: n(row.sumOpponent) };
+}
+
+/** Totais das partidas contra a máquina do período, sem limite de linhas. */
+async function selectMatchTotals(reader: MatchReader, userId: number, since: Date | null): Promise<MatchTotals> {
+  const both = sql`${matches.scorePlayer} IS NOT NULL AND ${matches.scoreOpponent} IS NOT NULL`;
+  const [row] = await reader.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'win' THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'lose' THEN 1 ELSE 0 END), 0)`,
+    scored: sql`COALESCE(SUM(CASE WHEN ${both} THEN 1 ELSE 0 END), 0)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scorePlayer} ELSE 0 END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scoreOpponent} ELSE 0 END), 0)`,
+  }).from(matches).where(localMatchConditions(userId, since));
+  return toTotals(row as Record<string, unknown>);
+}
+
+export async function getMatchTotals(userId: number, period: MatchPeriod): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  return selectMatchTotals(db, userId, matchPeriodStart(period));
+}
+
+/**
+ * Histórico com lista e totais do MESMO período (P3-033-02 do parecer do GPT): o início do
+ * período é calculado uma vez só, e as duas consultas correm na mesma transação de leitura
+ * (InnoDB, REPEATABLE READ: as duas leem a mesma foto do banco). Na virada do dia, semana,
+ * mês ou ano, ou com uma partida gravada no meio, lista e totais não divergem.
+ */
+export async function getMatchHistoryWithTotals(
+  userId: number,
+  period: MatchPeriod,
+  now: Date = new Date(),
+  opts: SnapshotReadOptions = {},
+) {
+  const db = await getDb();
+  if (!db) return { matches: [] as Awaited<ReturnType<typeof selectMatchList>>, totals: { ...EMPTY_TOTALS }, since: null as Date | null };
+  const since = matchPeriodStart(period, now);
+  return db.transaction(async tx => {
+    const list = await selectMatchList(tx, userId, since);
+    await opts.betweenReads?.();
+    const totals = await selectMatchTotals(tx, userId, since);
+    return { matches: list, totals, since };
+  }, SNAPSHOT_READ);
+}
+
+/**
+ * Leitura consistente (P3-033-02 e P3-033-03 do parecer do GPT): REPEATABLE READ explícito,
+ * sem depender da configuração do servidor, e a foto do banco tirada no início da transação
+ * (WITH CONSISTENT SNAPSHOT). Uma partida gravada no meio das consultas não aparece em
+ * nenhuma delas.
+ */
+const SNAPSHOT_READ = { isolationLevel: "repeatable read", withConsistentSnapshot: true } as const;
+
+/** Só para testes: roda entre a primeira e as demais consultas, dentro da transação. */
+export type SnapshotReadOptions = { betweenReads?: () => Promise<void> };
+
+/** Totais de todas as partidas online do usuário (como jogador 1 ou 2), sem limite de linhas. */
+export async function getOnlineMatchTotals(userId: number): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  return selectOnlineTotals(db, userId);
+}
+
+async function selectOnlineTotals(reader: MatchReader, userId: number): Promise<MatchTotals> {
+  const isP1 = sql`${onlineMatches.player1Id} = ${userId}`;
+  const [row] = await reader.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 0 ELSE 1 END), 0)`,
+    scored: sql`COUNT(*)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP1} ELSE ${onlineMatches.scoreP2} END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP2} ELSE ${onlineMatches.scoreP1} END), 0)`,
+  }).from(onlineMatches)
+    .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)));
+  return toTotals(row as Record<string, unknown>);
 }
 
 // ── Online Match History ──
@@ -1526,13 +1619,40 @@ export async function getMatchHistory(userId: number, period: 'day' | 'week' | '
 export async function getOnlineMatchHistory(userId: number, limit = 30) {
   const db = await getDb();
   if (!db) return [];
-  const result = await db
+  return selectOnlineList(db, userId, limit);
+}
+
+function selectOnlineList(reader: MatchReader, userId: number, limit: number) {
+  return reader
     .select()
     .from(onlineMatches)
     .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)))
     .orderBy(desc(onlineMatches.playedAt))
     .limit(limit);
-  return result;
+}
+
+/**
+ * Perfil: linha do tempo (listas) e indicadores (totais) lidos na mesma foto do banco
+ * (P3-033-03 do parecer do GPT), com a mesma leitura consistente do histórico.
+ */
+export async function getProfileMatchSnapshot(userId: number, opts: SnapshotReadOptions = {}) {
+  const db = await getDb();
+  if (!db) {
+    return {
+      localMatches: [] as Awaited<ReturnType<typeof selectMatchList>>,
+      onlineMatches: [] as Awaited<ReturnType<typeof selectOnlineList>>,
+      localTotals: { ...EMPTY_TOTALS },
+      onlineTotals: { ...EMPTY_TOTALS },
+    };
+  }
+  return db.transaction(async tx => {
+    const localMatches = await selectMatchList(tx, userId, null);
+    await opts.betweenReads?.();
+    const onlineList = await selectOnlineList(tx, userId, 100);
+    const localTotals = await selectMatchTotals(tx, userId, null);
+    const onlineTotals = await selectOnlineTotals(tx, userId);
+    return { localMatches, onlineMatches: onlineList, localTotals, onlineTotals };
+  }, SNAPSHOT_READ);
 }
 
 // ── Active online game snapshots ─────────────────────────────────────────────
