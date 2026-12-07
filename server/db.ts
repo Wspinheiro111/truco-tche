@@ -1488,8 +1488,7 @@ export async function insertMatch(data: InsertMatch) {
 export type MatchPeriod = 'day' | 'week' | 'month' | 'year' | 'all';
 
 /** Início do período do histórico (hora local do servidor, como sempre foi); `all` não tem início. */
-function matchPeriodStart(period: MatchPeriod): Date | null {
-  const now = new Date();
+export function matchPeriodStart(period: MatchPeriod, now: Date = new Date()): Date | null {
   if (period === 'day') return new Date(now.getFullYear(), now.getMonth(), now.getDate());
   if (period === 'week') {
     const since = new Date(now);
@@ -1502,23 +1501,28 @@ function matchPeriodStart(period: MatchPeriod): Date | null {
   return null;
 }
 
+type MatchReader = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">;
+
+function localMatchConditions(userId: number, since: Date | null) {
+  const conditions = [eq(matches.userId, userId)];
+  if (since) conditions.push(gte(matches.playedAt, since));
+  return and(...conditions);
+}
+
+function selectMatchList(reader: MatchReader, userId: number, since: Date | null) {
+  return reader
+    .select()
+    .from(matches)
+    .where(localMatchConditions(userId, since))
+    .orderBy(desc(matches.playedAt))
+    .limit(200);
+}
+
 /** Lista do histórico: as 200 partidas mais recentes do período (só para mostrar). */
 export async function getMatchHistory(userId: number, period: MatchPeriod) {
   const db = await getDb();
   if (!db) return [];
-
-  const since = matchPeriodStart(period);
-  const conditions = [eq(matches.userId, userId)];
-  if (since) conditions.push(gte(matches.playedAt, since));
-
-  const result = await db
-    .select()
-    .from(matches)
-    .where(and(...conditions))
-    .orderBy(desc(matches.playedAt))
-    .limit(200);
-
-  return result;
+  return selectMatchList(db, userId, matchPeriodStart(period));
 }
 
 /**
@@ -1535,21 +1539,39 @@ function toTotals(row: Record<string, unknown> | undefined): MatchTotals {
 }
 
 /** Totais das partidas contra a máquina do período, sem limite de linhas. */
-export async function getMatchTotals(userId: number, period: MatchPeriod): Promise<MatchTotals> {
-  const db = await getDb();
-  if (!db) return { ...EMPTY_TOTALS };
-  const since = matchPeriodStart(period);
-  const conditions = [eq(matches.userId, userId)];
-  if (since) conditions.push(gte(matches.playedAt, since));
+async function selectMatchTotals(reader: MatchReader, userId: number, since: Date | null): Promise<MatchTotals> {
   const both = sql`${matches.scorePlayer} IS NOT NULL AND ${matches.scoreOpponent} IS NOT NULL`;
-  const [row] = await db.select({
+  const [row] = await reader.select({
     wins: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'win' THEN 1 ELSE 0 END), 0)`,
     losses: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'lose' THEN 1 ELSE 0 END), 0)`,
     scored: sql`COALESCE(SUM(CASE WHEN ${both} THEN 1 ELSE 0 END), 0)`,
     sumPlayer: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scorePlayer} ELSE 0 END), 0)`,
     sumOpponent: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scoreOpponent} ELSE 0 END), 0)`,
-  }).from(matches).where(and(...conditions));
+  }).from(matches).where(localMatchConditions(userId, since));
   return toTotals(row as Record<string, unknown>);
+}
+
+export async function getMatchTotals(userId: number, period: MatchPeriod): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  return selectMatchTotals(db, userId, matchPeriodStart(period));
+}
+
+/**
+ * Histórico com lista e totais do MESMO período (P3-033-02 do parecer do GPT): o início do
+ * período é calculado uma vez só, e as duas consultas correm na mesma transação de leitura
+ * (InnoDB, REPEATABLE READ: as duas leem a mesma foto do banco). Na virada do dia, semana,
+ * mês ou ano, ou com uma partida gravada no meio, lista e totais não divergem.
+ */
+export async function getMatchHistoryWithTotals(userId: number, period: MatchPeriod, now: Date = new Date()) {
+  const db = await getDb();
+  if (!db) return { matches: [] as Awaited<ReturnType<typeof selectMatchList>>, totals: { ...EMPTY_TOTALS }, since: null as Date | null };
+  const since = matchPeriodStart(period, now);
+  return db.transaction(async tx => {
+    const list = await selectMatchList(tx, userId, since);
+    const totals = await selectMatchTotals(tx, userId, since);
+    return { matches: list, totals, since };
+  });
 }
 
 /** Totais de todas as partidas online do usuário (como jogador 1 ou 2), sem limite de linhas. */

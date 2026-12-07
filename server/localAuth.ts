@@ -92,8 +92,8 @@ export function parseLocalMatchScore(score: string): [number, number] | null {
 
 /**
  * Placar final de uma partida contra a máquina (P2-005 da auditoria geral de 2026-12-07):
- * os números valem só se forem os mesmos do texto, um número sozinho não é completado pelo
- * texto, e o resultado precisa bater com o placar final. Devolve os números a gravar ou a
+ * o texto precisa ser legível; os números valem só se forem os mesmos do texto, um número
+ * sozinho não é completado pelo texto, e o resultado precisa bater com o placar final. Devolve os números a gravar ou a
  * mensagem do erro.
  */
 export function resolveLocalMatchScore(input: {
@@ -102,23 +102,16 @@ export function resolveLocalMatchScore(input: {
   scorePlayer?: number;
   scoreOpponent?: number;
 }): { scorePlayer: number; scoreOpponent: number } | { error: string } {
+  // O texto precisa ser legível sempre, venham ou não os números (P2-033-01 do parecer do GPT).
   const parsed = parseLocalMatchScore(input.score);
+  if (!parsed) return { error: 'Placar inválido.' };
   const hasP = input.scorePlayer !== undefined;
   const hasO = input.scoreOpponent !== undefined;
   if (hasP !== hasO) return { error: 'Informe os dois números do placar.' };
-  let scorePlayer: number;
-  let scoreOpponent: number;
-  if (hasP && hasO) {
-    if (parsed && (parsed[0] !== input.scorePlayer || parsed[1] !== input.scoreOpponent)) {
-      return { error: 'O placar em texto não corresponde aos números.' };
-    }
-    scorePlayer = input.scorePlayer!;
-    scoreOpponent = input.scoreOpponent!;
-  } else if (parsed) {
-    [scorePlayer, scoreOpponent] = parsed;
-  } else {
-    return { error: 'Placar inválido.' };
+  if (hasP && hasO && (parsed[0] !== input.scorePlayer || parsed[1] !== input.scoreOpponent)) {
+    return { error: 'O placar em texto não corresponde aos números.' };
   }
+  const [scorePlayer, scoreOpponent] = parsed;
   const validOutcome = input.result === 'win' ? scorePlayer > scoreOpponent : scorePlayer < scoreOpponent;
   if (!validOutcome) return { error: 'O resultado deve ser compatível com o placar.' };
   return { scorePlayer, scoreOpponent };
@@ -557,10 +550,8 @@ export const localAuthRouter = router({
     )
     .query(async ({ input, ctx }) => {
       // A lista mostra as 200 mais recentes; os totais contam todas as partidas do período (P2-006).
-      const [matchList, totals] = await Promise.all([
-        db.getMatchHistory(ctx.user.id, input.period),
-        db.getMatchTotals(ctx.user.id, input.period),
-      ]);
+      // Lista e totais usam o mesmo início de período e a mesma leitura (P3-033-02).
+      const { matches: matchList, totals } = await db.getMatchHistoryWithTotals(ctx.user.id, input.period);
 
       const wins = totals.wins;
       const losses = totals.losses;

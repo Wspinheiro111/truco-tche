@@ -8,10 +8,11 @@
  *   NODE_EXTRA_CA_CERTS=/tmp/ca.pem MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco \
  *     pnpm vitest run server/matchIntegrity.mysql.test.ts
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
+import { getMatchHistoryWithTotals } from "./db";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 const url =
@@ -59,8 +60,12 @@ describe.skipIf(!url)("partidas contra a máquina: placar e totais (MySQL real)"
     otherId = (b as mysql.ResultSetHeader).insertId;
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(async () => {
-    await conn.execute("DELETE FROM matches WHERE userId = ?", [userId]);
+    await conn.execute("DELETE FROM matches WHERE userId IN (?, ?)", [userId, otherId]);
     await conn.execute("DELETE FROM onlineMatches WHERE player1Id = ? OR player2Id = ?", [userId, userId]);
   });
 
@@ -156,5 +161,67 @@ describe.skipIf(!url)("partidas contra a máquina: placar e totais (MySQL real)"
     expect(h.stats).toEqual({ wins: 0, losses: 0, total: 0, winRate: 0, avgScorePlayer: null, avgScoreOpponent: null });
     const d = await caller().localAuth.profileDashboard();
     expect(d.stats).toEqual({ wins: 0, losses: 0, total: 0, winRate: 0, onlineMatches: 0, averageScore: null, averageOpponentScore: null });
+  });
+
+  // ── Parecer do GPT (07/12) ──
+  it("P2-033-01: texto ilegível com os dois números é recusado e nada é gravado", async () => {
+    // Antes: com os dois números, o texto ilegível passava e era gravado.
+    await expect(caller().localAuth.saveMatch({ result: "win", score: "ganhei", scorePlayer: 12, scoreOpponent: 3 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(caller().localAuth.saveMatch({ result: "win", score: "99×0", scorePlayer: 12, scoreOpponent: 3 })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect(await stored()).toEqual([]);
+  });
+
+  it("placares antigos sem números contam nas vitórias e derrotas, mas ficam fora das médias", async () => {
+    await conn.query("INSERT INTO matches (userId, result, score, scorePlayer, scoreOpponent) VALUES ?", [[
+      [userId, "win", "12×3", null, null],
+      [userId, "lose", "5×12", null, null],
+      [userId, "win", "12×6", 12, 6],
+    ]]);
+    const h = await caller().localAuth.history({ period: "all" });
+    expect(h.matches).toHaveLength(3);
+    expect(h.stats).toEqual({ wins: 2, losses: 1, total: 3, winRate: 67, avgScorePlayer: 12, avgScoreOpponent: 6 });
+  });
+
+  it("limites de período: virada do ano às 00h00 locais, lista e totais iguais em cada período", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(2027, 0, 1, 0, 0, 30)); // 01/01/2027, sexta-feira, 00h00min30s
+    await conn.query("INSERT INTO matches (userId, result, score, scorePlayer, scoreOpponent, playedAt) VALUES ?", [[
+      [userId, "win", "12×1", 12, 1, new Date(2026, 11, 31, 23, 59, 30)], // ano, mês e dia anteriores; mesma semana
+      [userId, "lose", "2×12", 2, 12, new Date(2027, 0, 1, 0, 0, 10)],
+    ]]);
+    const expected: Record<string, number> = { day: 1, week: 2, month: 1, year: 1, all: 2 };
+    for (const period of ["day", "week", "month", "year", "all"] as const) {
+      const h = await caller().localAuth.history({ period });
+      expect([period, h.matches.length]).toEqual([period, expected[period]]);
+      expect([period, h.stats.total]).toEqual([period, expected[period]]);
+    }
+  });
+
+  it("P3-033-02: lista e totais saem do mesmo início de período", async () => {
+    await conn.query("INSERT INTO matches (userId, result, score, scorePlayer, scoreOpponent, playedAt) VALUES ?", [[
+      [userId, "win", "12×1", 12, 1, new Date(2026, 11, 31, 23, 59, 30)],
+      [userId, "lose", "2×12", 2, 12, new Date(2027, 0, 1, 0, 0, 10)],
+    ]]);
+    // Um instante antes e um depois da meia-noite: o mesmo "agora" vale para as duas consultas.
+    for (const now of [new Date(2026, 11, 31, 23, 59, 59, 999), new Date(2027, 0, 1, 0, 0, 0, 1)]) {
+      const r = await getMatchHistoryWithTotals(userId, "day", now);
+      expect(r.since?.getDate()).toBe(now.getDate());
+      expect(r.matches.length).toBe(r.totals.wins + r.totals.losses);
+    }
+  });
+
+  it("isolamento entre usuários: partidas de outro jogador não entram nos totais", async () => {
+    await conn.query("INSERT INTO matches (userId, result, score, scorePlayer, scoreOpponent) VALUES ?", [[
+      [otherId, "win", "12×0", 12, 0],
+      [otherId, "win", "12×0", 12, 0],
+      [userId, "lose", "3×12", 3, 12],
+    ]]);
+    await conn.query("INSERT INTO onlineMatches (roomCode, player1Id, player1Name, player2Id, player2Name, winnerId, scoreP1, scoreP2, mode) VALUES ?", [[
+      ["ISO1", otherId, "Rival Teste", otherId, "Rival Teste", otherId, 12, 0, "1v1"],
+    ]]);
+    const h = await caller().localAuth.history({ period: "all" });
+    expect(h.stats).toEqual({ wins: 0, losses: 1, total: 1, winRate: 0, avgScorePlayer: 3, avgScoreOpponent: 12 });
+    const d = await caller().localAuth.profileDashboard();
+    expect(d.stats).toMatchObject({ wins: 0, losses: 1, total: 1, onlineMatches: 0 });
   });
 });
