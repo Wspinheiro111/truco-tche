@@ -15,7 +15,7 @@ import { registerPublicTournamentRoutes } from "../publicTournament";
 import { pushConfigHandler } from "../pushConfig";
 import { tournamentRemindersHandler } from "../tournamentReminders";
 import { logEmailConfigStatus } from "../email";
-import { roomLockSummary } from "../roomLock";
+import { registerHealthRoutes } from "../healthCheck";
 
 function isPortAvailable(port: number): Promise<boolean> {
   return new Promise(resolve => {
@@ -59,17 +59,9 @@ async function startServer() {
   // Mercado Pago Pix webhook for payment notifications
   app.post('/api/webhooks/mercadopago', createMercadoPagoWebhookHandler());
 
-  // Health check endpoint for monitoring
-  app.get('/api/health', (_req, res) => {
-    res.json({
-      status: 'ok',
-      uptime: process.uptime(),
-      timestamp: new Date().toISOString(),
-      memory: process.memoryUsage().rss,
-      // Filas por sala desta instância, sem códigos de sala (P3-23-09).
-      roomQueues: roomLockSummary(),
-    });
-  });
+  // Health check: vivacidade em /api/health, prontidão em /api/health/ready (é a que o monitor de "fora do ar"
+  // deve usar) e métricas só para administrador em /api/health/details. Ver MONITORAMENTO.md.
+  registerHealthRoutes(app);
 
   // Initialize Socket.io for multiplayer
   initSocketServer(server);
