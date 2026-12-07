@@ -131,7 +131,7 @@ async function run() {
     check("1c. call_flor aceito", reply?.ok === true, JSON.stringify(reply));
     await p2.waitFor(() => p2.count("flor_resolved") > 0);
     const evP1 = p1.last("flor_resolved"), evP2 = p2.last("flor_resolved");
-    check("1d. os dois recebem flor_resolved automático de 3 pontos", evP1?.auto === true && evP2?.auto === true && evP1.points === 3 && evP2.points === 3, JSON.stringify(evP2));
+    check("1d. os dois recebem flor_resolved automático de 3 pontos", evP1?.direct === true && evP2?.direct === true && evP1.points === 3 && evP2.points === 3, JSON.stringify(evP2));
     check("1e. p2 NÃO recebe pedido de Quero / Não quero (flor_called)", p2.count("flor_called") === 0);
     await p1.waitFor(() => p1.state.score?.p1 === 3);
     check("1f. placar 3×0, mão segue em jogo na vez de p1", p1.state.score.p1 === 3 && p1.state.phase === "playing" && p1.state.turn === "p1" && p2.state.score.p1 === 3, JSON.stringify(score(p2)));
@@ -160,7 +160,7 @@ async function run() {
     const reply = await p2.emit("call_flor", { action: "flor" });
     check("2d. call_flor aceito na resposta ao Truco", reply?.ok === true, JSON.stringify(reply));
     await p1.waitFor(() => p1.count("flor_resolved") > 0);
-    check("2e. p1 (sem Flor) não responde nada: os 3 pontos de p2 são automáticos", p1.last("flor_resolved")?.auto === true && p1.count("flor_called") === 0 && p1.last("flor_resolved").winnerName === p2.state.myName);
+    check("2e. p1 (sem Flor) não responde nada: os 3 pontos de p2 são automáticos", p1.last("flor_resolved")?.direct === true && p1.count("flor_called") === 0 && p1.last("flor_resolved").winnerName === p2.state.myName);
     await p2.waitFor(() => p2.state.score?.p2 === 3);
     check("2f. volta a pergunta do Truco para p2, que segue valendo 2", p2.state.phase === "truco_neg" && p2.state.turn === "p2" && p2.state.trucoLevel === 2 && p2.state.score.p2 === 3, JSON.stringify({ ph: p2.state.phase, tl: p2.state.trucoLevel, s: score(p2) }));
     check("2g. a Flor não se repete (canFlorAnswer falso)", p2.state.canFlorAnswer === false);
@@ -177,16 +177,15 @@ async function run() {
   else {
     const { p1, p2 } = envido;
     const reply = await p1.emit("call_envido", { action: "envido" });
-    check("3a. p1 pede Envido mesmo com Flor do outro lado", reply?.ok === true, JSON.stringify(reply));
-    await p2.waitFor(() => p2.state?.phase === "envido_neg" && p2.state.turn === "p2");
-    check("3b. p2 vê a opção Flor na resposta ao Envido", p2.state.canFlorAnswer === true);
-    const accept = await p2.emit("accept_envido", {});
-    check("3c. p2 não aceita o Envido como Envido (tem Flor)", !!accept?.error, JSON.stringify(accept));
-    const answer = await p2.emit("call_flor", { action: "flor" });
-    check("3d. p2 responde ao Envido com Flor", answer?.ok === true, JSON.stringify(answer));
+    // Flor obrigatória (PR #28): o Envido pedido contra quem tem Flor vira a Flor na hora (3 pontos), sem pergunta.
+    check("3a. p1 pede Envido com Flor só do outro lado", reply?.ok === true, JSON.stringify(reply));
     await p1.waitFor(() => p1.count("flor_resolved") > 0);
     await p2.waitFor(() => p2.state.score?.p2 === 3);
-    check("3e. Flor automática de 3 pontos; o Envido é encoberto e a mão segue", p1.last("flor_resolved")?.auto === true && p2.state.score.p2 === 3 && p2.state.phase === "playing" && p2.state.envidoResolved === true && p2.state.canEnvido === false, JSON.stringify({ ph: p2.state.phase, s: score(p2) }));
+    check("3b. nenhuma pergunta de Envido ou de Flor fica pendente para p2", p2.state.phase === "playing" && p2.state.canFlorAnswer === false && p2.count("envido_called") === 0 && p2.count("flor_called") === 0, JSON.stringify({ ph: p2.state.phase }));
+    const accept = await p2.emit("accept_envido", {});
+    check("3c. p2 não aceita o Envido como Envido (já não existe)", !!accept?.error, JSON.stringify(accept));
+    check("3d. o evento diz que o envido caiu (envidoCancelled) e vale como Flor direta", p1.last("flor_resolved")?.direct === true && p1.last("flor_resolved")?.envidoCancelled === true, JSON.stringify(p1.last("flor_resolved")));
+    check("3e. 3 pontos; o Envido é encoberto e a mão segue", p2.state.score.p2 === 3 && p2.state.phase === "playing" && p2.state.envidoResolved === true && p2.state.canEnvido === false, JSON.stringify({ ph: p2.state.phase, s: score(p2) }));
   }
 
   // ── 4. Envido ganho e correr: só as cartas do Envido ──

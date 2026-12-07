@@ -238,7 +238,7 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     }
   });
 
-  const FLOR = ["humanFlor", "resolveFlor", "aiRespondFlor", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
+  const FLOR = ["humanFlor", "resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
   const florWorld = (state: Record<string, unknown>) => {
     const histories: unknown[] = [];
     const world = loadWorld(FLOR, {
@@ -269,14 +269,15 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
       lastEnvChal: null, hFlor: { ai: false, hu: true }, florChain: [], flBet: 0, florChal: null, rw: [], score: { hu: 0, ai: 0 }, _gen: Symbol("mao") });
     const { world } = florWorld(answering);
     world.humanFlor("flor");
-    expect(world.TT_G).toMatchObject({ phase: "flor_neg", florChal: "hu", trucoPendEnv: true, turn: "ai", flBet: 3 });
-    // A máquina não tem Flor: os pontos da Flor são do jogador e a pergunta do Truco volta para ele.
+    // Regra da casa de 06/12 (flor do jogo real): a máquina não tem Flor, então a Flor vale 3 na hora, sem resposta
+    // dela, e a pergunta do Truco volta para o jogador.
+    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", truChal: "ai", trucoPendEnv: true, envRes: true, flBet: 3, score: { hu: 3, ai: 0 } });
     world.clock.advance(5_000);
-    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", truChal: "ai", envRes: true, score: { hu: 1, ai: 0 } });
+    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", truChal: "ai", envRes: true, score: { hu: 3, ai: 0 } });
     // Cantar de novo (clique repetido, tecla) não soma nem muda a pergunta pendente.
     world.humanFlor("flor");
     world.clock.advance(5_000);
-    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", score: { hu: 1, ai: 0 } });
+    expect(world.TT_G).toMatchObject({ phase: "truco_neg", turn: "hu", score: { hu: 3, ai: 0 } });
   });
 
   it("o fim da partida é idempotente mesmo que a fase seja mexida depois dele", () => {
@@ -344,7 +345,7 @@ describe("defeito 3 (proteção): temporizadores de mãos e partidas anteriores"
 });
 
 // Rodada 2 da auditoria (PR #23): temporizadores internos e Flor idempotente.
-const FLOR_NAMES = ["resolveFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending"];
+const FLOR_NAMES = ["resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "guardedTimeout", "markAction", "stepPending"];
 const florOverrides = (extra: Record<string, unknown> = {}) => ({
   TT_G: hand({ phase: "flor_neg", turn: "ai", florChal: "hu", florChain: ["flor"], flBet: 3, trucoPendEnv: false, score: { hu: 5, ai: 4 }, target: 12, envRes: false, _gen: Symbol("mao") }),
   TT_P: player(), closeModal: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
@@ -356,8 +357,11 @@ const florOverrides = (extra: Record<string, unknown> = {}) => ({
 describe("auditoria rodada 2: Flor idempotente e temporizadores internos da IA", () => {
   it("P2-23-04: a Flor aceita uma vez só, e nada muda a pontuação depois do fim da partida", () => {
     const endings: string[] = [];
-    const w = loadWorld(FLOR_NAMES, florOverrides({ endGame: (winner: string) => endings.push(winner) }));
+    // Regra da casa de 06/12 (flor do jogo real): a flor sozinha não se recusa; o Não quero vale contra a Contra-Flor.
+    const w = loadWorld(FLOR_NAMES, florOverrides({ endGame: (winner: string) => endings.push(winner),
+      TT_G: hand({ phase: "flor_neg", turn: "ai", florChal: "hu", florChain: ["flor", "contra_flor"], flBet: 6, trucoPendEnv: false, score: { hu: 5, ai: 4 }, target: 12, envRes: false, _gen: Symbol("mao") }) }));
     w.resolveFlor(false);
+    expect(w.TT_G.score).toEqual({ hu: 8, ai: 4 });
     const after = { ...w.TT_G.score };
     w.resolveFlor(false);
     w.resolveFlor(true);
@@ -458,8 +462,10 @@ const ENGINE = [
   "deal", "humanPlay", "aiPlay", "checkRound", "handWinner", "aiTurn", "pickCard", "aiAdaptiveAggression",
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
-  "humanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold",
   "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
+  // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
+  "cpuFlorBet", "cpuNextFlor",
 ];
 
 /** Gerador determinístico (mulberry32): a mesma semente dá a mesma partida. */
@@ -567,8 +573,9 @@ describe("auditoria rodada 3: identidade de cada ação (P2-23-06)", () => {
 });
 
 describe("auditoria rodada 3: validação antes de qualquer efeito (P2-23-12)", () => {
+  // Flor dos dois lados: só assim a Flor fica pendente (regra da casa de 06/12: contra quem não tem flor vale 3 na hora).
   const florPending = () => hand({ char: gauchao(), phase: "playing", turn: "hu", envChain: [], envBet: 0, envChal: null, lastEnvChal: null,
-    hFlor: { ai: false, hu: true }, florChain: [], flBet: 0, florChal: null, rw: [], _gen: Symbol("mao") });
+    hFlor: { ai: true, hu: true }, florChain: [], flBet: 0, florChal: null, rw: [], _gen: Symbol("mao") });
 
   it("Flor cantada de novo durante a negociação pendente não muda aposta, turno, histórico nem agenda outra resposta", () => {
     const w = engineWorld(florPending());
@@ -846,7 +853,9 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
   });
 
   it("Flor não querida pelo jogador (Esc repetido): os pontos da recusa uma vez; a um passo da meta, um fim só", () => {
-    const flor = (score: { hu: number; ai: number }) => engineWorld(base({ phase: "flor_neg", florChain: ["flor"], flBet: 3, florChal: "ai", turn: "hu", rw: [], score }));
+    // Regra da casa de 06/12: a flor sozinha não se recusa. O jogador cantou Flor, a máquina foi direto ao Resto e o
+    // jogador não quer: perde o que valia antes do Resto (a flor, 3).
+    const flor = (score: { hu: number; ai: number }) => engineWorld(base({ phase: "flor_neg", florChain: ["flor", "contra_flor_resto"], flBet: -1, florChal: "ai", turn: "hu", rw: [], hFlor: { ai: true, hu: true }, score }));
     const w = flor({ hu: 4, ai: 4 });
     w.resolveFlor(false); w.resolveFlor(false); w.resolveFlor(true); w.aiRespondFlor();
     w.clock.advance(60);
@@ -861,7 +870,8 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
     expect(end.histories).toHaveLength(1);
   });
 
-  it("Flor do jogador não querida pela máquina, com a resposta dela disparada duas vezes: os pontos uma vez", () => {
+  // Regra da casa de 06/12: a máquina sem flor não recusa a Flor; ela vale 3 direto para o jogador.
+  it("Flor do jogador contra a máquina sem flor, com a resposta dela disparada duas vezes: os pontos uma vez", () => {
     const w = engineWorld(base({ phase: "flor_neg", florChain: ["flor"], flBet: 3, florChal: "hu", turn: "ai", rw: [], hFlor: { ai: false, hu: true } }));
     w.aiRespondFlor(); w.aiRespondFlor(); w.resolveFlor(false);
     expect(w.TT_G.score.hu).toBe(7);

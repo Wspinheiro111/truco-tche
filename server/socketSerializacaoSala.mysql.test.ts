@@ -201,19 +201,26 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect((await snapshot(code)).version).toBe(3);
   });
 
-  it("P3-23-14: a causa do tempo esgotado antigo: com Flor na mão de quem pede, o Envido é recusado sem gravar, e a corrida falha na hora", async () => {
-    // Semente 56: o jogador p1 (quem joga primeiro) tem Flor e o p2 não. Desde a regra da Flor online só quem
-    // tem Flor fica sem o Envido; o adversário com Flor responde com a Flor (≈9,4% das mãos têm Flor de alguém).
-    const { code, first, second } = await openMatch({ deckSeed: 56, withFlor: true });
-    const started = Date.now();
-    await expect(raceTwoActions(
-      code,
-      { run: () => first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" }), eventId: id => id.startsWith("call_envido:") },
-      () => second.client.timeout(10000).emitWithAck("refuse_envido", {}),
-    )).rejects.toThrow(/a primeira ação respondeu sem gravar: .*Flor has priority over envido/);
-    // Antes, o teste esperava o portão até estourar os 5 s; agora a falha é imediata e explicada.
-    expect(Date.now() - started).toBeLessThan(2000);
-    expect((await snapshot(code)).version).toBe(1);
+  it("P3-23-14 com a regra da casa de 06/12 (flor obrigatória): o Envido contra quem tem Flor vira a flor dele, que vale 3 na hora, gravada uma vez", async () => {
+    // Semente 19: o jogador p2 tem Flor (≈9,4% das mãos têm Flor de alguém; medido em 20.000 sementes). Antes, o
+    // Envido era recusado por causa da Flor do adversário, o que entregava a flor dele; agora a flor é cantada.
+    const { code, first, second } = await openMatch({ deckSeed: 19, withFlor: true });
+    const dealt = __rooms.get(code)!.state!;
+    const holder = dealt.hasFlor.p1 ? "p1" : "p2";
+    // Quem tem a vez (e pede o Envido) não tem flor; quem recebe tem.
+    expect(dealt.hasFlor[dealt.turn]).toBe(false);
+    const florResolved = collect(first.client, "flor_resolved");
+    expect(await first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" })).toEqual({ ok: true });
+    const after = await snapshot(code);
+    expect(after.version).toBe(2);
+    const state = after.state as unknown as { phase: string; score: Record<string, number>; florChain: string[]; envidoChain: string[]; florCaller: string };
+    expect(state).toMatchObject({ phase: "playing", score: { [holder]: 3, [holder === "p1" ? "p2" : "p1"]: 0 }, florChain: ["flor"], envidoChain: [], florCaller: holder });
+    // Não há envido pendente: a recusa é negada pela regra, sem gravar.
+    const refused = await second.client.timeout(10000).emitWithAck("refuse_envido", {});
+    expect(typeof refused?.error).toBe("string");
+    expect((await snapshot(code)).version).toBe(2);
+    await sleep(300);
+    expect(florResolved.map(event => (event as { points: number; direct: boolean }).points)).toEqual([3]);
   });
 
   it("P2-23-11 online: correr repetido (três cliques do jogador e um do adversário, juntos): um ponto, um aviso, uma mão seguinte", async () => {

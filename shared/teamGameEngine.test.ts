@@ -62,17 +62,29 @@ describe("team game engine", () => {
       for (const viewer of state.playerOrder) {
         const view = getTeamPlayerView(state, viewer);
         for (const slot of state.playerOrder) {
-          const sameTeam = state.teams[slot] === state.teams[viewer];
-          expect(view.hasFlor[slot]).toBe(sameTeam ? state.hasFlor[slot] : false);
-          expect(view.envidoPoints[slot]).toBe(sameTeam ? state.envidoPoints[slot] : 0);
+          // W9, 06/12: cada um só vê a própria flor e os próprios pontos, nem os do parceiro.
+          const self = slot === viewer;
+          expect(view.hasFlor[slot]).toBe(self ? state.hasFlor[slot] : false);
+          expect(view.envidoPoints[slot]).toBe(self ? state.envidoPoints[slot] : 0);
           if (slot !== viewer) {
             expect(view.hands[slot]).toEqual([]);
             for (const card of state.hands[slot]) expect(view.myHand.map(own => own.id)).not.toContain(card.id);
           }
         }
       }
-      const resolved = getTeamPlayerView({ ...state, envidoResolved: true }, "p2");
-      expect(resolved.envidoPoints).toEqual(state.envidoPoints);
+      // Regra da casa (privacidade): resolvido no meio da mão, os pontos e as cartas dos adversários seguem
+      // escondidos; com a mão encerrada (entre mãos ou fim de partida), aparecem só os de quem mostra.
+      const shown = { player: "p1" as const, kind: "flor" as const, points: state.envidoPoints.p1, cards: state.hands.p1 };
+      const midHand = getTeamPlayerView({ ...state, envidoResolved: true, showdown: [shown] }, "p2");
+      expect(midHand.envidoPoints.p1).toBe(0);
+      expect(midHand.envidoPoints.p2).toBe(state.envidoPoints.p2);
+      expect(midHand.showdown).toEqual([]);
+      for (const phase of ["between_hands", "game_over"] as const) {
+        const resolved = getTeamPlayerView({ ...state, envidoResolved: true, showdown: [shown], phase }, "p2");
+        expect(resolved.envidoPoints.p1).toBe(state.envidoPoints.p1);
+        expect(resolved.showdown).toEqual([shown]);
+        for (const slot of state.playerOrder.filter(slot => slot !== "p1" && state.teams[slot] === "A")) expect(resolved.envidoPoints[slot]).toBe(0);
+      }
     }
   });
 

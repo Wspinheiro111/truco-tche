@@ -188,14 +188,24 @@ function toggleTheme(){darkMode=!darkMode;localStorage.setItem('truco_dark',dark
 // ══════════════════════════════════════════════════════════════
 let timerInt=null, timerSec=0, timerMax=30;
 function startTimer(){
-  clearInterval(timerInt);
   timerSec=timerMax;
+  runTimer();
+}
+// O relógio corre a partir do tempo que resta (startTimer começa cheio; resumeTimer continua de onde parou).
+function runTimer(){
+  clearInterval(timerInt);
   updateTimer();
   timerInt=setInterval(()=>{
     timerSec--;
     updateTimer();
     if(timerSec<=0){clearInterval(timerInt);autoPlay();}
   },1000);
+}
+// Retoma o relógio da jogada de onde parou (cancelar o painel do Envido sem cantar não zera nem congela o tempo).
+function resumeTimer(){
+  if(TT_G._ended||TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(timerSec<=0){startTimer();return;}
+  runTimer();
 }
 function stopTimer(){clearInterval(timerInt);document.getElementById('timer-fill').style.width='100%';document.getElementById('timer-fill').className='timer-fill';}
 function updateTimer(){
@@ -264,9 +274,9 @@ function aiPlay(card){
   if(bks&&bks.children[0])bks.children[0].classList.add('fly');
   const idx=TT_G.aiHand.findIndex(c=>c.id===card.id);
   TT_G.aiHand.splice(idx<0?0:idx,1);
-  // Replay recording
+  // Replay: só o que é público (a carta jogada), nunca as cartas que ficam na mão (P2-028-R5-02).
   if(!TT_G.replay)TT_G.replay=[];
-  TT_G.replay.push({type:'card_played',data:{player:'ai',card,huCards:[...TT_G.pHand],aiCards:[...TT_G.aiHand]},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+  TT_G.replay.push({type:'card_played',data:{player:'ai',card:{...card},hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
   TT_G.table.push({card,player:'ai'});TT_G.pfirst.ai=true;TT_G.turn='hu';
   renderAll();setPh('\u25b6 Sua vez','ph-play');startTimer();
   // Só resolve a rodada se o humano já jogou também
@@ -352,7 +362,8 @@ function resolveEnvido(accept){
   const nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
-    document.getElementById('pr-ai').textContent=TT_G.envPts.ai;
+    // Regra da casa (privacidade): só os teus pontos e o vencedor; os pontos da IA não aparecem.
+    document.getElementById('pr-ai').textContent='?';
     document.getElementById('pr-hu').textContent=TT_G.envPts.hu;
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
     document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
@@ -362,9 +373,13 @@ function resolveEnvido(accept){
       document.getElementById('pts-reveal').classList.add('hidden');
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
+      // Falta Envido aceito ganha a partida: o vencedor leva o que falta para fechar.
+      if(TT_G.envChain.includes('falta_envido'))TT_G.envBet=Math.max(0,TT_G.target-TT_G.score[winner]);
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;TT_G.envWinner=winner;
+      // Regra da casa de 06/12 (cartas no fim da mão): só quem ganhou o envido aceito mostra, e só no fim da mão.
+      TT_G.showdown=(TT_G.showdown||[]).concat([cpuShowdownEntry(winner,'envido')]);
       if(winner==='hu')trackStat('envidoWins');else trackStat('envidoLosses');
-      addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido ('+TT_G.envPts[winner]+'pts) +'+TT_G.envBet);
+      addHist((winner==='hu'?'Você':aiNameHtml())+' ganhou o envido +'+TT_G.envBet);
       toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':aiName()+' ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
       renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
       afterEnvido(nextPhase,nextTurn);
@@ -393,6 +408,14 @@ function aiCallEnvido(){
   const pts=TT_G.envPts.ai;
   let action=pts>=30?'real_envido':'envido';
   let bet=action==='real_envido'?3:2;
+  // Regra da casa (W9, flor obrigatória): o jogador tem flor e recebe o envido, então a flor dele é
+  // cantada na hora; o envido cai e a máquina responde à flor. A máquina decidiu o envido só pela
+  // própria mão.
+  if(TT_G.hFlor.hu){
+    addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! Você tem flor: o envido caiu.`);
+    TT_G.turn='hu';humanFlor('flor');
+    return;
+  }
   TT_G.envChain.push(action);TT_G.envBet=bet;
   TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';TT_G.phase='envido_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! (${bet}pts)`);
@@ -410,7 +433,11 @@ function saveMatchHistory(entry){
   if(!entry.replay&&TT_G.replay){
     entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char,finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};
   }
+  // Privacidade (P2-028-R5-02): o histórico guarda só o que foi público na partida (cartas jogadas, placar,
+  // cantos) e as cartas mostradas no fim das mãos; entradas antigas, com as mãos inteiras, são limpas aqui.
+  if(entry.replay&&typeof entry.replay==='object')entry.replay={...entry.replay,events:cpuReplayPublic(entry.replay.events)};
   const h=loadLocalHistory();
+  h.forEach(e=>{if(e.replay&&typeof e.replay==='object')e.replay.events=cpuReplayPublic(e.replay.events);});
   h.unshift(entry);
   if(h.length>30)h.splice(30);
   localStorage.setItem('truco_hist',JSON.stringify(h));
@@ -424,7 +451,7 @@ function historyCard(e){
   const date=new Date(e.ts).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const meta=[date,e.duration,e.kind].filter(Boolean).join(' · ');
   return `<div class="hist-item" data-kind="${e.online?'online':'ai'}" style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r2);padding:.85rem;margin-bottom:.6rem;display:flex;align-items:center;gap:.8rem">
-      <span style="font-size:1.6rem">${e.charAv}</span>
+      <span style="font-size:1.6rem">${charAvatarHTML(e.charAv)}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.82rem">${e.charName}</div>
         <div style="font-size:.65rem;color:var(--txt3)">${meta}</div>
@@ -622,7 +649,7 @@ function renderLegacyProfile(){
     const s=TT_P.charStats[ch.id]||{wins:0,losses:0};
     const tot=s.wins+s.losses;
     const wr2=tot?Math.round(s.wins/tot*100):0;
-    return '<tr><td>'+ch.av+' '+ch.name+'</td><td>'+s.wins+'</td><td>'+s.losses+'</td><td><span class="stat-bar-wrap"><span class="stat-bar-fill" style="width:'+wr2+'%"></span></span> '+(tot?wr2+'%':'--')+'</td></tr>';
+    return '<tr><td>'+charAvatarHTML(ch)+' '+ch.name+'</td><td>'+s.wins+'</td><td>'+s.losses+'</td><td><span class="stat-bar-wrap"><span class="stat-bar-fill" style="width:'+wr2+'%"></span></span> '+(tot?wr2+'%':'--')+'</td></tr>';
   }).join('');
   document.getElementById('profile-body').innerHTML=`
     <div style="max-width:480px;margin:0 auto">
@@ -641,7 +668,7 @@ function renderLegacyProfile(){
       </div>
       <div style="margin-bottom:.9rem">
         <div style="font-size:.65rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:.4rem">Desbloqueados (${TT_P.unlocked.length}/${CHARS.length})</div>
-        <div style="display:flex;flex-wrap:wrap;gap:.38rem">${CHARS.map(ch=>'<span style="font-size:1.25rem;opacity:'+(TT_P.unlocked.includes(ch.id)?1:.2)+'" title="'+ch.name+'">'+ch.av+'</span>').join('')}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:.38rem">${CHARS.map(ch=>'<span style="font-size:1.25rem;opacity:'+(TT_P.unlocked.includes(ch.id)?1:.2)+'" title="'+ch.name+'">'+charAvatarHTML(ch)+'</span>').join('')}</div>
       </div>
       <div style="margin-bottom:.75rem;display:flex;gap:.5rem">
         <button onclick="show('stats-scr');renderAdvStats()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📊 Estatísticas</button>
@@ -726,7 +753,7 @@ async function renderProfile() {
     const statCard = (label, value, color, hint) => `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;min-width:0"><div style="font-size:.6rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.09em">${label}</div><div style="font-size:1.25rem;font-weight:800;color:${color};margin-top:.18rem">${value}</div>${hint ? `<div style="font-size:.62rem;color:var(--txt3);margin-top:.15rem">${hint}</div>` : ''}</div>`;
     body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding-bottom:1.25rem">
       <section style="background:linear-gradient(135deg,var(--surf),var(--surf2));border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;margin-bottom:.85rem;display:flex;gap:.85rem;align-items:center">
-        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">🤠</div>
+        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">${charAvatarHTML('🤠')}</div>
         <div style="min-width:0;flex:1"><h2 style="margin:0;color:var(--txt);font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${displayName}</h2><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.72rem">${location}</p><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.62rem">Na cancha desde ${formatProfileDate(profile.createdAt)}</p></div>
         <button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button>
       </section>
@@ -792,7 +819,7 @@ function startGame(ch){
   document.getElementById('g-ai-lbl').textContent=ch.name;
   document.getElementById('pr-ai-lbl').textContent=ch.name;
   document.getElementById('fz-ai-lbl').textContent=ch.name;
-  document.getElementById('opp-av').textContent=ch.av;
+  document.getElementById('opp-av').innerHTML=charAvatarHTML(ch);
   document.getElementById('opp-name').textContent=ch.name;
   document.getElementById('opp-sb').textContent=(ch.loc?ch.loc+' · ':'')+ch.style;
   bubbleSay(ch.catch||'Boa sorte!');
@@ -829,7 +856,7 @@ function deal(){
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
     envPts:{ai:ac.pts,hu:pc.pts},
     hFlor:{ai:ac.hasFlor,hu:pc.hasFlor},
-    florChain:[],flBet:0,florChal:null,
+    florChain:[],flBet:0,florChal:null,showdown:[],
     trucoPendEnv:false,pfirst:{ai:false,hu:false},
     bluffing:Math.random()<TT_G.char.bluff,
     replay:TT_G.replay||[],
@@ -838,7 +865,7 @@ function deal(){
     const b=document.createElement('span');b.id='variant-badge';b.className='variant-badge';b.textContent='a 15';
     const ph_el=document.getElementById('g-ph');if(ph_el&&ph_el.parentNode)ph_el.parentNode.insertBefore(b,ph_el.nextSibling);
   }
-  SFX.deal();
+  SFX.deal();cpuShowdownSync();
   renderAll();updateManoIndicator();
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
   if(thisMano==='hu')startTimer();
@@ -861,9 +888,9 @@ function humanPlay(idx){
   markAction('jogada');
   stopTimer();SFX.card();
   const card=TT_G.pHand.splice(idx,1)[0];
-  // Replay recording
+  // Replay: só o que é público (a carta jogada), nunca as cartas que ficam na mão (P2-028-R5-02).
   if(!TT_G.replay)TT_G.replay=[];
-  TT_G.replay.push({type:'card_played',data:{player:'hu',card,huCards:[...TT_G.pHand],aiCards:TT_G.aiHand.map(c=>({...c}))},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+  TT_G.replay.push({type:'card_played',data:{player:'hu',card:{...card},hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
   TT_G.table.push({card,player:'hu'});TT_G.pfirst.hu=true;
   // Online mode: send move to opponent
   if(TT_G.isOnline){
@@ -913,16 +940,16 @@ function checkRound(){
     renderPips();
     // Record round end for replay
     if(!TT_G.replay)TT_G.replay=[];
-    TT_G.replay.push({type:'round_end',data:{winner,rw:[...TT_G.rw]},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+    TT_G.replay.push({type:'round_end',data:{winner,rw:[...TT_G.rw],hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
     const hw=handWinner();
     if(hw){
       const pts=TT_TP[TT_G.truLvl];TT_G.score[hw]+=pts;
       // Record hand end
-      TT_G.replay.push({type:'hand_end',data:{winner:hw,pts},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
+      TT_G.replay.push({type:'hand_end',data:{winner:hw,pts,hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...TT_G.rw]});
       addHist((hw==='hu'?'Você':aiNameHtml())+' ganhou a mão! +'+pts+'pt');
       toast(hw==='hu'?'Mão sua! +'+pts+' 🏆':aiName()+' ganhou +'+pts,hw==='hu'?'win':'lose');
       if(hw==='hu')SFX.win();else SFX.lose();
-      renderScores();
+      renderScores();cpuShowdownReveal();
       if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}
       // A mão está decidida: até a próxima distribuição ninguém canta, joga ou corre nesta mão.
       TT_G._handEnding=true;
@@ -947,6 +974,8 @@ function endGame(winner){
   if(TT_G.phase==='game_over'||TT_G._ended)return;
   TT_G._ended=true;markAction('fim');
   TT_G.phase='game_over';stopTimer();
+  // Regra da casa de 06/12: no fim da partida também se mostram as cartas dos pontos (envido ou flor da mão).
+  try{ cpuShowdownReveal(); }catch(e){ console.error('cartas no fim da mão',e); }
   try{ initAdvStats(); }catch(e){ console.error('endGame initAdvStats error',e); }
   // --- Base: XP, coins, profile ---
   const hw=winner==='hu';
@@ -1122,6 +1151,8 @@ function endGame(winner){
   }
   
   score.textContent=TT_G.score.hu+' × '+TT_G.score.ai;
+  // Regra da casa de 06/12: as cartas mostradas da última mão vão dentro da tela de fim, por cima de tudo.
+  try{ cpuShowdownGameOver(); }catch(e){ console.error('cartas na tela de fim',e); }
   // Save match to server DB
   try{
     const dur=_gameStart?Math.round((Date.now()-_gameStart)/1000):undefined;
@@ -1149,37 +1180,196 @@ function aiName(){return (TT_G&&TT_G.char&&TT_G.char.name)||'Adversário';}
 function aiNameHtml(){return String(aiName()).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 let _tt=null;
 
-/* ──── ENVIDO SCORING RULES ────
-  Chain: envido → real_envido → falta_envido
-
-  Refuse points (to CHALLENGER):
-    envido direct            → 1pt
-    real_envido direct       → 1pt
-    real_envido after envido → 2pts
-    falta after real         → 5pts
-    falta direct             → 1pt
-    envido_envido            → 2pts
-
-  Accept bet (accumulated):
-    envido                   → 2pts
-    real_envido direct       → 3pts
-    envido+real              → 5pts
-    falta_envido             → target - max(score)
+/* ──── REGRAS DA CASA (envido e flor) ────
+  Aceito: envido 2 · envido-envido 4 · real envido direto 3 · real envido depois de envido 5 (valor final)
+          · falta envido ganha a partida. Flor 3 · contra flor 6 · contra flor e o resto ganha a partida.
+  Não quero: quem recusa perde o que já estava aceito antes do último aumento (1 se não havia nada).
+  Ordem: envido → envido-envido → real envido → falta envido; flor → contra flor → contra flor e o resto.
 */
+// Valor aceito de uma cadeia (falta envido: -1, ganha a partida). Mesmas regras do jogo online.
+function cpuEnvidoBet(chain){
+  if(chain.includes('falta_envido'))return -1;
+  const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;
+  if(chain.includes('real_envido'))return envidos>0?5:3;
+  return envidos*2;
+}
+// Cantos de envido que ainda podem vir (mesma ordem do jogo online).
+function cpuNextEnvido(chain){
+  const last=chain[chain.length-1];
+  if(!last)return['envido','real_envido','falta_envido'];
+  if(last==='envido')return['envido2','real_envido','falta_envido'];
+  if(last==='envido2')return['real_envido','falta_envido'];
+  if(last==='real_envido')return['falta_envido'];
+  return[];
+}
+// Flor 3, contra flor 6, contra flor e o resto -1 (ganha a partida). Vale o último canto.
+function cpuFlorBet(chain){
+  const last=chain[chain.length-1];
+  return last==='contra_flor_resto'?-1:last==='contra_flor'?6:last==='flor'?3:0;
+}
+// Cantos de flor que ainda podem vir: flor, contra flor, contra flor e o resto, e nada depois.
+// Regra da casa de 06/12 (flor do jogo real): à flor responde-se com Contra-Flor ou com a Contra-Flor e o
+// Resto direto; à Contra-Flor, com a Contra-Flor e o Resto. Mesma ordem de nextFlorActions (motor online).
+function cpuNextFlor(chain){
+  if(!chain.length)return['flor'];
+  if(chain.length===1&&chain[0]==='flor')return['contra_flor','contra_flor_resto'];
+  if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];
+  return[];
+}
+// O valor em jogo como texto: a falta envido e a contra flor e o resto valem a partida.
+function cpuBetText(bet){return bet<0?'Vale a partida':bet+'pts';}
+const CPU_CANTO={envido:'Envido',envido2:'Envido-Envido',real_envido:'Real Envido',falta_envido:'Falta Envido',flor:'Flor',contra_flor:'Contra-Flor',contra_flor_resto:'Contra-Flor e o Resto'};
+// Não quero: quem recusa perde o que já estava aceito antes do último aumento.
 function envRefusePts(){
   const chain=TT_G.envChain;
   if(!chain||!chain.length)return 1;
-  const last=chain[chain.length-1];
-  if(last==='falta_envido') return chain.length>=2?5:1;
-  if(last==='real_envido')  return chain.length>=2?2:1;
-  if(last==='envido_envido')return 2;
-  return 1; // envido direct
+  return Math.max(1,cpuEnvidoBet(chain.slice(0,-1)));
 }
+// Regra da casa de 06/12: quem recusa perde o que valia antes do último aumento (a flor 3, a Contra-Flor 6),
+// como getFlorRefusalPoints do motor online. O Resto direto depois da flor recusado vale 3. A flor sozinha não
+// se recusa (resolveFlor ignora o Não quero com a cadeia só ['flor']).
 function florRefusePts(){
-  const last=TT_G.florChain[TT_G.florChain.length-1];
-  if(last==='contra_flor_resto') return 6;
-  if(last==='contra_flor')       return 3;
-  return 3;
+  const chain=TT_G.florChain||[];
+  if(chain.length<=1)return 3;
+  return cpuFlorBet(chain.slice(0,-1));
+}
+
+// ──── Regra da casa de 06/12: cartas no fim da mão ────
+// Durante a mão nada do que é privado aparece (pontos e cartas da máquina). Quando a mão acaba com vencedor, e no
+// fim da partida, mostram as cartas que provam os pontos: do envido aceito, só quem ganhou (as que dão os pontos);
+// da flor aceita, ou que valeu direto, todos os que têm flor (as 3). Envido ou flor recusados: ninguém mostra.
+// Mesma regra do motor online (ShowdownEntry e envidoProofCards em shared/gameEngine.ts).
+// A mão inteira de um lado: as cartas que ainda tem, a da mesa e as das vazas já jogadas.
+function cpuFullHand(p){
+  const hand=p==='ai'?TT_G.aiHand:TT_G.pHand;
+  return[...(hand||[]),...(TT_G.table||[]).filter(t=>t.player===p).map(t=>t.card),...(TT_G.done||[]).map(v=>v[p])].filter(Boolean);
+}
+// As cartas que provam os pontos: as 3 da flor, as 2 do mesmo naipe que somam mais, ou a de maior valor de envido.
+function cpuProofCards(hand){
+  const bySuit={};
+  hand.forEach(c=>{(bySuit[c.suit]=bySuit[c.suit]||[]).push(c);});
+  const groups=Object.values(bySuit);
+  const flor=groups.find(cards=>cards.length===3);
+  if(flor)return[...flor];
+  let best=[],bestValue=-1;
+  groups.forEach(cards=>{
+    if(cards.length===2&&cards[0].ev+cards[1].ev>bestValue){best=[...cards];bestValue=cards[0].ev+cards[1].ev;}
+  });
+  if(best.length)return best;
+  const top=[...hand].sort((a,b)=>b.ev-a.ev)[0];
+  return top?[top]:[];
+}
+// Guardado na resolução do envido ou da flor (antes da 1ª carta de quem mostra); só aparece no fim da mão.
+function cpuShowdownEntry(who,kind){
+  return{who,kind,points:TT_G.envPts[who],cards:cpuProofCards(cpuFullHand(who))};
+}
+function cpuCardName(c){return`${c.rank===1?'Ás':c.rank} de ${c.suit}`;}
+// Mostra as cartas guardadas, sem travar o jogo: uma linha no histórico por lado e um quadro na mesa, que fica
+// até a mão seguinte acabar (ou outra mão mostrar cartas). Chamada só onde a mão acaba e no fim da partida.
+function cpuShowdownReveal(){
+  const list=TT_G.showdown||[];
+  const fresh=list.filter(e=>!e.shown);
+  if(!fresh.length)return;
+  fresh.forEach(e=>{
+    e.shown=true;
+    addHist(`${e.who==='hu'?'Você':aiNameHtml()} mostrou ${e.kind==='flor'?'a flor':'o envido'} (${e.points}): ${e.cards.map(cpuCardName).join(', ')}`);
+    // O replay guarda só estas cartas (as que a regra manda mostrar), e só agora, no fim da mão (P2-028-R5-02).
+    if(Array.isArray(TT_G.replay))TT_G.replay.push({type:'showdown',data:{who:e.who,kind:e.kind,points:e.points,cards:e.cards.map(c=>({...c})),hand:TT_G.handNo},ts:Date.now(),score:{...TT_G.score},rw:[...(TT_G.rw||[])]});
+  });
+  const call=document.getElementById('g2-call');
+  if(!call||!call.parentNode||typeof document.createElement!=='function')return;
+  let box=document.getElementById('g2-show');
+  if(!box){
+    box=document.createElement('div');box.id='g2-show';box.className='g2-show';
+    box.setAttribute('role','status');box.setAttribute('aria-live','polite');
+    call.parentNode.insertBefore(box,call.nextSibling);
+  }
+  box.innerHTML='';box.dataset.hand=String(TT_G.handNo||0);
+  const ttl=document.createElement('div');ttl.className='g2-show-ttl';ttl.textContent=`Cartas mostradas · mão ${TT_G.handNo||1}`;
+  box.appendChild(ttl);
+  list.forEach(e=>{
+    const row=document.createElement('div');row.className='g2-show-row';
+    const lb=document.createElement('span');lb.className='g2-show-lbl';
+    lb.textContent=`${e.who==='hu'?'Tu':aiName()} · ${e.kind==='flor'?'Flor':'Envido'} ${e.points}`;
+    row.appendChild(lb);
+    e.cards.forEach(c=>{const d=document.createElement('div');d.className='tc';renderReadableCard(d,c,true);row.appendChild(d);});
+    box.appendChild(row);
+  });
+  box.classList.remove('hidden');
+}
+// Na distribuição: o quadro da mão anterior continua; um mais antigo (ou de outra partida) sai da mesa.
+function cpuShowdownSync(){
+  const box=document.getElementById('g2-show');
+  if(box&&box.dataset&&box.dataset.hand!==String((TT_G.handNo||1)-1))box.classList.add('hidden');
+}
+// No fim da partida a tela de fim (m-go) cobre a mesa e o quadro acima: as cartas mostradas da última mão (a falta
+// envido ou a contra-flor e o resto que fecharam a partida, por exemplo) entram dentro da própria tela de fim,
+// logo abaixo do placar, para nada cobri-las (P2-028-R5-03). Só as de TT_G.showdown (zerado a cada distribuição).
+function cpuShowdownGameOver(){
+  const old=document.getElementById('go-show');
+  if(old&&old.parentNode)old.parentNode.removeChild(old);
+  const list=(TT_G.showdown||[]).filter(e=>e&&Array.isArray(e.cards)&&e.cards.length);
+  const score=document.getElementById('go-score');
+  const wrap=score&&score.parentNode;
+  if(!list.length||!wrap||!wrap.parentNode||typeof document.createElement!=='function')return;
+  const box=document.createElement('div');box.id='go-show';box.className='go-show';
+  const ttl=document.createElement('div');ttl.className='go-show-ttl';ttl.textContent='Cartas mostradas';
+  box.appendChild(ttl);
+  list.forEach(e=>{
+    const row=document.createElement('div');row.className='go-show-row';row.dataset.showdown=e.who;
+    const lb=document.createElement('span');lb.className='go-show-lbl';
+    lb.textContent=`${e.who==='hu'?'Tu':aiName()} · ${e.kind==='flor'?'Flor':'Envido'} ${e.points}`;
+    row.appendChild(lb);
+    const cards=document.createElement('div');cards.className='go-show-cards';
+    e.cards.forEach(c=>{const d=document.createElement('div');d.className='tc';renderReadableCard(d,c,true);cards.appendChild(d);});
+    row.appendChild(cards);box.appendChild(row);
+  });
+  wrap.parentNode.insertBefore(box,wrap.nextSibling);
+}
+
+// ──── Privacidade no jogo contra o computador (P2-028-R5-02) ────
+// Limitação de nascença: contra o computador o jogo inteiro roda no navegador, então a mão da máquina, os pontos
+// e a flor dela estão na memória da página (e na gravação da partida inacabada, truco_save, que precisa deles para
+// retomar). A garantia aqui é que o jogo nunca MOSTRA nada disso antes de a regra permitir: na mesa a máquina só
+// tem as costas das cartas; o replay e o histórico (truco_hist) guardam só o público (cartas jogadas, placar,
+// cantos) e as cartas mostradas no fim de cada mão; o replay só abre com a partida terminada. Não é segredo contra
+// quem abre as ferramentas do navegador. No jogo online é diferente: o servidor nunca manda o que é privado.
+// A IA decide só com o que é dela (a mão, os pontos e a flor dela; o que você já jogou ou cantou).
+// O que o replay pode guardar: carta jogada (de quem, qual, de que mão), fim de vaza e de mão, e as cartas mostradas
+// no fim da mão. Qualquer outra coisa com cartas (as mãos inteiras de replays antigos) sai.
+function cpuReplayPublic(events){
+  const prim=v=>v==null||typeof v!=='object'?v:undefined;
+  return(Array.isArray(events)?events:[]).filter(ev=>ev&&typeof ev==='object').map(ev=>{
+    const d=ev.data&&typeof ev.data==='object'?ev.data:{};
+    const card=c=>c&&typeof c==='object'?{id:c.id,rank:c.rank,suit:c.suit}:null;
+    let data;
+    if(ev.type==='card_played')data={player:d.player,card:card(d.card),hand:d.hand};
+    else if(ev.type==='showdown')data={who:d.who,kind:d.kind,points:d.points,cards:(Array.isArray(d.cards)?d.cards:[]).map(card).filter(Boolean),hand:d.hand};
+    else data={winner:prim(d.winner),pts:prim(d.pts),hand:prim(d.hand),player:prim(d.player),action:prim(d.action),bet:prim(d.bet),rw:Array.isArray(d.rw)?d.rw.filter(x=>typeof x==='string'):undefined};
+    return{type:ev.type,data,ts:ev.ts,score:ev.score&&typeof ev.score==='object'?{...ev.score}:ev.score,rw:Array.isArray(ev.rw)?[...ev.rw]:[]};
+  });
+}
+// A mesa de um momento do replay: as cartas já jogadas na mão daquele evento e, depois do fim dela, as mostradas.
+function cpuReplayTable(events,idx){
+  const list=Array.isArray(events)?events:[];
+  const out={ai:[],hu:[]};
+  const ev=list[idx];
+  if(!ev)return out;
+  const handOf=e=>e&&e.data?e.data.hand:undefined;
+  const h=handOf(ev);
+  let start=0;
+  for(let i=idx-1;i>=0;i--){
+    const e=list[i];
+    // Sem o número da mão (replay antigo), a mão anterior acaba no último "Mão encerrada".
+    if(h===undefined?e.type==='hand_end':handOf(e)!==undefined&&handOf(e)!==h){start=i+1;break;}
+  }
+  const add=(p,c)=>{if((p==='ai'||p==='hu')&&c&&!out[p].some(k=>k.rank===c.rank&&k.suit===c.suit))out[p].push(c);};
+  list.slice(start,idx+1).forEach(e=>{
+    const d=e.data||{};
+    if(e.type==='card_played')add(d.player,d.card);
+    else if(e.type==='showdown'&&Array.isArray(d.cards))d.cards.forEach(c=>add(d.who,c));
+  });
+  return out;
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1321,7 +1511,7 @@ function updateManoIndicator(){
   if(lbl){lbl.style.display=hu?'inline-block':'none';lbl.textContent='👑 Você é a mão';}
   // Avatar mini no header
   const av=document.getElementById('opp-av-hdr');
-  if(av&&TT_G.char)av.textContent=TT_G.char.av;
+  if(av&&TT_G.char)av.innerHTML=charAvatarHTML(TT_G.char);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1352,7 +1542,7 @@ function renderChars(){
     btn.disabled=!ok;
     btn.className='cc'+(ok?'':' lk');
     btn.innerHTML=`${!ok?`<span class="cc-lock">🔒${ch.need}v</span>`:''}
-      <span class="cc-av">${ch.av}</span>
+      <span class="cc-av">${charAvatarHTML(ch)}</span>
       <div class="cc-name">${ch.name}</div>
       <div class="cc-loc">${ch.loc}</div>
       <div class="cc-diff">${dots}</div>
@@ -1576,6 +1766,14 @@ function renderHand(){
 function sideBtn(cls,onclick,title,sub){
   return `<button class="sb ${cls}" onclick="${onclick}"><span class="sb-t">${title}</span><span class="sb-s">${sub}</span></button>`;
 }
+// P2-028-R6-01: uma só regra para o Envido do jogador (botão, atalho E, painel e canto). Na vez do jogador
+// ou na resposta a um Truco da máquina, na 1ª rodada, antes da 1ª carta dele, sem Envido resolvido, sem Flor
+// cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
+function canHumanEnvido(){
+  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
+    &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
+}
 // O adversário cantou Truco (ou subiu) e a resposta é tua.
 function trucoAnswerOpen(){
   return TT_G&&TT_G.phase==='truco_neg'&&TT_G.truChal==='ai'&&TT_G.turn==='hu'&&!TT_G._trucoAnswered;
@@ -1588,8 +1786,8 @@ function renderSideBtns(){
   if(trucoAnswerOpen()){
     const lvl=TT_G.truLvl;
     const fuga=lvl===2?1:TT_TP[lvl-1];
-    const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
-    const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!anyoneHasFlor&&TT_G.florChal===null;
+    // Só a própria flor tira o Envido (privacidade: a flor da máquina não aparece pelo botão).
+    const canEnv=canHumanEnvido();
     const btns=[sideBtn('sb-yes','acceptTruco()','Aceitar','vale '+TT_TP[lvl])];
     if(lvl<4)btns.push(sideBtn('sb-truco','humanRaiseTruco('+(lvl+1)+')',TT_TN[lvl+1],'vale '+TT_TP[lvl+1]));
     if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
@@ -1606,11 +1804,10 @@ function renderSideBtns(){
     btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
   }
   // REGRA: Envido e Flor SÓ na 1ª rodada
-  // No truco gaúcho, a flor SUBSTITUI o envido. Se qualquer jogador tem flor,
-  // o envido é bloqueado para ambos (anyoneHasFlor).
+  // A flor substitui o envido: quem tem flor canta flor. Só a própria flor tira o botão de Envido
+  // (regra da casa: privacidade); se a máquina tiver flor, ela a canta quando receber o envido.
   const isFirstRound=TT_G.rw.length===0;
-  const anyoneHasFlor=TT_G.hFlor.hu||TT_G.hFlor.ai;
-  const canEnv=isFirstRound&&!TT_G.pfirst.hu&&!TT_G.envRes&&!anyoneHasFlor&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu';
+  const canEnv=canHumanEnvido();
   if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
   // Flor: só aparece pra quem tem flor e enquanto não foi chamada
   if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
@@ -1623,47 +1820,49 @@ function renderAll(){renderScores();renderPips();renderAICards();renderHand();re
 //  HUMAN ACTIONS
 // ══════════════════════════════════════════════════════════════
 function openEnvidoPick(){
+  // Nada antes da regra: sem ela, o painel não abre e o relógio segue (atalho E com a própria flor, por exemplo).
+  if(!canHumanEnvido())return;
   stopTimer();SFX.envido();
   document.getElementById('mep-pts').textContent=TT_G.envPts.hu;
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc), prev=TT_G.envBet;
-  const last=TT_G.envChain[TT_G.envChain.length-1];
-  const btn=(action,label,apts,rpts)=>
-    `<button class="mb mb-raise" onclick="humanEnvido('${action}');closeModal('m-env-pick')">
-      ${label}<span class="mb-note">Aceito: ${apts}pts · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
+  const chain=TT_G.envChain,rpts=Math.max(1,cpuEnvidoBet(chain));
+  const btn=action=>
+    `<button class="mb mb-raise" onclick="humanEnvido('${action}')">
+      ${CPU_CANTO[action]}<span class="mb-note">Aceito: ${cpuBetText(cpuEnvidoBet([...chain,action]))} · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
     </button>`;
-  let html='';
-  if(!last){
-    html+=btn('envido','Envido',2,1);
-    html+=btn('real_envido','Real Envido',3,1);
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,1);
-  }else if(last==='envido'){
-    html+=btn('real_envido','Real Envido',prev+3,2);
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,2);
-  }else if(last==='real_envido'){
-    html+=btn('falta_envido',`Falta Envido (${falta}pts)`,falta,5);
-  }
-  html+=`<button class="mb mb-sec" onclick="closeModal('m-env-pick')">Cancelar</button>`;
+  let html=cpuNextEnvido(chain).map(btn).join('');
+  html+=`<button class="mb mb-sec" onclick="cancelEnvidoPick()">Cancelar</button>`;
   document.getElementById('mep-btns').innerHTML=html;
   openModal('m-env-pick');
+}
+
+// Fechar o painel sem cantar devolve o relógio da jogada (o painel o parou ao abrir).
+function cancelEnvidoPick(){
+  closeModal('m-env-pick');
+  resumeTimer();
 }
 
 function humanEnvido(action){
   // P2-23-12: o Envido só é cantado onde o jogo o oferece (a vez do jogador, ou a resposta a um
   // Truco da máquina), na 1ª rodada, antes da 1ª carta do jogador, sem Envido resolvido nem Flor
-  // cantada, e com nenhum passo automático pendente. Validação antes de qualquer efeito.
-  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;
-  if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;
+  // cantada, e com nenhum passo automático pendente. Validação antes de qualquer efeito. O canto
+  // segue a ordem das regras da casa (cpuNextEnvido), a mesma do jogo online.
+  if(!canHumanEnvido()||!cpuNextEnvido(TT_G.envChain).includes(action))return;
   markAction('envido');
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const prev=TT_G.envBet;
-  let newBet=action==='envido'?(prev===0?2:prev+2):action==='real_envido'?(prev===0?3:prev+3):Math.max(1,target-maxSc);
-  TT_G.envChain.push(action);TT_G.envBet=newBet;
+  // Regra da casa (W9, flor obrigatória): a máquina tem flor e recebe o envido, então canta a flor na
+  // hora; o envido cai e começa a negociação da flor, com a vez do jogador.
+  if(TT_G.hFlor.ai&&TT_G.envChain.length===0){
+    if(pending)closeModal('m-truco');
+    TT_G.trucoPendEnv=pending;
+    addHist(`Você cantou ${CPU_CANTO[action]}! ${escapeRoomText(TT_G.char.name)} tem flor: o envido caiu.`);
+    bubbleSay(slang());aiCallFlor();renderSideBtns();
+    return;
+  }
+  TT_G.envChain.push(action);
+  const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;
   TT_G.envChal='hu';TT_G.lastEnvChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='envido_neg';
-  addHist(`Você cantou ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  addHist(`Você cantou ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
   renderSideBtns();
   showEnvidoReceived(action,newBet);
   guardedTimeout(aiRespondEnvido,1700);
@@ -1673,21 +1872,27 @@ function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=tr
 
 function humanFlor(action){
   // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
-  // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; a
-  // Contra-Flor só em resposta à Flor da máquina. A Flor também vale como resposta ao Truco da
-  // máquina (tecla F, como na main; volta à resposta do Truco depois). Chamada repetida durante a
-  // negociação pendente (P2-23-12) não passa: depois do 1º canto a vez é da máquina.
+  // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; os
+  // aumentos só em resposta à Flor (ou ao aumento) da máquina. A Flor também vale como resposta ao
+  // Truco da máquina (tecla F; volta à resposta do Truco depois). Chamada repetida durante a
+  // negociação pendente (P2-23-12) não passa: depois do canto a vez é da máquina. A cadeia é mantida
+  // e segue a ordem das regras da casa (cpuNextFlor): flor, contra flor, contra flor e o resto.
   if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
+  if(!cpuNextFlor(TT_G.florChain).includes(action))return;
   const sing=action==='flor'&&(TT_G.phase==='playing'||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.florChal===null;
-  const counter=(action==='contra_flor'||action==='contra_flor_resto')&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
+  const counter=action!=='flor'&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
   if(!sing&&!counter)return;
   markAction('flor');
   const pending=TT_G.phase==='truco_neg';
   if(pending)closeModal('m-truco');
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  let bet=action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc);
-  TT_G.florChain=[action];TT_G.flBet=bet;TT_G.florChal='hu';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).hu=true;TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='flor_neg';
-  addHist(`Você cantou Flor!`);SFX.flor();
+  if(action==='flor')TT_G.trucoPendEnv=pending;
+  TT_G.florChain.push(action);
+  (TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).hu=true;
+  TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='hu';TT_G.turn='ai';TT_G.phase='flor_neg';
+  addHist(action==='flor'?'Você cantou Flor!':`Você subiu para ${CPU_CANTO[action]}!`);SFX.flor();
+  // Regra da casa de 06/12 (flor do jogo real): flor contra quem não tem flor vale 3 na hora, sem Quero nem
+  // Não quero (callFlor do motor online). A resposta da máquina só existe com flor dos dois lados.
+  if(action==='flor'&&!TT_G.hFlor.ai){resolveFlor(true);return;}
   renderSideBtns();bubbleSay('',true);guardedTimeout(aiRespondFlor,1500);
 }
 
@@ -1703,7 +1908,7 @@ function humanFold(){
   addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
   // A mostra das cartas acontece também na última mão: a tela de fim espera por ela (TT_G._revealWait).
   const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
-  renderScores();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
+  renderScores();cpuShowdownReveal();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
   guardedTimeout(deal,revealWait);
 }
 
@@ -1716,7 +1921,7 @@ function showTrucoModal(){
   TT_G._trucoAnswered=false;
   const call=document.getElementById('g2-call');
   if(call){
-    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
+    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${charAvatarHTML(TT_G.char,'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
     call.classList.remove('hidden');
   }
   renderTable();renderGameInfo();renderSideBtns();
@@ -1745,7 +1950,7 @@ function refuseTruco(){
   addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
   toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
   const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
-  renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
+  renderScores();cpuShowdownReveal();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   guardedTimeout(deal,revealWait);
 }
 
@@ -1760,11 +1965,10 @@ function humanRaiseTruco(lvl){
 //  ENVIDO MODALS
 // ══════════════════════════════════════════════════════════════
 function showEnvidoReceived(action,bet){
-  const titles={envido:'Envido!',real_envido:'Real Envido!',falta_envido:'Falta Envido!'};
-  document.getElementById('me-ttl').textContent=titles[action]||'Envido!';
+  document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   document.getElementById('me-sub').textContent=`Você cantou — ${TT_G.char.name} decide...`;
   document.getElementById('me-mypts').style.display='none';
-  document.getElementById('me-stakes').innerHTML=`<strong>${bet}pts</strong> em jogo · aguardando resposta`;
+  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · aguardando resposta`;
   document.getElementById('me-btns').innerHTML=`
     <div style="text-align:center;padding:.8rem;color:var(--txt3);font-style:italic;font-size:.88rem">
       <span style="font-size:1.4rem">🤔</span><br>
@@ -1775,12 +1979,10 @@ function showEnvidoReceived(action,bet){
 
 function showEnvidoChallenge(action,bet){
   SFX.envido();
-  const titles={envido:'Envido!',real_envido:'Real Envido!',falta_envido:'Falta Envido!',envido_envido:'Envido-Envido!'};
-  document.getElementById('me-ttl').textContent=titles[action]||'Envido!';
+  document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   const refPts=envRefusePts();
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),falta=Math.max(1,target-maxSc);
-  const lastCall=TT_G.envChain[TT_G.envChain.length-1];
-  const chainLen=TT_G.envChain.length;
+  const chain=TT_G.envChain;
+  const chainLen=chain.length;
 
   // Sub-título: indica se é pedido inicial ou aumento
   const isRaise=chainLen>1&&TT_G.lastEnvChal==='ai';
@@ -1794,7 +1996,7 @@ function showEnvidoChallenge(action,bet){
   myPtsEl.innerHTML=`Seus pontos de envido: <strong>${TT_G.envPts.hu}</strong>`;
 
   // Stakes
-  document.getElementById('me-stakes').innerHTML=`<strong>${bet}pts</strong> em jogo · Recusar = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
+  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · Recusar = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
 
   // Botões: aceitar / recusar sempre disponíveis
   let html=`<div class="mb-row">
@@ -1802,28 +2004,16 @@ function showEnvidoChallenge(action,bet){
     <button class="mb mb-no" onclick="resolveEnvido(false);closeModal('m-envido')">Correr (-${refPts}pt${refPts>1?'s':''})</button>
   </div>`;
 
-  // Opções de aumento (só quando é a IA que cantou / subiu)
-  if(TT_G.lastEnvChal==='ai'){
-    if(lastCall==='envido'){
-      // Pode subir para Real Envido ou Falta Envido
-      html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>
-        <button class="mb mb-raise" onclick="humanCounter('real_envido');closeModal('m-envido')">
-          Real Envido!
-          <span class="mb-note">${bet+3}pts em jogo · se recusado = 2pts para você</span>
-        </button>
-        <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
-          Falta Envido!
-          <span class="mb-note">${falta}pts em jogo · se recusado = 2pts para você</span>
-        </button>`;
-    }else if(lastCall==='real_envido'){
-      // Só pode subir para Falta Envido
-      html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>
-        <button class="mb mb-raise" onclick="humanCounter('falta_envido');closeModal('m-envido')">
-          Falta Envido!
-          <span class="mb-note">${falta}pts em jogo · se recusado = 5pts para você</span>
-        </button>`;
-    }
-    // Se já é Falta Envido, não há mais como aumentar
+  // Opções de aumento (só quando é a IA que cantou / subiu), na mesma ordem do jogo online:
+  // envido-envido, real envido, falta envido. Se recusarem o aumento, você leva o valor atual.
+  const raises=TT_G.lastEnvChal==='ai'?cpuNextEnvido(chain):[];
+  if(raises.length){
+    const mine=Math.max(1,cpuEnvidoBet(chain));
+    html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>`+raises.map(a=>
+      `<button class="mb mb-raise" onclick="humanCounter('${a}');closeModal('m-envido')">
+          ${CPU_CANTO[a]}!
+          <span class="mb-note">${cpuBetText(cpuEnvidoBet([...chain,a]))} em jogo · se recusado = ${mine}pt${mine>1?'s':''} para você</span>
+        </button>`).join('');
   }
 
   document.getElementById('me-btns').innerHTML=html;
@@ -1832,19 +2022,15 @@ function showEnvidoChallenge(action,bet){
 
 function humanCounter(action){
   // Jogador aumenta o envido da IA. Só em resposta a um Envido da máquina (a vez do jogador na
-  // negociação de Envido), com o aumento que o modal oferece para o último canto, antes de qualquer
-  // efeito (P2-23-12).
+  // negociação de Envido), com um aumento que as regras da casa permitem depois do último canto
+  // (cpuNextEnvido: envido-envido, real envido, falta envido), antes de qualquer efeito (P2-23-12).
   if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;
-  const last=TT_G.envChain[TT_G.envChain.length-1];
-  const allowed=last==='envido'?['real_envido','falta_envido']:last==='real_envido'?['falta_envido']:[];
-  if(!allowed.includes(action))return;
+  if(!cpuNextEnvido(TT_G.envChain).includes(action))return;
   markAction('envido-aumentado');
   TT_G.lastEnvChal='hu';TT_G.envChal='hu';
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
-  const newBet=action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2;
-  TT_G.envChain.push(action);TT_G.envBet=newBet;TT_G.turn='ai';
-  addHist(`Você subiu para ${action.replace(/_/g,' ')}! (${newBet}pts)`);
+  TT_G.envChain.push(action);
+  const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;TT_G.turn='ai';
+  addHist(`Você subiu para ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
   SFX.envido();
   // Mostrar modal de espera enquanto a IA decide
   renderSideBtns();
@@ -1878,18 +2064,24 @@ function afterEnvido(nextPhase,nextTurn){
 // ══════════════════════════════════════════════════════════════
 function showFlorChallenge(){
   SFX.flor();
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
-  document.getElementById('mf-ttl').textContent='Flor!';
-  document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou Flor!`;
-  document.getElementById('mf-stakes').innerHTML=`<strong>${TT_G.flBet}pts</strong> em jogo · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`;
+  const chain=TT_G.florChain,last=chain[chain.length-1]||'flor';
+  document.getElementById('mf-ttl').textContent=CPU_CANTO[last]+'!';
+  document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou ${CPU_CANTO[last]}!`;
+  // Regra da casa de 06/12 (flor do jogo real): à flor não se diz Não quero; quem tem flor quer ou sobe. Só a
+  // Contra-Flor e o Resto podem ser recusados.
+  const canRefuse=chain.length>1;
+  document.getElementById('mf-stakes').innerHTML=`<strong>${cpuBetText(TT_G.flBet)}</strong> em jogo`+
+    (canRefuse?` · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`:' · À flor não se diz Não quero');
   let html=`<div class="mb-row">
-    <button class="mb mb-yes" onclick="resolveFlor(true);closeModal('m-flor')">Quero!</button>
-    <button class="mb mb-no" onclick="resolveFlor(false);closeModal('m-flor')">Não quero (−${florRefusePts()}pts)</button>
+    <button class="mb mb-yes" onclick="resolveFlor(true);closeModal('m-flor')">Quero!</button>`+
+    (canRefuse?`
+    <button class="mb mb-no" onclick="resolveFlor(false);closeModal('m-flor')">Não quero (−${florRefusePts()}pts)</button>`:'')+`
   </div>`;
-  if(TT_G.hFlor.hu){
-    html+=`<hr class="divider"><div class="sec-mini">Você também tem Flor!</div>
-      <button class="mb mb-raise" onclick="humanFlor('contra_flor');closeModal('m-flor')">Contra-Flor!<span class="mb-note">6pts em jogo · recusado = 3pts para você</span></button>
-      <button class="mb mb-raise" onclick="humanFlor('contra_flor_resto');closeModal('m-flor')">Contra-Flor e o Resto!<span class="mb-note">${resto}pts em jogo · recusado = 6pts para você</span></button>`;
+  // Só sobe quem tem flor, e só para o próximo canto (nada depois da contra flor e o resto).
+  const raises=TT_G.hFlor.hu?cpuNextFlor(chain):[];
+  if(raises.length){
+    html+=`<hr class="divider"><div class="sec-mini">Você também tem Flor!</div>`+raises.map(a=>
+      `<button class="mb mb-raise" onclick="humanFlor('${a}');closeModal('m-flor')">${CPU_CANTO[a]}!<span class="mb-note">${cpuBetText(cpuFlorBet([...chain,a]))} em jogo · recusado = ${cpuFlorBet(chain)}pts para você</span></button>`).join('');
   }
   document.getElementById('mf-btns').innerHTML=html;
   openModal('m-flor');
@@ -1900,6 +2092,8 @@ function resolveFlor(accept){
   // partida: a pontuação não muda por uma segunda chamada (clique repetido, callback atrasado).
   // Só existe Flor pendente na fase de Flor (quem canta Flor ou Contra-Flor passa para flor_neg).
   if(TT_G._ended||TT_G._florResolving||TT_G.florChal===null||TT_G.phase!=='flor_neg'||stepPending())return;
+  // Regra da casa de 06/12: à flor sozinha não se diz Não quero (refuseFlor do motor online).
+  if(!accept&&(TT_G.florChain||[]).length<2)return;
   TT_G._florResolving=true;
   markAction('flor-resolvida');
   closeModal('m-flor');
@@ -1907,8 +2101,15 @@ function resolveFlor(accept){
   let nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
-    const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
+    // Flor de um lado só: quem tem flor leva. Com flor dos dois lados, vencem os pontos.
+    const fl=TT_G.hFlor||{};
+    const winner=fl.hu!==fl.ai?(fl.hu?'hu':'ai'):TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
+    // Contra-Flor e o Resto aceita ganha a partida.
+    if((TT_G.florChain||[]).includes('contra_flor_resto'))TT_G.flBet=Math.max(0,TT_G.target-TT_G.score[winner]);
     TT_G.score[winner]+=TT_G.flBet;TT_G.envRes=true;
+    // Regra da casa de 06/12 (cartas no fim da mão): flor aceita, ou que valeu direto, faz todos os que têm flor
+    // mostrarem as 3 cartas quando a mão acabar. Guardado agora, antes de qualquer carta jogada; aparece só no fim.
+    TT_G.showdown=(TT_G.showdown||[]).concat(['hu','ai'].filter(p=>fl[p]).map(p=>cpuShowdownEntry(p,'flor')));
     addHist(`${winner==='hu'?'Você':aiNameHtml()} ganhou a Flor! +${TT_G.flBet}pts`);
     toast(winner==='hu'?`Flor sua! +${TT_G.flBet} 🌸`:`${aiName()} ganhou a Flor +${TT_G.flBet}`,winner==='hu'?'win':'lose');
     renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
@@ -2112,7 +2313,7 @@ function aiRespondTruco(){
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
     addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
     const revealWait=playMachineFoldReveal('ai');TT_G._revealWait=revealWait;
-    renderScores();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
+    renderScores();cpuShowdownReveal();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
     guardedTimeout(deal,revealWait);
   }
 }
@@ -2125,15 +2326,13 @@ function aiRespondEnvido(){
   markAction('envido-resposta-ia');
   const pts=TT_G.envPts.ai,ch=TT_G.char;
   const last=TT_G.envChain[TT_G.envChain.length-1];
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu);
-  const falta=Math.max(1,target-maxSc);
 
   // IA sobe de Envido para Real Envido se tiver pontos bons
-  if(TT_G.lastEnvChal==='hu'&&last==='envido'&&pts>=28&&Math.random()<(ch.bluff||0.35)){
-    const newBet=TT_G.envBet+3;
-    TT_G.envChain.push('real_envido');TT_G.envBet=newBet;
+  if(TT_G.lastEnvChal==='hu'&&(last==='envido'||last==='envido2')&&pts>=28&&Math.random()<(ch.bluff||0.35)){
+    TT_G.envChain.push('real_envido');
+    const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} subiu para Real Envido! (${newBet}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} subiu para Real Envido! (${cpuBetText(newBet)})`);
     bubbleSay(slang());
     showEnvidoChallenge('real_envido',newBet);
     return;
@@ -2141,11 +2340,11 @@ function aiRespondEnvido(){
 
   // IA sobe de Real Envido para Falta Envido se tiver pontos muito bons
   if(TT_G.lastEnvChal==='hu'&&last==='real_envido'&&pts>=30&&Math.random()<(ch.bluff||0.25)){
-    TT_G.envChain.push('falta_envido');TT_G.envBet=falta;
+    TT_G.envChain.push('falta_envido');TT_G.envBet=cpuEnvidoBet(TT_G.envChain);
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (${falta}pts)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (Vale a partida)`);
     bubbleSay(slang());
-    showEnvidoChallenge('falta_envido',falta);
+    showEnvidoChallenge('falta_envido',TT_G.envBet);
     return;
   }
 
@@ -2155,10 +2354,13 @@ function aiRespondEnvido(){
 }
 
 function aiCallFlor(){
+  if(TT_G.envRes||TT_G.florChain.length)return;
   markAction('flor-ia');
-  const target=TT_G.target,maxSc=Math.max(TT_G.score.ai,TT_G.score.hu),resto=Math.max(1,target-maxSc);
-  TT_G.florChain=['flor'];TT_G.flBet=3;TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';TT_G.phase='flor_neg';
+  TT_G.florChain=['flor'];TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
+  // Regra da casa de 06/12 (flor do jogo real): contra quem não tem flor, a flor vale 3 na hora; não há painel de
+  // Quero nem de Não quero. É a regra do jogo (quem tem flor), não uma decisão da máquina.
+  if(!TT_G.hFlor.hu){SFX.flor();resolveFlor(true);return;}
   showFlorChallenge();
 }
 
@@ -2167,12 +2369,16 @@ function aiRespondFlor(){
   if(TT_G._ended||TT_G._florResolving||TT_G.phase!=='flor_neg'||TT_G.turn!=='ai'||TT_G.florChal!=='hu'||stepPending())return;
   markAction('flor-resposta-ia');
   bubbleSay(slang());closeModal('m-flor');
-  if(TT_G.hFlor.ai){
-    if(TT_G.envPts.ai>34&&Math.random()<.4){
-      TT_G.florChain.push('contra_flor');TT_G.flBet=6;TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';
-      addHist(`${escapeRoomText(TT_G.char.name)} chamou Contra-Flor!`);SFX.flor();showFlorChallenge();
-    }else{resolveFlor(true);}
-  }else{resolveFlor(false);}
+  // Flor contra quem não tem flor vale 3 na hora (regra da casa de 06/12); humanFlor já resolve sem chegar aqui.
+  if(!TT_G.hFlor.ai){resolveFlor(true);return;}
+  // A IA com flor nunca recusa: sobe ou aceita, só com os próprios pontos. À flor sobe para a Contra-Flor, ou
+  // direto para o Resto com flor muito alta (37 ou mais); depois da contra flor e o resto, só aceita.
+  const raises=cpuNextFlor(TT_G.florChain);
+  const next=raises.length===1||TT_G.envPts.ai>=37?raises[raises.length-1]:raises[0];
+  if(next&&TT_G.envPts.ai>34&&Math.random()<.4){
+    TT_G.florChain.push(next);TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';
+    addHist(`${escapeRoomText(TT_G.char.name)} chamou ${CPU_CANTO[next]}!`);SFX.flor();showFlorChallenge();
+  }else{resolveFlor(true);}
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -2293,7 +2499,7 @@ document.addEventListener('keydown',e=>{
     case '3': if(TT_G.pHand[2]&&TT_G.phase==='playing'&&TT_G.turn==='hu')humanPlay(2);break;
     case 't': case 'T': if(TT_G.phase==='playing'&&TT_G.turn==='hu')humanTruco();break;
     case 'e': case 'E':
-      if(TT_G.rw.length===0&&TT_G.phase==='playing'&&TT_G.turn==='hu'&&!TT_G.pfirst.hu&&!TT_G.envRes)openEnvidoPick();break;
+      if(TT_G.phase==='playing'&&TT_G.turn==='hu')openEnvidoPick();break;
     case 'f': case 'F':
       if(((TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
     case 'Enter':
@@ -2305,7 +2511,8 @@ document.addEventListener('keydown',e=>{
     case 'Escape':
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')refuseTruco();
       else if(TT_G.phase==='envido_neg'&&TT_G.turn==='hu'){resolveEnvido(false);closeModal('m-envido');}
-      else if(TT_G.phase==='flor_neg'&&TT_G.turn==='hu'){resolveFlor(false);closeModal('m-flor');}
+      // Flor sozinha não se recusa: resolveFlor(false) não faz nada e fecha o painel só quando resolve.
+      else if(TT_G.phase==='flor_neg'&&TT_G.turn==='hu')resolveFlor(false);
       break;
     case '?':
       toggleKbdHint();break;
@@ -2410,7 +2617,7 @@ function checkSavedGame(){
       document.getElementById('g-ai-lbl').textContent=ch.name;
       document.getElementById('pr-ai-lbl').textContent=ch.name;
       document.getElementById('fz-ai-lbl').textContent=ch.name;
-      document.getElementById('opp-av').textContent=ch.av;
+      document.getElementById('opp-av').innerHTML=charAvatarHTML(ch);
       document.getElementById('opp-name').textContent=ch.name;
       document.getElementById('opp-sb').textContent=`${ch.loc} · ${ch.style}`;
       show('game');
@@ -2651,7 +2858,7 @@ function renderTournament() {
     const won = t.results && t.results[i] === 'win';
     const score = t.scores && t.scores[i];
     return `<div class="piq-card" style="display:flex;align-items:center;gap:.75rem;padding:.75rem;background:var(--surf);border:1.5px solid ${current ? 'var(--gold-bdr)' : done ? won ? 'var(--green-bdr)' : 'var(--red-bdr)' : 'var(--bdr)'};border-radius:var(--r2);margin-bottom:.5rem;opacity:${i > t.round ? .5 : 1}">
-      <span style="font-size:1.6rem">${ch.av}</span>
+      <span style="font-size:1.6rem">${charAvatarHTML(ch)}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.85rem">${ch.name}</div>
         <div style="font-size:.62rem;color:var(--txt3)">${ch.loc} · ${'★'.repeat(ch.diff)}</div>
@@ -3100,10 +3307,10 @@ function getLeaderboard() {
     {name:'Serrana', elo:1380, wins:289, div:'Gaúcho'},
     {name:'Farroupilha', elo:1155, wins:201, div:'Tropeiro'},
     {name:'Pampeano', elo:1520, wins:445, div:'Gaudério'},
-    {name:'Curupira', elo:1680, wins:612, div:'Lenda do Pago'},
+    {name:'Pescador', elo:1680, wins:612, div:'Lenda do Pago'},
     {name:'Prenda', elo:1240, wins:178, div:'Gaúcho'},
     {name:'Missioneiro', elo:1310, wins:234, div:'Gaúcho'},
-    {name:'Peão Duro', elo:1090, wins:156, div:'Tropeiro'},
+    {name:'Peão Campeiro', elo:1090, wins:156, div:'Tropeiro'},
   ];
 }
 
@@ -3129,7 +3336,7 @@ const ACHIEVEMENTS = [
   {id:'wins10',        ico:'🌟', name:'Truqueiro de Lei',       desc:'Vença 10 partidas',                       check:()=>TT_P.wins>=10},
   {id:'wins50',        ico:'🏆', name:'Mestre do Pago',         desc:'Vença 50 partidas',                       check:()=>TT_P.wins>=50},
   {id:'wins100',       ico:'💎', name:'Lenda do Pago',          desc:'Vença 100 partidas',                      check:()=>TT_P.wins>=100},
-  {id:'beat_curupira', ico:'🌿', name:'Dono do Mato',           desc:'Derrote o Curupira',                      check:()=>(TT_P.charStats.curupira?.wins||0)>=1},
+  {id:'beat_curupira', ico:'🎣', name:'Rei do Litoral',         desc:'Derrote o Pescador',                      check:()=>(TT_P.charStats.curupira?.wins||0)>=1},
   {id:'all_chars',     ico:'🎭', name:'Conhece Todos',          desc:'Jogue contra todos os personagens',       check:()=>Object.keys(TT_P.charStats).length>=8},
   {id:'unlock_all',    ico:'🔓', name:'Desbloqueou Tudo',       desc:'Desbloqueie todos os personagens',        check:()=>TT_P.unlocked.length>=8},
   {id:'truco_bluff',   ico:'🃏', name:'Malandragem',            desc:'Ganhe 10 partidas com personagem blefador',check:()=>(TT_P.charStats.farroupilha?.wins||0)+(TT_P.charStats.curupira?.wins||0)>=10},
@@ -3256,7 +3463,7 @@ function renderAdvStats() {
         const ch=CHARS.find(c=>c.id===id);if(!ch)return'';
         const tot=(s.wins||0)+(s.losses||0);
         const pct=tot?Math.round((s.wins||0)/tot*100):0;
-        return `<div class="bar-row"><span class="bar-lbl">${ch.av} ${ch.name}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--green)"></div></div><span class="bar-val">${s.wins||0}v ${pct}%</span></div>`;
+        return `<div class="bar-row"><span class="bar-lbl">${charAvatarHTML(ch)} ${ch.name}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--green)"></div></div><span class="bar-val">${s.wins||0}v ${pct}%</span></div>`;
       }).join('')}
     </div>
     <button class="mb mb-sec" onclick="show('profile-scr')">← Voltar ao Perfil</button>`;
@@ -3575,9 +3782,12 @@ function runTests() {
   test('Envido direto recusado = 1pt', () => simEnvidoRefuse(['envido']) === 1);
   test('Real Envido direto recusado = 1pt', () => simEnvidoRefuse(['real_envido']) === 1);
   test('Envido→Real recusado = 2pts', () => simEnvidoRefuse(['envido','real_envido']) === 2);
-  test('Real→Falta recusado = 5pts', () => simEnvidoRefuse(['real_envido','falta_envido']) === 5);
+  test('Real→Falta recusado = 3pts', () => simEnvidoRefuse(['real_envido','falta_envido']) === 3);
   test('Falta direta recusada = 1pt', () => simEnvidoRefuse(['falta_envido']) === 1);
-  test('Envido-Envido recusado = 2pts', () => simEnvidoRefuse(['envido_envido']) === 2);
+  test('Envido→Envido recusado = 2pts', () => simEnvidoRefuse(['envido','envido2']) === 2);
+  test('Envido→Envido→Real recusado = 4pts', () => simEnvidoRefuse(['envido','envido2','real_envido']) === 4);
+  test('Envido→Falta recusado = 2pts', () => simEnvidoRefuse(['envido','falta_envido']) === 2);
+  test('Envido→Real→Falta recusado = 5pts', () => simEnvidoRefuse(['envido','real_envido','falta_envido']) === 5);
 
   // ── ELO System ──
   section('Sistema ELO');
@@ -4345,9 +4555,11 @@ function recordEvent(type, data = {}) {
 }
 
 function openReplayFromGO() {
+  // Privacidade (P2-028-R5-02): o replay da partida em andamento não abre; só o de uma partida terminada.
+  if (TT_G.phase !== 'game_over') { toast('O replay abre quando a partida termina', 'info'); return; }
   closeModal('m-go');
   if (!TT_G.replay || !TT_G.replay.length) { toast('Sem replay disponível', 'info'); return; }
-  _replayData = { events: TT_G.replay, char: TT_G.char, finalScore: { ...TT_G.score }, hist: [...(TT_G.hist||[])] };
+  _replayData = { events: cpuReplayPublic(TT_G.replay), char: TT_G.char, finalScore: { ...TT_G.score }, hist: [...(TT_G.hist||[])] };
   _replayCursor = 0;
   show('replay-scr');
   renderReplay();
@@ -4357,7 +4569,7 @@ function openReplayFromHistory(idx) {
   const h = loadLocalHistory();
   const entry = h[idx];
   if (!entry || !entry.replay) { toast('Replay não disponível para esta partida', 'info'); return; }
-  _replayData = entry.replay;
+  _replayData = { ...entry.replay, events: cpuReplayPublic(entry.replay.events) };
   _replayCursor = 0;
   show('replay-scr');
   renderReplay();
@@ -4367,7 +4579,7 @@ function renderReplay() {
   if (!_replayData) return;
   const events = _replayData.events || [];
   const info = document.getElementById('replay-info');
-  info.innerHTML = `<strong>${_replayData.char?.name || 'Adversário'}</strong> ${_replayData.char?.av || ''} · Placar final: ${_replayData.finalScore?.hu||0} × ${_replayData.finalScore?.ai||0}`;
+  info.innerHTML = `<strong>${_replayData.char?.name || 'Adversário'}</strong> ${_replayData.char ? charAvatarHTML(_replayData.char) : ''} · Placar final: ${_replayData.finalScore?.hu||0} × ${_replayData.finalScore?.ai||0}`;
 
   // Timeline
   const tl = document.getElementById('replay-timeline');
@@ -4386,14 +4598,20 @@ function renderReplayFrame(idx) {
   if (!events[idx]) return;
   const ev = events[idx];
 
-  document.getElementById('rp-ai-cards').innerHTML = (ev.data.aiCards || []).map(c =>
-    `<div class="replay-mini-card"><img src="${cimg(c)}" alt="${c.rank} ${c.suit}"></div>`
-  ).join('');
-  document.getElementById('rp-hu-cards').innerHTML = (ev.data.huCards || []).map(c =>
-    `<div class="replay-mini-card"><img src="${cimg(c)}" alt="${c.rank} ${c.suit}"></div>`
-  ).join('');
+  // Privacidade (P2-028-R5-02): o quadro mostra só as cartas já jogadas nesta mão e, no fim dela, as mostradas.
+  const mesa = cpuReplayTable(events, idx);
+  ['ai', 'hu'].forEach(p => {
+    const row = document.getElementById(p === 'ai' ? 'rp-ai-cards' : 'rp-hu-cards');
+    if (!row) return;
+    row.innerHTML = '';
+    mesa[p].forEach(c => {
+      const d = document.createElement('div'); d.className = 'replay-mini-card';
+      const img = document.createElement('img'); img.src = cimg(c); img.alt = `${c.rank} ${c.suit}`;
+      d.appendChild(img); row.appendChild(d);
+    });
+  });
 
-  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada' };
+  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada', showdown:'Cartas mostradas' };
   document.querySelector('.replay-info').innerHTML =
     `Evento ${idx+1}/${events.length}: <strong>${typeLabels[ev.type]||ev.type}</strong> · Placar: ${ev.score?.hu||0}×${ev.score?.ai||0}`;
 }
@@ -5066,9 +5284,9 @@ const COACH_TIPS = {
   welcome: { title:'Modo Treino ativado!', body:'Vou explicar cada decisão da IA e sugerir jogadas. Aprenda enquanto joga!' },
   ai_play_strong: { title:'IA jogou forte', body:'A IA jogou a carta mais forte porque precisa vencer esta rodada para garantir a mão.' },
   ai_play_weak: { title:'IA preservou manilha', body:'A IA jogou uma carta fraca porque já está ganhando. Guardou as manilhas para quando precisar.' },
-  ai_truco: { title:'Por que a IA pediu Truco?', body:'A IA tem pelo menos uma manilha ou 2 cartas fortes. Ela acredita que vai ganhar a mão.' },
+  ai_truco: { title:'A IA pediu Truco', body:'Ela pode ter cartas fortes ou estar blefando. Pense nas tuas cartas e no placar antes de aceitar.' },
   ai_truco_bluff: { title:'A IA pode estar blefando!', body:'Este personagem tem alta chance de blefe. Analise o placar antes de aceitar.' },
-  ai_envido: { title:'IA pediu Envido', body:'A IA tem pontos de envido altos (provavelmente 24+). Cuidado ao aceitar sem bons pontos!' },
+  ai_envido: { title:'IA pediu Envido', body:'Compare com os teus pontos de envido antes de aceitar: com poucos pontos, recusar perde menos.' },
   hu_should_truco: { title:'Dica: Truco aqui!', body:'Você tem carta(s) forte(s). Considere pedir Truco para aumentar os pontos em jogo!' },
   hu_should_envido: { title:'Dica: Seu envido é forte', body:'Seus pontos de envido parecem bons. Considere pedir Envido antes de jogar!' },
   ai_fold_truco: { title:'IA correu do Truco', body:'A IA recusou porque suas cartas eram fracas. Soube a hora de ceder 1 ponto para não perder mais.' },
@@ -6031,7 +6249,7 @@ async function renderOnlineHistory() {
         const dateStr = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         const timeStr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         return `<div class="hist-item ${isWin ? 'win' : 'lose'}">
-          <span class="hi-ico">${m.characterAvatar || '🤠'}</span>
+          <span class="hi-ico">${charAvatarHTML(m.characterAvatar || '🤠')}</span>
           <div class="hi-info">
             <div class="hi-char">${m.characterName || 'Adversário'}</div>
             <div class="hi-score">${m.score}</div>
@@ -6354,7 +6572,7 @@ function showOpponentAwayBanner(name, graceMs) {
 }
 
 function restorePendingOnlineNegotiation(state) {
-  if (!state || state.turn !== state.myRole) return;
+  if (!state || (state.turn !== state.myRole && !onlineCanAnswer('flor', state))) return;
   const callerName = (role) => state.names?.[role] || (role === state.myRole ? state.myName : state.opponentName);
   if (state.phase === 'truco_neg' && !document.getElementById('m-online-truco')) {
     showOnlineTrucoModal({ level: state.trucoLevel, callerName: callerName(state.trucoCaller) });
@@ -6372,13 +6590,28 @@ function restorePendingOnlineNegotiation(state) {
     if (open && !state.isTeamGame && open.dataset.sig !== onlineEnvidoSignature(envido, state)) open.remove();
     if (!document.getElementById('m-online-envido')) showOnlineEnvidoModal(envido, state);
   }
-  if (state.phase === 'flor_neg' && !document.getElementById('m-online-flor')) {
-    showOnlineFlorModal({
+  if (onlineCanAnswer('flor', state)) {
+    // Com o estado que acabou de chegar, como no Envido: o painel aberto de antes fica só se mostrar o
+    // mesmo canto e os mesmos aumentos; se não, dá lugar ao atual.
+    const flor = {
       action: (state.florChain || []).slice(-1)[0] || 'flor',
       bet: state.florBet,
       callerName: callerName(state.florCaller),
-    });
+    };
+    const open = document.getElementById('m-online-flor');
+    if (open && !onlineFlorPanelCurrent(open, flor, state)) open.remove();
+    if (!document.getElementById('m-online-flor')) showOnlineFlorModal(flor, state);
   }
+}
+
+// Quem responde a uma negociação pendente: quem tem a vez. A Flor das duplas e trios é pedida a toda a
+// equipe adversária (a vez pública fica com o primeiro adversário, para não mostrar quem tem flor).
+function onlineCanAnswer(kind, state) {
+  if (!state || state.phase !== kind + '_neg') return false;
+  if (kind === 'flor' && state.isTeamGame && state.florCaller && state.teams && state.team) {
+    return state.teams[state.florCaller] !== state.team;
+  }
+  return state.turn === state.myRole;
 }
 
 // ── Socket.io Connection ──
@@ -6609,7 +6842,11 @@ function ensureSocket() {
       clearOnlineResolvedTrick();
     }
     for (const kind of ['truco', 'envido', 'flor']) {
-      if (data.phase !== kind + '_neg' || data.turn !== data.myRole) closeOnlineModal('m-online-' + kind);
+      // Mesma regra de onlineCanAnswer: a Flor das duplas e trios fica aberta para toda a equipe
+      // adversária de quem cantou, não só para a vez pública.
+      const teamFlor = kind === 'flor' && data.isTeamGame && data.florCaller && data.teams && data.team
+        && data.teams[data.florCaller] !== data.team;
+      if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
     renderOnlineGame(data);
   });
@@ -6692,8 +6929,9 @@ function ensureSocket() {
   sio.on('envido_resolved', (data) => {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-envido');
-    if (data.accepted && !data.teamGame && data.envidoPoints) {
-      // 1×1: mostra os pontos dos dois (o servidor manda depois do Quero).
+    if (data.accepted && !data.teamGame) {
+      // 1×1: o aviso do resultado. Regra da casa (privacidade): no meio da mão, só o vencedor e os
+      // pontos ganhos; os pontos dos dois só vêm (envidoPoints) quando o Envido fecha a partida.
       showOnlineEnvidoResult(data);
     } else if (data.accepted) {
       toast(`Envido resolvido! ${data.winnerName} ganhou ${data.points} pts`, 'info');
@@ -6704,19 +6942,18 @@ function ensureSocket() {
 
   sio.on('flor_called', (data) => {
     if (fromOtherOnlineTable(data)) return;
+    // Flor obrigatória: o envido pedido caiu porque o adversário tinha flor e a cantou.
+    if (data.envidoCancelled) toast(`${data.callerName || 'O adversário'} tem flor: o envido caiu`, 'info');
     showOnlineFlorModal(data);
   });
 
   sio.on('flor_resolved', (data) => {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-flor');
-    if (data.auto) {
-      // O adversário não tem Flor: os pontos vão direto para quem cantou (sem Quero / Não quero).
-      closeOnlineModal('m-online-envido');
-      toast(`${data.winnerName} cantou Flor e levou ${data.points} pontos (adversário sem Flor)`, 'info');
-    } else {
-      toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
-    }
+    // Flor contra quem não tem flor vale na hora (no lugar do envido, se foi o caso).
+    if (data.direct || data.auto) closeOnlineModal('m-online-envido');
+    if (data.direct) toast(`${data.winnerName || 'Flor'}: flor! +${data.points}${data.envidoCancelled ? ' (o envido caiu)' : ''}`, 'info');
+    else toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
   });
 
   sio.on('player_folded', (data) => {
@@ -7438,6 +7675,31 @@ function escapeRoomText(value) {
   return String(value == null ? '' : value).replace(/[&<>'"]/g, function(char) {
     return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[char];
   });
+}
+
+// Ícones gaúchos dos personagens (SVG desenhados à mão em /icones).
+// O campo `av` segue sendo o emoji salvo no histórico e mandado ao servidor;
+// aqui ele só vira imagem na hora de desenhar. 🌿 era o avatar do antigo Curupira.
+// O nome do SVG sai só do catálogo CHARS (pelo id ou pelo emoji salvo) ou do
+// emoji antigo do Curupira. Nada que venha de fora escolhe o arquivo.
+function charIconName(chOrAv) {
+  if (!chOrAv) return '';
+  if (typeof chOrAv === 'object') {
+    var byId = CHARS.find(function(c) { return c.id === chOrAv.id; });
+    if (byId) return byId.ico;
+    return typeof chOrAv.av === 'string' ? charIconName(chOrAv.av) : '';
+  }
+  var value = String(chOrAv);
+  var byAv = CHARS.find(function(c) { return c.av === value; });
+  if (byAv) return byAv.ico;
+  if (value === '🌿') return 'pescador';
+  return '';
+}
+function charAvatarHTML(chOrAv, fallback) {
+  var ico = charIconName(chOrAv);
+  if (ico) return '<img class="tt-av-ico" src="/icones/' + ico + '.svg" alt="" aria-hidden="true" draggable="false">';
+  var raw = chOrAv && typeof chOrAv === 'object' ? chOrAv.av : chOrAv;
+  return escapeRoomText(raw || fallback || '');
 }
 
 var activeRoomFilters = { mode: 'all', stakeTier: 'all', region: 'all' };
@@ -8966,8 +9228,10 @@ function renderTeamSeats(state) {
 function normalizeTeamStateForTable(state) {
   const myTeam = state.team;
   const opponentTeam = myTeam === 'A' ? 'B' : 'A';
-  const hasTeamFlor = Object.entries(state.hasFlor || {}).some(([role, hasFlor]) => state.teams?.[role] === myTeam && hasFlor);
+  // Cada um só sabe da própria flor (W9, 06/12): o Envido só some para quem tem flor.
+  const hasOwnFlor = Boolean(state.hasFlor?.[state.myRole]);
   const isMyTurn = state.turn === state.myRole && state.phase === 'playing';
+  const anyPlayedFirst = Object.values(state.playedFirst || {}).some(Boolean);
   return {
     ...state,
     score: { p1: state.score?.[myTeam] || 0, p2: state.score?.[opponentTeam] || 0 },
@@ -8977,8 +9241,10 @@ function normalizeTeamStateForTable(state) {
     opponentName: `Equipe ${opponentTeam}`,
     roundWins: (state.roundWins || []).map(result => result === myTeam ? 'p1' : result === opponentTeam ? 'p2' : result),
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
-    canEnvido: isMyTurn && !state.envidoResolved && !state.playedFirst?.[state.turn] && !hasTeamFlor,
-    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved,
+    // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
+    // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
+    canEnvido: isMyTurn && !state.envidoResolved && !anyPlayedFirst && !hasOwnFlor,
+    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && !anyPlayedFirst && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };
 }
@@ -8992,6 +9258,8 @@ function setOnlineBtnLabel(button, title, sub) {
 }
 
 function renderOnlineGame(state) {
+  // Fim da mão com vencedor: as cartas de quem prova os pontos (uma vez por mão).
+  showOnlineShowdown(state);
   const teamState = state.isTeamGame ? state : null;
   renderTeamSeats(teamState);
   renderOnlineDoneTricks(state, teamState);
@@ -9588,10 +9856,16 @@ function respondToOnlineBid(modalId, action, payload = {}) {
 // o sioGameState ainda é o antigo (ou nenhum) nesse momento.
 function showOnlineEnvidoModal(data, state = sioGameState) {
   const title = { envido: 'Envido', envido2: 'Envido', real_envido: 'Real Envido', falta_envido: 'Falta Envido' }[data.action];
+  // Quem responde pode subir: envido-envido, real envido ou falta envido, conforme o último canto.
+  const raises = ({
+    envido: [['envido2', 'Envido'], ['real_envido', 'Real Envido'], ['falta_envido', 'Falta Envido']],
+    envido2: [['real_envido', 'Real Envido'], ['falta_envido', 'Falta Envido']],
+    real_envido: [['falta_envido', 'Falta Envido']],
+  }[data.action] || []).map(([action, label]) => ({ event: 'call_envido', action, label }));
   // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
   const florAnswer = onlineCanAnswerFlor(state) && Array.isArray(state?.myHand) && state.myHand.length ? { points: calcEnvido(state.myHand).pts } : null;
-  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, null, null, florAnswer);
-  showOnlineSideBid('envido', title, data, null, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) }, florAnswer);
+  if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, raises, null, florAnswer);
+  showOnlineSideBid('envido', title, data, raises, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) }, florAnswer);
 }
 
 // A negociação que o painel do Envido do 1×1 mostra (sala, quem pediu e o nome exibido,
@@ -9632,25 +9906,29 @@ var lastOnlineEnvidoReveal = null;
 function forgetOnlineEnvidoReveal() {
   lastOnlineEnvidoReveal = null;
   closeOnlineModal('m-online-envido-result');
+  forgetOnlineShowdown();
+  // P3-028-R6-02: as cartas que a tela de fim da sessão anterior mostrava também saem (o fim normal não passa aqui).
+  document.getElementById('og-gameover-showdown')?.remove();
 }
 
 function showOnlineEnvidoResult(data) {
-  const me = sioGameState?.myRole || sioRole || 'p1';
-  const other = me === 'p1' ? 'p2' : 'p1';
-  const mine = Number(data.envidoPoints?.[me]) || 0;
-  const theirs = Number(data.envidoPoints?.[other]) || 0;
-  const opp = escapeRoomText(sioGameState?.opponentName || 'Adversário');
   const winner = escapeRoomText(data.winnerName || '');
+  // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
+  const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
+  const shownPoints = Number(proof?.points) || 0;
   const points = Number(data.points) || 0;
   // O servidor manda o estado da mesa antes do envido_resolved. Se esse estado já é o fim da
   // partida, foi o Envido que fechou: guarda o fim dele para a tela de fim.
   const final = sioGameState && sioGameState.phase === 'game_over' && sioGameState.roomCode
     && (!sioRoom || String(sioGameState.roomCode) === String(sioRoom)) ? sioGameState : null;
-  lastOnlineEnvidoReveal = final ? {
+  // Regra da casa (privacidade): os pontos de quem ganhou só aparecem com a partida decidida pelo Envido
+  // e vindos do servidor; no meio da mão, o aviso traz só o vencedor e os pontos ganhos.
+  const reveal = Boolean(final && proof);
+  lastOnlineEnvidoReveal = final && reveal ? {
     room: String(final.roomCode),
     winner: final.winner,
     score: { p1: Number(final.score?.p1), p2: Number(final.score?.p2) },
-    text: `Envido: tu ${mine} × ${theirs} ${opp}`,
+    text: `Envido: ${winner} tinha ${shownPoints}`,
   } : null;
   const id = 'm-online-envido-result';
   document.getElementById(id)?.remove();
@@ -9661,7 +9939,7 @@ function showOnlineEnvidoResult(data) {
     <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
       <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:none">
         <div class="sh-ttl">Envido</div>
-        <div class="sh-stakes">Tu: <strong>${mine}</strong> · ${opp}: <strong>${theirs}</strong></div>
+        ${reveal ? `<div class="sh-stakes">${winner}: <strong>${shownPoints}</strong></div>` : ''}
         <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
         <div class="mbtns"><button class="mb mb-yes" type="button" style="pointer-events:auto" onclick="closeOnlineModal('${id}')">Ok</button></div>
       </div>
@@ -9670,6 +9948,66 @@ function showOnlineEnvidoResult(data) {
   const done = event => { if (event.target === shown) shown.remove(); };
   shown?.addEventListener('animationend', done);
   shown?.addEventListener('animationcancel', done);
+}
+
+// Regra da casa (06/12): com a mão encerrada e vencedor definido, aparecem as cartas que provam os pontos
+// (quem ganhou o envido; quem tem flor na flor aceita ou que valeu direto). O servidor só manda as cartas
+// (showdown) nessa hora. Não bloqueia a mesa e aparece uma vez por mão.
+var lastOnlineShowdownKey = null;
+function onlineShowdownEntries(state) {
+  return Array.isArray(state?.showdown) ? state.showdown.filter(entry => entry && Array.isArray(entry.cards) && entry.cards.length) : [];
+}
+// Uma linha por quem mostra (nome como texto, nunca HTML) e as cartas dele.
+function appendOnlineShowdownRows(parent, state, entries) {
+  const nameOf = role => state.isTeamGame
+    ? (state.participants?.find(p => p.role === role)?.userName || 'Jogador')
+    : role === state.myRole ? 'Tu' : (state.opponentName || 'Adversário');
+  for (const entry of entries) {
+    const line = document.createElement('div'); line.className = 'sh-sub';
+    line.textContent = `${nameOf(entry.player)}: ${entry.kind === 'flor' ? 'Flor' : 'Envido'} ${Number(entry.points) || 0}`;
+    const row = document.createElement('div'); row.className = 'g2-pair og-show-cards'; row.dataset.showdown = entry.player;
+    for (const card of entry.cards) {
+      const face = document.createElement('div'); face.className = 'tc';
+      renderReadableCard(face, card, true);
+      row.appendChild(face);
+    }
+    parent.append(line, row);
+  }
+}
+// Sair da conta, trocar de sessão ou deixar a mesa: o painel e a identidade da última revelação não passam
+// para a próxima mesa (P3-028-R5-01). O fim normal leva as cartas para a tela de fim (showOnlineGameOver).
+function forgetOnlineShowdown() {
+  lastOnlineShowdownKey = null;
+  closeOnlineModal('m-online-showdown');
+}
+function showOnlineShowdown(state) {
+  if (!state || (state.phase !== 'between_hands' && state.phase !== 'game_over')) return;
+  const entries = onlineShowdownEntries(state);
+  if (!entries.length) return;
+  const key = JSON.stringify([state.roomCode, state.handMano, state.score, entries.map(entry => [entry.player, entry.kind, entry.cards.map(card => card.id)])]);
+  if (key === lastOnlineShowdownKey) return;
+  lastOnlineShowdownKey = key;
+  const id = 'm-online-showdown';
+  document.getElementById(id)?.remove();
+  const modal = document.createElement('div');
+  modal.className = 'modal'; modal.id = id;
+  modal.setAttribute('role', 'status'); modal.setAttribute('aria-live', 'polite');
+  modal.style.cssText = `${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 7s reverse forwards`;
+  const sheet = document.createElement('div'); sheet.className = 'sheet';
+  sheet.style.cssText = `${ONLINE_ENVIDO_SHEET};pointer-events:none`;
+  const title = document.createElement('div'); title.className = 'sh-ttl'; title.textContent = 'Cartas na mesa';
+  sheet.appendChild(title);
+  appendOnlineShowdownRows(sheet, state, entries);
+  const ok = document.createElement('div'); ok.className = 'mbtns';
+  const button = document.createElement('button'); button.className = 'mb mb-yes'; button.type = 'button';
+  button.style.pointerEvents = 'auto'; button.textContent = 'Ok';
+  button.addEventListener('click', () => closeOnlineModal(id));
+  ok.appendChild(button); sheet.appendChild(ok);
+  modal.appendChild(sheet);
+  const done = event => { if (event.target === modal) modal.remove(); };
+  modal.addEventListener('animationend', done);
+  modal.addEventListener('animationcancel', done);
+  document.body.appendChild(modal);
 }
 
 // A tela de fim traz os pontos do Envido só quando o fim que chegou é o que o Envido fechou:
@@ -9682,15 +10020,48 @@ function onlineEnvidoLineFor(reveal, data, youLeft) {
   return same ? reveal.text : '';
 }
 
-function showOnlineFlorModal(data) {
-  const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
-  const hasFlor = sioGameState?.hasFlor?.[sioGameState.myRole];
-  const raise = hasFlor && data.action === 'flor' ? { action: 'contra_flor', label: 'Contra-Flor' } :
-    hasFlor && data.action === 'contra_flor' ? { action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' } : null;
-  showOnlineSideBid('flor', title, data, raise);
+// Os aumentos da Flor que este jogador pode cantar: só quem tem flor sobe. À flor, a Contra-Flor ou a
+// Contra-Flor e o Resto direto; à Contra-Flor, a Contra-Flor e o Resto (regras da casa, 06/12).
+const ONLINE_FLOR_CONTRA = { event: 'call_flor', action: 'contra_flor', label: 'Contra-Flor' };
+const ONLINE_FLOR_RESTO = { event: 'call_flor', action: 'contra_flor_resto', label: 'Contra-Flor e o Resto' };
+function onlineFlorRaises(action, state) {
+  if (!state?.hasFlor?.[state?.myRole]) return [];
+  return action === 'flor' ? [ONLINE_FLOR_CONTRA, ONLINE_FLOR_RESTO] : action === 'contra_flor' ? [ONLINE_FLOR_RESTO] : [];
+}
+// O primeiro aumento (compatível com quem só precisa saber se há algum).
+function onlineFlorRaise(action, state) {
+  return onlineFlorRaises(action, state)[0] || null;
 }
 
-function showOnlineSideBid(kind, title, data, raise = null, envido = null, florAnswer = null) {
+// A negociação que o painel da Flor mostra, como a assinatura do Envido: sala, quem pediu e o nome
+// exibido, canto, valor e o aumento que este jogador pode cantar. Vai num atributo do painel.
+function onlineFlorSignature(data, state) {
+  const raises = onlineFlorRaises(data.action, state);
+  return JSON.stringify([
+    state?.roomCode ?? null, state?.florCaller ?? null, String(data.callerName ?? ''),
+    data.action, Number(data.bet), raises.map(raise => raise.action).join('+'),
+  ]);
+}
+
+// O painel da Flor aberto ainda é o da negociação atual.
+function onlineFlorPanelCurrent(open, data, state) {
+  return open.dataset.sig === onlineFlorSignature(data, state);
+}
+
+// O estado vem explícito na volta à mesa (o sioGameState ainda é o de antes da queda), como no Envido.
+function showOnlineFlorModal(data, state = sioGameState) {
+  const title = { flor: 'Flor', contra_flor: 'Contra-Flor', contra_flor_resto: 'Contra-Flor e o Resto' }[data.action];
+  const raises = onlineFlorRaises(data.action, state);
+  // Um painel aberto com o mesmo canto, mas sem o aumento que este jogador pode fazer (ou com um que
+  // ele não pode), dá lugar ao atual.
+  const open = document.getElementById('m-online-flor');
+  if (open && !onlineFlorPanelCurrent(open, data, state)) open.remove();
+  showOnlineSideBid('flor', title, data, raises);
+  const shown = document.getElementById('m-online-flor');
+  if (shown) shown.dataset.sig = onlineFlorSignature(data, state);
+}
+
+function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAnswer = null) {
   if (typeof title !== 'string') return;
   const id = 'm-online-' + kind;
   const existing = document.getElementById(id);
@@ -9712,12 +10083,12 @@ function showOnlineSideBid(kind, title, data, raise = null, envido = null, florA
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
         ${mine}
-        <div class="sh-stakes"><strong>${Number(data.bet)} pontos</strong> em jogo</div>
+        <div class="sh-stakes">${data.action === 'falta_envido' || data.action === 'contra_flor_resto' ? '<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}
-          ${raise ? `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', 'call_flor', {action:'${raise.action}'})">${raise.label}</button>` : ''}
-          <button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>
+          ${(raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
+          ${kind === 'flor' && data.action === 'flor' ? '' : `<button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>`}
         </div>
       </div>
     </div>`);
@@ -9747,6 +10118,15 @@ function showOnlineGameOver(isWin, data, youLeft = false, waited = 0, ctx = null
   // aqui também.
   const envidoLine = onlineEnvidoLineFor(lastOnlineEnvidoReveal, data, youLeft);
   lastOnlineEnvidoReveal = null;
+  // As cartas que provam a última aposta (falta envido, contra-flor e o resto...) vão dentro da tela de fim,
+  // para nada cobri-las: só as do fim desta partida (mesma sala, vencedor e placar), sem saída nem W.O.
+  const finalState = sioGameState;
+  const sameScore = s => s && data.score && Object.keys(data.score).every(k => Number(s[k]) === Number(data.score[k]));
+  const finalCards = !youLeft && !data.left && !data.isWalkover && finalState && finalState.phase === 'game_over'
+    && data.roomCode && String(finalState.roomCode) === String(data.roomCode) && sameScore(finalState.score)
+    && data.winner != null && finalState.winner === data.winner
+    ? onlineShowdownEntries(finalState) : [];
+  closeOnlineModal('m-online-showdown');
   const score = data.score || {};
   const scores = data.teamGame ? [score.A ?? 0, score.B ?? 0] : [score.p1 ?? 0, score.p2 ?? 0];
   const reason = youLeft
@@ -9760,12 +10140,15 @@ function showOnlineGameOver(isWin, data, youLeft = false, waited = 0, ctx = null
         <div style="font-size:1.5rem;font-weight:900;margin:.5rem 0">${scores.join(' × ')}</div>
         ${reason ? `<div class="sh-sub">${reason}</div>` : ''}
         ${envidoLine ? `<div class="sh-sub" id="og-gameover-envido">${envidoLine}</div>` : ''}
+        ${finalCards.length ? `<div id="og-gameover-showdown" style="margin-top:.6rem"><div class="sh-sub"><strong>Cartas mostradas</strong></div></div>` : ''}
         <div style="display:flex;gap:.5rem;justify-content:center;margin-top:1rem">
           <button onclick="closeOnlineModal('m-online-gameover');openOnlineLobby()" style="background:var(--tg-gold);color:#000;border:none;padding:.5rem 1.2rem;border-radius:var(--r);font-weight:700;cursor:pointer;font-size:.85rem">Voltar ao Lobby</button>
         </div>
       </div>
     </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  const cardsBox = finalCards.length ? document.getElementById('og-gameover-showdown') : null;
+  if (cardsBox) appendOnlineShowdownRows(cardsBox, finalState, finalCards);
 }
 
 // ── Chat ──
@@ -9901,6 +10284,7 @@ function releaseOnlineTable() {
   sessionStorage.removeItem('truco_active_room');
   stopOnlineStateSync();
   for (const modal of ['m-online-truco', 'm-online-envido', 'm-online-flor', 'm-online-envido-pick', 'm-online-envido-result']) closeOnlineModal(modal);
+  forgetOnlineShowdown();
 }
 function confirmLeaveOnlineMatch() {
   if (!sioGameActive) {

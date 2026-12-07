@@ -58,7 +58,7 @@ describe("Flor online 1×1: pontos automáticos contra quem não tem Flor", () =
     expect(after.score.p1).toBe(13);
   });
 
-  it("com Flor dos dois, a Flor continua pedindo resposta (Quero / Não quero / Contra-Flor)", () => {
+  it("com Flor dos dois, a Flor continua pedindo resposta (Quero ou Contra-Flor; à flor não se diz Não quero, regra do PR #28)", () => {
     const state = dealt(FLOR_P1, FLOR_P2);
     const asked = callFlor(state, "p1", "flor");
     expect(asked.phase).toBe("flor_neg");
@@ -69,7 +69,7 @@ describe("Flor online 1×1: pontos automáticos contra quem não tem Flor", () =
     expect(accepted.florWinner).toBe("p2");
     expect(accepted.state.score).toEqual({ p1: 0, p2: 3 });
     expect(accepted.state.phase).toBe("playing");
-    expect(refuseFlor(asked, "p2").state.score).toEqual({ p1: 3, p2: 0 });
+    expect(() => refuseFlor(asked, "p2")).toThrow("Flor cannot be refused");
   });
 
   it("a Contra-Flor ainda depende de resposta (quem a sobe tem Flor)", () => {
@@ -77,7 +77,7 @@ describe("Flor online 1×1: pontos automáticos contra quem não tem Flor", () =
     const raised = callFlor(asked, "p2", "contra_flor");
     expect(raised.phase).toBe("flor_neg");
     expect(raised.turn).toBe("p1");
-    expect(raised.florBet).toBe(9); // Flor (3) + Contra-Flor (6), como o motor já somava
+    expect(raised.florBet).toBe(6); // Contra-Flor vale 6 (regra da casa do PR #28)
   });
 
   it("só quem tem Flor canta Flor, e só antes da primeira carta", () => {
@@ -134,9 +134,12 @@ describe("Flor online 1×1: Flor como resposta ao Truco", () => {
     expect(resolved.state.phase).toBe("truco_neg");
     expect(resolved.state.turn).toBe("p2");
     expect(resolved.state.florResumeTurn).toBeNull();
-    // Recusada também devolve a pergunta do Truco.
-    const refused = refuseFlor(asked, "p1");
-    expect(refused.state.score).toEqual({ p1: 0, p2: 3 });
+    // A Contra-Flor recusada (única recusa que existe) também devolve a pergunta do Truco.
+    expect(() => refuseFlor(asked, "p1")).toThrow("Flor cannot be refused");
+    const raised = callFlor(asked, "p1", "contra_flor");
+    expect(raised.florResumeTurn).toBe("p2");
+    const refused = refuseFlor(raised, "p2");
+    expect(refused.state.score).toEqual({ p1: 3, p2: 0 });
     expect(refused.state.phase).toBe("truco_neg");
     expect(refused.state.turn).toBe("p2");
   });
@@ -154,11 +157,9 @@ describe("Flor online 1×1: Flor como resposta ao Truco", () => {
 });
 
 describe("Flor online 1×1: Flor como resposta ao Envido", () => {
-  it("o Envido pode ser pedido quando só o adversário tem Flor, e a Flor encobre o Envido", () => {
+  it("o Envido pode ser pedido quando só o adversário tem Flor: a flor obrigatória (PR #28) o encobre na hora", () => {
     const state = dealt(SEM_FLOR_P1, FLOR_P2);
-    const envido = callEnvido(state, "p1", "envido");
-    expect(envido.phase).toBe("envido_neg");
-    const answered = callFlor(envido, "p2", "flor");
+    const answered = callEnvido(state, "p1", "envido");
     expect(answered.score).toEqual({ p1: 0, p2: 3 });
     expect(answered.phase).toBe("playing");
     expect(answered.turn).toBe("p1");
@@ -174,10 +175,11 @@ describe("Flor online 1×1: Flor como resposta ao Envido", () => {
     expect(() => callEnvido(state, "p2", "envido")).toThrow();
   });
 
-  it("quem tem Flor não aceita o Envido como Envido: responde com a Flor (ou recusa)", () => {
+  it("quem tem Flor não aceita o Envido como Envido: a flor obrigatória encerra a pergunta na hora", () => {
     const envido = callEnvido(dealt(SEM_FLOR_P1, FLOR_P2), "p1", "envido");
-    expect(() => acceptEnvido(envido, "p2")).toThrow("Flor has priority over envido");
-    expect(refuseEnvido(envido, "p2").state.score.p1).toBe(1);
+    expect(envido.phase).toBe("playing");
+    expect(() => acceptEnvido(envido, "p2")).toThrow("No envido pending");
+    expect(() => refuseEnvido(envido, "p2")).toThrow();
   });
 
   it("sem Flor em nenhuma mão o Envido segue como sempre", () => {
@@ -290,7 +292,10 @@ describe("Flor online nas equipes", () => {
     expect(asked.phase).toBe("flor_neg");
     expect(asked.score).toEqual({ A: 0, B: 0 });
     expect(acceptTeamFlor(asked, "p2").state.score).toEqual({ A: 0, B: 3 });
-    expect(refuseTeamFlor(asked, "p2").state.score).toEqual({ A: 3, B: 0 });
+    // À flor não se diz Não quero (regra do PR #28): só a Contra-Flor se recusa.
+    expect(() => refuseTeamFlor(asked, "p2")).toThrow("Flor cannot be refused");
+    const raised = callTeamFlor(asked, "p2", "contra_flor");
+    expect(refuseTeamFlor(raised, "p1").state.score).toEqual({ A: 0, B: 3 });
   });
 
   it("Flor como resposta ao Truco: vale na hora contra equipe sem Flor e volta a pergunta do Truco", () => {
@@ -318,12 +323,9 @@ describe("Flor online nas equipes", () => {
     expect(resolved.state.florResumeTurn).toBeNull();
   });
 
-  it("Flor como resposta ao Envido: o Envido pode ser pedido com Flor só no outro lado, e a Flor o encobre", () => {
+  it("Flor obrigatória (PR #28): o Envido pedido com Flor só no outro lado vira a Flor na hora e a encobre", () => {
     const state = duplas([SEM_FLOR_1, FLOR_B, SEM_FLOR_2, SEM_FLOR_3]);
-    const envido = callTeamEnvido(state, "p1", "envido");
-    // Quem tem Flor na equipe que responde não aceita o Envido como Envido.
-    expect(() => acceptTeamEnvido(envido, "p2")).toThrow("Flor has priority over envido");
-    const answered = callTeamFlor(envido, "p2", "flor");
+    const answered = callTeamEnvido(state, "p1", "envido");
     expect(answered.score).toEqual({ A: 0, B: 3 });
     expect(answered.phase).toBe("playing");
     expect(answered.envidoResolved).toBe(true);
@@ -366,10 +368,10 @@ describe("Flor nas equipes: autorização única (servidor e jogador)", () => {
     expect(getTeamPlayerView(truco, "p4").canFlorAnswer).toBe(true);
     expect(getTeamPlayerView(truco, "p2").canFlorAnswer).toBe(false);
     expect(getTeamPlayerView(truco, "p1").canFlorAnswer).toBe(false);
+    // Envido com Flor só no outro lado: a flor obrigatória (PR #28) canta a Flor na hora, sem pergunta a responder.
     const envido = callTeamEnvido(state2(), "p1", "envido");
-    expect(getTeamPlayerView(envido, "p4").canFlorAnswer).toBe(true);
-    // A equipe tem Flor: o Envido não se aceita como Envido, nem na vez de quem não tem Flor.
-    expect(() => acceptTeamEnvido(envido, "p2")).toThrow("Flor has priority over envido");
+    expect(envido.score).toEqual({ A: 0, B: 3 });
+    expect(getTeamPlayerView(envido, "p4").canFlorAnswer).toBe(false);
     expect(getTeamPlayerView(state2(), "p4").canFlorAnswer).toBe(false); // fora de negociação
   });
 
@@ -415,7 +417,7 @@ describe("Flor disputada nas equipes: o Envido da mão fica resolvido (P3-FLOR-0
     expect(accepted.envidoResolved).toBe(true);
     expect(accepted.phase).toBe("playing");
     expect(() => callTeamEnvido(accepted, accepted.turn, "envido")).toThrow();
-    const refused = refuseTeamFlor(asked, "p2").state;
+    const refused = refuseTeamFlor(callTeamFlor(asked, "p2", "contra_flor"), "p1").state;
     expect(refused.envidoResolved).toBe(true);
     expect(() => callTeamEnvido(refused, refused.turn, "envido")).toThrow();
   });
@@ -425,6 +427,6 @@ describe("Flor disputada nas equipes: o Envido da mão fica resolvido (P3-FLOR-0
     const accepted = acceptTeamFlor(asked, "p1").state;
     expect(accepted.envidoResolved).toBe(true);
     expect(accepted.phase).toBe("truco_neg");
-    expect(refuseTeamFlor(asked, "p1").state.envidoResolved).toBe(true);
+    expect(refuseTeamFlor(callTeamFlor(asked, "p1", "contra_flor"), "p2").state.envidoResolved).toBe(true);
   });
 });

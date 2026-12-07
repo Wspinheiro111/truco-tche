@@ -80,9 +80,18 @@ def run(browser, count, kind, contexts, errors):
         host.locator("#og-actions .sb-truco").click()
         host.wait_for_function("sioGameState.phase === 'truco_neg'")
     else:
+        # Flor obrigatória (PR #28): o Envido contra uma mesa com Flor vira a Flor na hora; não há pergunta a responder.
+        before = host.evaluate(VIEW)["score"]
         host.locator("#og-actions .sb-envido").click()
         host.locator("#m-online-envido-pick").get_by_role("button", name=re.compile(r"^Envido$")).click()
-        host.wait_for_function("sioGameState.phase === 'envido_neg'")
+        host.wait_for_function("s => sioGameState.score.B === s", arg=before["B"] + 3, timeout=TIMEOUT)
+        after = host.evaluate(VIEW)
+        assert after["phase"] == "playing" and after["envidoResolved"], f"{label}: o Envido cai e a mão segue: {after}"
+        assert after["score"]["A"] == before["A"], f"{label}: a equipe de quem pediu não pontua: {after}"
+        for seat, page in enumerate(pages, 1):
+            assert page.locator("#og-flor-only, #m-online-envido, #m-online-flor").count() == 0, f"{label}: painel de Envido/Flor sobrando no p{seat}"
+        print(f"{label} — o Envido virou Flor na hora: equipe B {before['B']} → {after['score']['B']}, sem pergunta pendente", flush=True)
+        return
     responder_seat = host.evaluate(VIEW)["turn"]
     assert responder_seat != flor_seat, f"{label}: o teste precisa do Flor fora da vez ({responder_seat})"
     responder = pages[int(responder_seat[1:]) - 1]

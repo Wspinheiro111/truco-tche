@@ -270,7 +270,7 @@ describe("ligações no jogo (texto do runtime)", () => {
     expect(runtime).toContain("renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);");
     expect(runtime).toMatch(/backFromFlor[\s\S]{0,400}showOnlineTrucoModal\(/);
     expect(runtime.match(/showOnlineFoldReveal\(data\);/g)?.length).toBe(2); // player_folded e truco_refused
-    expect(runtime).toContain("if (data.auto) {");
+    expect(runtime).toContain("if (data.direct || data.auto) closeOnlineModal('m-online-envido');"); // flor_resolved direta (PR #28: `direct`)
   });
   it("contra a máquina: a tecla F segue respondendo ao Truco com Flor (sem botão novo) e correr usa a mostra", () => {
     // atalho F: vale na vez do jogador e também com a pergunta do Truco aberta
@@ -292,7 +292,7 @@ describe("showOnlineGameOver atrasado (fim por correr) é preso à navegação, 
     const context: Record<string, unknown> = {
       document: dom.document,
       setTimeout: (fn: () => void, ms: number) => { dom.timers.push({ fn, ms }); return dom.timers.length; },
-      onlineNavigationGen: 1, sioRoom: null, sioGameActive: false, uid: 7,
+      onlineNavigationGen: 1, sioRoom: null, sioGameActive: false, sioGameState: null, uid: 7,
       currentSocketUserId: () => (context as { uid: number }).uid,
       closeOnlineModal: () => {}, onlineEnvidoLineFor: () => "", lastOnlineEnvidoReveal: null,
     };

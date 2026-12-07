@@ -1103,6 +1103,7 @@ describe("escrever na tela", () => {
     expect(nodes.lastWhen.textContent).toBe("Última contra os gaudérios · hoje");
     expect(nodes.lastVersus.textContent).toBe("contra Gauchão, neste aparelho");
     expect(nodes.lastAvatar.textContent).toBe("🤠");
+    expect(nodes.lastAvatar.attrs["data-ico"]).toBe("gauderio");
     expect(nodes.guest.hidden).toBe(true);
   });
 
