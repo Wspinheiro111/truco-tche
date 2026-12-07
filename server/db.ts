@@ -1563,23 +1563,44 @@ export async function getMatchTotals(userId: number, period: MatchPeriod): Promi
  * (InnoDB, REPEATABLE READ: as duas leem a mesma foto do banco). Na virada do dia, semana,
  * mês ou ano, ou com uma partida gravada no meio, lista e totais não divergem.
  */
-export async function getMatchHistoryWithTotals(userId: number, period: MatchPeriod, now: Date = new Date()) {
+export async function getMatchHistoryWithTotals(
+  userId: number,
+  period: MatchPeriod,
+  now: Date = new Date(),
+  opts: SnapshotReadOptions = {},
+) {
   const db = await getDb();
   if (!db) return { matches: [] as Awaited<ReturnType<typeof selectMatchList>>, totals: { ...EMPTY_TOTALS }, since: null as Date | null };
   const since = matchPeriodStart(period, now);
   return db.transaction(async tx => {
     const list = await selectMatchList(tx, userId, since);
+    await opts.betweenReads?.();
     const totals = await selectMatchTotals(tx, userId, since);
     return { matches: list, totals, since };
-  });
+  }, SNAPSHOT_READ);
 }
+
+/**
+ * Leitura consistente (P3-033-02 e P3-033-03 do parecer do GPT): REPEATABLE READ explícito,
+ * sem depender da configuração do servidor, e a foto do banco tirada no início da transação
+ * (WITH CONSISTENT SNAPSHOT). Uma partida gravada no meio das consultas não aparece em
+ * nenhuma delas.
+ */
+const SNAPSHOT_READ = { isolationLevel: "repeatable read", withConsistentSnapshot: true } as const;
+
+/** Só para testes: roda entre a primeira e as demais consultas, dentro da transação. */
+export type SnapshotReadOptions = { betweenReads?: () => Promise<void> };
 
 /** Totais de todas as partidas online do usuário (como jogador 1 ou 2), sem limite de linhas. */
 export async function getOnlineMatchTotals(userId: number): Promise<MatchTotals> {
   const db = await getDb();
   if (!db) return { ...EMPTY_TOTALS };
+  return selectOnlineTotals(db, userId);
+}
+
+async function selectOnlineTotals(reader: MatchReader, userId: number): Promise<MatchTotals> {
   const isP1 = sql`${onlineMatches.player1Id} = ${userId}`;
-  const [row] = await db.select({
+  const [row] = await reader.select({
     wins: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 1 ELSE 0 END), 0)`,
     losses: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 0 ELSE 1 END), 0)`,
     scored: sql`COUNT(*)`,
@@ -1597,13 +1618,40 @@ export async function getOnlineMatchTotals(userId: number): Promise<MatchTotals>
 export async function getOnlineMatchHistory(userId: number, limit = 30) {
   const db = await getDb();
   if (!db) return [];
-  const result = await db
+  return selectOnlineList(db, userId, limit);
+}
+
+function selectOnlineList(reader: MatchReader, userId: number, limit: number) {
+  return reader
     .select()
     .from(onlineMatches)
     .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)))
     .orderBy(desc(onlineMatches.playedAt))
     .limit(limit);
-  return result;
+}
+
+/**
+ * Perfil: linha do tempo (listas) e indicadores (totais) lidos na mesma foto do banco
+ * (P3-033-03 do parecer do GPT), com a mesma leitura consistente do histórico.
+ */
+export async function getProfileMatchSnapshot(userId: number, opts: SnapshotReadOptions = {}) {
+  const db = await getDb();
+  if (!db) {
+    return {
+      localMatches: [] as Awaited<ReturnType<typeof selectMatchList>>,
+      onlineMatches: [] as Awaited<ReturnType<typeof selectOnlineList>>,
+      localTotals: { ...EMPTY_TOTALS },
+      onlineTotals: { ...EMPTY_TOTALS },
+    };
+  }
+  return db.transaction(async tx => {
+    const localMatches = await selectMatchList(tx, userId, null);
+    await opts.betweenReads?.();
+    const onlineList = await selectOnlineList(tx, userId, 100);
+    const localTotals = await selectMatchTotals(tx, userId, null);
+    const onlineTotals = await selectOnlineTotals(tx, userId);
+    return { localMatches, onlineMatches: onlineList, localTotals, onlineTotals };
+  }, SNAPSHOT_READ);
 }
 
 // ── Active online game snapshots ─────────────────────────────────────────────

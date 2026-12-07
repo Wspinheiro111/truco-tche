@@ -587,13 +587,12 @@ export const localAuthRouter = router({
 
   /** Perfil completo com indicadores persistidos e linha do tempo de partidas. */
   profileDashboard: protectedProcedure.query(async ({ ctx }) => {
-    const [localMatches, onlineMatches, championTournaments, localTotals, onlineTotals] = await Promise.all([
-      db.getMatchHistory(ctx.user.id, 'all'),
-      db.getOnlineMatchHistory(ctx.user.id, 100),
+    // Listas e totais na mesma foto do banco (P3-033-03); os certificados de campeão ficam à parte.
+    const [snapshot, championTournaments] = await Promise.all([
+      db.getProfileMatchSnapshot(ctx.user.id),
       db.getChampionTournamentHistory(ctx.user.id),
-      db.getMatchTotals(ctx.user.id, 'all'),
-      db.getOnlineMatchTotals(ctx.user.id),
     ]);
+    const { localMatches, onlineMatches, localTotals, onlineTotals } = snapshot;
     const dashboard = buildProfileDashboard(ctx.user.id, localMatches, onlineMatches, { local: localTotals, online: onlineTotals });
     return {
       profile: {
