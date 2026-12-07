@@ -60,6 +60,7 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
   // se a resposta do servidor (já gravada) se perde na rede.
   function page(dev: ReturnType<typeof makeDevice>, loseReply: (n: number) => boolean) {
     let sent = 0;
+    const replies: Array<{ payload: any; res: any; lost: boolean }> = []; // R4-15: o que o servidor real respondeu
     const handlers: Record<string, Array<() => void>> = {};
     const saved = dev.store.get("truco_P5");
     const ctx: Record<string, any> = {
@@ -78,7 +79,9 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
       trpcMutation: async (name: string, payload: any) => {
         expect(name).toBe("tournament.recordMatchResult");
         const res = await caller().tournament.recordMatchResult(payload);
-        if (loseReply(++sent)) throw new TypeError("Failed to fetch"); // gravou, mas a resposta se perdeu
+        const lost = loseReply(++sent);
+        replies.push({ payload: JSON.parse(JSON.stringify(payload)), res: JSON.parse(JSON.stringify(res)), lost });
+        if (lost) throw new TypeError("Failed to fetch"); // gravou, mas a resposta se perdeu
         return JSON.parse(JSON.stringify(res));
       },
     };
@@ -86,13 +89,13 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
     vm.runInContext(
       `${cut("const TRANSIENT_TRPC_CODES", "function enqueueTourneyFlush")}
        ${cut("const TOURNEY_PRIZES_KEY", "// O torneio em memória pertence à conta que o criou.")}
-       globalThis.api = { enqueueBracketResult, flushBracketQueue };`,
+       globalThis.api = { enqueueBracketResult, flushBracketQueue, validBracketResponse };`,
       ctx
     );
     // Dispara o evento e espera o envio que ele começou (a fila roda sob a trava: a chamada
     // seguinte só termina depois da anterior).
     const fire = async (ev: string) => { for (const fn of handlers[ev] ?? []) fn(); await ctx.api.flushBracketQueue(); await settle(); };
-    return { ctx, api: ctx.api as any, fire, sentCount: () => sent };
+    return { ctx, api: ctx.api as any, fire, sentCount: () => sent, replies };
   }
   const settle = async () => { for (let i = 0; i < 300; i++) await new Promise(r => setImmediate(r)); };
 
@@ -231,5 +234,60 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
     expect(pg.sentCount()).toBe(0);
     expect(pg.ctx.TT_P.coins).toBe(0);
     expect(JSON.parse(dev.store.get("truco_tourney_prizes") ?? "{}")).toEqual({});
+  });
+  // R4-15 (rodada 4, P3-046-11): a validação nova aceita toda resposta legítima do servidor
+  // real: gravação nova, reenvio (duplicate), chave terminada com prêmio 0 e reenvio de uma
+  // partida de chave trocada por outra (status "abandoned").
+  const accepted = (pg: ReturnType<typeof page>) =>
+    pg.replies.map(r => pg.api.validBracketResponse(r.res, { payload: r.payload, roundIndex: r.payload.roundIndex, matchIndex: r.payload.matchIndex }));
+
+  it("R4-15: campeão com respostas perdidas: toda resposta do servidor (nova e duplicate) é aceita", async () => {
+    const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(8) });
+    const dev = makeDevice();
+    const pg = page(dev, n => n % 2 === 1);
+    await playOut(tid, Infinity, pg);
+    expect(pg.replies.some(r => r.res.duplicate)).toBe(true);
+    expect(pg.replies.some(r => r.res.status === "completed")).toBe(true);
+    expect(accepted(pg).every(Boolean)).toBe(true);
+    expect(queue(dev)).toEqual([]);
+    expect(coins(dev)).toBe(400);
+  });
+
+  it("R4-15: eliminado na primeira rodada: chave concluída com prêmio 0 é aceita e marca o prêmio, sem moedas", async () => {
+    const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(4) });
+    const dev = makeDevice();
+    const pg = page(dev, n => n === 2);
+    await playOut(tid, 0, pg);
+    expect(await row(tid)).toMatchObject({ status: "completed", wins: 0, coinsAwarded: 0 });
+    expect(pg.replies.find(r => r.res.status === "completed")?.res.coinsAwarded).toBe(0);
+    expect(accepted(pg).every(Boolean)).toBe(true);
+    expect(queue(dev)).toEqual([]);
+    expect(pg.ctx.TT_P.coins).toBe(0);
+    expect(pg.ctx.TT_P.tourneyPrizesPaid).toEqual([`${userId}:bracket-db-${tid}`]);
+  });
+
+  it("R4-15: reenvio de partida de uma chave trocada por outra: o servidor devolve 'abandoned' e duplicate; é aceito, sem prêmio", async () => {
+    const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(4) });
+    const [[t]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [tid])) as any;
+    const round = JSON.parse(t.bracketData).rounds[0];
+    const mi = round.matches.findIndex((m: any) => m.p1.id === 0 || m.p2.id === 0);
+    const me = round.matches[mi].p1.id === 0 ? round.matches[mi].p1 : round.matches[mi].p2;
+    const dev = makeDevice();
+    const lost = page(dev, () => true); // gravou, mas nenhuma resposta chega
+    lost.api.enqueueBracketResult(userId, tid, {
+      tournamentId: tid, result: "win", score: "12×4", scorePlayer: 12, scoreOpponent: 4, roundIndex: 0, matchIndex: mi,
+      winnerPlayer: { id: me.id, name: me.name, avatar: me.avatar, seed: me.seed },
+    });
+    await lost.api.flushBracketQueue(); await settle();
+    expect(queue(dev)).toHaveLength(1);
+    await caller().tournament.startBracket({ name: "Outra", players: players(4) }); // troca de chave
+    expect((await row(tid)).status).toBe("abandoned");
+    const pg = page(dev, () => false); // recarregou
+    await pg.fire("load");
+    const last = pg.replies[pg.replies.length - 1].res;
+    expect(last).toMatchObject({ status: "abandoned", duplicate: true });
+    expect(accepted(pg).every(Boolean)).toBe(true);
+    expect(queue(dev)).toEqual([]);
+    expect(pg.ctx.TT_P.coins).toBe(0);
   });
 });

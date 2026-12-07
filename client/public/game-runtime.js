@@ -3047,12 +3047,28 @@ function applyPendingTourneyPrizes() {
 function adoptSavedTourneyPrizes() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { return; }
+  adoptSavedChampionTitles(saved);
   if (!saved || typeof saved !== 'object' || !Array.isArray(saved.tourneyPrizesPaid)) return;
   const mine = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
   const fresh = saved.tourneyPrizesPaid.filter(k => !mine.includes(k));
   if (!fresh.length) return;
   TT_P.tourneyPrizesPaid = mine.concat(fresh).slice(-200);
   if (typeof saved.coins === 'number') TT_P.coins = saved.coins;
+}
+// Títulos de campeão da chave que outra aba contou (P3-046-12, rodada 4): a gravação do saldo
+// dos prêmios parte do perfil desta aba, então ela traz antes a lista de chaves contadas e o
+// total de títulos gravados (o total só cresce: vale o maior). Assim entregar um prêmio não
+// apaga um título contado por outra aba, nem contar um título apaga um prêmio.
+function adoptSavedChampionTitles(saved) {
+  if (!saved || typeof saved !== 'object') return;
+  const list = Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
+  if (list.length) {
+    const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
+    const fresh = list.filter(k => !mine.includes(k));
+    if (fresh.length) TT_P.bracketChampionsCounted = mine.concat(fresh).slice(-200);
+  }
+  const w = saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : null;
+  if (w !== null && TT_P.advStats && (TT_P.advStats.tourneyWins || 0) < w) TT_P.advStats.tourneyWins = w;
 }
 function applyPendingTourneyPrizesNow() {
   const me = currentLocalUserId();
@@ -3170,9 +3186,73 @@ function applyBracketJournal(q, journal) {
 function readBracketQueue() {
   return applyBracketJournal(readSavedBracketQueue(), BRACKET_QUEUE_JOURNAL);
 }
+// ── Parada segura entre abas (P2-046-10, rodada 4) ──
+// O diário é da aba, então uma aba com alterações sem gravar avisa as outras de dois jeitos:
+// - pelo canal "truco_bracket" (BroadcastChannel) manda o próprio diário; quem recebe o
+//   junta ao seu, e passa a ver a partida tirada e o conflito marcado;
+// - segura a trava "truco_bracket_halt" (Web Locks, modo compartilhado) enquanto o diário
+//   não grava. Antes de cada envio, a aba confere no navegador se alguém segura essa trava;
+//   se sim, não envia nada. A trava cai sozinha quando a aba fecha ou recarrega.
+// Quando o diário grava, a aba solta a trava e avisa pelo canal ("persisted"), e as outras
+// retomam o envio. Sem Web Locks não há como saber se outra aba parou: fica só o canal, que
+// é um aviso sem garantia (limite registrado no LEIA-ME do PR).
+const BRACKET_HALT_LOCK = 'truco_bracket_halt';
+let BRACKET_HALT = null; // { release } enquanto esta aba segura a trava de parada
+let BRACKET_CHANNEL = null;
+try { if (typeof BroadcastChannel === 'function') BRACKET_CHANNEL = new BroadcastChannel('truco_bracket'); } catch (e) { BRACKET_CHANNEL = null; }
+function bracketBroadcast(msg) {
+  try { if (BRACKET_CHANNEL) BRACKET_CHANNEL.postMessage(msg); } catch (e) { /* sem canal */ }
+}
+// Segura a trava de parada (sem bloquear ninguém: modo compartilhado) até o diário gravar.
+function holdBracketHalt() {
+  if (BRACKET_HALT || deviceLockMode() !== 'web-locks') return Promise.resolve();
+  const halt = { release: null };
+  BRACKET_HALT = halt;
+  return new Promise(granted => {
+    navigator.locks.request(BRACKET_HALT_LOCK, { mode: 'shared' }, () => {
+      granted();
+      return new Promise(r => { halt.release = r; });
+    }).catch(() => granted());
+  });
+}
+function releaseBracketHalt() {
+  const halt = BRACKET_HALT;
+  BRACKET_HALT = null;
+  if (halt && halt.release) halt.release();
+}
+// Outra aba deste aparelho parou por falta de gravação? (só com Web Locks dá para saber)
+async function bracketHaltedElsewhere() {
+  if (BRACKET_HALT || deviceLockMode() !== 'web-locks' || typeof navigator.locks.query !== 'function') return false;
+  try {
+    const s = await navigator.locks.query();
+    return (s.held || []).some(l => l.name === BRACKET_HALT_LOCK) || (s.pending || []).some(l => l.name === BRACKET_HALT_LOCK);
+  } catch (e) { return true; } // sem resposta do navegador: não envia (falha segura)
+}
+function mergeBracketJournal(ops) {
+  const have = new Set(BRACKET_QUEUE_JOURNAL.map(o => JSON.stringify(o)));
+  for (const op of ops || []) {
+    if (!op || (op.type !== 'add' && op.type !== 'remove' && op.type !== 'mark')) continue;
+    const k = JSON.stringify(op);
+    if (!have.has(k)) { have.add(k); BRACKET_QUEUE_JOURNAL.push(op); }
+  }
+}
+if (BRACKET_CHANNEL) {
+  BRACKET_CHANNEL.onmessage = (ev) => {
+    const msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    try {
+      if (msg.type === 'journal') { mergeBracketJournal(msg.ops); syncBracketFromSaved(); }
+      else if (msg.type === 'persisted') {
+        const retry = BRACKET_QUEUE_JOURNAL.length ? mutateBracketQueue(null) : Promise.resolve(true);
+        Promise.resolve(retry).then(() => { syncBracketFromSaved(); flushBracketQueue(); });
+      }
+    } catch (e) { /* aviso de outra aba: nada a fazer */ }
+  };
+}
 // Aplica uma alteração sob a trava da fila e diz se ela (e as anteriores) ficou gravada.
 function mutateBracketQueue(op) {
-  return withDeviceLock(BRACKET_QUEUE_LOCK, () => {
+  return withDeviceLock(BRACKET_QUEUE_LOCK, async () => {
+    const had = BRACKET_QUEUE_JOURNAL.length > 0;
     const journal = op ? BRACKET_QUEUE_JOURNAL.concat([op]) : BRACKET_QUEUE_JOURNAL.slice();
     const next = applyBracketJournal(readSavedBracketQueue(), journal);
     let saved = false;
@@ -3182,6 +3262,13 @@ function mutateBracketQueue(op) {
       saved = back.length === next.length && next.every(e => back.some(b => bracketEntryKey(b) === bracketEntryKey(e) && !!b.conflict === !!e.conflict));
     } catch (e) { saved = false; }
     BRACKET_QUEUE_JOURNAL = saved ? [] : journal;
+    if (saved) {
+      if (had || BRACKET_HALT) { releaseBracketHalt(); bracketBroadcast({ type: 'persisted' }); }
+    } else {
+      // Antes de soltar a trava da fila, as outras abas ficam sabendo (P2-046-10).
+      bracketBroadcast({ type: 'journal', ops: journal });
+      await holdBracketHalt();
+    }
     return saved;
   });
 }
@@ -3209,18 +3296,25 @@ function bracketProgress(rounds) {
   for (const r of rounds || []) for (const m of (r && r.matches) || []) if (m && m.winner) n++;
   return n;
 }
-// Grava o estado confirmado, sem trocar um mais adiantado por um mais atrasado.
+// Grava o estado confirmado, sem trocar um mais adiantado por um mais atrasado, e diz se ele
+// ficou gravado (conferido por leitura). Sem ele gravado, o resultado não sai da fila: é a
+// fila que protege a partida nas outras abas enquanto isso (P2-046-09, rodada 4).
 function saveBracketState(owner, dbId, res) {
   return withDeviceLock(BRACKET_QUEUE_LOCK, () => {
     const all = readBracketStates();
     const k = owner + ':' + dbId;
     const cur = all[k];
-    if (cur && Array.isArray(cur.rounds) && bracketProgress(cur.rounds) > bracketProgress(res.bracketData.rounds)) return;
+    const progress = bracketProgress(res.bracketData.rounds);
+    if (cur && Array.isArray(cur.rounds) && bracketProgress(cur.rounds) >= progress) return true; // já gravado igual ou mais adiantado
     all[k] = { status: res.status, rounds: res.bracketData.rounds, at: Date.now() };
     // Guarda só as 20 chaves mais recentes.
     const keys = Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0));
     for (const old of keys.slice(20)) delete all[old];
-    try { localStorage.setItem(BRACKET_STATE_KEY, JSON.stringify(all)); } catch (e) { /* a tela desta aba já tem o estado */ }
+    try {
+      localStorage.setItem(BRACKET_STATE_KEY, JSON.stringify(all));
+      const back = confirmedBracketState(owner, dbId);
+      return !!back && bracketProgress(back.rounds) >= progress;
+    } catch (e) { return false; }
   });
 }
 // Só confirma uma resposta com tudo o que o cliente usa (P3-046-06): status, rodadas com
@@ -3230,20 +3324,47 @@ function saveBracketState(owner, dbId, res) {
 function validBracketPlayer(p) {
   return !!p && typeof p === 'object' && typeof p.id === 'number' && Number.isFinite(p.id);
 }
-function validBracketResponse(res) {
-  if (!res || typeof res !== 'object' || (res.status !== 'active' && res.status !== 'completed')) return false;
+// Rodada 4 (P3-046-11): a resposta também precisa confirmar o resultado enviado, no contrato
+// real do servidor (recordBracketRound em server/tournamentDb.ts):
+// - a rodada e a partida enviadas existem na chave devolvida;
+// - essa partida tem vencedor, ele é um dos dois jogadores dela e é o vencedor enviado (o
+//   servidor grava esse vencedor ou, no reenvio, só devolve duplicate se for o mesmo); se a
+//   partida traz placar, é o placar enviado;
+// - todo vencedor da chave é um dos dois jogadores da sua partida;
+// - "completed" se e só se a última rodada é a final (uma partida) já decidida, que é como o
+//   servidor decide o campeão; "abandoned" só chega num reenvio (duplicate) de uma chave que
+//   o jogador trocou por outra: confirma a partida, sem prêmio.
+function bracketMatchHasPlayer(m, p) {
+  return !!p && (p.id === m.p1.id || p.id === m.p2.id);
+}
+function validBracketResponse(res, item) {
+  if (!res || typeof res !== 'object' || (res.status !== 'active' && res.status !== 'completed' && res.status !== 'abandoned')) return false;
   const bd = res.bracketData;
   if (!bd || typeof bd !== 'object' || !Array.isArray(bd.rounds) || !bd.rounds.length) return false;
   for (const r of bd.rounds) {
     if (!r || typeof r !== 'object' || !Array.isArray(r.matches) || !r.matches.length) return false;
     for (const m of r.matches) {
       if (!m || typeof m !== 'object' || !validBracketPlayer(m.p1) || !validBracketPlayer(m.p2)) return false;
-      if (m.winner != null && !validBracketPlayer(m.winner)) return false;
+      if (m.winner != null && (!validBracketPlayer(m.winner) || !bracketMatchHasPlayer(m, m.winner))) return false;
     }
   }
+  if (res.status === 'abandoned' && res.duplicate !== true) return false;
+  const last = bd.rounds[bd.rounds.length - 1];
+  const decidedFinal = last.matches.length === 1 && !!last.matches[0].winner;
+  if (res.status === 'completed' && !decidedFinal) return false;
+  if (res.status === 'active' && decidedFinal) return false;
   if (res.status === 'completed') {
     const c = res.coinsAwarded;
     if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
+  }
+  if (item) {
+    const p = item.payload || {};
+    const r = bd.rounds[item.roundIndex];
+    const m = r && r.matches[item.matchIndex];
+    if (!m || !m.winner) return false;
+    const sent = p.winnerPlayer;
+    if (!sent || typeof sent.id !== 'number' || m.winner.id !== sent.id) return false;
+    if (m.score != null && p.score != null && m.score !== p.score) return false;
   }
   return true;
 }
@@ -3303,6 +3424,9 @@ function flushBracketQueue() {
     for (;;) {
       // P3-046-05: a conta dona precisa continuar conectada antes de cada envio.
       if (currentLocalUserId() !== me) return;
+      // P2-046-10: outra aba parou por não conseguir gravar a fila: ninguém envia até ela
+      // gravar (ou fechar). Ela avisa quando gravar.
+      if (await bracketHaltedElsewhere()) return;
       const blocked = new Set();
       let item = null;
       for (const e of readBracketQueue()) {
@@ -3314,7 +3438,7 @@ function flushBracketQueue() {
       let res, err = null;
       try { res = await trpcMutation('tournament.recordMatchResult', item.payload); }
       catch (e) { err = e; }
-      if (!err && !validBracketResponse(res)) err = { invalidResponse: true };
+      if (!err && !validBracketResponse(res, item)) err = { invalidResponse: true };
       if (err) {
         const kind = err.invalidResponse ? 'transient' : tourneySendFailure(err);
         if (kind === 'definitive') {
@@ -3338,7 +3462,13 @@ function flushBracketQueue() {
           return;
         }
       }
-      await saveBracketState(item.owner, item.dbId, res);
+      if (!(await saveBracketState(item.owner, item.dbId, res))) {
+        // P2-046-09: sem o estado confirmado gravado, o resultado fica na fila (é ela que
+        // impede as outras abas de jogar a partida de novo) e o envio para. Quando o aparelho
+        // voltar a gravar, o reenvio volta como duplicate e o prêmio já pago não entra de novo.
+        console.warn('Chave: não foi possível gravar o estado confirmado; o resultado fica na fila.');
+        return;
+      }
       const removed = await mutateBracketQueue({ type: 'remove', key: bracketEntryKey(item) });
       applyBracketResponse(item, res);
       if (!removed) {
@@ -5346,17 +5476,54 @@ function renderBracketInner() {
 // Chave salva no servidor: a marca fica no perfil (bracketChampionsCounted), e vale
 // também depois de recarregar a página ou em outra aba. Chave só local: a marca fica na
 // própria chave.
+// Rodada 4 (P3-046-12): a contagem roda sob a mesma trava do saldo dos prêmios
+// (truco_tourney_prize), parte do perfil gravado (outra aba pode ter contado outro título ou
+// aplicado um prêmio: a lista gravada entra, o maior total de títulos vale, e o saldo e as
+// marcas de prêmio são adotados como na entrega dos prêmios), grava e confere por leitura.
+// Só depois disso a chave fica marcada como contada; se a gravação falha, nada fica contado e
+// o próximo desenho da tela tenta de novo. A lista guarda as 200 últimas chaves contadas:
+// uma chave só volta à tela enquanto está ativa no servidor ou aberta numa aba, então 200
+// cobre de sobra as que ainda podem aparecer.
 function countBracketChampionOnce() {
-  if (BRACKET._championCounted) return;
-  BRACKET._championCounted = true;
-  if (BRACKET.dbId) {
-    const key = 'db-' + BRACKET.dbId;
-    const list = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
-    if (list.includes(key)) return;
-    TT_P.bracketChampionsCounted = list.concat([key]).slice(-50);
-  }
-  TT_P.advStats.tourneyWins = (TT_P.advStats.tourneyWins || 0) + 1;
-  saveP();
+  const b = BRACKET;
+  if (b._championCounted) return Promise.resolve(true);
+  if (b._championCounting) return b._championCounting;
+  const owner = b.ownerId;
+  const run = withDeviceLock(TOURNEY_PRIZE_LOCK, () => {
+    if (b._championCounted) return true;
+    if (b.dbId && currentLocalUserId() !== owner) return false; // outra conta: não conta agora
+    if (!TT_P.advStats) return false;
+    const key = b.dbId ? 'db-' + b.dbId : null;
+    let saved = null;
+    try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { saved = null; }
+    adoptSavedTourneyPrizes();
+    const savedList = saved && Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
+    const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
+    const list = mine.concat(savedList.filter(k => !mine.includes(k)));
+    const savedWins = saved && saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : 0;
+    const wins = Math.max(TT_P.advStats.tourneyWins || 0, savedWins);
+    TT_P.advStats.tourneyWins = wins;
+    TT_P.bracketChampionsCounted = list;
+    if (key && list.includes(key)) { b._championCounted = true; return true; }
+    TT_P.advStats.tourneyWins = wins + 1;
+    if (key) TT_P.bracketChampionsCounted = list.concat([key]).slice(-200);
+    saveP();
+    let back = null;
+    try { back = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { back = null; }
+    const ok = !!back && !!back.advStats && back.advStats.tourneyWins === wins + 1 &&
+      (!key || (Array.isArray(back.bracketChampionsCounted) && back.bracketChampionsCounted.includes(key)));
+    if (!ok) {
+      TT_P.advStats.tourneyWins = wins;
+      TT_P.bracketChampionsCounted = list;
+      console.warn('Título da chave: não foi possível gravar o perfil; conta de novo no próximo desenho da tela.');
+      return false;
+    }
+    b._championCounted = true;
+    return true;
+  });
+  const done = Promise.resolve(run).catch(() => false).then(r => { b._championCounting = null; return r; });
+  b._championCounting = done;
+  return done;
 }
 
 function playBracketMatch(roundIdx, matchIdx) {

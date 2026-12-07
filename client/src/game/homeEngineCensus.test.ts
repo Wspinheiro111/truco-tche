@@ -1392,7 +1392,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(flatFreeNames(engine).filter(name => !undeclared.has(name))).toEqual([]);
     expect([...undeclared].sort()).toEqual([
       // do navegador e da linguagem
-      "Array", "Blob", "Boolean", "Date", "Error", "FileReader", "JSON", "Map", "Math", "Notification", "Number", "Object", "Promise", "Set",
+      // BroadcastChannel: aviso da fila da chave entre abas (PR #46, rodada 4)
+      "Array", "Blob", "Boolean", "BroadcastChannel", "Date", "Error", "FileReader", "JSON", "Map", "Math", "Notification", "Number", "Object", "Promise", "Set",
       "SpeechSynthesisUtterance", "String", "Symbol", "SyntaxError", "TextEncoder", "TypeError", "URL", "URLSearchParams", "Uint8Array", "btoa", "clearInterval",
       "clearTimeout", "confirm", "console", "crypto", "document", "encodeURIComponent", "fetch", "innerHeight", "innerWidth", "localStorage",
       "navigator", "parseFloat", "parseInt", "prompt", "queueMicrotask", "requestAnimationFrame", "sessionStorage", "setInterval", "setTimeout", "undefined", "window",

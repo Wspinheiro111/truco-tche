@@ -24,7 +24,8 @@ function slice(from: string, to: string) {
 }
 const PRIZE_CODE = `${slice("const TRANSIENT_TRPC_CODES", "function enqueueTourneyFlush")}
 ${slice("const TOURNEY_PRIZES_KEY", "// O torneio em memória pertence à conta que o criou.")}
-${slice("function playBracketMatch", "function resetBracket")}`;
+${slice("function playBracketMatch", "function resetBracket")}
+${slice("// O título de campeão da chave conta uma vez por chave", "function playBracketMatch")}`;
 
 const OWNER = 7;
 const DB = 42;
@@ -33,13 +34,18 @@ const PL = (id: number) => ({ id, name: `J${id}`, avatar: "🌄", seed: id });
 const semis = () => [{ name: "Semifinal", matches: [{ p1: P_EU, p2: PL(3), winner: null }, { p1: PL(1), p2: PL(2), winner: null }] }];
 
 // Estado do servidor falso, trocado a cada teste.
-let game = { final: "9:9", prize: 200, recorded: new Map<string, any>(), calls: 0 };
+// template: a chave guardada no servidor (semifinais de 4, ou só a final de 2).
+const finalOnly = () => [{ name: "Final", matches: [{ p1: P_EU, p2: PL(3), winner: null }] }];
+// refuse: códigos que o servidor devolve como recusa definitiva, um por envio (rodada 4).
+let game = { final: "9:9", prize: 200, recorded: new Map<string, any>(), calls: 0, template: semis as () => any[], refuse: [] as string[] };
 function answer(p: any) {
   game.calls++;
+  const code = game.refuse.shift();
+  if (code) return { error: { code, message: "recusado" } };
   const k = `${p.roundIndex}:${p.matchIndex}`;
   const duplicate = game.recorded.has(k);
   if (!duplicate) game.recorded.set(k, p);
-  const rounds = semis() as any[];
+  const rounds = game.template() as any[];
   for (const [key, q] of game.recorded) {
     const [r, m] = key.split(":").map(Number);
     if (rounds[r]?.matches[m]) { rounds[r].matches[m].winner = q.winnerPlayer; rounds[r].matches[m].score = q.score; }
@@ -53,6 +59,11 @@ var TT_P = JSON.parse(localStorage.getItem('truco_P5') || 'null') || { coins: 10
 var BRACKET = { size: 4, rounds: [], players: [], currentMatch: null, dbId: null };
 var TOASTS = [], STARTED = [], WARNINGS = [];
 var TOURNEY_UNSYNCED = new Set();
+// Rodada 4: falha de gravação injetada, por chave, como um armazenamento cheio.
+var FAIL = new Set();
+const realSetItem = Storage.prototype.setItem;
+Storage.prototype.setItem = function (k, v) { if (FAIL.has(k)) throw new DOMException('cheio', 'QuotaExceededError'); return realSetItem.call(this, k, v); };
+function saveP() { try { localStorage.setItem('truco_P5', JSON.stringify(TT_P)); } catch (e) {} }
 var CHARS = [{ name: 'x' }];
 const realWarn = console.warn.bind(console);
 console.warn = (m, ...rest) => { WARNINGS.push(String(m)); realWarn(m, ...rest); };
@@ -67,7 +78,9 @@ function startGame(c) { STARTED.push(c); }
 function getBracketRoundName() { return 'Final'; }
 async function trpcMutation(name, p) {
   const r = await fetch('/mutate', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(p) });
-  return r.json();
+  const j = await r.json();
+  if (j && j.error) throw Object.assign(new Error(j.error.message), { code: j.error.code, httpStatus: 409 });
+  return j;
 }
 </script><script src="/code.js"></script></body>`;
 
@@ -94,7 +107,7 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
   afterAll(async () => { await browser?.close(); server?.close(); });
 
   async function twoPages() {
-    game = { final: "9:9", prize: 200, recorded: new Map(), calls: 0 };
+    game = { final: "9:9", prize: 200, recorded: new Map(), calls: 0, template: semis, refuse: [] };
     const context = await browser.newContext();
     const a = await context.newPage(); await a.goto(base);
     const b = await context.newPage(); await b.goto(base);
@@ -142,7 +155,7 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
 
   it("C-04 (P2-046-04): prêmio da chave numa página e dos Piquetes na outra, ao mesmo tempo: os dois entram uma vez", async () => {
     const { context, a, b, errors } = await twoPages();
-    game.final = "0:0";
+    game.final = "0:0"; game.template = finalOnly; // chave de 2: a final decide
     await Promise.all([
       a.evaluate(`(async () => { await enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))}); await flushBracketQueue(); })()`),
       b.evaluate(`awardTourneyPrize({ ownerId: ${OWNER} }, 'db-77', 80)`),
@@ -152,6 +165,104 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
     expect(saved.coins).toBe(380);
     expect([...saved.tourneyPrizesPaid].sort()).toEqual([`${OWNER}:bracket-db-${DB}`, `${OWNER}:db-77`]);
     expect(await b.evaluate("TT_P.coins")).toBe(380);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+  // ── R4-16 (rodada 4): as mesmas falhas de gravação no Chromium, com duas páginas ──
+  const queueIn = async (pg: any) => JSON.parse(await pg.evaluate("localStorage.getItem('truco_bracket_pending') || '[]'"));
+  const both = async (a: any, b: any, js: string) => { await a.evaluate(js); await b.evaluate(js); };
+
+  it("R4-16a (P2-046-09): o estado confirmado não grava: o resultado fica na fila, a outra página não joga a partida, e na volta conclui sem pagar duas vezes", async () => {
+    const { context, a, b, errors } = await twoPages();
+    game.final = "0:0"; game.template = finalOnly;
+    await a.evaluate(openBracket(finalOnly())); await b.evaluate(openBracket(finalOnly()));
+    await both(a, b, "FAIL.add('truco_bracket_state')"); // o armazenamento é do aparelho: falha nas duas
+    await a.evaluate(`(async () => { await enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))}); await flushBracketQueue(); })()`);
+    expect(await queueIn(a)).toHaveLength(1);
+    expect(await a.evaluate("localStorage.getItem('truco_bracket_state')")).toBeNull();
+    expect(game.calls).toBe(1);
+    await b.evaluate("playBracketMatch(0, 0)");
+    expect(await b.evaluate("STARTED.length")).toBe(0);
+    // A recusa tenta o envio de novo (como já fazia): o servidor reconhece (duplicate), o
+    // prêmio não entra outra vez, o estado ainda não grava e o resultado continua na fila.
+    await b.evaluate("navigator.locks.request('truco_bracket_send', () => {})"); // espera esse envio
+    expect(game.calls).toBe(2);
+    expect(await queueIn(b)).toHaveLength(1);
+    expect(JSON.parse(await b.evaluate("localStorage.getItem('truco_P5')")).coins).toBe(300);
+    await both(a, b, "FAIL.clear()");
+    await a.evaluate("flushBracketQueue()");
+    expect(await queueIn(a)).toEqual([]);
+    expect(game.calls).toBe(3); // na volta, um reenvio, que também volta como duplicate
+    const saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.coins).toBe(300);
+    expect(saved.tourneyPrizesPaid).toEqual([`${OWNER}:bracket-db-${DB}`]);
+    await b.waitForFunction("BRACKET.rounds[0].matches[0].winner && BRACKET.rounds[0].matches[0].winner.id === 0", null, { timeout: 5000 });
+    await b.evaluate("playBracketMatch(0, 0)");
+    expect(await b.evaluate("STARTED.length")).toBe(0);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R4-16b (P2-046-10): recusa definitiva com a fila sem gravar: a outra página não reenvia, vê o conflito, e a marca grava na volta", async () => {
+    const { context, a, b, errors } = await twoPages();
+    await a.evaluate(openBracket(semis())); await b.evaluate(openBracket(semis()));
+    await a.evaluate(`enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))})`);
+    await both(a, b, "FAIL.add('truco_bracket_pending')");
+    game.refuse.push("CONFLICT");
+    await a.evaluate("flushBracketQueue()");
+    expect(game.calls).toBe(1);
+    // a trava de parada do navegador está segura pela página a
+    expect(await b.evaluate("navigator.locks.query().then(s => s.held.filter(l => l.name === 'truco_bracket_halt').length)")).toBe(1);
+    await b.evaluate("flushBracketQueue()");
+    expect(game.calls).toBe(1);
+    await b.waitForFunction("bracketMatchBlocked(0, 1) === 'Um resultado desta chave ficou guardado para conferência.'", null, { timeout: 5000 });
+    await both(a, b, "FAIL.clear()");
+    await a.evaluate("flushBracketQueue()");
+    await b.waitForFunction("navigator.locks.query().then(s => !s.held.some(l => l.name === 'truco_bracket_halt'))", null, { timeout: 5000 });
+    const q = await queueIn(b);
+    expect(q).toHaveLength(1);
+    expect(q[0].conflict.code).toBe("CONFLICT");
+    await b.evaluate("flushBracketQueue()");
+    expect(game.calls).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R4-16c (P2-046-10): a página que falhou fecha antes de voltar a gravar: a outra grava o diário recebido e não reenvia", async () => {
+    const { context, a, b, errors } = await twoPages();
+    await a.evaluate(openBracket(semis())); await b.evaluate(openBracket(semis()));
+    await a.evaluate(`enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))})`);
+    await both(a, b, "FAIL.add('truco_bracket_pending')");
+    game.refuse.push("CONFLICT");
+    await a.evaluate("flushBracketQueue()");
+    await b.waitForFunction("readBracketQueue().some(e => e.conflict)", null, { timeout: 5000 });
+    await a.close(); // a trava de parada cai com a página
+    await b.evaluate("FAIL.clear()");
+    await b.evaluate("flushBracketQueue()");
+    const q = await queueIn(b);
+    expect(q[0].conflict.code).toBe("CONFLICT");
+    expect(game.calls).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R4-16d (P3-046-12): duas páginas contam títulos ao mesmo tempo (+2 diferentes, +1 o mesmo), com falha de gravação no meio", async () => {
+    const { context, a, b, errors } = await twoPages();
+    await a.evaluate("localStorage.setItem('truco_P5', JSON.stringify({ coins: 100, tourneyPrizesPaid: [], name: 'Eu', advStats: { tourneyWins: 4 } }))");
+    await a.reload(); await b.reload();
+    const champ = (id: number) => `BRACKET = { size: 2, name: 'T', ownerId: ${OWNER}, dbId: ${id}, players: [], currentMatch: null, rounds: [{ name: 'Final', matches: [{ p1: ${JSON.stringify(P_EU)}, p2: ${JSON.stringify(PL(2))}, winner: ${JSON.stringify(P_EU)}, score: '12×3' }] }] };`;
+    await a.evaluate(champ(42)); await b.evaluate(champ(43));
+    await Promise.all([a.evaluate("countBracketChampionOnce()"), b.evaluate("countBracketChampionOnce()")]);
+    let saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(6);
+    await a.evaluate(champ(44)); await b.evaluate(champ(44));
+    await both(a, b, "FAIL.add('truco_P5')");
+    expect(await a.evaluate("countBracketChampionOnce()")).toBe(false);
+    await both(a, b, "FAIL.clear()");
+    await Promise.all([a.evaluate("countBracketChampionOnce()"), b.evaluate("countBracketChampionOnce()")]);
+    saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(7);
+    expect([...saved.bracketChampionsCounted].sort()).toEqual(["db-42", "db-43", "db-44"]);
     expect(errors).toEqual([]);
     await context.close();
   });
