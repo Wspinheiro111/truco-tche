@@ -124,6 +124,14 @@ export type GuardOptions = {
   checkSession?: (event: string) => SessionCheckResult | Promise<SessionCheckResult>;
 };
 
+/**
+ * P2-002: no máximo esta quantidade de eventos de um mesmo socket esperando a conferência da sessão. Um
+ * cliente normal tem poucos eventos em voo; o excesso (banco lento e cliente disparando) é recusado na hora
+ * com `too_many_pending`, sem acumular promessas na memória do servidor.
+ */
+export const MAX_PENDING_SESSION_CHECKS = 64;
+export const TOO_MANY_PENDING_MESSAGE = "Muitas ações seguidas. Espere um instante e tente de novo.";
+
 export const SESSION_REVOKED_MESSAGE = "Sua sessão foi encerrada. Entre de novo para continuar.";
 export const SESSION_UNVERIFIABLE_MESSAGE = "Não foi possível conferir sua sessão agora. Tente de novo em instantes.";
 
@@ -139,6 +147,7 @@ export function currentSocketEvent(): string | null {
 export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options: GuardOptions = {}) {
   const on = socket.on.bind(socket);
   let queue: Promise<unknown> = Promise.resolve();
+  let pendingChecks = 0;
   socket.on = ((event: string, handler: (...args: any[]) => unknown) => on(event, (...rawArgs: any[]) => {
     const callback = typeof rawArgs.at(-1) === "function" ? rawArgs.at(-1) as (value: unknown) => void : null;
     let replied = false;
@@ -193,12 +202,21 @@ export function guardSocketHandlers(socket: Pick<Socket, "on" | "emit">, options
       run();
       return;
     }
+    if (pendingChecks >= MAX_PENDING_SESSION_CHECKS) {
+      fail(new SocketRequestError(TOO_MANY_PENDING_MESSAGE, "too_many_pending"));
+      return;
+    }
+    pendingChecks += 1;
     queue = queue
       .then(() => checkSession(event))
       .then(status => {
+        pendingChecks -= 1;
         if (status === true || status === "current") run();
         else if (status === "unverifiable") fail(new SocketRequestError(SESSION_UNVERIFIABLE_MESSAGE, "session_unverifiable"));
         else fail(new SocketRequestError(SESSION_REVOKED_MESSAGE, "session_revoked"));
-      }, () => fail(new SocketRequestError(SESSION_UNVERIFIABLE_MESSAGE, "session_unverifiable")));
+      }, () => {
+        pendingChecks -= 1;
+        fail(new SocketRequestError(SESSION_UNVERIFIABLE_MESSAGE, "session_unverifiable"));
+      });
   })) as Socket["on"];
 }
