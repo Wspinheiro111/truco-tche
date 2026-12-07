@@ -73,10 +73,14 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
     forgetExpectedOnlineTable: () => {}, expectedOnlineTables: new Map(), onlineTableRequests: new Set(),
     // Rodada 5 do PR #23: liberar a mesa e encerrar a sessão também avisam a navegação (P3-23-28); aqui só o aviso importa.
     trackOnlineNavigation: () => {},
+    // Rodada 3 do PR da Flor (P2-FLOR-07): a tela de fim atrasada é presa à navegação e à conta.
+    onlineNavigationGen: 0, currentSocketUserId: () => 1,
     ...extra,
   };
   vm.createContext(context);
   vm.runInContext(slice("function showOnlineEnvidoModal(", "// ── Chat ──"), context);
+  // A Flor como resposta ao Truco e ao Envido (PR da Flor online): quem pode responder com Flor e o botão.
+  vm.runInContext(slice("function onlineCanAnswerFlor(state)", "function respondToOnlineBid("), context);
   // A volta da negociação depois de recarregar ou reconectar.
   vm.runInContext(slice("function restorePendingOnlineNegotiation(state)", "// ── Socket.io Connection ──"), context);
   // O pedido de Truco recebido (faixa na mesa) e a liberação da mesa.

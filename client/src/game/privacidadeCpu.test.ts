@@ -335,14 +335,14 @@ describe("P2-028-R5-02: nenhuma tela mostra a mão da máquina antes do fim da m
 
   it("fora o motor da IA, a mesa de costas e as cartas mostradas, ninguém lê a mão da máquina", () => {
     // O arquivo inteiro: quem usa `aiHand` é a IA (decidir e jogar), a distribuição, a mesa (só costas), a rede antiga
-    // (applyNetMove, nunca chamada) e as cartas mostradas no fim da mão (cpuFullHand). Um leitor novo tem de entrar aqui.
+    // (applyNetMove, nunca chamada) e as cartas mostradas no fim da mão (cpuFullHand) e ao correr (machineFoldReveal: só a contagem de cartas, ou as cartas de quem cantou Flor / ganhou o Envido). Um leitor novo tem de entrar aqui.
     const readers = new Set<string>();
     for (const m of runtime.matchAll(/aiHand/g)) {
       const before = runtime.slice(0, m.index);
       readers.add(before.slice(before.lastIndexOf("\nfunction ") + 10).split("(")[0]);
     }
     expect([...readers].sort()).toEqual(
-      ["aiPlay", "aiRespondTruco", "aiTurn", "animateDeal", "applyNetMove", "cpuFullHand", "deal", "pickCard", "renderAICards", "startGame"].sort(),
+      ["aiPlay", "aiRespondTruco", "aiTurn", "animateDeal", "applyNetMove", "cpuFullHand", "deal", "machineFoldReveal", "pickCard", "renderAICards", "startGame"].sort(),
     );
   });
 });

@@ -54,7 +54,7 @@ function game(over: Record<string, unknown> = {}): Game {
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
-    endGame: (w: string) => { g.ended = w; }, confirm: () => true,
+    endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200,
     setTimeout: (f: () => void) => { timers.push(f); return 0; },
   };
   ctx.Math = Object.create(Math, { random: { value: () => g.random } });
