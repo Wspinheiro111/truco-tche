@@ -660,6 +660,14 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .go-rw{background:var(--surf2);border:1px solid var(--bdr);border-radius:var(--r);padding:.35rem .65rem;text-align:center;min-width:60px}
 .go-rv{font-size:.9rem;font-weight:700;color:var(--gold-d)}
 .go-rl{font-size:.52rem;color:var(--txt3);letter-spacing:.08em;text-transform:uppercase}
+/* cartas mostradas na tela de fim (regra da casa de 06/12, P2-028-R5-03): dentro do cartão, nada as cobre */
+.go-modal:has(#go-show){overflow-y:auto;align-items:safe center}
+.go-show{background:var(--surf2);border:1px solid var(--gold-bdr,var(--bdr));border-radius:var(--r);padding:.45rem .6rem;margin:-.3rem 0 .8rem;display:flex;flex-direction:column;gap:.35rem}
+.go-show-ttl{font-size:.58rem;color:var(--gold-d,var(--txt3));text-transform:uppercase;letter-spacing:.1em;font-weight:800}
+.go-show-row{display:flex;flex-direction:column;align-items:center;gap:.25rem}
+.go-show-lbl{font-size:.72rem;font-weight:700;color:var(--txt)}
+.go-show-cards{display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap}
+.go-show .tc{width:44px;height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
 .go-btns{display:grid;grid-template-columns:1fr 1fr;gap:.5rem;margin-top:.8rem}
 .go-btn-rematch{background:linear-gradient(135deg,#b8860b,#d4a018);color:#fff;border:none;border-radius:var(--r);padding:.75rem .5rem;font-family:inherit;font-size:.88rem;font-weight:800;cursor:pointer;transition:all .15s;box-shadow:0 4px 14px rgba(184,134,11,.35)}
 .go-btn-rematch:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(184,134,11,.5)}
@@ -2196,6 +2204,18 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #game.g2 .g2-call b{color:var(--g2-gold)}
 #game.g2 .g2-call-av{width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:#f6e9cc;color:var(--g2-ink);border:2px solid var(--g2-gold);font-size:1.25rem}
 
+/* cartas mostradas no fim da mão (regra da casa de 06/12): quem ganhou o envido; na flor, quem tem flor */
+#game.g2 .g2-show{
+  align-self:center;display:flex;flex-direction:column;align-items:center;gap:.3rem;max-width:100%;
+  background:rgba(10,30,18,.88);color:var(--g2-cream);border-radius:14px;padding:.4rem .8rem;
+  font-size:.8rem;box-shadow:0 6px 16px rgba(0,0,0,.35);animation:fadeUp .2s ease;
+}
+#game.g2 .g2-show.hidden{display:none}
+#game.g2 .g2-show-ttl{font-weight:800;color:var(--g2-gold)}
+#game.g2 .g2-show-row{display:flex;align-items:center;gap:.35rem;flex-wrap:wrap;justify-content:center}
+#game.g2 .g2-show-lbl{font-weight:700;margin-right:.2rem}
+#game.g2 .g2-show .tc{width:clamp(30px,8vw,42px);height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
+
 /* centro da mesa */
 #game.g2 .g2-play{flex:1;min-height:7rem;display:flex;align-items:center;justify-content:center;gap:clamp(.6rem,3vw,1.6rem);container-type:size}
 /* cartas jogadas cabem no espaço do meio: o nome embaixo nunca encosta nas bolinhas */
@@ -2667,6 +2687,9 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   #m-auth .la-row{flex-direction:column;gap:.75rem}
   #m-auth .la-header{padding:.85rem 2.2rem .8rem}
 }
+/* Cartas mostradas no fim da mão e na tela de fim online (regra da casa, 06/12): lado a lado, no centro. */
+.og-show-cards{display:flex;gap:.35rem;justify-content:center;flex-wrap:wrap;margin:.25rem 0 .5rem}
+.og-show-cards .tc{width:44px;height:auto;aspect-ratio:2/3;border-radius:5px;transform:none;animation:none}
 
 /* Ícones gaúchos (SVG em /icones) no lugar dos emojis; o tamanho acompanha o font-size de quem os contém. */
 .tt-av-ico{width:1.15em;height:1.15em;display:inline-block;vertical-align:middle;object-fit:contain;flex:none;-webkit-user-drag:none;user-select:none}

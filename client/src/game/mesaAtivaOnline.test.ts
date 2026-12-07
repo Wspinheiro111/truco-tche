@@ -72,6 +72,7 @@ function world(active: string | null, spectating: string | null = null) {
     showOnlineTrucoModal: spy("modal-truco"),
     showOnlineEnvidoModal: spy("modal-envido"),
     showOnlineFlorModal: spy("modal-flor"),
+    showOnlineEnvidoResult: spy("resultado-envido"),
     closeOnlineModal: spy("fecha-modal"),
     renderOnlineGame: spy("render"),
     renderOnlineDoneTricks: spy("vazas"),

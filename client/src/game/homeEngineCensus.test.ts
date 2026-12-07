@@ -752,75 +752,84 @@ describe("última partida", () => {
       expect(TARGET_1V1).toBe(12);
 
       // 3) Envido aceito: o que se soma é TT_G.envBet, e só estes lugares o escrevem.
-      expect(rightSides(code, writeTo(".envBet"))).toEqual(sorted(["bet", "bet", "newBet", "newBet", "newBet", "falta"]));
+      expect(rightSides(code, writeTo(".envBet"))).toEqual(
+        sorted(["bet", "bet", "newBet", "newBet", "newBet", "cpuEnvidoBet(TT_G.envChain)", "Math.max(0,TT_G.target-TT_G.score[winner])"]),
+      ); // a última: Falta Envido aceito ganha a partida (o vencedor fecha exatamente na meta)
       expect(code).toContain("const{action:act,bet}=data;TT_G.envChain.push(act);TT_G.envBet=bet;"); // rede antiga: valor de fora
-      // `let bet` aparece em duas contas: a abertura do envido pela IA (2 ou 3) e a flor do jogador (3, 6 ou o resto).
-      expect(rightSides(code, writeTo("let bet"))).toEqual(
-        sorted([
-          "action==='real_envido'?3:2",
-          "action==='flor'?3:action==='contra_flor'?6:Math.max(1,target-maxSc)",
-        ]),
-      );
+      // `let bet` aparece numa conta só: a abertura do envido pela IA (2 ou 3). A flor sai de cpuFlorBet.
+      expect(rightSides(code, writeTo("let bet"))).toEqual(["action==='real_envido'?3:2"]);
       // Ninguém soma nem diminui a aposta aos poucos (`+=`, `++`): ela só é trocada pelo valor novo.
       expect(code).not.toMatch(/\.(?:envBet|flBet)(?:\+\+|--|[-+*/%&|^]=)/);
-      expect(rightSides(code, writeTo("newBet"))).toEqual(
-        sorted([
-          "action==='envido'?(prev===0?2:prev+2):action==='real_envido'?(prev===0?3:prev+3):Math.max(1,target-maxSc)",
-          "action==='real_envido'?TT_G.envBet+3:action==='falta_envido'?falta:TT_G.envBet+2",
-          "TT_G.envBet+3",
-        ]),
-      );
-      // Quem sobe, e de onde: a IA só passa de Envido para Real Envido e de Real Envido para Falta Envido; o
-      // jogador só oferece o que a tela lista e nunca duas vezes seguidas. Por isso a conta chega a 5 (2 + 3).
+      // Todo valor aceito de envido sai de cpuEnvidoBet (regras da casa), nunca de uma soma.
+      expect(rightSides(code, writeTo("newBet"))).toEqual(Array(3).fill("cpuEnvidoBet(TT_G.envChain)"));
+      // Quem sobe, e de onde (regras da casa, mesma ordem do jogo online): envido → envido-envido → real envido →
+      // falta envido, nunca dois cantos seguidos do mesmo lado. A IA sobe de Envido (ou Envido-Envido) para Real
+      // Envido e de Real Envido para Falta Envido; o valor sai sempre de cpuEnvidoBet.
       expect(code).toMatch(
-        /if\(TT_G\.lastEnvChal==='hu'&&last==='envido'&&[^{]*\)\{const newBet=TT_G\.envBet\+3;TT_G\.envChain\.push\('real_envido'\);TT_G\.envBet=newBet;/,
+        /if\(TT_G\.lastEnvChal==='hu'&&\(last==='envido'\|\|last==='envido2'\)&&[^{]*\)\{TT_G\.envChain\.push\('real_envido'\);const newBet=cpuEnvidoBet\(TT_G\.envChain\);TT_G\.envBet=newBet;/,
       );
       expect(code).toMatch(
-        /if\(TT_G\.lastEnvChal==='hu'&&last==='real_envido'&&[^{]*\)\{TT_G\.envChain\.push\('falta_envido'\);TT_G\.envBet=falta;/,
+        /if\(TT_G\.lastEnvChal==='hu'&&last==='real_envido'&&[^{]*\)\{TT_G\.envChain\.push\('falta_envido'\);TT_G\.envBet=cpuEnvidoBet\(TT_G\.envChain\);/,
       );
-      // PR #23 (rodada 3, P2-23-12): humanEnvido valida onde o Envido é oferecido antes de qualquer efeito; a trava
-      // "nunca duas vezes seguidas" (`lastEnvChal==='hu'`) continua na abertura da função, agora junto das demais.
+      // PR #23 (rodada 3, P2-23-12): humanEnvido e humanCounter validam onde o Envido é oferecido antes de qualquer
+      // efeito; o canto em si segue a ordem das regras da casa (cpuNextEnvido).
       expect(code).toContain(
-        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!['envido','real_envido','falta_envido'].includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu')return;",
+        "function humanEnvido(action){if(!canHumanEnvido()||!cpuNextEnvido(TT_G.envChain).includes(action))return;",
+      ); // regra da casa (flor obrigatória): quem tem flor canta a flor, não o envido
+      // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
+      expect(functionBody(code, "canHumanEnvido")).toBe(
+        "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
       );
-      expect(code).toContain("if(TT_G.lastEnvChal==='ai'){if(lastCall==='envido'){");
-      expect(code).toContain("}else if(lastCall==='real_envido'){");
-      expect([...code.matchAll(/humanCounter\('(\w+)'\)/g)].map(match => match[1])).toEqual([
-        "real_envido",
-        "falta_envido",
-        "falta_envido",
-      ]);
-      expect([...functionBody(code, "openEnvidoPick").matchAll(/btn\('(\w+)'/g)].map(match => match[1])).toEqual([
-        "envido",
-        "real_envido",
-        "falta_envido",
-        "real_envido",
-        "falta_envido",
-        "falta_envido",
-      ]);
-      // Falta e resto: sempre "meta menos o maior placar" (nunca menos que 1), em todos os lugares onde se calcula.
-      expect(rightSides(code, writeTo("maxSc"))).toEqual(Array(8).fill("Math.max(TT_G.score.ai,TT_G.score.hu)"));
-      expect(rightSides(code, writeTo("falta"))).toEqual(Array(4).fill("Math.max(1,target-maxSc)"));
-      expect(rightSides(code, writeTo("resto"))).toEqual(Array(2).fill("Math.max(1,target-maxSc)"));
-      expect(code.split("Math.max(1,target-maxSc)")).toHaveLength(9); // as 6 acima e as 2 apostas
+      expect(code).toContain(
+        "function humanCounter(action){if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;if(!cpuNextEnvido(TT_G.envChain).includes(action))return;",
+      );
+      expect(functionBody(code, "cpuNextEnvido")).toBe(
+        "function cpuNextEnvido(chain){const last=chain[chain.length-1];if(!last)return['envido','real_envido','falta_envido'];" +
+          "if(last==='envido')return['envido2','real_envido','falta_envido'];if(last==='envido2')return['real_envido','falta_envido'];" +
+          "if(last==='real_envido')return['falta_envido'];return[];}",
+      );
+      // A falta e o resto não têm mais conta "meta menos o maior placar": valem a partida, e a tela diz "Vale a partida".
+      expect(code).not.toMatch(/\bmaxSc\b/);
+      expect(code).not.toMatch(/(?<![\w$.])(?:falta|resto)=/);
       // O que a meta é: o deal() a lê da opção, a abertura a fixa em 12, e ninguém mais a escreve.
       expect(code).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
       expect(code).toContain("char:ch,target:TARGET_1v1,");
       expect(code).toContain("Object.assign(TT_G,{target,pHand:ph,");
       expect(rightSides(code, writeTo("TT_G.target"))).toEqual([]);
-      // Recusas do envido (1 a 5) e da flor (3 a 6): o texto inteiro das duas contas.
-      expect(functionBody(code, "envRefusePts")).toBe(
-        "function envRefusePts(){const chain=TT_G.envChain;if(!chain||!chain.length)return 1;const last=chain[chain.length-1];" +
-          "if(last==='falta_envido')return chain.length>=2?5:1;if(last==='real_envido')return chain.length>=2?2:1;" +
-          "if(last==='envido_envido')return 2;return 1;}",
+      // Recusas do envido (1 a 5) e da flor (3 a 6): o texto inteiro das contas. No envido, quem recusa perde o que
+      // já estava aceito antes do último aumento (regras da casa).
+      expect(functionBody(code, "cpuEnvidoBet")).toBe(
+        "function cpuEnvidoBet(chain){if(chain.includes('falta_envido'))return-1;" +
+          "const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;" +
+          "if(chain.includes('real_envido'))return envidos>0?5:3;return envidos*2;}",
       );
+      expect(functionBody(code, "envRefusePts")).toBe(
+        "function envRefusePts(){const chain=TT_G.envChain;if(!chain||!chain.length)return 1;" +
+          "return Math.max(1,cpuEnvidoBet(chain.slice(0,-1)));}",
+      );
+      // Regra da casa de 06/12 (flor do jogo real): quem recusa perde o valor antes do último aumento (a flor 3, a
+      // Contra-Flor 6), como getFlorRefusalPoints do motor online; o Resto direto depois da flor recusado vale 3.
       expect(functionBody(code, "florRefusePts")).toBe(
-        "function florRefusePts(){const last=TT_G.florChain[TT_G.florChain.length-1];" +
-          "if(last==='contra_flor_resto')return 6;if(last==='contra_flor')return 3;return 3;}",
+        "function florRefusePts(){const chain=TT_G.florChain||[];if(chain.length<=1)return 3;" +
+          "return cpuFlorBet(chain.slice(0,-1));}",
       );
 
-      // 4) Flor aceita: 3, Contra-Flor 6, Contra-Flor e o Resto (o que falta). Só estes lugares escrevem TT_G.flBet.
-      expect(rightSides(code, writeTo(".flBet"))).toEqual(sorted(["bet", "3", "6"]));
+      // 4) Flor aceita: 3, Contra-Flor 6, Contra-Flor e o Resto (o que falta ao vencedor). Só estes lugares escrevem
+      // TT_G.flBet, e o valor sai de cpuFlorBet, na ordem flor → contra flor → contra flor e o resto.
+      expect(rightSides(code, writeTo(".flBet"))).toEqual(
+        sorted(["cpuFlorBet(TT_G.florChain)", "cpuFlorBet(TT_G.florChain)", "cpuFlorBet(TT_G.florChain)", "Math.max(0,TT_G.target-TT_G.score[winner])"]),
+      );
+      expect(functionBody(code, "cpuFlorBet")).toBe(
+        "function cpuFlorBet(chain){const last=chain[chain.length-1];" +
+          "return last==='contra_flor_resto'?-1:last==='contra_flor'?6:last==='flor'?3:0;}",
+      );
+      // Regra da casa de 06/12 (flor do jogo real): à flor responde-se com Contra-Flor ou com a Contra-Flor e o Resto direto.
+      expect(functionBody(code, "cpuNextFlor")).toBe(
+        "function cpuNextFlor(chain){if(!chain.length)return['flor'];if(chain.length===1&&chain[0]==='flor')return['contra_flor','contra_flor_resto'];" +
+          "if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];return[];}",
+      );
     });
 
     it("alarme de mudança: formas de mexer no placar fora das gravações listadas (colchetes, apelido, desestruturação, nova mão com placar)", () => {
@@ -871,8 +880,9 @@ describe("última partida", () => {
       expect(dealKeys).toEqual([
         "target", "pHand", "aiHand", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
-        "florChain", "flBet", "florChal", "trucoPendEnv", "pfirst", "bluffing", "replay",
-      ]); // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
+        "florChain", "flBet", "florChal", "showdown", "trucoPendEnv", "pfirst", "bluffing", "replay",
+      ]); // `showdown`: regra da casa de 06/12 (cartas no fim da mão), as cartas que provam os pontos, zeradas a cada mão; não é o placar.
+      // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
@@ -981,7 +991,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       }
       if (ts.isElementAccessExpression(node) && accessPath(node.expression) === "TT_G") gameBrackets.push(node.getText(engine));
     });
-    expect(scoreUses).toEqual({ membro: 48, "membro[]": 14, SpreadAssignment: 8 });
+    // 32 leituras por campo: as 16 da conta "meta menos o maior placar" saíram com as regras da casa (falta e resto
+    // valem a partida e a tela diz "Vale a partida"). 16 leituras por colchete: as duas a mais são a Falta Envido e a Contra-Flor e o Resto aceitas, que leem o placar
+    // do vencedor para fechar a partida (regras da casa).
+    // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): uma cópia a mais (9), a do placar no evento "cartas mostradas" do replay.
+    expect(scoreUses).toEqual({ membro: 32, "membro[]": 16, SpreadAssignment: 9 });
     expect(gameBrackets).toEqual([]);
 
     // O jogo é montado de uma vez, só com campos comuns (sem `get`, `set`, método nem `...`), e o placar nasce 0×0.
@@ -1125,9 +1139,13 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(writeTargets(endGameFunction).filter(item => item.path === "winner" || item.path === "duration")).toEqual([]);
     expect(functionBody(game, "endGame")).toContain("const duration=_gameStart?Math.round((Date.now()-_gameStart)/1000)+'s':'--';saveMatchHistory({ts:");
     // E o texto de saveMatchHistory inteiro: o placar entra no histórico como chegou, sem ser reescrito.
+    // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): o replay gravado (e o das entradas antigas) passa por
+    // cpuReplayPublic, que deixa só o público e as cartas mostradas; o placar e o resto do registro não mudam.
     expect(functionBody(game, "saveMatchHistory")).toBe(
       "function saveMatchHistory(entry){if(!entry.replay&&TT_G.replay){entry.replay={events:TT_G.replay.slice(-100),char:TT_G.char," +
-        "finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};}const h=loadLocalHistory();h.unshift(entry);" +
+        "finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)};}" +
+        "if(entry.replay&&typeof entry.replay==='object')entry.replay={...entry.replay,events:cpuReplayPublic(entry.replay.events)};" +
+        "const h=loadLocalHistory();h.forEach(e=>{if(e.replay&&typeof e.replay==='object')e.replay.events=cpuReplayPublic(e.replay.events);});h.unshift(entry);" +
         "if(h.length>30)h.splice(30);localStorage.setItem('truco_hist',JSON.stringify(h));}",
     );
 
