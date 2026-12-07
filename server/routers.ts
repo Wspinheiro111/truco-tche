@@ -45,10 +45,18 @@ async function startOAuthLogin(ctx: TrpcContext, origin: string): Promise<{ url:
   return { url: url.toString(), nonce };
 }
 
+/** O usuário da sessão sem o hash da senha (P2-001). Os demais campos seguem como antes. */
+export function withoutPasswordHash<T extends { passwordHash?: unknown }>(user: T | null): Omit<T, "passwordHash"> | null {
+  if (!user) return null;
+  const { passwordHash: _passwordHash, ...rest } = user;
+  return rest;
+}
+
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    me: publicProcedure.query(opts => opts.ctx.user),
+    // P2-001 (auditoria geral 2026-12-07): o hash da senha nunca sai do servidor, nem para o titular.
+    me: publicProcedure.query(opts => withoutPasswordHash(opts.ctx.user)),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
