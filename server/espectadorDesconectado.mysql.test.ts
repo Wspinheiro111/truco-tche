@@ -17,6 +17,8 @@ import type { Server } from "socket.io";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { users } from "../drizzle/schema";
 import * as dbA from "./db";
+import { sdk } from "./_core/sdk";
+import { COOKIE_NAME } from "../shared/const";
 import * as serverA from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
 
@@ -147,5 +149,68 @@ describe.skipIf(!mysqlTestUrl)("P3-001: espectador desconectado sai da contagem 
     await sleep(400);
     const room = serverA.__rooms.get(code)!;
     expect(room.disconnectedPlayers.size).toBe(1);
+  });
+
+  // Rodada 2 (P2-043-01): o pedido de assistir que ficou esperando a conferência da sessão não pode
+  // voltar a registrar o socket depois que a saída já limpou as salas dele.
+  it("spectate pendente na conferência da sessão quando a conexão cai: o socket não volta a ser contado", async () => {
+    const code = await startMatch(await newPlayer("N"), await newPlayer("O"));
+    // O espectador entra com sessão de verdade (cookie JWT): cada evento dele passa pela conferência no banco.
+    const d = (await dbA.getDb())!;
+    seq += 1;
+    const openId = `local:${TAG}-${seq}-P`;
+    const [row] = await d.insert(users).values({ openId, name: "Jogador P" });
+    userIds.push(row.insertId);
+    const token = await sdk.createSessionToken(openId, { name: "Jogador P", sessionVersion: 0 });
+    const client = connectClient(url, { path: "/api/socketio", transports: ["websocket"], forceNew: true, reconnection: false, extraHeaders: { cookie: `${COOKIE_NAME}=${token}` } });
+    clients.push(client);
+    await new Promise<void>(resolve => client.on("connect", () => resolve()));
+    expect((await client.timeout(6000).emitWithAck("auth", { userId: row.insertId, userName: "Jogador P" }))?.success).toBe(true);
+
+    // A próxima conferência da sessão deste usuário fica parada até o teste soltar.
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    let heldCalls = 0;
+    const real = dbA.getSessionVersions;
+    const spy = vi.spyOn(dbA, "getSessionVersions").mockImplementation(async ids => {
+      if (ids.length === 1 && ids[0] === row.insertId && heldCalls === 0) {
+        heldCalls += 1;
+        await held;
+      }
+      return real(ids);
+    });
+    try {
+      client.emit("spectate", { code });
+      await waitFor(() => heldCalls === 1, 3000, "a conferência da sessão parada");
+      client.close();
+      await sleep(300); // a saída (isenta da conferência) roda já
+      release();
+      await sleep(300); // o spectate pendente roda agora
+      expect(serverA.__rooms.get(code)?.spectators.size ?? 0).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("o espectador que sai é tirado só das salas que assistia (sem percorrer as outras)", async () => {
+    const one = await startMatch(await newPlayer("Q"), await newPlayer("R"));
+    const two = await startMatch(await newPlayer("S"), await newPlayer("T"));
+    const a = await newPlayer("U");
+    const b = await newPlayer("V");
+    expect((await a.client.timeout(6000).emitWithAck("spectate", { code: one }))?.ok).toBe(true);
+    expect((await b.client.timeout(6000).emitWithAck("spectate", { code: two }))?.ok).toBe(true);
+    // Um Set que conta as remoções mostra quais salas a saída tocou.
+    const touched: string[] = [];
+    for (const [code, room] of serverA.__rooms) {
+      const original = room.spectators;
+      const counting = new Set(original);
+      const del = counting.delete.bind(counting);
+      counting.delete = (id: string) => { touched.push(code); return del(id); };
+      room.spectators = counting;
+    }
+    a.client.close();
+    await waitFor(() => (serverA.__rooms.get(one)?.spectators.size ?? 0) === 0, 3000, "a saída de U");
+    expect(touched).toEqual([one]);
+    expect(serverA.__rooms.get(two)?.spectators.size).toBe(1);
   });
 });

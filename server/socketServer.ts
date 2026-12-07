@@ -282,6 +282,11 @@ async function publishReconciled(room: RoomData | TeamRoomData, lastEventId: str
 /** O anúncio do fim da mesa por equipes (definido em `initSocketServer`, onde mora o contador). */
 let teamFinishHook: ((room: TeamRoomData, winner: Team, left?: boolean) => void) | null = null;
 const socketToUser = new Map<string, { userId: number; userName: string }>(); // socketId -> user info
+/**
+ * P2-043-01/P3-043-02 (rodada 2): salas que cada socket assiste. A saída tira o socket só dessas salas
+ * (sem percorrer todas as salas da memória) e apaga a entrada.
+ */
+const socketToWatchedRooms = new Map<string, Set<string>>();
 const userToRoom = new Map<number, string>(); // userId -> roomCode (for reconnection)
 /** Só para os testes (o ponteiro de mesa de cada jogador nesta instância). */
 export { userToRoom as __userToRoom };
@@ -2107,9 +2112,15 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
     // ── Spectate ──
     socket.on("spectate", (data: { code: string }, cb) => {
+      // P2-043-01: o pedido pode ter esperado a conferência da sessão enquanto a conexão caía; a saída já
+      // limpou as salas deste socket, e um socket desconectado não volta a ser contado como espectador.
+      if (!socket.connected) return cb?.({ error: "Conexão encerrada" });
       const room = rooms.get(String(data?.code ?? "").toUpperCase());
       if (!room) return cb?.({ error: "Sala não encontrada" });
       room.spectators.add(socket.id);
+      let watched = socketToWatchedRooms.get(socket.id);
+      if (!watched) socketToWatchedRooms.set(socket.id, watched = new Set());
+      watched.add(room.code);
       socket.join(room.code);
       if (room.state) {
         socket.emit("spectator_state", { roomCode: room.code,
@@ -2825,8 +2836,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
     // ── Disconnect ──
     socket.on("disconnect", () => {
       finishSentToSocket.delete(socket.id);
-      // P3-001: quem só assistiu não tem sala em socketToRoom; tira o socket de toda lista de espectadores.
-      for (const watched of Array.from(rooms.values())) watched.spectators.delete(socket.id);
+      // P3-001: quem só assistiu não tem sala em socketToRoom; tira o socket das salas que ele assistia
+      // (o índice por socket evita percorrer todas as salas a cada saída, P3-043-02).
+      for (const code of Array.from(socketToWatchedRooms.get(socket.id) ?? [])) rooms.get(code)?.spectators.delete(socket.id);
+      socketToWatchedRooms.delete(socket.id);
       const roomCode = socketToRoom.get(socket.id);
       if (roomCode) {
         const room = rooms.get(roomCode);
