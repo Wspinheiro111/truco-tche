@@ -8,6 +8,7 @@ import {
   removePushSubscriptionById,
 } from "./db";
 import { sdk } from "./_core/sdk";
+import { isAllowedPushEndpoint } from "./pushEndpoint";
 import { HttpError } from "@shared/_core/errors";
 
 export const TOURNAMENT_REMINDER_JOB_NAME = "tournament-reminders";
@@ -52,14 +53,53 @@ function configureWebPush(): void {
   webpush.setVapidDetails(subject, publicKey, privateKey);
 }
 
+/**
+ * P3-037-01 (rodada 2): inscrições antigas fora dos serviços de push ficam em quarentena nesta instância:
+ * nunca recebem envio, e o aviso no log sai uma vez por inscrição (não a cada rodada do lembrete). Elas não
+ * são apagadas do banco; o relatório `scripts/diagnostico-push-endpoints.mts` lista quantas existem.
+ *
+ * P3-037-02 (rodada 3): a memória da quarentena é limitada. Cada inscrição fica marcada por até
+ * PUSH_QUARANTINE_TTL_MS (depois disso o aviso pode sair de novo, uma vez) e a lista guarda no máximo
+ * PUSH_QUARANTINE_MAX entradas (a mais antiga sai primeiro). Isso só controla o aviso: o bloqueio do envio
+ * vem da regra do endereço, a cada rodada, e não depende desta memória.
+ */
+export const PUSH_QUARANTINE_MAX = 1000;
+export const PUSH_QUARANTINE_TTL_MS = 24 * 60 * 60 * 1000;
+const quarantinedSubscriptions = new Map<number, number>(); // subscriptionId -> expira em (ms)
+export function __resetPushQuarantineForTests() { quarantinedSubscriptions.clear(); }
+export function __pushQuarantineSizeForTests() { return quarantinedSubscriptions.size; }
+
+/** true se o aviso desta inscrição deve sair agora (primeira vez, ou a marca anterior venceu). */
+function markQuarantined(subscriptionId: number, nowMs: number): boolean {
+  const expiresAt = quarantinedSubscriptions.get(subscriptionId);
+  if (expiresAt !== undefined && expiresAt > nowMs) return false;
+  quarantinedSubscriptions.delete(subscriptionId);
+  // Tira as vencidas e, se ainda estiver cheia, as mais antigas (o Map guarda a ordem de inserção).
+  while (quarantinedSubscriptions.size > 0) {
+    const oldest = quarantinedSubscriptions.entries().next().value as [number, number];
+    if (quarantinedSubscriptions.size < PUSH_QUARANTINE_MAX && oldest[1] > nowMs) break;
+    quarantinedSubscriptions.delete(oldest[0]);
+  }
+  quarantinedSubscriptions.set(subscriptionId, nowMs + PUSH_QUARANTINE_TTL_MS);
+  return true;
+}
+
 export async function sendTournamentReminders(now = new Date()) {
   configureWebPush();
   const targets = await listTournamentPushTargets(now);
-  const result = { checked: targets.length, reserved: 0, sent: 0, expiredSubscriptionsRemoved: 0, errors: 0 };
+  const result = { checked: targets.length, reserved: 0, sent: 0, expiredSubscriptionsRemoved: 0, errors: 0, quarantined: 0 };
 
   for (const target of targets) {
     const reminderKind = getTournamentReminderKind(target.scheduledStartAt.getTime() - now.getTime());
     if (!reminderKind) continue;
+    // P1-003: inscrição gravada antes da regra, fora dos serviços de push: o servidor não se conecta a ela.
+    if (!isAllowedPushEndpoint(target.endpoint)) {
+      result.quarantined += 1;
+      if (markQuarantined(target.subscriptionId, now.getTime())) {
+        console.warn("[Tournament reminders] Endpoint fora dos serviços de push, em quarentena (sem envio)", { subscriptionId: target.subscriptionId, userId: target.userId });
+      }
+      continue;
+    }
     const claimed = await claimTournamentPushDelivery({
       tournamentId: target.tournamentId,
       userId: target.userId,

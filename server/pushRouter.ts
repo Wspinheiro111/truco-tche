@@ -1,9 +1,11 @@
 import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import { listPushSubscriptionsForUser, removePushSubscription, upsertPushSubscription } from "./db";
+import { isAllowedPushEndpoint, PUSH_ENDPOINT_REFUSED } from "./pushEndpoint";
 
 export const pushSubscriptionSchema = z.object({
-  endpoint: z.string().url().max(4096),
+  // P1-003: só serviços de push dos navegadores (o servidor faz POST para este endereço).
+  endpoint: z.string().url().max(4096).refine(isAllowedPushEndpoint, PUSH_ENDPOINT_REFUSED),
   p256dh: z.string().trim().min(16).max(512),
   auth: z.string().trim().min(16).max(512),
   userAgent: z.string().trim().max(512).optional(),
