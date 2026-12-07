@@ -11,7 +11,7 @@ import { createServer } from "node:http";
 import { calcEnvido } from "../shared/gameEngine";
 import { __teamRooms } from "../server/socketServer";
 
-const SEM_FLOR = [["4-Ouros", "5-Bastos", "6-Espadas"], ["4-Copas", "5-Ouros", "7-Bastos"], ["10-Ouros", "11-Bastos", "12-Espadas"], ["4-Bastos", "5-Copas", "6-Ouros"], ["10-Copas", "11-Ouros", "12-Bastos"], ["7-Copas", "6-Bastos", "5-Espadas"]];
+const SEM_FLOR = [["4-Ouros", "5-Bastos", "6-Espadas"], ["4-Copas", "3-Ouros", "7-Bastos"], ["10-Ouros", "11-Bastos", "12-Espadas"], ["4-Bastos", "5-Copas", "3-Espadas"], ["10-Copas", "11-Ouros", "12-Bastos"], ["7-Copas", "6-Bastos", "5-Espadas"]];
 const FLOR = ["7-Ouros", "6-Ouros", "5-Ouros"];
 const SUITS: Record<string, string> = {};
 
@@ -30,6 +30,9 @@ createServer(async (req, res) => {
   const { makeDeck } = await import("../shared/gameEngine");
   (globalThis as any).__deck = makeDeck();
   const state = room.state;
+  // Distribuição válida: nenhuma carta repetida entre os assentos (P3-FLOR-09).
+  const all = [...FLOR, ...SEM_FLOR.slice(0, state.playerOrder.length - 1).flat()];
+  if (new Set(all).size !== all.length) { res.statusCode = 500; return res.end("cartas duplicadas no rig"); }
   const hands: any = {}; const envidoPoints: any = {}; const hasFlor: any = {};
   let n = 0;
   for (const player of state.playerOrder) {

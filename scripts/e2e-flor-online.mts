@@ -10,6 +10,7 @@
  *
  * Sai com 1 se algum cenário falhar.
  */
+import { readFileSync } from "node:fs";
 import { io, type Socket } from "socket.io-client";
 import { calcEnvido, envidoCards } from "../shared/gameEngine";
 
@@ -108,7 +109,21 @@ async function openMany() {
   await Promise.all(Array.from({ length: 8 }, worker));
 }
 await openMany();
-console.log(`${tables.length} mesas abertas (${retriedTables} reabertas depois de internal_error por deadlock do MySQL no join_room, preexistente)`);
+console.log(`${tables.length} mesas abertas (${retriedTables} reabertas depois de internal_error)`);
+// P3-FLOR-08: um internal_error só é chamado de deadlock se o log do servidor (SERVER_LOG) provar: cada
+// "Erro interno no evento join_room" tem de trazer ER_LOCK_DEADLOCK / errno 1213. Qualquer outra causa reprova a rodada
+// e o trecho real é impresso. Sem SERVER_LOG a causa fica "não verificada" (nada é chamado de deadlock).
+let internalErrorCauseOk = true;
+if (retriedTables > 0) {
+  if (!process.env.SERVER_LOG) console.log(`${retriedTables} internal_error: causa NÃO verificada (passe SERVER_LOG=<log do servidor> para classificar)`);
+  else {
+    const log = readFileSync(process.env.SERVER_LOG, "utf8");
+    const blocks = log.split("[Socket] Erro interno no evento ").slice(1).map(b => b.split("\n[Socket]")[0]);
+    const other = blocks.filter(b => !(b.includes("ER_LOCK_DEADLOCK") && b.includes("errno: 1213")));
+    console.log(`log do servidor: ${blocks.length} erros internos de evento, ${blocks.length - other.length} com ER_LOCK_DEADLOCK/errno 1213, ${other.length} de outra causa`);
+    if (other.length) { internalErrorCauseOk = false; console.log("CAUSA DIFERENTE DE DEADLOCK:\n" + other[0].slice(0, 1500)); }
+  }
+}
 
 // Quem joga primeiro é p1 (o anfitrião, mano da 1ª mão).
 const used = new Set<string>();
@@ -277,4 +292,4 @@ try {
 }
 const failed = results.filter(r => !r.ok);
 console.log(`\n${results.length - failed.length}/${results.length} ok`);
-process.exit(failed.length ? 1 : 0);
+process.exit(failed.length || !internalErrorCauseOk ? 1 : 0);
