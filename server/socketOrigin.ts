@@ -9,8 +9,8 @@ import type { IncomingMessage } from "node:http";
  *   - compara a ORIGEM completa (protocolo, host e porta), não só o host (P2-041-01);
  *   - com SOCKET_ALLOWED_ORIGINS configurada, só as origens listadas entram: a lista manda, e Host e
  *     X-Forwarded-Host não contam (P2-041-02);
- *   - sem a lista (desenvolvimento, ou produção ainda não configurada): vale a mesma origem do pedido
- *     (Host, ou o primeiro X-Forwarded-Host atrás do proxy); em produção, só com https;
+ *   - rodada 3 (P2-041-04): em produção, sem lista válida, nenhum navegador entra; em desenvolvimento,
+ *     sem lista, vale a mesma origem do pedido (Host, ou o primeiro X-Forwarded-Host atrás do proxy);
  *   - sem cabeçalho Origin (cliente que não é navegador): aceito, como antes;
  *   - "null" e o que não é URL http(s): recusado.
  * O CORS do transporte polling usa esta mesma decisão, com os cabeçalhos do pedido (P3-041-03).
@@ -32,31 +32,79 @@ export function normalizeOrigin(value: string | undefined): string | null {
   }
 }
 
-export function configuredSocketOrigins(): Set<string> {
-  return new Set((process.env.SOCKET_ALLOWED_ORIGINS ?? "")
-    .split(",")
-    .map(origin => normalizeOrigin(origin.trim()))
-    .filter((origin): origin is string => origin !== null));
+export type SocketOriginConfig = {
+  /** Origens válidas da lista, já normalizadas. */
+  origins: Set<string>;
+  /** Entradas que não são uma origem http(s) pura (com caminho, consulta, "null", texto solto...). */
+  invalid: string[];
+  /** A variável existe e tem algum texto. */
+  present: boolean;
+};
+
+/**
+ * Lê SOCKET_ALLOWED_ORIGINS. Uma entrada vale só se for uma origem: http(s), host, porta opcional, e no
+ * máximo uma barra no fim. Entrada com caminho, consulta ou fragmento é inválida (não vira a origem dela).
+ */
+export function readSocketOriginConfig(raw = process.env.SOCKET_ALLOWED_ORIGINS): SocketOriginConfig {
+  const entries = (raw ?? "").split(",").map(entry => entry.trim()).filter(Boolean);
+  const origins = new Set<string>();
+  const invalid: string[] = [];
+  for (const entry of entries) {
+    const origin = normalizeOrigin(entry);
+    let pure = false;
+    if (origin) {
+      try {
+        const url = new URL(entry);
+        pure = (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash && !url.username && !url.password;
+      } catch { pure = false; }
+    }
+    if (origin && pure) origins.add(origin); else invalid.push(entry);
+  }
+  return { origins, invalid, present: entries.length > 0 };
 }
 
+export function configuredSocketOrigins(): Set<string> {
+  return readSocketOriginConfig().origins;
+}
+
+/**
+ * Rodada 3 (P2-041-04): em produção a lista é obrigatória para navegador. Ausente, vazia ou sem nenhuma
+ * entrada válida: nenhum navegador entra (a barreira não cai para a regra do Host). Entradas inválidas
+ * nunca liberam nada; as válidas continuam valendo. Em desenvolvimento, sem lista válida, vale a mesma
+ * origem do pedido (Host ou primeiro X-Forwarded-Host), como antes.
+ */
 export function isAllowedSocketOrigin(req: Pick<IncomingMessage, "headers">): boolean {
   const rawOrigin = firstHeader(req.headers.origin);
   if (rawOrigin === undefined) return true;
   const origin = normalizeOrigin(rawOrigin);
   if (origin === null) return false; // "null" e valores que não são origem http(s)
 
-  const configured = configuredSocketOrigins();
-  if (configured.size > 0) return configured.has(origin);
+  const { origins } = readSocketOriginConfig();
+  if (origins.size > 0) return origins.has(origin);
+  if (process.env.NODE_ENV === "production") return false;
 
-  const production = process.env.NODE_ENV === "production";
-  const schemes = production ? ["https:"] : ["https:", "http:"];
   const hosts = [firstHeader(req.headers.host), firstHeader(req.headers["x-forwarded-host"])].filter((h): h is string => Boolean(h));
-  return hosts.some(host => schemes.some(scheme => normalizeOrigin(`${scheme}//${host}`) === origin));
+  return hosts.some(host => ["https:", "http:"].some(scheme => normalizeOrigin(`${scheme}//${host}`) === origin));
 }
 
-/** Aviso de inicialização: em produção a lista deveria estar configurada. */
+/** Diagnóstico de inicialização: diz o que está errado na lista, sem esconder nada. */
+export function socketOriginDiagnostics(config = readSocketOriginConfig(), production = process.env.NODE_ENV === "production"): string[] {
+  const messages: string[] = [];
+  if (config.invalid.length > 0) {
+    messages.push(`[Socket] SOCKET_ALLOWED_ORIGINS tem entradas inválidas, ignoradas: ${config.invalid.map(e => JSON.stringify(e)).join(", ")}. Use só a origem, por exemplo https://novotrucotche.manus.space`);
+  }
+  if (production && config.origins.size === 0) {
+    messages.push(config.present
+      ? "[Socket] SOCKET_ALLOWED_ORIGINS não tem nenhuma origem válida: em produção, nenhum navegador consegue abrir o socket (o jogo online fica fora). Corrija a variável."
+      : "[Socket] SOCKET_ALLOWED_ORIGINS não configurada: em produção, nenhum navegador consegue abrir o socket (o jogo online fica fora). Configure com o endereço do site, por exemplo https://novotrucotche.manus.space");
+  }
+  return messages;
+}
+
+/** Registra o diagnóstico no arranque (erro em produção, aviso em desenvolvimento). */
 export function warnIfSocketOriginsUnset() {
-  if (process.env.NODE_ENV === "production" && configuredSocketOrigins().size === 0) {
-    console.warn("[Socket] SOCKET_ALLOWED_ORIGINS não configurada: o handshake aceita a origem https igual ao Host ou ao X-Forwarded-Host. Configure a lista com o endereço do site.");
+  const production = process.env.NODE_ENV === "production";
+  for (const message of socketOriginDiagnostics(readSocketOriginConfig(), production)) {
+    if (production) console.error(message); else console.warn(message);
   }
 }

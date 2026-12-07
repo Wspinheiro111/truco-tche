@@ -137,4 +137,46 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
     expect(evil.status).not.toBe(200);
     expect(evil.headers.get("access-control-allow-origin")).toBeNull();
   });
+
+  // Rodada 3 (P2-041-04): a lista ausente ou inválida não pode reabrir a regra do Host em produção. O
+  // "próprio site" aqui é https://127.0.0.1:<porta>, igual ao Host do pedido: era exatamente o que a regra
+  // do Host aceitava.
+  describe("rodada 3 (P2-041-04): produção sem lista válida recusa navegador nos dois transportes", () => {
+    const ownSite = () => `https://127.0.0.1:${port}`;
+    const configs: Array<[string, () => string | undefined, boolean]> = [
+      ["ausente", () => undefined, false],
+      ["vazia", () => "", false],
+      ["inválida", () => "127.0.0.1, null, lixo", false],
+      ["só com caminho (não é origem)", () => `${ownSite()}/jogo`, false],
+      ["parcialmente inválida (com o site)", () => `lixo, ${ownSite()}`, true],
+      ["correta", () => ownSite(), true],
+    ];
+    for (const [label, value, expected] of configs) {
+      for (const transport of ["websocket", "polling"] as const) {
+        it(`lista ${label}, ${transport}: o próprio site ${expected ? "conecta e o auth vale" : "é recusado"}; o site estranho com X-Forwarded-Host forjado é recusado`, async () => {
+          const before = process.env.SOCKET_ALLOWED_ORIGINS;
+          const next = value();
+          if (next === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = next;
+          try {
+            const own = await tryAs(ownSite(), transport);
+            expect(own.connected).toBe(expected);
+            if (expected) expect(own.auth?.success).toBe(true);
+            const evil = connectClient(`http://127.0.0.1:${port}`, {
+              path: "/api/socketio", transports: [transport], forceNew: true, reconnection: false,
+              extraHeaders: { cookie, origin: "https://site-malicioso.example", "x-forwarded-host": "site-malicioso.example" },
+            });
+            clients.push(evil);
+            const evilConnected = await new Promise<boolean>(resolve => {
+              evil.on("connect", () => resolve(true));
+              evil.on("connect_error", () => resolve(false));
+            });
+            evil.close();
+            expect(evilConnected).toBe(false);
+          } finally {
+            if (before === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = before;
+          }
+        });
+      }
+    }
+  });
 });
