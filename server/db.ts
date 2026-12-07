@@ -1638,7 +1638,9 @@ function rankingFilters(filters?: { state?: string; city?: string }) {
  * só as partidas online que o próprio servidor gravou ao fim da partida (`onlineMatches`,
  * hoje as de 1×1, inclusive campeonatos online e W.O.). Resultados enviados pelo navegador
  * não entram aqui; eles ficam no ranking contra a máquina (`getMachineRanking`).
- * Mesmas colunas e mesma ordem de antes: vitórias, depois % de vitórias.
+ * Mesmas colunas e mesma ordem de antes: vitórias, depois % de vitórias. Empate nos dois
+ * critérios: menor id primeiro, só para a ordem não mudar entre consultas (P3-035-01); não é
+ * uma regra esportiva de desempate.
  */
 export async function getRanking(filters?: { state?: string; city?: string }) {
   const db = await getDb();
@@ -1657,7 +1659,7 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
       FROM users u
       JOIN onlineMatches om ON (om.player1Id = u.id OR om.player2Id = u.id)
       WHERE u.name IS NOT NULL ${rankingFilters(filters)}
-      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100
+      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC, u.id ASC LIMIT 100
     `;
     const result = await db.execute(rawSql);
     return executedRows(result);

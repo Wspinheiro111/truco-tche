@@ -6,12 +6,15 @@
  *
  * Roda só com MYSQL_IT_DATABASE_URL apontando para um MySQL local (127.0.0.1 ou
  * localhost); sem isso a suíte é pulada. Usa os estados "ZW" e "ZV", que não existem no
- * Brasil, e apaga tudo no fim.
+ * Brasil, e apaga tudo no fim. A parte do parecer do GPT (P3-035-01 e testes pedidos) usa
+ * também "ZU", "ZS", "ZR", "ZQ" e "ZT".
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
+import { getDb } from "./db";
+import { newOnlineResultObligation, ONLINE_RESULT_KEY, settleOnlineResult } from "./onlineResults";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 const url =
@@ -55,6 +58,7 @@ describe.skipIf(!url)("ranking oficial online e ranking contra a máquina (MySQL
       ["TST1", ids[p1], p1, ids[p2], p2, ids[winner], s1, s2, opts.walkover ? 1 : 0]
     );
   }
+  const roomCodes: string[] = [];
 
   beforeAll(async () => {
     delete process.env.VITEST;
@@ -79,6 +83,11 @@ describe.skipIf(!url)("ranking oficial online e ranking contra a máquina (MySQL
     if (list.length) {
       const marks = list.map(() => "?").join(",");
       await conn.execute(`DELETE FROM onlineMatches WHERE player1Id IN (${marks}) OR player2Id IN (${marks})`, [...list, ...list]);
+      if (roomCodes.length) {
+        const rm = roomCodes.map(() => "?").join(",");
+        await conn.execute(`DELETE FROM activeOnlineGames WHERE roomCode IN (${rm})`, roomCodes);
+        await conn.execute(`DELETE FROM onlineRooms WHERE code IN (${rm})`, roomCodes);
+      }
       await conn.execute(`DELETE FROM matches WHERE userId IN (${marks})`, list);
       await conn.execute(`DELETE FROM users WHERE id IN (${marks})`, list);
     }
@@ -121,5 +130,71 @@ describe.skipIf(!url)("ranking oficial online e ranking contra a máquina (MySQL
     expect(rows.map(r => r.name)).toEqual(["Só Máquina", "Ana Online"]);
     expect(Number(rows[0].wins)).toBe(50);
     expect(Number(rows[1].losses)).toBe(3);
+  });
+
+  // ── Parecer do GPT (07/12): desempate estável, filtro de cidade, limite de 100 e percurso real ──
+
+  it("P3-035-01: empate em vitórias e % de vitórias sai sempre na ordem do id", async () => {
+    await addUser("perdeT", "Perde Tudo", "ZT");
+    for (const k of ["t1", "t2", "t3"]) await addUser(k, `Empate ${k}`, "ZU");
+    // Partidas gravadas do id maior para o menor. Neste MySQL 8 a consulta antiga já devolvia
+    // na ordem do id por acaso (o teste passa antes e depois); sem o desempate na consulta,
+    // nada garante essa ordem em outro plano de execução. O teste segura a garantia.
+    for (const k of ["t3", "t2", "t1"]) await addOnline(k, "perdeT", k, 12, 5);
+    const rows = (await caller().localAuth.ranking({ state: "ZU" })) as any[];
+    expect(rows.map(r => Number(r.id))).toEqual([ids.t1, ids.t2, ids.t3]);
+    const again = (await caller().localAuth.ranking({ state: "ZU" })) as any[];
+    expect(again.map(r => Number(r.id))).toEqual([ids.t1, ids.t2, ids.t3]);
+  });
+
+  it("P3-035-01: na fronteira dos 100, quem fica de fora é sempre o mesmo (o de id maior)", async () => {
+    if (!ids.perdeT) await addUser("perdeT", "Perde Tudo", "ZT");
+    const keys: string[] = [];
+    for (let i = 0; i < 101; i++) { const k = `l${i}`; keys.push(k); await addUser(k, `Limite ${i}`, "ZS"); }
+    for (const k of [...keys].reverse()) await addOnline(k, "perdeT", k, 12, 3);
+    const rows = (await caller().localAuth.ranking({ state: "ZS" })) as any[];
+    expect(rows).toHaveLength(100);
+    const sorted = keys.map(k => ids[k]).sort((a, b) => a - b);
+    expect(rows.map(r => Number(r.id))).toEqual(sorted.slice(0, 100));
+  });
+
+  it("o filtro de cidade vale no ranking oficial", async () => {
+    await addUser("rx", "Rita Cidade X", "ZR", "Cidade X");
+    await addUser("ry", "Rui Cidade Y", "ZR", "Cidade Y");
+    await addOnline("rx", "ry", "rx", 12, 8);
+    const rows = (await caller().localAuth.ranking({ state: "ZR", city: "Cidade X" })) as any[];
+    expect(rows.map(r => r.name)).toEqual(["Rita Cidade X"]);
+  });
+
+  it("percurso real: o fim da partida online gravado pelo servidor entra no ranking uma vez só, mesmo cumprido de novo", async () => {
+    await addUser("eva", "Eva Real", "ZQ");
+    await addUser("fabi", "Fabi Real", "ZQ");
+    const code = `Q${Date.now().toString(36).slice(-6).toUpperCase()}`;
+    roomCodes.push(code);
+    await conn.execute(
+      "INSERT INTO onlineRooms (code, hostId, hostName, guestId, guestName, mode, status) VALUES (?, ?, 'Eva Real', ?, 'Fabi Real', '1v1', 'playing')",
+      [code, ids.eva, ids.fabi]
+    );
+    const obligation = newOnlineResultObligation({
+      kind: "1v1", winner: "p2", isWalkover: false, startTime: Date.now() - 60_000,
+      mode: "1v1", tournamentId: null, score: { p1: 7, p2: 12 },
+    });
+    await conn.execute(
+      "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, 'Eva Real', ?, 'Fabi Real', ?, 'finished')",
+      [code, ids.eva, ids.fabi, JSON.stringify({ [ONLINE_RESULT_KEY]: obligation })]
+    );
+    const db = (await getDb())!;
+    const noBracket = async () => ({ kind: "applied" as const });
+    const first = await settleOnlineResult(db as any, code, noBracket as any);
+    expect(first.status).toBe("done");
+    // Cumprir de novo (reenvio, outra instância, varredura) não grava outra partida.
+    const second = await settleOnlineResult(db as any, code, noBracket as any);
+    expect(second.status).toBe("done");
+    const [count] = await conn.execute("SELECT COUNT(*) AS n FROM onlineMatches WHERE roomCode = ?", [code]);
+    expect(Number((count as any[])[0].n)).toBe(1);
+    const rows = (await caller().localAuth.ranking({ state: "ZQ" })) as any[];
+    expect(rows.map(r => r.name)).toEqual(["Fabi Real", "Eva Real"]);
+    expect(Number(rows[0].wins)).toBe(1);
+    expect(Number(rows[1].losses)).toBe(1);
   });
 });
