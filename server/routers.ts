@@ -45,18 +45,51 @@ async function startOAuthLogin(ctx: TrpcContext, origin: string): Promise<{ url:
   return { url: url.toString(), nonce };
 }
 
-/** O usuário da sessão sem o hash da senha (P2-001). Os demais campos seguem como antes. */
-export function withoutPasswordHash<T extends { passwordHash?: unknown }>(user: T | null): Omit<T, "passwordHash"> | null {
+/**
+ * O que `auth.me` devolve (P2-001; rodada 2, P2-039-01): lista explícita de campos, não "tudo menos o hash".
+ * Uma coluna nova na tabela de contas não sai para o cliente sem entrar aqui. Ficam de fora o hash da senha,
+ * as tentativas de login e o bloqueio (`failedLoginAttempts`, `lockedUntil`), a versão da sessão e o `openId`.
+ * Quem usa: o hook `useAuth` (cliente React), que lê `name` e `email`; o jogo usa `localAuth.profile`.
+ */
+export type AuthMeUser = {
+  id: number;
+  name: string | null;
+  email: string | null;
+  role: string;
+  loginMethod: string | null;
+  emailVerified: boolean;
+  createdAt: Date;
+};
+
+type SessionUser = {
+  id: number;
+  name: string | null;
+  email: string | null;
+  role: string;
+  loginMethod: string | null;
+  emailVerifiedAt?: Date | null;
+  createdAt: Date;
+};
+
+export function toAuthMeUser(user: SessionUser | null): AuthMeUser | null {
   if (!user) return null;
-  const { passwordHash: _passwordHash, ...rest } = user;
-  return rest;
+  return {
+    id: user.id,
+    name: user.name ?? null,
+    email: user.email ?? null,
+    role: user.role,
+    loginMethod: user.loginMethod ?? null,
+    emailVerified: Boolean(user.emailVerifiedAt),
+    createdAt: user.createdAt,
+  };
 }
 
 export const appRouter = router({
   system: systemRouter,
   auth: router({
-    // P2-001 (auditoria geral 2026-12-07): o hash da senha nunca sai do servidor, nem para o titular.
-    me: publicProcedure.query(opts => withoutPasswordHash(opts.ctx.user)),
+    // P2-001 (auditoria geral 2026-12-07): o hash da senha nunca sai do servidor, nem para o titular; só os
+    // campos listados em toAuthMeUser saem (P2-039-01).
+    me: publicProcedure.query(opts => toAuthMeUser(opts.ctx.user)),
     logout: publicProcedure.mutation(({ ctx }) => {
       const cookieOptions = getSessionCookieOptions(ctx.req);
       ctx.res.clearCookie(COOKIE_NAME, { ...cookieOptions, maxAge: -1 });
