@@ -462,7 +462,7 @@ const ENGINE = [
   "deal", "humanPlay", "aiPlay", "checkRound", "handWinner", "aiTurn", "pickCard", "aiAdaptiveAggression",
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
-  "humanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold",
   "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor",

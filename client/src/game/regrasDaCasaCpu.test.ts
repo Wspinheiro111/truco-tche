@@ -23,7 +23,7 @@ function fn(name: string): string {
 
 const NAMES = [
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
-  "openEnvidoPick", "humanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge",
+  "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
   "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
@@ -654,5 +654,49 @@ describe("teclado na flor contra o computador", () => {
     press("Escape");
     expect(g.TT_G.envRes).toBe(true);
     expect(g.closed).toContain("m-flor");
+  });
+});
+
+// P2-028-R6-01 (rodada 7): o atalho E segue a mesma regra do botão (a própria flor tira o Envido) antes de qualquer
+// efeito, e fechar o painel sem cantar devolve o relógio de onde parou.
+describe("atalho E e o relógio da jogada contra o computador", () => {
+  const start = runtime.indexOf("document.addEventListener('keydown',e=>{");
+  const end = runtime.indexOf("\nfunction toggleKbdHint", start);
+  function setup(over: Record<string, unknown>) {
+    const g = game(over);
+    g.run(`var __log=[];var __kbd=[];var CFG={kbd:true};document.addEventListener=(t,f)=>__kbd.push(f);
+      document.activeElement={tagName:'BODY'};document.querySelector=()=>({id:'game'});
+      stopTimer=()=>__log.push('stop');openModal=id=>__log.push('open:'+id);closeModal=id=>__log.push('close:'+id);
+      var timerSec=12,timerInt=null,timerMax=30;updateTimer=()=>{};var autoPlay=()=>{};
+      startTimer=()=>{timerSec=timerMax;__log.push('start');};setInterval=()=>{__log.push('run:'+timerSec);return 1;};clearInterval=()=>{};`);
+    g.run(`${fn("runTimer")}\n${fn("resumeTimer")}\n${fn("cancelEnvidoPick")}`);
+    g.run(runtime.slice(start, end));
+    const log = () => g.run("__log.slice()") as string[];
+    const press = (key: string) => { g.run(`__kbd[0]({key:${JSON.stringify(key)}})`); };
+    return { g, log, press };
+  }
+
+  it("com a própria flor, E não abre o painel nem para o relógio", () => {
+    const { g, log, press } = setup({ hFlor: { hu: true, ai: false } });
+    press("e");
+    expect(log()).toEqual([]);
+    expect(g.TT_G).toMatchObject({ phase: "playing", envChain: [], envRes: false });
+  });
+
+  it("sem flor, E abre o painel; Cancelar fecha e o relógio volta de onde parou (12 s), sem recomeçar", () => {
+    const { g, log, press } = setup({});
+    press("e");
+    expect(log()).toEqual(["stop", "open:m-env-pick"]);
+    g.run("cancelEnvidoPick()");
+    expect(log()).toEqual(["stop", "open:m-env-pick", "close:m-env-pick", "run:12"]);
+    expect(g.TT_G).toMatchObject({ phase: "playing", envChain: [], envRes: false });
+  });
+
+  it("depois da 1ª rodada ou da própria 1ª carta, E não abre o painel", () => {
+    for (const over of [{ rw: ["hu"] }, { pfirst: { hu: true, ai: false } }, { envRes: true }]) {
+      const { log, press } = setup(over);
+      press("E");
+      expect(log()).toEqual([]);
+    }
   });
 });

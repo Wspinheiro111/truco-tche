@@ -27,7 +27,7 @@ function fn(name: string): string {
 const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 const NAMES = [
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
-  "humanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge", "showFlorChallenge",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge", "showFlorChallenge",
   "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido", "aiCallFlor", "aiRespondFlor",
   "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "cpuFullHand", "cpuProofCards", "cpuShowdownEntry",
   "cpuCardName", "cpuShowdownReveal", "humanFold", "aiPlay", "humanPlay", "checkRound", "handWinner", "pickCard",

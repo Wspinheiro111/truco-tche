@@ -635,6 +635,9 @@ describe("cartas mostradas na tela de fim e o ciclo de vida do painel", () => {
       [ended(), { ...end, score: { p1: 0, p2: 13 } }, false],
       [ended(), { ...end, left: true }, false],
       [ended(), { ...end, isWalkover: true }, false],
+      // P3-028-R6-01: mesma sala e mesmo placar, outro vencedor (ou sem vencedor): não é este fim.
+      [ended(), { ...end, winner: "p1" }, false],
+      [ended(), { roomCode: "SALA1", score: { p1: 0, p2: 12 } }, false],
       [ended(), end, true],
       [ended({ showdown: [] }), end, false],
     ] as const) {
@@ -656,4 +659,21 @@ describe("cartas mostradas na tela de fim e o ciclo de vida do painel", () => {
       expect(vm.runInContext("lastOnlineShowdownKey", h.context)).toBeNull();
     }
   });
+
+  // P3-028-R6-02: encerrar a sessão também tira as cartas que a tela de fim da conta anterior mostrava;
+  // deixar a mesa no fim normal da partida não as tira.
+  it("encerrar a sessão tira as cartas da tela de fim; deixar a mesa no fim normal não tira", () => {
+    for (const [leave, removed] of [["resetSocketSession", true], ["releaseOnlineTable", false]] as const) {
+      const h = load(ended(), withCards);
+      const doc = h.context.document as { getElementById: (id: string) => unknown };
+      const byId = doc.getElementById;
+      const box = { removed: false, append: () => {}, appendChild: () => {}, remove() { this.removed = true; } };
+      doc.getElementById = (id: string) => (id === "og-gameover-showdown" && h.nodes.get("m-online-gameover")?.html.includes(id) ? box : byId(id));
+      h.call("showOnlineGameOver", true, end);
+      expect(h.nodes.get("m-online-gameover")!.html).toContain('id="og-gameover-showdown"');
+      h.call(leave);
+      expect(box.removed).toBe(removed);
+    }
+  });
 });
+

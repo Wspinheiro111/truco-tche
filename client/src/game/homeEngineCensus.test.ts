@@ -774,8 +774,14 @@ describe("última partida", () => {
       // PR #23 (rodada 3, P2-23-12): humanEnvido e humanCounter validam onde o Envido é oferecido antes de qualquer
       // efeito; o canto em si segue a ordem das regras da casa (cpuNextEnvido).
       expect(code).toContain(
-        "function humanEnvido(action){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();if(!canSing||stepPending()||!cpuNextEnvido(TT_G.envChain).includes(action))return;if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu'||TT_G.hFlor.hu)return;",
+        "function humanEnvido(action){if(!canHumanEnvido()||!cpuNextEnvido(TT_G.envChain).includes(action))return;",
       ); // regra da casa (flor obrigatória): quem tem flor canta a flor, não o envido
+      // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
+      expect(functionBody(code, "canHumanEnvido")).toBe(
+        "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
+      );
       expect(code).toContain(
         "function humanCounter(action){if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;if(!cpuNextEnvido(TT_G.envChain).includes(action))return;",
       );

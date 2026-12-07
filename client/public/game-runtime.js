@@ -188,14 +188,24 @@ function toggleTheme(){darkMode=!darkMode;localStorage.setItem('truco_dark',dark
 // ══════════════════════════════════════════════════════════════
 let timerInt=null, timerSec=0, timerMax=30;
 function startTimer(){
-  clearInterval(timerInt);
   timerSec=timerMax;
+  runTimer();
+}
+// O relógio corre a partir do tempo que resta (startTimer começa cheio; resumeTimer continua de onde parou).
+function runTimer(){
+  clearInterval(timerInt);
   updateTimer();
   timerInt=setInterval(()=>{
     timerSec--;
     updateTimer();
     if(timerSec<=0){clearInterval(timerInt);autoPlay();}
   },1000);
+}
+// Retoma o relógio da jogada de onde parou (cancelar o painel do Envido sem cantar não zera nem congela o tempo).
+function resumeTimer(){
+  if(TT_G._ended||TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(timerSec<=0){startTimer();return;}
+  runTimer();
 }
 function stopTimer(){clearInterval(timerInt);document.getElementById('timer-fill').style.width='100%';document.getElementById('timer-fill').className='timer-fill';}
 function updateTimer(){
@@ -1754,6 +1764,14 @@ function renderHand(){
 function sideBtn(cls,onclick,title,sub){
   return `<button class="sb ${cls}" onclick="${onclick}"><span class="sb-t">${title}</span><span class="sb-s">${sub}</span></button>`;
 }
+// P2-028-R6-01: uma só regra para o Envido do jogador (botão, atalho E, painel e canto). Na vez do jogador
+// ou na resposta a um Truco da máquina, na 1ª rodada, antes da 1ª carta dele, sem Envido resolvido, sem Flor
+// cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
+function canHumanEnvido(){
+  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
+    &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
+}
 // O adversário cantou Truco (ou subiu) e a resposta é tua.
 function trucoAnswerOpen(){
   return TT_G&&TT_G.phase==='truco_neg'&&TT_G.truChal==='ai'&&TT_G.turn==='hu'&&!TT_G._trucoAnswered;
@@ -1767,7 +1785,7 @@ function renderSideBtns(){
     const lvl=TT_G.truLvl;
     const fuga=lvl===2?1:TT_TP[lvl-1];
     // Só a própria flor tira o Envido (privacidade: a flor da máquina não aparece pelo botão).
-    const canEnv=TT_G.rw.length===0&&!TT_G.envRes&&!TT_G.pfirst.hu&&!TT_G.hFlor.hu&&TT_G.florChal===null;
+    const canEnv=canHumanEnvido();
     const btns=[sideBtn('sb-yes','acceptTruco()','Aceitar','vale '+TT_TP[lvl])];
     if(lvl<4)btns.push(sideBtn('sb-truco','humanRaiseTruco('+(lvl+1)+')',TT_TN[lvl+1],'vale '+TT_TP[lvl+1]));
     if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
@@ -1787,7 +1805,7 @@ function renderSideBtns(){
   // A flor substitui o envido: quem tem flor canta flor. Só a própria flor tira o botão de Envido
   // (regra da casa: privacidade); se a máquina tiver flor, ela a canta quando receber o envido.
   const isFirstRound=TT_G.rw.length===0;
-  const canEnv=isFirstRound&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu';
+  const canEnv=canHumanEnvido();
   if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
   // Flor: só aparece pra quem tem flor e enquanto não foi chamada
   if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
@@ -1800,17 +1818,25 @@ function renderAll(){renderScores();renderPips();renderAICards();renderHand();re
 //  HUMAN ACTIONS
 // ══════════════════════════════════════════════════════════════
 function openEnvidoPick(){
+  // Nada antes da regra: sem ela, o painel não abre e o relógio segue (atalho E com a própria flor, por exemplo).
+  if(!canHumanEnvido())return;
   stopTimer();SFX.envido();
   document.getElementById('mep-pts').textContent=TT_G.envPts.hu;
   const chain=TT_G.envChain,rpts=Math.max(1,cpuEnvidoBet(chain));
   const btn=action=>
-    `<button class="mb mb-raise" onclick="humanEnvido('${action}');closeModal('m-env-pick')">
+    `<button class="mb mb-raise" onclick="humanEnvido('${action}')">
       ${CPU_CANTO[action]}<span class="mb-note">Aceito: ${cpuBetText(cpuEnvidoBet([...chain,action]))} · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
     </button>`;
   let html=cpuNextEnvido(chain).map(btn).join('');
-  html+=`<button class="mb mb-sec" onclick="closeModal('m-env-pick')">Cancelar</button>`;
+  html+=`<button class="mb mb-sec" onclick="cancelEnvidoPick()">Cancelar</button>`;
   document.getElementById('mep-btns').innerHTML=html;
   openModal('m-env-pick');
+}
+
+// Fechar o painel sem cantar devolve o relógio da jogada (o painel o parou ao abrir).
+function cancelEnvidoPick(){
+  closeModal('m-env-pick');
+  resumeTimer();
 }
 
 function humanEnvido(action){
@@ -1818,9 +1844,7 @@ function humanEnvido(action){
   // Truco da máquina), na 1ª rodada, antes da 1ª carta do jogador, sem Envido resolvido nem Flor
   // cantada, e com nenhum passo automático pendente. Validação antes de qualquer efeito. O canto
   // segue a ordem das regras da casa (cpuNextEnvido), a mesma do jogo online.
-  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  if(!canSing||stepPending()||!cpuNextEnvido(TT_G.envChain).includes(action))return;
-  if(TT_G.rw.length!==0||TT_G.pfirst.hu||TT_G.envRes||TT_G.florChal!==null||TT_G.lastEnvChal==='hu'||TT_G.hFlor.hu)return;
+  if(!canHumanEnvido()||!cpuNextEnvido(TT_G.envChain).includes(action))return;
   markAction('envido');
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
@@ -2468,7 +2492,7 @@ document.addEventListener('keydown',e=>{
     case '3': if(TT_G.pHand[2]&&TT_G.phase==='playing'&&TT_G.turn==='hu')humanPlay(2);break;
     case 't': case 'T': if(TT_G.phase==='playing'&&TT_G.turn==='hu')humanTruco();break;
     case 'e': case 'E':
-      if(TT_G.rw.length===0&&TT_G.phase==='playing'&&TT_G.turn==='hu'&&!TT_G.pfirst.hu&&!TT_G.envRes)openEnvidoPick();break;
+      if(TT_G.phase==='playing'&&TT_G.turn==='hu')openEnvidoPick();break;
     case 'f': case 'F':
       if(((TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
     case 'Enter':
@@ -9658,6 +9682,8 @@ function forgetOnlineEnvidoReveal() {
   lastOnlineEnvidoReveal = null;
   closeOnlineModal('m-online-envido-result');
   forgetOnlineShowdown();
+  // P3-028-R6-02: as cartas que a tela de fim da sessão anterior mostrava também saem (o fim normal não passa aqui).
+  document.getElementById('og-gameover-showdown')?.remove();
 }
 
 function showOnlineEnvidoResult(data) {
@@ -9859,6 +9885,7 @@ function showOnlineGameOver(isWin, data, youLeft = false) {
   const sameScore = s => s && data.score && Object.keys(data.score).every(k => Number(s[k]) === Number(data.score[k]));
   const finalCards = !youLeft && !data.left && !data.isWalkover && finalState && finalState.phase === 'game_over'
     && data.roomCode && String(finalState.roomCode) === String(data.roomCode) && sameScore(finalState.score)
+    && data.winner != null && finalState.winner === data.winner
     ? onlineShowdownEntries(finalState) : [];
   closeOnlineModal('m-online-showdown');
   const score = data.score || {};
