@@ -1,0 +1,118 @@
+/**
+ * P2-003 (auditoria geral de 2026-12-07, main 9a209da): o Socket.IO aceita conexão de qualquer origem
+ * (`cors: { origin: "*" }`, e o WebSocket não passa por CORS), e o cookie de sessão em HTTPS é
+ * `SameSite=None`: o navegador o manda junto quando uma página de OUTRO site abre um WebSocket para o jogo.
+ * O evento `auth` lê esse cookie do handshake. Resultado: uma página maliciosa aberta pelo jogador logado
+ * consegue entrar no socket como ele (sequestro de WebSocket entre sites).
+ *
+ * O teste faz o papel do navegador: abre o WebSocket com o cabeçalho Origin de outro site e o cookie de sessão
+ * do jogador (como o navegador mandaria com SameSite=None) e tenta o `auth`.
+ * Agora o handshake com Origin de outro site é recusado; o mesmo site (Origin igual ao Host), as origens
+ * listadas em SOCKET_ALLOWED_ORIGINS e clientes sem Origin (não são navegadores) seguem entrando.
+ *
+ *   MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco_b \
+ *     pnpm vitest run --no-file-parallelism server/socketOrigem.mysql.test.ts
+ */
+import { createServer, type Server as HttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { io as connectClient, type Socket as ClientSocket } from "socket.io-client";
+import mysql from "mysql2/promise";
+import type { Server } from "socket.io";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { COOKIE_NAME } from "../shared/const";
+import { users } from "../drizzle/schema";
+import * as db from "./db";
+import * as socketServer from "./socketServer";
+import { sdk } from "./_core/sdk";
+import { mysqlTestUrl } from "./authMysqlTestHarness";
+
+vi.setConfig({ testTimeout: 30_000 });
+const TAG = `orig-${Date.now()}`.slice(0, 20);
+
+describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a origem", () => {
+  let conn: mysql.Connection;
+  let http: HttpServer;
+  let io: Server;
+  let port = 0;
+  let userId = 0;
+  let cookie = "";
+  const clients: ClientSocket[] = [];
+  const saved = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL, SOCKET_ALLOWED_ORIGINS: process.env.SOCKET_ALLOWED_ORIGINS };
+
+  beforeAll(async () => {
+    delete process.env.VITEST;
+    // Produção: sem o atalho de identidade local do modo de desenvolvimento.
+    process.env.NODE_ENV = "production";
+    process.env.DATABASE_URL = mysqlTestUrl;
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://app-parceiro.example";
+    conn = await mysql.createConnection(mysqlTestUrl!);
+    const d = (await db.getDb())!;
+    const [row] = await d.insert(users).values({ openId: `local:${TAG}`, name: "Jogador vítima" });
+    userId = row.insertId;
+    cookie = `${COOKIE_NAME}=${await sdk.createSessionToken(`local:${TAG}`, { name: "Jogador vítima", sessionVersion: 0 })}`;
+    http = createServer();
+    io = socketServer.initSocketServer(http);
+    await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
+    port = (http.address() as AddressInfo).port;
+  });
+
+  afterAll(async () => {
+    for (const client of clients) client.close();
+    io.close();
+    await new Promise(resolve => http.close(resolve));
+    await conn.execute("DELETE FROM users WHERE id = ?", [userId]);
+    await conn.end();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  /** Abre o socket como um navegador em `origin` (null: cliente sem Origin) e tenta o auth com o cookie. */
+  async function tryAs(origin: string | null, transport: "websocket" | "polling" = "websocket") {
+    const headers: Record<string, string> = { cookie };
+    if (origin) headers.origin = origin;
+    const client = connectClient(`http://127.0.0.1:${port}`, {
+      path: "/api/socketio", transports: [transport], forceNew: true, reconnection: false, extraHeaders: headers,
+    });
+    clients.push(client);
+    const connected = await new Promise<boolean>(resolve => {
+      client.on("connect", () => resolve(true));
+      client.on("connect_error", () => resolve(false));
+    });
+    if (!connected) return { connected, auth: null };
+    const auth = await client.timeout(5000).emitWithAck("auth", { userId: 999999, userName: "x" }).catch(() => null);
+    client.close();
+    // Registro para a evidência: com quem o servidor aceitou o auth.
+    console.log(`[P2-003] Origin=${origin ?? "(nenhum)"} transporte=${transport} conectou=${connected} auth=${JSON.stringify(auth)}`);
+    return { connected, auth };
+  }
+
+  it("página de outro site com o cookie do jogador: a conexão é recusada (WebSocket)", async () => {
+    const result = await tryAs("https://site-malicioso.example");
+    expect(result.connected).toBe(false);
+    expect(result.auth).toBeNull();
+  });
+
+  it("página de outro site: também recusada pelo transporte polling", async () => {
+    expect((await tryAs("https://site-malicioso.example", "polling")).connected).toBe(false);
+  });
+
+  it("Origin 'null' (iframe isolado, arquivo local): recusada", async () => {
+    expect((await tryAs("null")).connected).toBe(false);
+  });
+
+  it("o próprio site (Origin igual ao Host): conecta e o auth com o cookie vale", async () => {
+    const result = await tryAs(`http://127.0.0.1:${port}`);
+    expect(result.connected).toBe(true);
+    expect(result.auth?.success).toBe(true);
+  });
+
+  it("origem listada em SOCKET_ALLOWED_ORIGINS: conecta", async () => {
+    expect((await tryAs("https://app-parceiro.example")).connected).toBe(true);
+  });
+
+  it("cliente sem Origin (não é navegador, não carrega cookie de terceiros): conecta como antes", async () => {
+    expect((await tryAs(null)).connected).toBe(true);
+  });
+});
