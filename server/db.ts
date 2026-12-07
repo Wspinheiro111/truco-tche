@@ -1708,7 +1708,21 @@ export async function listUsersWithStats(limit = 100, offset = 0) {
 export async function searchUserByEmail(email: string) {
   const db = await getDb();
   if (!db) return [];
-  const result = await db.select().from(users)
+  // N-01 (auditoria geral, rodada 2): projeção explícita, os mesmos campos da lista do painel
+  // (listUsersWithStats). Antes era select() de todas as colunas, com o hash da senha, as tentativas de
+  // login, o bloqueio e a versão da sessão de cada conta encontrada.
+  const result = await db.select({
+    id: users.id,
+    name: users.name,
+    email: users.email,
+    phone: users.phone,
+    state: users.state,
+    city: users.city,
+    role: users.role,
+    loginMethod: users.loginMethod,
+    createdAt: users.createdAt,
+    lastSignedIn: users.lastSignedIn,
+  }).from(users)
     .where(sql`LOWER(${users.email}) LIKE LOWER(${`%${email}%`})`)
     .limit(20);
   return result;
