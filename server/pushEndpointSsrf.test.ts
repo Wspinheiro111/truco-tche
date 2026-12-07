@@ -123,6 +123,54 @@ describe("rodada 2 (P3-037-01): inscrição antiga inválida fica em quarentena,
   });
 });
 
+describe("rodada 3 (P3-037-02): a memória da quarentena tem limite e prazo", () => {
+  type Reminders = typeof import("./tournamentReminders") & { __pushQuarantineSizeForTests?: () => number; PUSH_QUARANTINE_MAX?: number };
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    process.env.VAPID_PUBLIC_KEY = "BPublicKey-for-tests-1234567890-abcdefghijklmnopqrstuvwxyz";
+    process.env.VAPID_PRIVATE_KEY = "private-key-for-tests";
+    process.env.VAPID_SUBJECT = "mailto:teste@example.com";
+    dbMocks.claimTournamentPushDelivery.mockResolvedValue(true);
+    webPushMocks.sendNotification.mockResolvedValue({});
+    (await import("./tournamentReminders") as { __resetPushQuarantineForTests?: () => void }).__resetPushQuarantineForTests?.();
+  });
+
+  it("muitas inscrições inválidas: a memória não passa do limite, e nenhuma recebe envio", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const reminders = await import("./tournamentReminders") as Reminders;
+    const max = reminders.PUSH_QUARANTINE_MAX ?? 1000;
+    const total = max + 500;
+    const base = { tournamentId: 9, tournamentName: "Taça", scheduledStartAt: new Date("2026-08-17T13:00:00.000Z"), userId: 7, ...keys };
+    dbMocks.listTournamentPushTargets.mockResolvedValue(
+      Array.from({ length: total }, (_, i) => ({ ...base, subscriptionId: 10_000 + i, endpoint: `https://10.0.${Math.floor(i / 250)}.${i % 250}/push` })),
+    );
+    const result = await sendTournamentReminders(new Date("2026-08-17T12:00:00.000Z"));
+    expect(result).toMatchObject({ quarantined: total, sent: 0, reserved: 0 });
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    expect(dbMocks.removePushSubscriptionById).not.toHaveBeenCalled();
+    expect(reminders.__pushQuarantineSizeForTests?.()).toBeLessThanOrEqual(max);
+  });
+
+  it("a mesma inscrição: um aviso por prazo (não a cada rodada), e continua sem envio depois do prazo", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const base = { tournamentId: 9, tournamentName: "Taça", scheduledStartAt: new Date("2026-08-19T13:00:00.000Z"), userId: 7, ...keys };
+    dbMocks.listTournamentPushTargets.mockResolvedValue([{ ...base, subscriptionId: 77, endpoint: "https://10.0.0.5/push" }]);
+    const warnings = () => warn.mock.calls.filter(call => String(call[0]).includes("Endpoint fora")).length;
+    const at = (iso: string) => new Date(iso);
+    // O lembrete só considera alvos dentro da janela; a data de início acompanha cada rodada.
+    for (const iso of ["2026-08-17T12:00:00.000Z", "2026-08-17T13:00:00.000Z", "2026-08-17T20:00:00.000Z"]) {
+      dbMocks.listTournamentPushTargets.mockResolvedValue([{ ...base, scheduledStartAt: new Date(at(iso).getTime() + 60 * 60 * 1000), subscriptionId: 77, endpoint: "https://10.0.0.5/push" }]);
+      expect(await sendTournamentReminders(at(iso))).toMatchObject({ quarantined: 1, sent: 0 });
+    }
+    expect(warnings()).toBe(1);
+    const later = at("2026-08-18T13:00:00.000Z"); // mais de 24 h depois da primeira marca
+    dbMocks.listTournamentPushTargets.mockResolvedValue([{ ...base, scheduledStartAt: new Date(later.getTime() + 60 * 60 * 1000), subscriptionId: 77, endpoint: "https://10.0.0.5/push" }]);
+    expect(await sendTournamentReminders(later)).toMatchObject({ quarantined: 1, sent: 0 });
+    expect(warnings()).toBe(2);
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+  });
+});
+
 describe("rodada 2: a lista cobre os serviços de push conhecidos em uso", () => {
   // Lista pública de serviços de push (github.com/pushpad/known-push-services, arquivo whitelist), lida em
   // 2026-12-07: fcm.googleapis.com, updates.push.services.mozilla.com, *.notify.windows.com, *.push.apple.com.
