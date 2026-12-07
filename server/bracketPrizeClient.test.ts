@@ -116,6 +116,10 @@ function makeDevice(opts: { storageEvents?: boolean; noLocks?: boolean; noChanne
   const lockNames: string[] = [];
   const held: Array<{ name: string; mode: string; page: number }> = [];
   const channels: Array<{ page: number; name: string; inst: any }> = [];
+  // queryGate: a próxima consulta de travas espera esta função terminar.
+  // holdChannel: as mensagens do canal ficam retidas (entrega atrasada) até releaseChannel().
+  const hooks: { queryGate: null | (() => Promise<void>); holdChannel: boolean; held: Array<() => void> } = { queryGate: null, holdChannel: false, held: [] };
+  const releaseChannel = () => { hooks.holdChannel = false; const q = hooks.held.splice(0); for (const f of q) f(); };
   function request(page: number, name: string, a: any, b?: any) {
     const options = typeof a === "function" ? {} : (a ?? {});
     const cb: () => unknown = typeof a === "function" ? a : b;
@@ -136,7 +140,11 @@ function makeDevice(opts: { storageEvents?: boolean; noLocks?: boolean; noChanne
   }
   const locksFor = (page: number) => ({
     request: (name: string, a: any, b?: any) => request(page, name, a, b),
-    query: async () => ({ held: held.map(h => ({ name: h.name, mode: h.mode })), pending: [] }),
+    query: async () => {
+      // Rodada 5: a consulta pode ficar pendente numa promessa controlada pelo teste.
+      const gate = hooks.queryGate; if (gate) { hooks.queryGate = null; await gate(); }
+      return { held: held.map(h => ({ name: h.name, mode: h.mode })), pending: [] };
+    },
   });
   const locks = locksFor(-1);
   // A aba fecha: as travas que ela segura caem e ela não recebe mais avisos.
@@ -145,7 +153,7 @@ function makeDevice(opts: { storageEvents?: boolean; noLocks?: boolean; noChanne
     const pg = pages.find(p => p.id === page); if (pg) pg.closed = true;
     for (let i = channels.length - 1; i >= 0; i--) if (channels[i].page === page) channels.splice(i, 1);
   };
-  return { store, failWrites, locks, locksFor, held, channels, closePage, lockNames, onRead, pages, opts, me: 7 as number | null | undefined };
+  return { store, failWrites, locks, locksFor, held, channels, closePage, lockNames, onRead, pages, opts, hooks, releaseChannel, me: 7 as number | null | undefined };
 }
 type Device = ReturnType<typeof makeDevice>;
 
@@ -181,7 +189,10 @@ function openPage(device: Device, server: ReturnType<typeof makeServer>, opts: {
       constructor(public name: string) { device.channels.push({ page: pageId, name, inst: this }); }
       postMessage(m: unknown) {
         const data = JSON.parse(JSON.stringify(m));
-        for (const c of device.channels) if (c.page !== pageId && c.name === this.name) setImmediate(() => c.inst.onmessage?.({ data }));
+        for (const c of device.channels) if (c.page !== pageId && c.name === this.name) {
+          const deliver = () => { if (device.channels.includes(c)) c.inst.onmessage?.({ data }); };
+          if (device.hooks.holdChannel) device.hooks.held.push(deliver); else setImmediate(deliver);
+        }
       }
     },
     window: { addEventListener: (ev: string, fn: (e?: any) => void) => { (handlers[ev] ??= []).push(fn); } },
@@ -1056,8 +1067,13 @@ describe("PR #46, rodada 4: estado confirmado, parada entre abas, resposta do se
     await p.fire("online"); p.api.onTourneyAccountChanged(); await settle();
     expect(s.calls).toHaveLength(1);
     expect(queueOf(d)).toHaveLength(1);
+    // Rodada 5 (P3-046-15): o título desta chave já foi contado quando o servidor confirmou a
+    // final, ainda com a dona conectada (antes era só no desenho da tela). A outra conta não
+    // conta nada: nem esta chave de novo, nem outra chave da dona desenhada na tela.
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
     p.ctx.BRACKET = champBracket(DB); p.api.renderBracketInner(); await settle();
-    expect(profileSaved(d).advStats.tourneyWins).toBe(4); // título da dona não conta na outra conta
+    p.ctx.BRACKET = champBracket(DB + 1); p.api.renderBracketInner(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // título da dona não conta na outra conta
     d.me = OWNER; // a dona volta
     p.api.onTourneyAccountChanged(); await settle();
     expect(s.calls).toHaveLength(2); // no 11ef335: 1 (já tinha saído da fila sem o estado)
@@ -1065,7 +1081,9 @@ describe("PR #46, rodada 4: estado confirmado, parada entre abas, resposta do se
     expect(stateSaved(d)?.status).toBe("completed");
     expect(coinsSaved(d)).toBe(300);
     p.api.renderBracketInner(); p.api.renderBracketInner(); await settle();
-    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+    expect(profileSaved(d).advStats.tourneyWins).toBe(6); // a outra chave, agora com a dona
+    p.ctx.BRACKET = champBracket(DB); p.api.renderBracketInner(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(6); // esta chave, uma vez só
   });
 
   it("R4-15 (P3-046-11): respostas legítimas do servidor continuam aceitas: duplicate, prêmio 0 e chave trocada (abandoned) no reenvio", async () => {
@@ -1105,6 +1123,194 @@ describe("PR #46, rodada 4: estado confirmado, parada entre abas, resposta do se
       await p2.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
       await p2.api.flushBracketQueue(); await settle();
       expect(queueOf(d2)).toHaveLength(1);
+    }
+  });
+});
+
+// ── Rodada 5 do GPT no PR #46: P2-046-13, P2-046-14 e P3-046-15 ──
+// Os testes rodam iguais no head 6918151 e falham lá pelo defeito.
+describe("PR #46, rodada 5: conta trocada durante a espera, diário atrasado e título pendente (R5-01 a R5-09)", () => {
+  it("R5-01 (P2-046-13): a conta muda enquanto a consulta da trava está pendente: nenhuma requisição sai e a pendência fica intacta", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "9:9", live: semis() });
+    const p = openPage(d, s); openBracket(p);
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    let release!: () => void; let asked = false;
+    d.hooks.queryGate = () => { asked = true; return new Promise<void>(r => { release = r; }); };
+    const run = p.api.flushBracketQueue();
+    await settle();
+    expect(asked).toBe(true); // a consulta da trava está pendente
+    d.me = 9; // troca de conta durante a consulta
+    release(); await run; await settle();
+    expect(s.calls).toHaveLength(0); // no 6918151: o resultado da conta 7 sai com a conta 9 conectada
+    expect(queueOf(d)).toHaveLength(1);
+    expect(queueOf(d)[0].conflict).toBeUndefined();
+    d.me = OWNER; p.api.onTourneyAccountChanged(); await settle();
+    expect(s.calls).toHaveLength(1); // de volta à dona, sai uma vez
+    expect(queueOf(d)).toEqual([]);
+  });
+
+  it("R5-02 (P2-046-13): a conta muda durante a requisição e a resposta é uma recusa: a pendência não é marcada como conflito", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "9:9", live: semis() });
+    const p = openPage(d, s); openBracket(p);
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    const mutate = s.mutate.bind(s);
+    let first = true;
+    s.mutate = async (name: string, payload: any) => {
+      if (first) { first = false; d.me = 9; s.calls.push({ name, p: payload }); throw Object.assign(new Error("Acesso negado."), { code: "FORBIDDEN", httpStatus: 403 }); }
+      return mutate(name, payload);
+    };
+    await p.api.flushBracketQueue(); await settle();
+    expect(queueOf(d)).toHaveLength(1);
+    expect(queueOf(d)[0].conflict).toBeUndefined(); // no 6918151: marcada como conflito e a chave trava
+    d.me = OWNER; p.api.onTourneyAccountChanged(); await settle();
+    expect(queueOf(d)).toEqual([]); // a dona volta e o resultado sai normalmente
+    expect(s.calls).toHaveLength(2);
+  });
+
+  it("R5-03 (P2-046-14): inclusão do diário entregue atrasada depois de o resultado ser confirmado e tirado da fila: não volta", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "9:9", live: semis(), limit: 20 });
+    const a = openPage(d, s); const b = openPage(d, s);
+    openBracket(a); openBracket(b);
+    d.hooks.holdChannel = true; // o canal atrasa as mensagens
+    d.failWrites.add("truco_bracket_pending");
+    await a.api.enqueueBracketResult(OWNER, DB, pay(0, 0)); // não grava: vai pelo diário (mensagem retida)
+    d.failWrites.clear();
+    await a.api.flushBracketQueue(); await settle(); // grava o diário, envia, confirma, tira da fila
+    expect(queueOf(d)).toEqual([]);
+    expect(s.calls).toHaveLength(1);
+    d.releaseChannel(); await settle(); // a mensagem antiga chega agora à aba b
+    await b.fire("online"); await b.fire("load");
+    expect(queueOf(d)).toEqual([]); // no 6918151: a aba b põe o resultado confirmado de volta na fila
+    expect(b.api.readBracketQueue()).toEqual([]);
+    expect(s.calls).toHaveLength(1); // e não reenvia
+  });
+
+  it("R5-04 (P2-046-14): aba suspensa que acorda com o diário velho depois da confirmação: não ressuscita nada", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), limit: 20 });
+    const a = openPage(d, s); const b = openPage(d, s);
+    for (const pg of [a, b]) pg.ctx.BRACKET = { size: 2, name: "Torneio", ownerId: OWNER, dbId: DB, players: [], currentMatch: null, rounds: finalOnly() };
+    d.failWrites.add("truco_bracket_pending");
+    await a.api.enqueueBracketResult(OWNER, DB, pay(0, 0)); await settle(); // a aba b recebe o diário com a inclusão
+    expect(b.api.readBracketQueue()).toHaveLength(1);
+    d.hooks.holdChannel = true; // a aba b fica suspensa: não recebe mais nada
+    d.failWrites.clear();
+    await a.api.flushBracketQueue(); await settle(); // a aba a grava, envia, confirma (com prêmio) e tira da fila
+    expect(queueOf(d)).toEqual([]);
+    expect(coinsSaved(d)).toBe(300);
+    d.hooks.holdChannel = false; d.hooks.held.length = 0; // acorda sem ter recebido os avisos
+    await b.fire("online"); await settle();
+    expect(queueOf(d)).toEqual([]); // no 6918151: o diário velho da aba b grava o resultado de volta
+    expect(s.calls).toHaveLength(1);
+    expect(coinsSaved(d)).toBe(300);
+    b.api.playBracketMatch(0, 0);
+    expect(b.started).toHaveLength(0);
+  });
+
+  it("R5-05 (P2-046-14): o armazenamento volta depois da confirmação, com a inclusão e a saída no diário em qualquer ordem: a saída vale", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "9:9", live: semis(), limit: 20 });
+    const a = openPage(d, s); const b = openPage(d, s);
+    openBracket(a); openBracket(b);
+    await a.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    d.failWrites.add("truco_bracket_pending");
+    d.failWrites.add("truco_bracket_state");
+    await a.api.flushBracketQueue(); await settle(); // confirmado no servidor; estado e fila sem gravar
+    d.failWrites.delete("truco_bracket_state");
+    await a.api.flushBracketQueue(); await settle(); // reenvio (duplicate): estado grava, a saída fica no diário
+    expect(a.api.readBracketQueue()).toEqual([]);
+    // A aba b recebe, fora de ordem, a inclusão antiga depois da saída.
+    const key = `${OWNER}:${DB}:0:0`;
+    const entry = { owner: OWNER, dbId: DB, roundIndex: 0, matchIndex: 0, payload: pay(0, 0) };
+    for (const c of d.channels.filter(c => c.page === 1)) c.inst.onmessage({ data: { type: "journal", ops: [{ type: "remove", key }] } });
+    for (const c of d.channels.filter(c => c.page === 1)) c.inst.onmessage({ data: { type: "journal", ops: [{ type: "add", entry }] } });
+    d.closePage(0); // a aba a fecha antes de o armazenamento voltar: só o diário da aba b fica
+    d.failWrites.clear();
+    await b.fire("online"); await settle();
+    expect(queueOf(d)).toEqual([]); // no 6918151: a inclusão atrasada passa por cima da saída e o resultado volta
+    expect(s.calls).toHaveLength(2); // o envio e o único reenvio da recuperação do estado
+  });
+
+  it("R5-06 (P3-046-15): o perfil não grava, a página fecha com o resultado já confirmado e o prêmio anotado: o título conta uma vez depois", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly() }); seedProfile(d);
+    const p = openPage(d, s, { render: true });
+    p.ctx.BRACKET = { size: 2, name: "Torneio", ownerId: OWNER, dbId: DB, players: [], currentMatch: null, rounds: finalOnly() };
+    d.failWrites.add("truco_P5");
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    p.api.renderBracketInner(); await settle(); // a tela do campeão aparece, mas o perfil não grava
+    expect(queueOf(d)).toEqual([]); // confirmado e fora da fila
+    expect(profileSaved(d).advStats.tourneyWins).toBe(4);
+    d.closePage(0); d.failWrites.clear();
+    const again = openPage(d, s); // a chave concluída não volta à tela (restoreActiveBracket só traz as ativas)
+    await again.fire("load"); await settle();
+    const saved = profileSaved(d);
+    expect(saved.advStats.tourneyWins).toBe(5); // no 6918151: 4 (o título se perde)
+    expect(saved.bracketChampionsCounted).toEqual([`db-${DB}`]);
+    expect(saved.coins).toBe(300); // o prêmio entra uma vez
+    await again.fire("online"); again.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+    expect(d.store.get("truco_bracket_titles")).toBe("{}");
+  });
+
+  it("R5-07 (P3-046-15): título pendente com a tela do campeão aberta em outra aba ao mesmo tempo: conta uma vez", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly() }); seedProfile(d);
+    const a = openPage(d, s); const b = openPage(d, s, { render: true });
+    d.failWrites.add("truco_P5");
+    await a.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await a.api.flushBracketQueue(); await settle();
+    d.failWrites.clear();
+    b.ctx.BRACKET = champBracket(DB);
+    b.api.renderBracketInner(); void a.api.applyPendingTourneyPrizes(); await settle();
+    b.api.renderBracketInner(); await a.api.applyPendingTourneyPrizes(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no 6918151: o título conta só pela tela; aqui conta uma vez pelas duas vias
+    expect(profileSaved(d).coins).toBe(300);
+    expect(d.store.get("truco_bracket_titles")).toBe("{}"); // no 6918151 essa anotação não existe
+  });
+
+  it("R5-08 (P3-046-15): título pendente da dona com outra conta conectada: só conta quando a dona volta, uma vez", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly() }); seedProfile(d);
+    const p = openPage(d, s);
+    d.failWrites.add("truco_P5");
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    d.failWrites.clear();
+    d.me = 9; p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(4);
+    d.me = OWNER; p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no 6918151: 4
+    p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+  });
+
+  it("R5-09 (P3-046-15): sem retroativo e sem título para quem não foi campeão; a anotação que não grava deixa o resultado na fila", async () => {
+    // a) chave terminada em que o campeão é outro jogador: nenhum título pendente
+    {
+      const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), prize: 0 }); seedProfile(d);
+      const p = openPage(d, s);
+      await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0, { result: "lose", winnerPlayer: PL(3), score: "4×12", scorePlayer: 4, scoreOpponent: 12 }));
+      await p.api.flushBracketQueue(); await settle();
+      expect(queueOf(d)).toEqual([]);
+      expect(profileSaved(d).advStats.tourneyWins).toBe(4);
+      expect(JSON.parse(d.store.get("truco_bracket_titles") ?? "{}")).toEqual({});
+    }
+    // b) a anotação do título não grava: o resultado fica na fila e sai depois, contando uma vez
+    {
+      const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), limit: 20 }); seedProfile(d);
+      const p = openPage(d, s);
+      d.failWrites.add("truco_bracket_titles");
+      await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+      await p.api.flushBracketQueue(); await settle();
+      expect(queueOf(d)).toHaveLength(1);
+      d.failWrites.clear();
+      await p.fire("online");
+      expect(queueOf(d)).toEqual([]);
+      expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+      expect(profileSaved(d).coins).toBe(300);
+    }
+    // c) carregar a página sem nada na fila não cria título (nada retroativo)
+    {
+      const d = makeDevice(); const s = makeServer(); seedProfile(d);
+      const p = openPage(d, s); await p.fire("load"); await p.fire("online");
+      expect(profileSaved(d).advStats.tourneyWins).toBe(4);
     }
   });
 });

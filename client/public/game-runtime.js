@@ -3070,9 +3070,92 @@ function adoptSavedChampionTitles(saved) {
   const w = saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : null;
   if (w !== null && TT_P.advStats && (TT_P.advStats.tourneyWins || 0) < w) TT_P.advStats.tourneyWins = w;
 }
+// ── Título de campeão da chave (P3-046-12, rodada 4; P3-046-15, rodada 5) ──
+// countBracketTitleNow conta um título (+1 em tourneyWins, uma vez por chave), sempre sob a
+// trava dos prêmios: parte do perfil gravado, grava e confere por leitura. Devolve true se o
+// título está contado (agora ou antes) e false se não conseguiu gravar (nada fica contado).
+function countBracketTitleNow(key) {
+  if (!TT_P.advStats) return false;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { saved = null; }
+  adoptSavedTourneyPrizes();
+  const savedList = saved && Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
+  const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
+  const list = mine.concat(savedList.filter(k => !mine.includes(k)));
+  const savedWins = saved && saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : 0;
+  const wins = Math.max(TT_P.advStats.tourneyWins || 0, savedWins);
+  TT_P.advStats.tourneyWins = wins;
+  TT_P.bracketChampionsCounted = list;
+  if (key && list.includes(key)) return true;
+  TT_P.advStats.tourneyWins = wins + 1;
+  if (key) TT_P.bracketChampionsCounted = list.concat([key]).slice(-200);
+  saveP();
+  let back = null;
+  try { back = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { back = null; }
+  const ok = !!back && !!back.advStats && back.advStats.tourneyWins === wins + 1 &&
+    (!key || (Array.isArray(back.bracketChampionsCounted) && back.bracketChampionsCounted.includes(key)));
+  if (!ok) {
+    TT_P.advStats.tourneyWins = wins;
+    TT_P.bracketChampionsCounted = list;
+    return false;
+  }
+  return true;
+}
+// Título pendente durável (P3-046-15): quando o servidor confirma que o jogador foi campeão
+// de uma chave salva nele, o título fica anotado em truco_bracket_titles ANTES de o resultado
+// sair da fila, como o prêmio. A anotação é aplicada junto com os prêmios pendentes (ao
+// carregar, no login, com a rede de volta e em cada entrega), sem depender da tela do
+// campeão. A lista do perfil (bracketChampionsCounted) impede contar duas vezes, venha a
+// contagem da anotação ou da tela. Só nasce de uma confirmação nova: nada retroativo.
+const BRACKET_TITLES_KEY = 'truco_bracket_titles';
+function readPendingBracketTitles() {
+  try {
+    const s = JSON.parse(localStorage.getItem(BRACKET_TITLES_KEY) || '{}');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) { return {}; }
+}
+function writePendingBracketTitles(s) {
+  try { localStorage.setItem(BRACKET_TITLES_KEY, JSON.stringify(s)); return true; } catch (e) { return false; }
+}
+// Anota o título (sob a trava dos prêmios) e diz se ficou gravado.
+function notePendingBracketTitle(owner, dbId) {
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, () => {
+    const key = 'db-' + dbId;
+    const id = owner + ':' + key;
+    const s = readPendingBracketTitles();
+    if (s[id]) return true;
+    s[id] = { owner, key };
+    return writePendingBracketTitles(s) && !!readPendingBracketTitles()[id];
+  });
+}
+function clearPendingBracketTitle(owner, key) {
+  const s = readPendingBracketTitles();
+  const id = owner + ':' + key;
+  if (!s[id]) return;
+  delete s[id];
+  writePendingBracketTitles(s); // se não gravar, a lista do perfil já impede contar de novo
+}
+function applyPendingBracketTitlesNow(me) {
+  const s = readPendingBracketTitles();
+  for (const id of Object.keys(s)) {
+    const t = s[id];
+    if (!t || t.owner !== me || typeof t.key !== 'string') continue;
+    if (countBracketTitleNow(t.key)) clearPendingBracketTitle(me, t.key);
+    else console.warn('Título da chave: não foi possível gravar o perfil; o título fica pendente.');
+  }
+}
+// O campeão na resposta do servidor, pela mesma regra da tela (renderBracketInner): a final
+// decidida e o vencedor com o nome do jogador.
+function bracketChampionIsMe(res) {
+  const rounds = res && res.bracketData && res.bracketData.rounds;
+  const last = Array.isArray(rounds) ? rounds[rounds.length - 1] : null;
+  const w = last && last.matches && last.matches.length === 1 ? last.matches[0].winner : null;
+  return !!w && w.name === TT_P.name;
+}
 function applyPendingTourneyPrizesNow() {
   const me = currentLocalUserId();
   if (me === undefined) return;
+  applyPendingBracketTitlesNow(me);
   adoptSavedTourneyPrizes();
   const store = readTourneyPrizes();
   const paid = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
@@ -3173,10 +3256,31 @@ function readSavedBracketQueue() {
     return Array.isArray(s) ? s.filter(e => e && typeof e === 'object' && e.payload) : [];
   } catch (e) { return []; }
 }
+// P2-046-14 (rodada 5): uma inclusão do diário pode chegar atrasada (mensagem de outra aba
+// entregue depois, aba suspensa que acorda com o diário velho, armazenamento que volta). Ela
+// não vale se a partida já foi confirmada e tirada da fila. A prova durável é o estado
+// confirmado gravado (truco_bracket_state): um resultado só sai da fila depois de o estado com
+// o vencedor dessa partida ficar gravado (P2-046-09). Também não vale uma inclusão quando o
+// próprio diário tem a saída da mesma partida, em qualquer ordem: cada partida entra uma vez
+// e só sai confirmada, então a saída é sempre a última palavra. Nada disso depende da ordem
+// de entrega do canal.
+function bracketEntryConfirmed(e, states) {
+  const s = states[e.owner + ':' + e.dbId];
+  const r = s && Array.isArray(s.rounds) ? s.rounds[e.roundIndex] : null;
+  const m = r && Array.isArray(r.matches) ? r.matches[e.matchIndex] : null;
+  return !!(m && m.winner);
+}
 function applyBracketJournal(q, journal) {
   let out = q.slice();
+  const removed = new Set(journal.filter(op => op.type === 'remove').map(op => op.key));
+  let states = null;
   for (const op of journal) {
-    if (op.type === 'add') { if (!out.some(e => bracketEntryKey(e) === bracketEntryKey(op.entry))) out.push(op.entry); }
+    if (op.type === 'add') {
+      if (removed.has(bracketEntryKey(op.entry))) continue;
+      if (!states) states = readBracketStates();
+      if (bracketEntryConfirmed(op.entry, states)) continue;
+      if (!out.some(e => bracketEntryKey(e) === bracketEntryKey(op.entry))) out.push(op.entry);
+    }
     else if (op.type === 'remove') out = out.filter(e => bracketEntryKey(e) !== op.key);
     else if (op.type === 'mark') out = out.map(e => (bracketEntryKey(e) === op.key ? { ...e, ...op.change } : e));
   }
@@ -3427,6 +3531,8 @@ function flushBracketQueue() {
       // P2-046-10: outra aba parou por não conseguir gravar a fila: ninguém envia até ela
       // gravar (ou fechar). Ela avisa quando gravar.
       if (await bracketHaltedElsewhere()) return;
+      // P2-046-13 (rodada 5): a conta pode ter mudado durante a consulta acima.
+      if (currentLocalUserId() !== me) return;
       const blocked = new Set();
       let item = null;
       for (const e of readBracketQueue()) {
@@ -3436,8 +3542,14 @@ function flushBracketQueue() {
       }
       if (!item) return;
       let res, err = null;
+      // Conferida de novo logo antes de enviar: nenhuma requisição sai com outra conta.
+      if (currentLocalUserId() !== me) return;
       try { res = await trpcMutation('tournament.recordMatchResult', item.payload); }
       catch (e) { err = e; }
+      // Recusa que chega depois de a conta mudar durante a requisição pode ser da sessão nova
+      // (por exemplo, "acesso negado"): não marca a pendência como conflito; ela fica como
+      // está e sai de novo quando a dona voltar.
+      if (err && currentLocalUserId() !== me) return;
       if (!err && !validBracketResponse(res, item)) err = { invalidResponse: true };
       if (err) {
         const kind = err.invalidResponse ? 'transient' : tourneySendFailure(err);
@@ -3455,6 +3567,11 @@ function flushBracketQueue() {
       }
       retries = 0;
       if (res.status === 'completed') {
+        // P3-046-15: o título do campeão fica anotado antes, como o prêmio.
+        if (item.dbId && bracketChampionIsMe(res) && !(await notePendingBracketTitle(item.owner, item.dbId))) {
+          console.warn('Chave: não foi possível anotar o título no aparelho; o resultado fica na fila.');
+          return;
+        }
         // Prêmio anotado antes de o resultado sair da fila: se falhar, o resultado fica e o
         // reenvio traz o mesmo prêmio de novo. (validBracketResponse garante o valor.)
         if (!(await awardBracketPrize(item.owner, item.dbId, res.coinsAwarded))) {
@@ -5494,30 +5611,11 @@ function countBracketChampionOnce() {
     if (b.dbId && currentLocalUserId() !== owner) return false; // outra conta: não conta agora
     if (!TT_P.advStats) return false;
     const key = b.dbId ? 'db-' + b.dbId : null;
-    let saved = null;
-    try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { saved = null; }
-    adoptSavedTourneyPrizes();
-    const savedList = saved && Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
-    const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
-    const list = mine.concat(savedList.filter(k => !mine.includes(k)));
-    const savedWins = saved && saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : 0;
-    const wins = Math.max(TT_P.advStats.tourneyWins || 0, savedWins);
-    TT_P.advStats.tourneyWins = wins;
-    TT_P.bracketChampionsCounted = list;
-    if (key && list.includes(key)) { b._championCounted = true; return true; }
-    TT_P.advStats.tourneyWins = wins + 1;
-    if (key) TT_P.bracketChampionsCounted = list.concat([key]).slice(-200);
-    saveP();
-    let back = null;
-    try { back = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { back = null; }
-    const ok = !!back && !!back.advStats && back.advStats.tourneyWins === wins + 1 &&
-      (!key || (Array.isArray(back.bracketChampionsCounted) && back.bracketChampionsCounted.includes(key)));
-    if (!ok) {
-      TT_P.advStats.tourneyWins = wins;
-      TT_P.bracketChampionsCounted = list;
-      console.warn('Título da chave: não foi possível gravar o perfil; conta de novo no próximo desenho da tela.');
+    if (!countBracketTitleNow(key)) {
+      console.warn('Título da chave: não foi possível gravar o perfil; conta de novo no próximo desenho da tela ou quando o título pendente for aplicado.');
       return false;
     }
+    if (key) clearPendingBracketTitle(owner, key);
     b._championCounted = true;
     return true;
   });

@@ -68,7 +68,12 @@ var CHARS = [{ name: 'x' }];
 const realWarn = console.warn.bind(console);
 console.warn = (m, ...rest) => { WARNINGS.push(String(m)); realWarn(m, ...rest); };
 function toast(m) { TOASTS.push(m); }
-function currentLocalUserId() { return ${OWNER}; }
+var ME = ${OWNER}; // rodada 5: a conta conectada pode mudar no meio do envio
+function currentLocalUserId() { return ME; }
+// Rodada 5: a consulta das travas do navegador pode ficar esperando (QUERY_GATE).
+var QUERY_GATE = null;
+const realQuery = navigator.locks.query.bind(navigator.locks);
+navigator.locks.query = async () => { if (QUERY_GATE) { window.ASKED = true; await QUERY_GATE; } return realQuery(); };
 function renderTournament() {}
 function renderBracketInner() {}
 function restoreTourneyForCurrentUser() {}
@@ -263,6 +268,71 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
     saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
     expect(saved.advStats.tourneyWins).toBe(7);
     expect([...saved.bracketChampionsCounted].sort()).toEqual(["db-42", "db-43", "db-44"]);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+  // ── Rodada 5 no Chromium ──
+  it("R5-10a (P2-046-13): a conta muda enquanto a consulta real das travas espera: nada é enviado", async () => {
+    const { context, a, errors } = await twoPages();
+    await a.evaluate(openBracket(semis()));
+    await a.evaluate(`enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))})`);
+    await a.evaluate("window.OPEN_GATE = null; QUERY_GATE = new Promise(r => { window.OPEN_GATE = r; }); window.RUN = flushBracketQueue(); 0;");
+    await a.waitForFunction("window.ASKED === true"); // a consulta está esperando
+    await a.evaluate("ME = 9; window.OPEN_GATE(); QUERY_GATE = null; 0;");
+    await a.evaluate("window.RUN");
+    expect(game.calls).toBe(0);
+    const q = await queueIn(a);
+    expect(q).toHaveLength(1);
+    expect(q[0].conflict).toBeUndefined();
+    await a.evaluate(`ME = ${OWNER}; flushBracketQueue()`);
+    expect(game.calls).toBe(1);
+    expect(await queueIn(a)).toEqual([]);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R5-10b (P2-046-14): o canal real entrega a inclusão antiga depois da confirmação (aba congelada): nada volta à fila", async () => {
+    const { context, a, b, errors } = await twoPages();
+    await a.evaluate(openBracket(semis())); await b.evaluate(openBracket(semis()));
+    // A página b fica congelada: as mensagens do canal chegam, mas só são tratadas depois.
+    await b.evaluate("window.HELD = []; window.REAL_ONMESSAGE = BRACKET_CHANNEL.onmessage; BRACKET_CHANNEL.onmessage = e => HELD.push(e);");
+    await both(a, b, "FAIL.add('truco_bracket_pending')");
+    await a.evaluate(`enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))})`);
+    await b.waitForFunction("HELD.length >= 1");
+    await both(a, b, "FAIL.clear()");
+    await a.evaluate("flushBracketQueue()");
+    expect(await queueIn(a)).toEqual([]);
+    expect(game.calls).toBe(1);
+    await b.evaluate("BRACKET_CHANNEL.onmessage = REAL_ONMESSAGE; for (const e of HELD.splice(0)) REAL_ONMESSAGE(e);");
+    await b.evaluate("flushBracketQueue()");
+    await b.evaluate("navigator.locks.request('truco_bracket_send', () => {})");
+    expect(await queueIn(b)).toEqual([]);
+    expect(await b.evaluate("readBracketQueue().length")).toBe(0);
+    expect(game.calls).toBe(1);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R5-10c (P3-046-15): o perfil não grava, a página do campeão fecha; a outra página conta o título uma vez, sem a tela", async () => {
+    const { context, a, b, errors } = await twoPages();
+    await a.evaluate("localStorage.setItem('truco_P5', JSON.stringify({ coins: 100, tourneyPrizesPaid: [], name: 'Eu', advStats: { tourneyWins: 4 } }))");
+    await a.reload(); await b.reload();
+    game.final = "0:0"; game.template = finalOnly;
+    await a.evaluate(openBracket(finalOnly()));
+    await both(a, b, "FAIL.add('truco_P5')");
+    await a.evaluate(`(async () => { await enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))}); await flushBracketQueue(); await countBracketChampionOnce(); })()`);
+    expect(await queueIn(a)).toEqual([]);
+    await a.close();
+    await b.evaluate("FAIL.clear()");
+    await b.evaluate("applyPendingTourneyPrizes()");
+    let saved = JSON.parse(await b.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(5);
+    expect(saved.coins).toBe(300);
+    await b.evaluate(openBracket(finalOnly().map((r: any) => ({ ...r, matches: r.matches.map((m: any) => ({ ...m, winner: P_EU, score: "12×4" })) }))));
+    await b.evaluate("countBracketChampionOnce()");
+    await b.evaluate("applyPendingTourneyPrizes()");
+    saved = JSON.parse(await b.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(5);
     expect(errors).toEqual([]);
     await context.close();
   });
