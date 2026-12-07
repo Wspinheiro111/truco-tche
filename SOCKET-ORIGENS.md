@@ -46,6 +46,32 @@ variável se o proxy da frente sobrescrever os dois cabeçalhos: se ele repassar
 poderia escolher a origem (um navegador não consegue: a página do domínio alternativo que tenta mandar
 `X-Forwarded-Host` tem o valor trocado pelo proxy confiável).
 
+### Cabeçalho repetido (fechamento, P3-041-08)
+
+`Host`, `X-Forwarded-Host`, `X-Forwarded-Proto` e `Sec-Fetch-Site` são contados no pedido **como chegou no fio**
+(`req.rawHeaders`; na falta, `req.headersDistinct`), não em `req.headers`. O Node descarta as repetições do `Host`
+em `req.headers` (fica só o primeiro) e junta as dos outros com `", "`; sem a contagem, `Host: autorizado` seguido
+de `Host: alias` passaria como autorizado. Duas linhas do mesmo cabeçalho, iguais ou não, recusam o pedido sem
+`Origin`. Com `SOCKET_TRUST_FORWARDED_HEADERS=1` o `Host` não conta, então a repetição dele não muda a decisão.
+O cliente sem `Origin` e sem `Sec-Fetch-Site` (não é navegador) e o pedido com `Origin` seguem como antes.
+
+### Fronteira do proxy: condição para ligar `SOCKET_TRUST_FORWARDED_HEADERS`
+
+Confiar em `X-Forwarded-Host`/`X-Forwarded-Proto` só é seguro se **todo** pedido que chega ao servidor passou pelo
+proxy confiável, que sobrescreve esses dois cabeçalhos. Se alguém conseguir alcançar o servidor direto (porta
+exposta, endereço interno publicado, outro balanceador, domínio que aponta para o backend sem passar pelo proxy),
+ele manda os cabeçalhos que quiser e escolhe a origem efetiva. Então, antes de ligar a variável, confirme as duas
+coisas, de preferência por escrito com o provedor (na Manus, ainda **não** confirmado):
+
+1. o proxy da frente **substitui** `X-Forwarded-Host` e `X-Forwarded-Proto` (não acrescenta ao valor do cliente e
+   não repassa quando ausente);
+2. o servidor **não é alcançável sem passar por esse proxy** (só aceita conexões dele, por rede privada, firewall
+   ou lista de endereços).
+
+Sem as duas, deixe a variável desligada: o WebSocket (que leva `Origin`) continua entrando, e só o polling de
+reserva sem `Origin` é recusado. Este código não tem como verificar a fronteira de rede; é uma condição de
+implantação.
+
 Host e X-Forwarded-Host nunca liberam nada em produção fora deste caso. `Sec-Fetch-Site` e `Origin` são escritos pelo navegador:
 a página não consegue mudar nem apagar. Um programa que não é navegador consegue mandar o que quiser, mas não
 carrega o cookie de sessão de outra pessoa; por isso ele passa por esta barreira e para no `auth`.
@@ -62,4 +88,5 @@ carrega o cookie de sessão de outra pessoa; por isso ele passa por esta barreir
 Testes: `server/socketOrigin.test.ts`, `server/socketOrigem.mysql.test.ts` e, no navegador,
 `scripts/e2e-origem-websocket-rodada4.mts` (Chromium atrás de proxy reverso, cinco configurações da lista) e
 `scripts/e2e-origem-websocket-rodada5.mts` (origem efetiva: domínio alternativo, lista de outro domínio, protocolo
-e porta divergentes, proxy com e sem a confiança, acesso direto).
+e porta divergentes, proxy com e sem a confiança, acesso direto). Cabeçalhos fisicamente repetidos, escritos linha a
+linha num soquete TCP, estão no bloco "fechamento (P3-041-08)" de `server/socketOrigem.mysql.test.ts`.
