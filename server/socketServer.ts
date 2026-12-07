@@ -21,6 +21,7 @@ import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
+import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
 import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
@@ -942,8 +943,25 @@ function voiceCue(roomCode: string, version: number, eventId: string | null, lev
 }
 
 export function initSocketServer(httpServer: HttpServer): Server {
+  warnIfSocketOriginsUnset();
   const io = new Server(httpServer, {
-    cors: { origin: "*", methods: ["GET", "POST"] },
+    // P2-003: só o próprio site (ou SOCKET_ALLOWED_ORIGINS) abre o socket com o cookie do jogador. O
+    // allowRequest recusa o handshake; o cabeçalho CORS só vai para as origens configuradas (o próprio site
+    // não precisa de CORS).
+    // P3-041-03: o CORS usa a mesma decisão do handshake, com os cabeçalhos do próprio pedido; a origem
+    // aceita recebe o cabeçalho com credenciais (o polling de uma origem listada leva o cookie).
+    cors: (req, callback) => {
+      const allowed = isAllowedSocketOrigin(req);
+      callback(null, { origin: allowed ? req.headers.origin ?? false : false, credentials: allowed, methods: ["GET", "POST"] });
+    },
+    allowRequest: (req, callback) => {
+      const allowed = isAllowedSocketOrigin(req);
+      if (!allowed) {
+        const detail = req.headers.origin === undefined ? `sem Origin, Sec-Fetch-Site ${String(req.headers["sec-fetch-site"])}` : `origem ${String(req.headers.origin)}`;
+        console.warn(`[Socket] Handshake recusado: ${detail} não é deste site`);
+      }
+      callback(allowed ? null : "origin_not_allowed", allowed);
+    },
     path: "/api/socketio",
     transports: ["websocket", "polling"],
   });
