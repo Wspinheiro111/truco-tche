@@ -2502,7 +2502,21 @@ export function initSocketServer(httpServer: HttpServer): Server {
       try {
         const d2 = await db();
         const requester = socketToUser.get(socket.id);
-        const tournaments = await d2.select().from(onlineTournaments)
+        // P1-036-04: só os campos que a tela usa. Nunca a chave nem a URL do certificado (linhas antigas podem
+        // ter gravado o endereço direto do armazenamento), nem a chave sorteada (bracketData).
+        const tournaments = await d2.select({
+          id: onlineTournaments.id,
+          creatorId: onlineTournaments.creatorId,
+          name: onlineTournaments.name,
+          maxPlayers: onlineTournaments.maxPlayers,
+          status: onlineTournaments.status,
+          prize: onlineTournaments.prize,
+          scheduledStartAt: onlineTournaments.scheduledStartAt,
+          totalRounds: onlineTournaments.totalRounds,
+          currentRound: onlineTournaments.currentRound,
+          createdAt: onlineTournaments.createdAt,
+          completedAt: onlineTournaments.completedAt,
+        }).from(onlineTournaments)
           .where(requester
             ? sql`(${onlineTournaments.status} IN ('registering', 'active') OR (${onlineTournaments.creatorId} = ${requester.userId} AND ${onlineTournaments.status} = 'completed'))`
             : sql`${onlineTournaments.status} IN ('registering', 'active')`)
