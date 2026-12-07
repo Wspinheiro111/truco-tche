@@ -2480,7 +2480,8 @@ document.addEventListener('keydown',e=>{
     case 'Escape':
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')refuseTruco();
       else if(TT_G.phase==='envido_neg'&&TT_G.turn==='hu'){resolveEnvido(false);closeModal('m-envido');}
-      else if(TT_G.phase==='flor_neg'&&TT_G.turn==='hu'){resolveFlor(false);closeModal('m-flor');}
+      // Flor sozinha não se recusa: resolveFlor(false) não faz nada e fecha o painel só quando resolve.
+      else if(TT_G.phase==='flor_neg'&&TT_G.turn==='hu')resolveFlor(false);
       break;
     case '?':
       toggleKbdHint();break;

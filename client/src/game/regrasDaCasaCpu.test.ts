@@ -32,7 +32,7 @@ const NAMES = [
 const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
 type Game = {
-  TT_G: Record<string, any>; random: number; ended: string | null; html: Record<string, string>; hist: string[];
+  TT_G: Record<string, any>; random: number; ended: string | null; html: Record<string, string>; hist: string[]; closed: string[];
   run: (code: string) => unknown; flush: () => void; drop: () => void;
 };
 
@@ -44,7 +44,7 @@ function game(over: Record<string, unknown> = {}): Game {
     set textContent(v: string) { html[id] = String(v); }, get textContent() { return html[id] ?? ""; },
     set innerHTML(v: string) { html[id] = String(v); }, get innerHTML() { return html[id] ?? ""; },
   });
-  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], run: () => undefined, flush: () => {}, drop: () => {} };
+  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], closed: [], run: () => undefined, flush: () => {}, drop: () => {} };
   const noop = () => {};
   const ctx: Record<string, unknown> = {
     document: { getElementById: node },
@@ -52,7 +52,7 @@ function game(over: Record<string, unknown> = {}): Game {
     TT_P: { advStats: null }, _coachMode: false, CFG: {},
     trackStat: noop, addHist: (msg: string) => { g.hist.push(String(msg)); }, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
-    aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: noop,
+    aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
     endGame: (w: string) => { g.ended = w; }, confirm: () => true,
     setTimeout: (f: () => void) => { timers.push(f); return 0; },
@@ -616,5 +616,43 @@ describe("regra da casa de 06/12: o quadro das cartas na mesa", () => {
     m.run("TT_G={handNo:2,showdown:[]};cpuShowdownReveal()");
     expect(m.byId("g2-show")).toBeNull();
     expect(m.hist).toEqual([]);
+  });
+});
+
+// Codex P2 (07/12): com o atalho de teclado, Esc diante da flor sozinha não pode fechar o painel, porque
+// a flor não se recusa e o painel é o único jeito de responder.
+describe("teclado na flor contra o computador", () => {
+  const start = runtime.indexOf("document.addEventListener('keydown',e=>{");
+  const end = runtime.indexOf("\nfunction toggleKbdHint", start);
+  function keys(g: Game): (key: string) => void {
+    expect(start).toBeGreaterThan(-1);
+    g.run(`var __kbd=[];var CFG={kbd:true};document.addEventListener=(t,f)=>__kbd.push(f);document.activeElement={tagName:'BODY'};document.querySelector=()=>({id:'game'});`);
+    g.run(runtime.slice(start, end));
+    return key => { g.run(`__kbd[0]({key:${JSON.stringify(key)}})`); };
+  }
+
+  it("Esc na flor sozinha do computador deixa a negociação e o painel abertos", () => {
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
+    const press = keys(g);
+    g.run("aiCallFlor()"); g.drop();
+    expect(g.TT_G.florChain).toEqual(["flor"]);
+    g.closed.length = 0;
+    press("Escape");
+    expect(g.TT_G).toMatchObject({ phase: "flor_neg", envRes: false, score: { hu: 0, ai: 0 } });
+    expect(g.closed).not.toContain("m-flor");
+    press("Enter"); // e o painel segue respondendo
+    expect(g.TT_G.envRes).toBe(true);
+    expect(g.closed).toContain("m-flor");
+  });
+
+  it("Esc na Contra-Flor recusa e fecha o painel", () => {
+    const g = game({ hFlor: { hu: true, ai: true }, envPts: { hu: 30, ai: 36 } });
+    const press = keys(g);
+    g.run("aiCallFlor()"); g.run("humanFlor('contra_flor')"); g.random = 0; g.flush(); g.random = 0.99;
+    expect(g.TT_G.florChain).toEqual(["flor", "contra_flor", "contra_flor_resto"]);
+    g.closed.length = 0;
+    press("Escape");
+    expect(g.TT_G.envRes).toBe(true);
+    expect(g.closed).toContain("m-flor");
   });
 });
