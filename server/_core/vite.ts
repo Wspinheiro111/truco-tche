@@ -11,8 +11,10 @@ import viteConfig from "../../vite.config";
  * o index.html com 200. O caminho do Socket.IO segue para ele (o socket.io atende antes do Express).
  */
 export function registerApiNotFound(app: Express) {
-  app.use("/api", (req, res, next) => {
-    if (req.originalUrl.startsWith("/api/socketio")) return next();
+  // P3-042-01 (rodada 2): sem exceção para /api/socketio. O Socket.IO atende o próprio caminho
+  // (/api/socketio/...) no servidor HTTP antes do Express; o que chega aqui não é dele (ex.: /api/socketio-x,
+  // /api/socketio sem barra) e recebe o mesmo 404 em JSON.
+  app.use("/api", (req, res) => {
     res.status(404).json({ error: "not_found", path: req.originalUrl.split("?")[0] });
   });
 }
