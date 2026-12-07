@@ -1314,3 +1314,123 @@ describe("PR #46, rodada 5: conta trocada durante a espera, diário atrasado e t
     }
   });
 });
+
+// ── Rodada 6 (P2-046-16): o campeão é o jogador humano da chave (id 0), não quem tem o nome do perfil ──
+// Um adversário com o mesmo nome do jogador (homônimo).
+const HOM = { id: 3, name: "Eu", avatar: "🌄", seed: 3 };
+const finalVs = (opp: unknown) => [{ name: "Final", matches: [{ p1: P_EU, p2: opp, winner: null }] }];
+const champOf = (dbId: number, opp: unknown, winner: unknown) => ({ size: 2, name: `Torneio ${dbId}`, ownerId: OWNER, dbId, players: [P_EU, opp], currentMatch: null,
+  rounds: [{ name: "Final", matches: [{ p1: P_EU, p2: opp, winner, score: "12×3" }] }] });
+const titlesSaved = (d: Device) => JSON.parse(d.store.get("truco_bracket_titles") ?? "{}");
+const lose = (opp: { id: number; name: string }) => pay(0, 0, { result: "lose", winnerPlayer: opp, score: "4×12", scorePlayer: 4, scoreOpponent: 12 });
+// Outra conta entra (com outro perfil na memória da aba) no meio da requisição, depois de o
+// servidor gravar e antes de a resposta chegar.
+function switchDuringHttp(d: Device, page: () => { ctx: Record<string, any> }, name: string) {
+  return () => { d.me = 9; page().ctx.TT_P.name = name; };
+}
+
+describe("PR #46, rodada 6: identidade do campeão pelo id 0 (R6-01 a R6-06 e R6-08)", () => {
+  it("R6-01 (P2-046-16): vitória com troca de conta durante a requisição: o título fica anotado para a dona e conta quando ela volta", async () => {
+    let p: any;
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), onAnswer: () => switchDuringHttp(d, () => p, "B")() }); seedProfile(d);
+    p = openPage(d, s);
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    expect(queueOf(d)).toEqual([]); // confirmado e fora da fila
+    expect(titlesSaved(d)).toEqual({ [`${OWNER}:db-${DB}`]: { owner: OWNER, key: `db-${DB}` } }); // no e89cbef: {} (nome "B" ≠ "Eu")
+    p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(4); // nada conta na conta 9
+    d.me = OWNER; p.ctx.TT_P.name = "Eu"; p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no e89cbef: 4 (título perdido)
+    expect(profileSaved(d).coins).toBe(300);
+    p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+  });
+
+  it("R6-02 (P2-046-16): derrota com troca para uma conta cujo nome é o do adversário: nenhum título", async () => {
+    let p: any;
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), prize: 0, onAnswer: () => switchDuringHttp(d, () => p, "J3")() }); seedProfile(d);
+    p = openPage(d, s);
+    await p.api.enqueueBracketResult(OWNER, DB, lose(PL(3)));
+    await p.api.flushBracketQueue(); await settle();
+    expect(queueOf(d)).toEqual([]);
+    expect(titlesSaved(d)).toEqual({}); // no e89cbef: título anotado para a dona
+    d.me = OWNER; p.ctx.TT_P.name = "Eu"; p.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(4); // no e89cbef: 5
+  });
+
+  it("R6-03 (P2-046-16): vitória depois de mudar o nome do perfil: o título conta pela confirmação e pela tela", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly() }); seedProfile(d);
+    const p = openPage(d, s, { render: true });
+    p.ctx.TT_P.name = "Eu Novo"; p.ctx.saveP(); // o jogador muda o nome depois de criar a chave
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no e89cbef: 4
+    expect(profileSaved(d).bracketChampionsCounted).toEqual([`db-${DB}`]);
+    // pela tela, outra chave ganha com o nome antigo na chave
+    p.ctx.BRACKET = champBracket(DB + 1); p.api.renderBracketInner(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(6); // no e89cbef: 4
+    p.ctx.BRACKET = champBracket(DB); p.api.renderBracketInner(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(6); // a chave confirmada não conta de novo
+  });
+
+  it("R6-04 (P2-046-16): derrota para um adversário homônimo: nenhum título, nem pela confirmação nem pela tela", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalVs(HOM), prize: 0 }); seedProfile(d);
+    const p = openPage(d, s, { render: true });
+    await p.api.enqueueBracketResult(OWNER, DB, lose(HOM));
+    await p.api.flushBracketQueue(); await settle();
+    expect(queueOf(d)).toEqual([]);
+    expect(titlesSaved(d)).toEqual({}); // no e89cbef: título anotado
+    p.api.applyPendingTourneyPrizes(); await settle();
+    p.ctx.BRACKET = champOf(DB, HOM, HOM); p.api.renderBracketInner(); await settle();
+    p.ctx.BRACKET = champOf(DB + 1, HOM, HOM); p.api.renderBracketInner(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(4); // no e89cbef: 6
+    expect(profileSaved(d).bracketChampionsCounted ?? []).toEqual([]);
+  });
+
+  it("R6-05 (P2-046-16): vitória contra um adversário homônimo: exatamente um título", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalVs(HOM) }); seedProfile(d);
+    const p = openPage(d, s, { render: true });
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    p.ctx.BRACKET = champOf(DB, HOM, P_EU); p.api.renderBracketInner(); p.api.renderBracketInner(); await settle();
+    await p.api.applyPendingTourneyPrizes(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+    expect(profileSaved(d).bracketChampionsCounted).toEqual([`db-${DB}`]);
+    expect(profileSaved(d).coins).toBe(300);
+    expect(titlesSaved(d)).toEqual({});
+  });
+
+  it("R6-06 (P2-046-16): confirmação durável numa aba e a tela do campeão na outra ao mesmo tempo (nome mudado): exatamente um título", async () => {
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly() }); seedProfile(d, { name: "Eu Novo" });
+    const a = openPage(d, s); const b = openPage(d, s, { render: true });
+    await a.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    b.ctx.BRACKET = champBracket(DB);
+    const run = a.api.flushBracketQueue(); b.api.renderBracketInner(); b.api.renderBracketInner();
+    await run; await settle();
+    b.api.renderBracketInner(); await a.api.applyPendingTourneyPrizes(); await b.api.applyPendingTourneyPrizes(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no e89cbef: 4 (nenhuma das vias reconhece o jogador)
+    expect(profileSaved(d).bracketChampionsCounted).toEqual([`db-${DB}`]);
+    expect(profileSaved(d).coins).toBe(300);
+  });
+
+  it("R6-08 (P2-046-16): a página fecha depois da confirmação com outra conta conectada; a dona volta numa página nova e recupera o título", async () => {
+    let p: any;
+    const d = makeDevice(); const s = makeServer({ final: "0:0", live: finalOnly(), onAnswer: () => switchDuringHttp(d, () => p, "B")() }); seedProfile(d);
+    p = openPage(d, s);
+    await p.api.enqueueBracketResult(OWNER, DB, pay(0, 0));
+    await p.api.flushBracketQueue(); await settle();
+    expect(queueOf(d)).toEqual([]);
+    d.closePage(0); // fecha ainda com a conta 9; a chave concluída não volta à tela
+    d.me = OWNER;
+    const again = openPage(d, s);
+    await again.fire("load"); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5); // no e89cbef: 4
+    expect(profileSaved(d).bracketChampionsCounted).toEqual([`db-${DB}`]);
+    expect(profileSaved(d).coins).toBe(300);
+    expect(titlesSaved(d)).toEqual({});
+    await again.fire("online"); again.api.onTourneyAccountChanged(); await settle();
+    expect(profileSaved(d).advStats.tourneyWins).toBe(5);
+    expect(s.calls).toHaveLength(1);
+  });
+});

@@ -3145,12 +3145,14 @@ function applyPendingBracketTitlesNow(me) {
   }
 }
 // O campeão na resposta do servidor, pela mesma regra da tela (renderBracketInner): a final
-// decidida e o vencedor com o nome do jogador.
+// decidida e o vencedor é o jogador humano da chave, que tem o id 0 desde a criação dela
+// (startBracket) e no servidor (tournamentDb). O nome não serve: muda, repete e pode ser o
+// da conta conectada quando a resposta chega (P2-046-16).
 function bracketChampionIsMe(res) {
   const rounds = res && res.bracketData && res.bracketData.rounds;
   const last = Array.isArray(rounds) ? rounds[rounds.length - 1] : null;
   const w = last && last.matches && last.matches.length === 1 ? last.matches[0].winner : null;
-  return !!w && w.name === TT_P.name;
+  return !!w && w.id === 0;
 }
 function applyPendingTourneyPrizesNow() {
   const me = currentLocalUserId();
@@ -5581,7 +5583,7 @@ function renderBracketInner() {
   } else if (pending === 0 && BRACKET.rounds.length && !champion) {
     actions.innerHTML = `<button class="mb mb-yes" onclick="advanceBracketLocal()">Próxima rodada →</button>`;
   } else if (champion) {
-    if (champion.name === TT_P.name && TT_P.advStats) countBracketChampionOnce();
+    if (champion.id === 0 && TT_P.advStats) countBracketChampionOnce();
     actions.innerHTML = `<button class="mb mb-sec" onclick="resetBracket()">Novo Torneio</button>`;
   } else {
     actions.innerHTML = '';

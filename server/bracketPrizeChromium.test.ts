@@ -38,6 +38,8 @@ const semis = () => [{ name: "Semifinal", matches: [{ p1: P_EU, p2: PL(3), winne
 const finalOnly = () => [{ name: "Final", matches: [{ p1: P_EU, p2: PL(3), winner: null }] }];
 // refuse: códigos que o servidor devolve como recusa definitiva, um por envio (rodada 4).
 let game = { final: "9:9", prize: 200, recorded: new Map<string, any>(), calls: 0, template: semis as () => any[], refuse: [] as string[] };
+// Rodada 6: segura a próxima resposta HTTP depois de o servidor gravar (a requisição fica em voo).
+const HOLD: { on: boolean; arrived: boolean; release: null | (() => void) } = { on: false, arrived: false, release: null };
 function answer(p: any) {
   game.calls++;
   const code = game.refuse.shift();
@@ -100,7 +102,12 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
       if (rq.url === "/mutate") {
         let body = "";
         rq.on("data", c => { body += c; });
-        rq.on("end", () => { rs.setHeader("content-type", "application/json"); rs.end(JSON.stringify(answer(JSON.parse(body)))); });
+        rq.on("end", async () => {
+          const reply = answer(JSON.parse(body));
+          // Rodada 6: a resposta (já gravada no servidor) pode ficar segurada até o teste soltar.
+          if (HOLD.on) { HOLD.on = false; HOLD.arrived = true; await new Promise<void>(r => { HOLD.release = r; }); }
+          rs.setHeader("content-type", "application/json"); rs.end(JSON.stringify(reply));
+        });
         return;
       }
       rs.statusCode = 404; rs.end();
@@ -332,6 +339,38 @@ describe.skipIf(!RUN)("PR #46, rodada 3, no Chromium: duas páginas dividindo o 
     await b.evaluate("countBracketChampionOnce()");
     await b.evaluate("applyPendingTourneyPrizes()");
     saved = JSON.parse(await b.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(5);
+    expect(errors).toEqual([]);
+    await context.close();
+  });
+
+  it("R6-07 (P2-046-16): a conta muda durante uma resposta HTTP real bem-sucedida: o título fica anotado para a dona e conta quando ela volta", async () => {
+    const { context, a, errors } = await twoPages();
+    await a.evaluate("localStorage.setItem('truco_P5', JSON.stringify({ coins: 100, tourneyPrizesPaid: [], name: 'Eu', advStats: { tourneyWins: 4 } }))");
+    await a.reload();
+    game.final = "0:0"; game.template = finalOnly;
+    await a.evaluate(openBracket(finalOnly()));
+    await a.evaluate(`enqueueBracketResult(${OWNER}, ${DB}, ${JSON.stringify(pay(0, 0))})`);
+    HOLD.on = true; HOLD.arrived = false; HOLD.release = null;
+    await a.evaluate("window.RUN = flushBracketQueue(); 0;");
+    for (let i = 0; i < 200 && !HOLD.release; i++) await new Promise(r => setTimeout(r, 25));
+    expect(HOLD.arrived).toBe(true); // o servidor gravou; a resposta está em voo
+    await a.evaluate("ME = 9; TT_P.name = 'B'; 0;"); // outra conta entra, com outro nome
+    HOLD.release!();
+    await a.evaluate("window.RUN");
+    expect(game.calls).toBe(1);
+    expect(await queueIn(a)).toEqual([]);
+    const titles = JSON.parse(await a.evaluate("localStorage.getItem('truco_bracket_titles') || '{}'"));
+    expect(titles).toEqual({ [`${OWNER}:db-${DB}`]: { owner: OWNER, key: `db-${DB}` } }); // no e89cbef: {}
+    await a.evaluate("applyPendingTourneyPrizes()");
+    let saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(4); // nada conta na conta 9
+    await a.evaluate(`ME = ${OWNER}; TT_P.name = 'Eu'; applyPendingTourneyPrizes()`);
+    saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
+    expect(saved.advStats.tourneyWins).toBe(5); // no e89cbef: 4
+    expect(saved.coins).toBe(300);
+    await a.evaluate("applyPendingTourneyPrizes()");
+    saved = JSON.parse(await a.evaluate("localStorage.getItem('truco_P5')"));
     expect(saved.advStats.tourneyWins).toBe(5);
     expect(errors).toEqual([]);
     await context.close();
