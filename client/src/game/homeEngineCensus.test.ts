@@ -1667,14 +1667,15 @@ describe("o resto do cliente e o que ele serve ao navegador: portas que mexeriam
       "parsed:assign": 2,
       "stopped:assign": 1,
     });
-    // E as chamadas que mudariam a página, o armazenamento ou a rede: só o atributo `data-res` do próprio nó do resultado.
+    // E as chamadas que mudariam a página, o armazenamento ou a rede: só os atributos `data-res` e `data-ico` dos próprios nós da última partida.
     const effects: string[] = [];
     walk(home, node => {
       if (ts.isCallExpression(node) && /(?:^|\.)(?:setAttribute|setItem|removeItem|clear|dispatchEvent|postMessage|appendChild|insertAdjacentHTML|replaceChildren|remove|append|prepend|fetch|sendBeacon|open|write)$/.test(node.expression.getText(home))) {
         effects.push(`${node.expression.getText(home)}(${node.arguments[0]?.getText(home) ?? ""})`);
       }
     });
-    expect(effects).toEqual(['nodes.lastResult.setAttribute("data-res")']);
+    // `data-ico` (PR #21): o ícone gaúcho do adversário no próprio nó do avatar da última partida.
+    expect(effects).toEqual(['nodes.lastResult.setAttribute("data-res")', 'nodes.lastAvatar?.setAttribute("data-ico")']);
     // O armazenamento aparece uma só vez, como leitura direta, sem apelido: `window.localStorage.getItem(key)`.
     const uses: string[] = [];
     walk(home, node => {

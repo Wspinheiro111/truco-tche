@@ -441,7 +441,7 @@ function historyCard(e){
   const date=new Date(e.ts).toLocaleDateString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
   const meta=[date,e.duration,e.kind].filter(Boolean).join(' · ');
   return `<div class="hist-item" data-kind="${e.online?'online':'ai'}" style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r2);padding:.85rem;margin-bottom:.6rem;display:flex;align-items:center;gap:.8rem">
-      <span style="font-size:1.6rem">${e.charAv}</span>
+      <span style="font-size:1.6rem">${charAvatarHTML(e.charAv)}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.82rem">${e.charName}</div>
         <div style="font-size:.65rem;color:var(--txt3)">${meta}</div>
@@ -639,7 +639,7 @@ function renderLegacyProfile(){
     const s=TT_P.charStats[ch.id]||{wins:0,losses:0};
     const tot=s.wins+s.losses;
     const wr2=tot?Math.round(s.wins/tot*100):0;
-    return '<tr><td>'+ch.av+' '+ch.name+'</td><td>'+s.wins+'</td><td>'+s.losses+'</td><td><span class="stat-bar-wrap"><span class="stat-bar-fill" style="width:'+wr2+'%"></span></span> '+(tot?wr2+'%':'--')+'</td></tr>';
+    return '<tr><td>'+charAvatarHTML(ch)+' '+ch.name+'</td><td>'+s.wins+'</td><td>'+s.losses+'</td><td><span class="stat-bar-wrap"><span class="stat-bar-fill" style="width:'+wr2+'%"></span></span> '+(tot?wr2+'%':'--')+'</td></tr>';
   }).join('');
   document.getElementById('profile-body').innerHTML=`
     <div style="max-width:480px;margin:0 auto">
@@ -658,7 +658,7 @@ function renderLegacyProfile(){
       </div>
       <div style="margin-bottom:.9rem">
         <div style="font-size:.65rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.1em;margin-bottom:.4rem">Desbloqueados (${TT_P.unlocked.length}/${CHARS.length})</div>
-        <div style="display:flex;flex-wrap:wrap;gap:.38rem">${CHARS.map(ch=>'<span style="font-size:1.25rem;opacity:'+(TT_P.unlocked.includes(ch.id)?1:.2)+'" title="'+ch.name+'">'+ch.av+'</span>').join('')}</div>
+        <div style="display:flex;flex-wrap:wrap;gap:.38rem">${CHARS.map(ch=>'<span style="font-size:1.25rem;opacity:'+(TT_P.unlocked.includes(ch.id)?1:.2)+'" title="'+ch.name+'">'+charAvatarHTML(ch)+'</span>').join('')}</div>
       </div>
       <div style="margin-bottom:.75rem;display:flex;gap:.5rem">
         <button onclick="show('stats-scr');renderAdvStats()" style="flex:1;background:var(--surf2);border:1.5px solid var(--bdr2);color:var(--txt2);padding:.5rem;border-radius:var(--r);cursor:pointer;font-family:inherit;font-size:.78rem;font-weight:500">📊 Estatísticas</button>
@@ -743,7 +743,7 @@ async function renderProfile() {
     const statCard = (label, value, color, hint) => `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;min-width:0"><div style="font-size:.6rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.09em">${label}</div><div style="font-size:1.25rem;font-weight:800;color:${color};margin-top:.18rem">${value}</div>${hint ? `<div style="font-size:.62rem;color:var(--txt3);margin-top:.15rem">${hint}</div>` : ''}</div>`;
     body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding-bottom:1.25rem">
       <section style="background:linear-gradient(135deg,var(--surf),var(--surf2));border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;margin-bottom:.85rem;display:flex;gap:.85rem;align-items:center">
-        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">🤠</div>
+        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">${charAvatarHTML('🤠')}</div>
         <div style="min-width:0;flex:1"><h2 style="margin:0;color:var(--txt);font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${displayName}</h2><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.72rem">${location}</p><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.62rem">Na cancha desde ${formatProfileDate(profile.createdAt)}</p></div>
         <button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button>
       </section>
@@ -809,7 +809,7 @@ function startGame(ch){
   document.getElementById('g-ai-lbl').textContent=ch.name;
   document.getElementById('pr-ai-lbl').textContent=ch.name;
   document.getElementById('fz-ai-lbl').textContent=ch.name;
-  document.getElementById('opp-av').textContent=ch.av;
+  document.getElementById('opp-av').innerHTML=charAvatarHTML(ch);
   document.getElementById('opp-name').textContent=ch.name;
   document.getElementById('opp-sb').textContent=(ch.loc?ch.loc+' · ':'')+ch.style;
   bubbleSay(ch.catch||'Boa sorte!');
@@ -1499,7 +1499,7 @@ function updateManoIndicator(){
   if(lbl){lbl.style.display=hu?'inline-block':'none';lbl.textContent='👑 Você é a mão';}
   // Avatar mini no header
   const av=document.getElementById('opp-av-hdr');
-  if(av&&TT_G.char)av.textContent=TT_G.char.av;
+  if(av&&TT_G.char)av.innerHTML=charAvatarHTML(TT_G.char);
 }
 
 // ══════════════════════════════════════════════════════════════
@@ -1530,7 +1530,7 @@ function renderChars(){
     btn.disabled=!ok;
     btn.className='cc'+(ok?'':' lk');
     btn.innerHTML=`${!ok?`<span class="cc-lock">🔒${ch.need}v</span>`:''}
-      <span class="cc-av">${ch.av}</span>
+      <span class="cc-av">${charAvatarHTML(ch)}</span>
       <div class="cc-name">${ch.name}</div>
       <div class="cc-loc">${ch.loc}</div>
       <div class="cc-diff">${dots}</div>
@@ -1892,7 +1892,7 @@ function showTrucoModal(){
   TT_G._trucoAnswered=false;
   const call=document.getElementById('g2-call');
   if(call){
-    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${escapeRoomText(TT_G.char.av||'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
+    call.innerHTML=`<span class="g2-call-av" aria-hidden="true">${charAvatarHTML(TT_G.char,'🤠')}</span><span>${escapeRoomText(aiName())} cantou <b>${TT_TN[lvl]}!</b> Vale ${TT_TP[lvl]}</span>`;
     call.classList.remove('hidden');
   }
   renderTable();renderGameInfo();renderSideBtns();
@@ -2585,7 +2585,7 @@ function checkSavedGame(){
       document.getElementById('g-ai-lbl').textContent=ch.name;
       document.getElementById('pr-ai-lbl').textContent=ch.name;
       document.getElementById('fz-ai-lbl').textContent=ch.name;
-      document.getElementById('opp-av').textContent=ch.av;
+      document.getElementById('opp-av').innerHTML=charAvatarHTML(ch);
       document.getElementById('opp-name').textContent=ch.name;
       document.getElementById('opp-sb').textContent=`${ch.loc} · ${ch.style}`;
       show('game');
@@ -2826,7 +2826,7 @@ function renderTournament() {
     const won = t.results && t.results[i] === 'win';
     const score = t.scores && t.scores[i];
     return `<div class="piq-card" style="display:flex;align-items:center;gap:.75rem;padding:.75rem;background:var(--surf);border:1.5px solid ${current ? 'var(--gold-bdr)' : done ? won ? 'var(--green-bdr)' : 'var(--red-bdr)' : 'var(--bdr)'};border-radius:var(--r2);margin-bottom:.5rem;opacity:${i > t.round ? .5 : 1}">
-      <span style="font-size:1.6rem">${ch.av}</span>
+      <span style="font-size:1.6rem">${charAvatarHTML(ch)}</span>
       <div style="flex:1">
         <div style="font-weight:700;font-size:.85rem">${ch.name}</div>
         <div style="font-size:.62rem;color:var(--txt3)">${ch.loc} · ${'★'.repeat(ch.diff)}</div>
@@ -3275,10 +3275,10 @@ function getLeaderboard() {
     {name:'Serrana', elo:1380, wins:289, div:'Gaúcho'},
     {name:'Farroupilha', elo:1155, wins:201, div:'Tropeiro'},
     {name:'Pampeano', elo:1520, wins:445, div:'Gaudério'},
-    {name:'Curupira', elo:1680, wins:612, div:'Lenda do Pago'},
+    {name:'Pescador', elo:1680, wins:612, div:'Lenda do Pago'},
     {name:'Prenda', elo:1240, wins:178, div:'Gaúcho'},
     {name:'Missioneiro', elo:1310, wins:234, div:'Gaúcho'},
-    {name:'Peão Duro', elo:1090, wins:156, div:'Tropeiro'},
+    {name:'Peão Campeiro', elo:1090, wins:156, div:'Tropeiro'},
   ];
 }
 
@@ -3304,7 +3304,7 @@ const ACHIEVEMENTS = [
   {id:'wins10',        ico:'🌟', name:'Truqueiro de Lei',       desc:'Vença 10 partidas',                       check:()=>TT_P.wins>=10},
   {id:'wins50',        ico:'🏆', name:'Mestre do Pago',         desc:'Vença 50 partidas',                       check:()=>TT_P.wins>=50},
   {id:'wins100',       ico:'💎', name:'Lenda do Pago',          desc:'Vença 100 partidas',                      check:()=>TT_P.wins>=100},
-  {id:'beat_curupira', ico:'🌿', name:'Dono do Mato',           desc:'Derrote o Curupira',                      check:()=>(TT_P.charStats.curupira?.wins||0)>=1},
+  {id:'beat_curupira', ico:'🎣', name:'Rei do Litoral',         desc:'Derrote o Pescador',                      check:()=>(TT_P.charStats.curupira?.wins||0)>=1},
   {id:'all_chars',     ico:'🎭', name:'Conhece Todos',          desc:'Jogue contra todos os personagens',       check:()=>Object.keys(TT_P.charStats).length>=8},
   {id:'unlock_all',    ico:'🔓', name:'Desbloqueou Tudo',       desc:'Desbloqueie todos os personagens',        check:()=>TT_P.unlocked.length>=8},
   {id:'truco_bluff',   ico:'🃏', name:'Malandragem',            desc:'Ganhe 10 partidas com personagem blefador',check:()=>(TT_P.charStats.farroupilha?.wins||0)+(TT_P.charStats.curupira?.wins||0)>=10},
@@ -3431,7 +3431,7 @@ function renderAdvStats() {
         const ch=CHARS.find(c=>c.id===id);if(!ch)return'';
         const tot=(s.wins||0)+(s.losses||0);
         const pct=tot?Math.round((s.wins||0)/tot*100):0;
-        return `<div class="bar-row"><span class="bar-lbl">${ch.av} ${ch.name}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--green)"></div></div><span class="bar-val">${s.wins||0}v ${pct}%</span></div>`;
+        return `<div class="bar-row"><span class="bar-lbl">${charAvatarHTML(ch)} ${ch.name}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:var(--green)"></div></div><span class="bar-val">${s.wins||0}v ${pct}%</span></div>`;
       }).join('')}
     </div>
     <button class="mb mb-sec" onclick="show('profile-scr')">← Voltar ao Perfil</button>`;
@@ -4547,7 +4547,7 @@ function renderReplay() {
   if (!_replayData) return;
   const events = _replayData.events || [];
   const info = document.getElementById('replay-info');
-  info.innerHTML = `<strong>${_replayData.char?.name || 'Adversário'}</strong> ${_replayData.char?.av || ''} · Placar final: ${_replayData.finalScore?.hu||0} × ${_replayData.finalScore?.ai||0}`;
+  info.innerHTML = `<strong>${_replayData.char?.name || 'Adversário'}</strong> ${_replayData.char ? charAvatarHTML(_replayData.char) : ''} · Placar final: ${_replayData.finalScore?.hu||0} × ${_replayData.finalScore?.ai||0}`;
 
   // Timeline
   const tl = document.getElementById('replay-timeline');
@@ -6217,7 +6217,7 @@ async function renderOnlineHistory() {
         const dateStr = dt.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
         const timeStr = dt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
         return `<div class="hist-item ${isWin ? 'win' : 'lose'}">
-          <span class="hi-ico">${m.characterAvatar || '🤠'}</span>
+          <span class="hi-ico">${charAvatarHTML(m.characterAvatar || '🤠')}</span>
           <div class="hi-info">
             <div class="hi-char">${m.characterName || 'Adversário'}</div>
             <div class="hi-score">${m.score}</div>
@@ -7634,6 +7634,31 @@ function escapeRoomText(value) {
   return String(value == null ? '' : value).replace(/[&<>'"]/g, function(char) {
     return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', "'":'&#39;', '"':'&quot;' })[char];
   });
+}
+
+// Ícones gaúchos dos personagens (SVG desenhados à mão em /icones).
+// O campo `av` segue sendo o emoji salvo no histórico e mandado ao servidor;
+// aqui ele só vira imagem na hora de desenhar. 🌿 era o avatar do antigo Curupira.
+// O nome do SVG sai só do catálogo CHARS (pelo id ou pelo emoji salvo) ou do
+// emoji antigo do Curupira. Nada que venha de fora escolhe o arquivo.
+function charIconName(chOrAv) {
+  if (!chOrAv) return '';
+  if (typeof chOrAv === 'object') {
+    var byId = CHARS.find(function(c) { return c.id === chOrAv.id; });
+    if (byId) return byId.ico;
+    return typeof chOrAv.av === 'string' ? charIconName(chOrAv.av) : '';
+  }
+  var value = String(chOrAv);
+  var byAv = CHARS.find(function(c) { return c.av === value; });
+  if (byAv) return byAv.ico;
+  if (value === '🌿') return 'pescador';
+  return '';
+}
+function charAvatarHTML(chOrAv, fallback) {
+  var ico = charIconName(chOrAv);
+  if (ico) return '<img class="tt-av-ico" src="/icones/' + ico + '.svg" alt="" aria-hidden="true" draggable="false">';
+  var raw = chOrAv && typeof chOrAv === 'object' ? chOrAv.av : chOrAv;
+  return escapeRoomText(raw || fallback || '');
 }
 
 var activeRoomFilters = { mode: 'all', stakeTier: 'all', region: 'all' };
