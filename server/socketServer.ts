@@ -2825,6 +2825,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     // ── Disconnect ──
     socket.on("disconnect", () => {
       finishSentToSocket.delete(socket.id);
+      // P3-001: quem só assistiu não tem sala em socketToRoom; tira o socket de toda lista de espectadores.
+      for (const watched of Array.from(rooms.values())) watched.spectators.delete(socket.id);
       const roomCode = socketToRoom.get(socket.id);
       if (roomCode) {
         const room = rooms.get(roomCode);
