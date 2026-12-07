@@ -343,6 +343,21 @@ export function bracketHumanSide(match: BracketMatch): BracketPlayer {
 }
 
 /**
+ * Vitórias do jogador (id 0) contadas nos vencedores gravados na própria chave: partidas em
+ * que ele joga e vence. É a base do prêmio (decisão do Will, 07/12), e não depende do
+ * contador `wins` gravado antes, que em chaves antigas soma partidas sem o jogador.
+ */
+export function bracketHumanWins(bd: BracketData): number {
+  let n = 0;
+  for (const round of bd.rounds ?? []) {
+    for (const m of round?.matches ?? []) {
+      if (m?.winner && m.winner.id === 0 && (m.p1?.id === 0 || m.p2?.id === 0)) n++;
+    }
+  }
+  return n;
+}
+
+/**
  * Grava o resultado de uma partida da chave local numa transação só (P1-004 e P2-004 da
  * auditoria geral de 2026-12-07):
  * 1. trava a linha do torneio (SELECT ... FOR UPDATE) e confere dono e tipo;
@@ -444,8 +459,9 @@ export async function recordBracketRound(userId: number, tournamentId: number, i
     // Decisão do Will (card de 2026-12-07): o prêmio conta só as vitórias do jogador (id 0)
     // nas partidas que ele joga. As partidas da chave sem ele não somam vitória, então o
     // campeão leva exatamente prizeCoins. As derrotas seguem a regra de antes.
-    const humanWon = (match.p1.id === 0 || match.p2.id === 0) && winner.id === 0;
-    const wins = t.wins + (humanWon ? 1 : 0);
+    // As vitórias são recontadas na própria chave travada, não somadas a t.wins: uma chave
+    // começada antes desta correção pode ter t.wins inflado (P2-032-02 do parecer do GPT).
+    const wins = bracketHumanWins(bd);
     const losses = t.losses + (isWin ? 0 : 1);
     let status: "active" | "completed" = "active";
     if (isRoundComplete(round)) {

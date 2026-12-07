@@ -431,4 +431,43 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
     const s = await playOut(tid, 1);
     expect(s.t).toMatchObject({ status: "completed", wins: 1, coinsAwarded: Math.floor(400 * 1 / 3) });
   });
+
+  // ── Rodada 3 do parecer do GPT (07/12) ──
+
+  it("P2-032-02: chave ativa de antes da correção, com o contador inflado: o campeão leva exatamente prizeCoins", async () => {
+    const tid = await newBracket();
+    await winM0(tid);
+    await m1(tid, 2);
+    // Como a versão anterior teria gravado: a vitória da Cida (partida sem o jogador) somada.
+    await conn.execute("UPDATE tournaments SET wins = 2 WHERE id = ?", [tid]);
+    const fin = await send(tid, {
+      result: "win", score: "12×8", scorePlayer: 12, scoreOpponent: 8, roundIndex: 1, matchIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    });
+    expect(fin).toMatchObject({ status: "completed", wins: 2, coinsAwarded: 200 });
+    expect((await state(tid)).t).toMatchObject({ status: "completed", wins: 2, coinsAwarded: 200 });
+  });
+
+  it("P2-032-02: torneio já concluído com o prêmio antigo não é alterado (nem num reenvio)", async () => {
+    const tid = await newBracket();
+    await winM0(tid);
+    await m1(tid, 2);
+    const final = {
+      result: "win", score: "12×8", scorePlayer: 12, scoreOpponent: 8, roundIndex: 1, matchIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    };
+    await send(tid, final);
+    // Como ficaria um histórico concluído na versão anterior.
+    await conn.execute("UPDATE tournaments SET wins = 3, coinsAwarded = 300 WHERE id = ?", [tid]);
+    const again = await send(tid, final);
+    expect(again).toMatchObject({ duplicate: true, wins: 3, coinsAwarded: 300 });
+    expect((await state(tid)).t).toMatchObject({ status: "completed", wins: 3, coinsAwarded: 300 });
+  });
+
+  it("P3-032-03: chave com número de jogadores fora de 2, 4, 8 ou 16 é recusada (antes deixava jogadores de fora)", async () => {
+    for (const n of [3, 5, 6, 7, 9, 12, 15]) {
+      await expect(caller().tournament.startBracket({ name: "Chave", players: players(n) }), `n=${n}`)
+        .rejects.toMatchObject({ code: "BAD_REQUEST" });
+    }
+  });
 });

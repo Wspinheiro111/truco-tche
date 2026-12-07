@@ -75,7 +75,11 @@ export const tournamentRouter = router({
       name: z.string().min(1).max(100).default("Torneio Gaúcho"),
       // Ids únicos: o resultado de cada partida aponta o vencedor pelo id (P1-004).
       players: z.array(bracketPlayerSchema).min(2).max(16)
-        .refine(ps => new Set(ps.map(p => p.id)).size === ps.length, { message: "Jogadores repetidos na chave." }),
+        .refine(ps => new Set(ps.map(p => p.id)).size === ps.length, { message: "Jogadores repetidos na chave." })
+        // Só chaves completas (2, 4, 8 ou 16): com outro número, a primeira rodada deixa
+        // jogadores de fora e totalRounds não bate com as partidas (P3-032-03). O jogo oferece
+        // 4, 8 e 16; não há regra de classificação automática (bye) definida.
+        .refine(ps => [2, 4, 8, 16].includes(ps.length), { message: "A chave precisa ter 2, 4, 8 ou 16 jogadores." }),
       /** Identidade desta tentativa de criação, gerada pelo cliente. Um reenvio com a mesma
        *  identidade devolve a chave já criada em vez de criar outra. */
       requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
