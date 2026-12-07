@@ -1485,26 +1485,29 @@ export async function insertMatch(data: InsertMatch) {
   await db.insert(matches).values({ ...data, scorePlayer, scoreOpponent });
 }
 
-export async function getMatchHistory(userId: number, period: 'day' | 'week' | 'month' | 'year' | 'all') {
+export type MatchPeriod = 'day' | 'week' | 'month' | 'year' | 'all';
+
+/** Início do período do histórico (hora local do servidor, como sempre foi); `all` não tem início. */
+function matchPeriodStart(period: MatchPeriod): Date | null {
+  const now = new Date();
+  if (period === 'day') return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (period === 'week') {
+    const since = new Date(now);
+    since.setDate(now.getDate() - now.getDay());
+    since.setHours(0, 0, 0, 0);
+    return since;
+  }
+  if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1);
+  if (period === 'year') return new Date(now.getFullYear(), 0, 1);
+  return null;
+}
+
+/** Lista do histórico: as 200 partidas mais recentes do período (só para mostrar). */
+export async function getMatchHistory(userId: number, period: MatchPeriod) {
   const db = await getDb();
   if (!db) return [];
 
-  const now = new Date();
-  let since: Date | null = null;
-
-  if (period === 'day') {
-    since = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (period === 'week') {
-    const day = now.getDay();
-    since = new Date(now);
-    since.setDate(now.getDate() - day);
-    since.setHours(0, 0, 0, 0);
-  } else if (period === 'month') {
-    since = new Date(now.getFullYear(), now.getMonth(), 1);
-  } else if (period === 'year') {
-    since = new Date(now.getFullYear(), 0, 1);
-  }
-
+  const since = matchPeriodStart(period);
   const conditions = [eq(matches.userId, userId)];
   if (since) conditions.push(gte(matches.playedAt, since));
 
@@ -1516,6 +1519,53 @@ export async function getMatchHistory(userId: number, period: 'day' | 'week' | '
     .limit(200);
 
   return result;
+}
+
+/**
+ * Totais de um conjunto de partidas, calculados no banco sobre TODAS as linhas (P2-006 da
+ * auditoria geral de 2026-12-07): a lista do histórico é limitada, os totais não.
+ * `scored` conta as partidas com os dois números do placar; as somas são só delas.
+ */
+export type MatchTotals = { wins: number; losses: number; scored: number; sumPlayer: number; sumOpponent: number };
+const EMPTY_TOTALS: MatchTotals = { wins: 0, losses: 0, scored: 0, sumPlayer: 0, sumOpponent: 0 };
+function toTotals(row: Record<string, unknown> | undefined): MatchTotals {
+  if (!row) return { ...EMPTY_TOTALS };
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  return { wins: n(row.wins), losses: n(row.losses), scored: n(row.scored), sumPlayer: n(row.sumPlayer), sumOpponent: n(row.sumOpponent) };
+}
+
+/** Totais das partidas contra a máquina do período, sem limite de linhas. */
+export async function getMatchTotals(userId: number, period: MatchPeriod): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  const since = matchPeriodStart(period);
+  const conditions = [eq(matches.userId, userId)];
+  if (since) conditions.push(gte(matches.playedAt, since));
+  const both = sql`${matches.scorePlayer} IS NOT NULL AND ${matches.scoreOpponent} IS NOT NULL`;
+  const [row] = await db.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'win' THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'lose' THEN 1 ELSE 0 END), 0)`,
+    scored: sql`COALESCE(SUM(CASE WHEN ${both} THEN 1 ELSE 0 END), 0)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scorePlayer} ELSE 0 END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scoreOpponent} ELSE 0 END), 0)`,
+  }).from(matches).where(and(...conditions));
+  return toTotals(row as Record<string, unknown>);
+}
+
+/** Totais de todas as partidas online do usuário (como jogador 1 ou 2), sem limite de linhas. */
+export async function getOnlineMatchTotals(userId: number): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  const isP1 = sql`${onlineMatches.player1Id} = ${userId}`;
+  const [row] = await db.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 0 ELSE 1 END), 0)`,
+    scored: sql`COUNT(*)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP1} ELSE ${onlineMatches.scoreP2} END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP2} ELSE ${onlineMatches.scoreP1} END), 0)`,
+  }).from(onlineMatches)
+    .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)));
+  return toTotals(row as Record<string, unknown>);
 }
 
 // ── Online Match History ──

@@ -81,7 +81,63 @@ type OnlineProfileMatch = {
   playedAt: Date;
 };
 
-export function buildProfileDashboard(userId: number, localMatches: LocalProfileMatch[], onlineMatches: OnlineProfileMatch[]) {
+/** "12×3", "12 × 3" ou "12x3" → [12, 3] (0 a 30); qualquer outra coisa → null. */
+export function parseLocalMatchScore(score: string): [number, number] | null {
+  const m = /^\s*(\d{1,2})\s*[×xX]\s*(\d{1,2})\s*$/.exec(score);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a <= 30 && b <= 30 ? [a, b] : null;
+}
+
+/**
+ * Placar final de uma partida contra a máquina (P2-005 da auditoria geral de 2026-12-07):
+ * os números valem só se forem os mesmos do texto, um número sozinho não é completado pelo
+ * texto, e o resultado precisa bater com o placar final. Devolve os números a gravar ou a
+ * mensagem do erro.
+ */
+export function resolveLocalMatchScore(input: {
+  result: 'win' | 'lose';
+  score: string;
+  scorePlayer?: number;
+  scoreOpponent?: number;
+}): { scorePlayer: number; scoreOpponent: number } | { error: string } {
+  const parsed = parseLocalMatchScore(input.score);
+  const hasP = input.scorePlayer !== undefined;
+  const hasO = input.scoreOpponent !== undefined;
+  if (hasP !== hasO) return { error: 'Informe os dois números do placar.' };
+  let scorePlayer: number;
+  let scoreOpponent: number;
+  if (hasP && hasO) {
+    if (parsed && (parsed[0] !== input.scorePlayer || parsed[1] !== input.scoreOpponent)) {
+      return { error: 'O placar em texto não corresponde aos números.' };
+    }
+    scorePlayer = input.scorePlayer!;
+    scoreOpponent = input.scoreOpponent!;
+  } else if (parsed) {
+    [scorePlayer, scoreOpponent] = parsed;
+  } else {
+    return { error: 'Placar inválido.' };
+  }
+  const validOutcome = input.result === 'win' ? scorePlayer > scoreOpponent : scorePlayer < scoreOpponent;
+  if (!validOutcome) return { error: 'O resultado deve ser compatível com o placar.' };
+  return { scorePlayer, scoreOpponent };
+}
+
+type StatsTotals = { wins: number; losses: number; scored: number; sumPlayer: number; sumOpponent: number };
+const roundedAverage = (sum: number, count: number) => (count > 0 ? Math.round(sum / count) : null);
+
+/**
+ * Painel do perfil. A linha do tempo usa as listas (as mais recentes). Os indicadores usam
+ * `totals`, calculados no banco sobre todas as partidas (P2-006); sem `totals`, saem das
+ * próprias listas, como antes.
+ */
+export function buildProfileDashboard(
+  userId: number,
+  localMatches: LocalProfileMatch[],
+  onlineMatches: OnlineProfileMatch[],
+  totals?: { local: StatsTotals; online: StatsTotals },
+) {
   const localTimeline = localMatches.map(match => ({
     id: `local-${match.id}`,
     source: 'ia' as const,
@@ -116,6 +172,25 @@ export function buildProfileDashboard(userId: number, localMatches: LocalProfile
 
   const matches = [...localTimeline, ...onlineTimeline]
     .sort((a, b) => b.playedAt.getTime() - a.playedAt.getTime());
+  if (totals) {
+    const wins = totals.local.wins + totals.online.wins;
+    const losses = totals.local.losses + totals.online.losses;
+    const total = wins + losses;
+    const scored = totals.local.scored + totals.online.scored;
+    return {
+      stats: {
+        wins,
+        losses,
+        total,
+        winRate: total ? Math.round((wins / total) * 100) : 0,
+        onlineMatches: totals.online.wins + totals.online.losses,
+        averageScore: roundedAverage(totals.local.sumPlayer + totals.online.sumPlayer, scored),
+        averageOpponentScore: roundedAverage(totals.local.sumOpponent + totals.online.sumOpponent, scored),
+      },
+      recentMatches: matches.slice(0, 25),
+    };
+  }
+
   const wins = matches.filter(match => match.result === 'win').length;
   const losses = matches.filter(match => match.result === 'lose').length;
   const scored = matches.filter(match => match.scorePlayer !== null && match.scoreOpponent !== null);
@@ -448,22 +523,22 @@ export const localAuthRouter = router({
         characterAvatar: z.string().max(10).optional(),
         durationSeconds: z.number().int().min(0).max(86_400).optional(),
       }).superRefine((value, ctx) => {
-        if (value.scorePlayer === undefined || value.scoreOpponent === undefined) return;
-        const validOutcome = value.result === 'win'
-          ? value.scorePlayer > value.scoreOpponent
-          : value.scorePlayer < value.scoreOpponent;
-        if (!validOutcome) {
-          ctx.addIssue({ code: 'custom', message: 'O resultado deve ser compatível com o placar.', path: ['result'] });
+        // P2-005: texto e números do placar coerentes entre si e com o resultado.
+        const resolved = resolveLocalMatchScore(value);
+        if ('error' in resolved) {
+          ctx.addIssue({ code: 'custom', message: resolved.error, path: ['score'] });
         }
       })
     )
     .mutation(async ({ input, ctx }) => {
+      const resolved = resolveLocalMatchScore(input);
+      if ('error' in resolved) throw new TRPCError({ code: 'BAD_REQUEST', message: resolved.error });
       await db.insertMatch({
         userId: ctx.user.id,
         result: input.result,
         score: input.score,
-        scorePlayer: input.scorePlayer ?? null,
-        scoreOpponent: input.scoreOpponent ?? null,
+        scorePlayer: resolved.scorePlayer,
+        scoreOpponent: resolved.scoreOpponent,
         characterName: input.characterName ?? null,
         characterAvatar: input.characterAvatar ?? null,
         durationSeconds: input.durationSeconds ?? null,
@@ -481,21 +556,18 @@ export const localAuthRouter = router({
       })
     )
     .query(async ({ input, ctx }) => {
-      const matchList = await db.getMatchHistory(ctx.user.id, input.period);
+      // A lista mostra as 200 mais recentes; os totais contam todas as partidas do período (P2-006).
+      const [matchList, totals] = await Promise.all([
+        db.getMatchHistory(ctx.user.id, input.period),
+        db.getMatchTotals(ctx.user.id, input.period),
+      ]);
 
-      const wins = matchList.filter(m => m.result === 'win').length;
-      const losses = matchList.filter(m => m.result === 'lose').length;
-      const total = matchList.length;
+      const wins = totals.wins;
+      const losses = totals.losses;
+      const total = wins + losses;
       const winRate = total > 0 ? Math.round((wins / total) * 100) : 0;
-
-      // Sugestão 5: Calculate average scores from integer fields
-      const matchesWithScores = matchList.filter(m => m.scorePlayer !== null && m.scoreOpponent !== null);
-      const avgScorePlayer = matchesWithScores.length > 0
-        ? Math.round(matchesWithScores.reduce((s, m) => s + (m.scorePlayer ?? 0), 0) / matchesWithScores.length)
-        : null;
-      const avgScoreOpponent = matchesWithScores.length > 0
-        ? Math.round(matchesWithScores.reduce((s, m) => s + (m.scoreOpponent ?? 0), 0) / matchesWithScores.length)
-        : null;
+      const avgScorePlayer = roundedAverage(totals.sumPlayer, totals.scored);
+      const avgScoreOpponent = roundedAverage(totals.sumOpponent, totals.scored);
 
       return {
         matches: matchList,
@@ -524,12 +596,14 @@ export const localAuthRouter = router({
 
   /** Perfil completo com indicadores persistidos e linha do tempo de partidas. */
   profileDashboard: protectedProcedure.query(async ({ ctx }) => {
-    const [localMatches, onlineMatches, championTournaments] = await Promise.all([
+    const [localMatches, onlineMatches, championTournaments, localTotals, onlineTotals] = await Promise.all([
       db.getMatchHistory(ctx.user.id, 'all'),
       db.getOnlineMatchHistory(ctx.user.id, 100),
       db.getChampionTournamentHistory(ctx.user.id),
+      db.getMatchTotals(ctx.user.id, 'all'),
+      db.getOnlineMatchTotals(ctx.user.id),
     ]);
-    const dashboard = buildProfileDashboard(ctx.user.id, localMatches, onlineMatches);
+    const dashboard = buildProfileDashboard(ctx.user.id, localMatches, onlineMatches, { local: localTotals, online: onlineTotals });
     return {
       profile: {
         id: ctx.user.id,
