@@ -473,6 +473,20 @@ export function canJoinPrivateRoom(isPrivate: boolean, privateInviteeId: number 
   return !isPrivate || privateInviteeId === userId;
 }
 
+/**
+ * P1-005: quem pode ver uma partida de fora (listar ao vivo e assistir). Sala pública: qualquer um, como antes.
+ * Sala particular (convite de amigo, mesa presencial, confronto de campeonato): só quem é dela, isto é, o
+ * anfitrião, o convidado e quem ocupa o lugar de convidado.
+ */
+export function canWatchRoom(
+  room: Pick<RoomData, "isPrivate" | "hostUserId" | "guestUserId" | "privateInviteeId">,
+  userId: number | null | undefined,
+): boolean {
+  if (!room.isPrivate) return true;
+  if (!userId) return false;
+  return room.hostUserId === userId || room.guestUserId === userId || room.privateInviteeId === userId;
+}
+
 let RECONNECT_GRACE_MS = 30_000; // 30 seconds grace period
 let WALKOVER_RETRY_MS = 5_000; // nova tentativa do W.O. quando o fim não pôde ser gravado
 /** Só para testes: encurta o prazo de reconexão e a nova tentativa do W.O. `null` volta ao normal. */
@@ -560,7 +574,32 @@ function getTurnDeadline(state: GameState | TeamGameState): Date | null {
   return new Date(state.turnStartedAt + state.turnTimeoutMs);
 }
 
-function roomFromSnapshot(snapshot: NonNullable<Awaited<ReturnType<typeof getActiveOnlineGameByRoom>>>): RoomData {
+/** Privacidade de uma sala para quem assiste e lista partidas. */
+export type RoomPrivacy = Pick<RoomData, "isPrivate" | "privateInviteeId">;
+
+/** Sem a linha da sala no banco não se sabe se ela é particular: trata como particular (ninguém de fora assiste). */
+export const UNKNOWN_ROOM_PRIVACY: RoomPrivacy = Object.freeze({ isPrivate: true, privateInviteeId: null });
+
+/**
+ * P1-038-01: a privacidade vem da linha autoritativa da sala (`onlineRooms`), gravada quando a sala foi
+ * criada. Se a linha não existe ou o banco não responde, a sala volta como particular.
+ */
+export async function loadRoomPrivacy(roomCode: string): Promise<RoomPrivacy> {
+  try {
+    const [stored] = await (await db()).select({ isPrivate: onlineRooms.isPrivate, privateInviteeId: onlineRooms.privateInviteeId })
+      .from(onlineRooms).where(eq(onlineRooms.code, roomCode)).limit(1);
+    if (!stored) return { ...UNKNOWN_ROOM_PRIVACY };
+    return { isPrivate: Boolean(stored.isPrivate), privateInviteeId: stored.privateInviteeId ?? null };
+  } catch (error) {
+    console.warn("[Socket] privacidade da sala indisponível; tratada como particular:", roomCode, error);
+    return { ...UNKNOWN_ROOM_PRIVACY };
+  }
+}
+
+function roomFromSnapshot(
+  snapshot: NonNullable<Awaited<ReturnType<typeof getActiveOnlineGameByRoom>>>,
+  privacy: RoomPrivacy = UNKNOWN_ROOM_PRIVACY,
+): RoomData {
   const state = JSON.parse(snapshot.stateJson) as GameState;
   return {
     code: snapshot.roomCode,
@@ -573,8 +612,10 @@ function roomFromSnapshot(snapshot: NonNullable<Awaited<ReturnType<typeof getAct
     mode: "1v1",
     stakeTier: "amistoso",
     region: "BR",
-    isPrivate: false,
-    privateInviteeId: null,
+    // P1-038-01: antes vinha sempre como pública (isPrivate: false), e a sala particular recuperada
+    // de outra instância ou depois de um reinício passava a ser listada e assistida por qualquer um.
+    isPrivate: privacy.isPrivate,
+    privateInviteeId: privacy.privateInviteeId,
     state,
     playerMap: { p1: "", p2: "" },
     userMap: { p1: snapshot.player1Id, p2: snapshot.player2Id },
@@ -2109,6 +2150,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on("spectate", (data: { code: string }, cb) => {
       const room = rooms.get(String(data?.code ?? "").toUpperCase());
       if (!room) return cb?.({ error: "Sala não encontrada" });
+      // P1-005: a sala particular só é vista por quem é dela; para os demais, a mesma resposta de sala inexistente.
+      if (!canWatchRoom(room, socketToUser.get(socket.id)?.userId)) return cb?.({ error: "Sala não encontrada" });
       room.spectators.add(socket.id);
       socket.join(room.code);
       if (room.state) {
@@ -2163,8 +2206,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
     // ── List live rooms (partidas em andamento para espectadores) ──
     socket.on("list_live_rooms", (_data, cb) => {
+      const viewerId = socketToUser.get(socket.id)?.userId;
       const liveRooms = Array.from(rooms.values())
         .filter(r => r.state !== null && r.guestSocket) // partidas em andamento
+        .filter(r => canWatchRoom(r, viewerId)) // P1-005: sala particular só para quem é dela
         .map(r => ({
           code: r.code,
           hostName: r.hostName,
@@ -2615,8 +2660,15 @@ export function initSocketServer(httpServer: HttpServer): Server {
             adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
             restoredFromSnapshot = true;
           } else {
-            room = roomFromSnapshot(snapshot);
-            rooms.set(roomCode, room);
+            const privacy = await loadRoomPrivacy(roomCode);
+            const hydratedMeanwhile = rooms.get(roomCode);
+            if (hydratedMeanwhile) {
+              room = hydratedMeanwhile;
+              adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
+            } else {
+              room = roomFromSnapshot(snapshot, privacy);
+              rooms.set(roomCode, room);
+            }
             restoredFromSnapshot = true;
           }
         }
@@ -2767,9 +2819,11 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
       let room = rooms.get(snapshot.roomCode);
       if (!room) {
+        const privacy = await loadRoomPrivacy(snapshot.roomCode);
         const alreadyHydrated = rooms.get(snapshot.roomCode);
-        room = alreadyHydrated ?? roomFromSnapshot(snapshot);
+        room = alreadyHydrated ?? roomFromSnapshot(snapshot, privacy);
         if (!alreadyHydrated) rooms.set(snapshot.roomCode, room);
+        else adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
       } else {
         adoptSnapshot(room, { state: JSON.parse(snapshot.stateJson) as GameState, version: snapshot.version });
       }
