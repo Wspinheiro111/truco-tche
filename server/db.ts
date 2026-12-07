@@ -4,6 +4,7 @@ import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
+import { brToday } from './sponsorRules';
 
 import mysql from 'mysql2/promise';
 
@@ -1488,37 +1489,130 @@ export async function insertMatch(data: InsertMatch) {
   await db.insert(matches).values({ ...data, scorePlayer, scoreOpponent });
 }
 
-export async function getMatchHistory(userId: number, period: 'day' | 'week' | 'month' | 'year' | 'all') {
-  const db = await getDb();
-  if (!db) return [];
+export type MatchPeriod = 'day' | 'week' | 'month' | 'year' | 'all';
 
-  const now = new Date();
-  let since: Date | null = null;
-
-  if (period === 'day') {
-    since = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  } else if (period === 'week') {
-    const day = now.getDay();
-    since = new Date(now);
-    since.setDate(now.getDate() - day);
+/** Início do período do histórico (hora local do servidor, como sempre foi); `all` não tem início. */
+export function matchPeriodStart(period: MatchPeriod, now: Date = new Date()): Date | null {
+  if (period === 'day') return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  if (period === 'week') {
+    const since = new Date(now);
+    since.setDate(now.getDate() - now.getDay());
     since.setHours(0, 0, 0, 0);
-  } else if (period === 'month') {
-    since = new Date(now.getFullYear(), now.getMonth(), 1);
-  } else if (period === 'year') {
-    since = new Date(now.getFullYear(), 0, 1);
+    return since;
   }
+  if (period === 'month') return new Date(now.getFullYear(), now.getMonth(), 1);
+  if (period === 'year') return new Date(now.getFullYear(), 0, 1);
+  return null;
+}
 
+type MatchReader = Pick<NonNullable<Awaited<ReturnType<typeof getDb>>>, "select">;
+
+function localMatchConditions(userId: number, since: Date | null) {
   const conditions = [eq(matches.userId, userId)];
   if (since) conditions.push(gte(matches.playedAt, since));
+  return and(...conditions);
+}
 
-  const result = await db
+function selectMatchList(reader: MatchReader, userId: number, since: Date | null) {
+  return reader
     .select()
     .from(matches)
-    .where(and(...conditions))
+    .where(localMatchConditions(userId, since))
     .orderBy(desc(matches.playedAt))
     .limit(200);
+}
 
-  return result;
+/** Lista do histórico: as 200 partidas mais recentes do período (só para mostrar). */
+export async function getMatchHistory(userId: number, period: MatchPeriod) {
+  const db = await getDb();
+  if (!db) return [];
+  return selectMatchList(db, userId, matchPeriodStart(period));
+}
+
+/**
+ * Totais de um conjunto de partidas, calculados no banco sobre TODAS as linhas (P2-006 da
+ * auditoria geral de 2026-12-07): a lista do histórico é limitada, os totais não.
+ * `scored` conta as partidas com os dois números do placar; as somas são só delas.
+ */
+export type MatchTotals = { wins: number; losses: number; scored: number; sumPlayer: number; sumOpponent: number };
+const EMPTY_TOTALS: MatchTotals = { wins: 0, losses: 0, scored: 0, sumPlayer: 0, sumOpponent: 0 };
+function toTotals(row: Record<string, unknown> | undefined): MatchTotals {
+  if (!row) return { ...EMPTY_TOTALS };
+  const n = (v: unknown) => Number(v ?? 0) || 0;
+  return { wins: n(row.wins), losses: n(row.losses), scored: n(row.scored), sumPlayer: n(row.sumPlayer), sumOpponent: n(row.sumOpponent) };
+}
+
+/** Totais das partidas contra a máquina do período, sem limite de linhas. */
+async function selectMatchTotals(reader: MatchReader, userId: number, since: Date | null): Promise<MatchTotals> {
+  const both = sql`${matches.scorePlayer} IS NOT NULL AND ${matches.scoreOpponent} IS NOT NULL`;
+  const [row] = await reader.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'win' THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${matches.result} = 'lose' THEN 1 ELSE 0 END), 0)`,
+    scored: sql`COALESCE(SUM(CASE WHEN ${both} THEN 1 ELSE 0 END), 0)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scorePlayer} ELSE 0 END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${both} THEN ${matches.scoreOpponent} ELSE 0 END), 0)`,
+  }).from(matches).where(localMatchConditions(userId, since));
+  return toTotals(row as Record<string, unknown>);
+}
+
+export async function getMatchTotals(userId: number, period: MatchPeriod): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  return selectMatchTotals(db, userId, matchPeriodStart(period));
+}
+
+/**
+ * Histórico com lista e totais do MESMO período (P3-033-02 do parecer do GPT): o início do
+ * período é calculado uma vez só, e as duas consultas correm na mesma transação de leitura
+ * (InnoDB, REPEATABLE READ: as duas leem a mesma foto do banco). Na virada do dia, semana,
+ * mês ou ano, ou com uma partida gravada no meio, lista e totais não divergem.
+ */
+export async function getMatchHistoryWithTotals(
+  userId: number,
+  period: MatchPeriod,
+  now: Date = new Date(),
+  opts: SnapshotReadOptions = {},
+) {
+  const db = await getDb();
+  if (!db) return { matches: [] as Awaited<ReturnType<typeof selectMatchList>>, totals: { ...EMPTY_TOTALS }, since: null as Date | null };
+  const since = matchPeriodStart(period, now);
+  return db.transaction(async tx => {
+    const list = await selectMatchList(tx, userId, since);
+    await opts.betweenReads?.();
+    const totals = await selectMatchTotals(tx, userId, since);
+    return { matches: list, totals, since };
+  }, SNAPSHOT_READ);
+}
+
+/**
+ * Leitura consistente (P3-033-02 e P3-033-03 do parecer do GPT): REPEATABLE READ explícito,
+ * sem depender da configuração do servidor, e a foto do banco tirada no início da transação
+ * (WITH CONSISTENT SNAPSHOT). Uma partida gravada no meio das consultas não aparece em
+ * nenhuma delas.
+ */
+const SNAPSHOT_READ = { isolationLevel: "repeatable read", withConsistentSnapshot: true } as const;
+
+/** Só para testes: roda entre a primeira e as demais consultas, dentro da transação. */
+export type SnapshotReadOptions = { betweenReads?: () => Promise<void> };
+
+/** Totais de todas as partidas online do usuário (como jogador 1 ou 2), sem limite de linhas. */
+export async function getOnlineMatchTotals(userId: number): Promise<MatchTotals> {
+  const db = await getDb();
+  if (!db) return { ...EMPTY_TOTALS };
+  return selectOnlineTotals(db, userId);
+}
+
+async function selectOnlineTotals(reader: MatchReader, userId: number): Promise<MatchTotals> {
+  const isP1 = sql`${onlineMatches.player1Id} = ${userId}`;
+  const [row] = await reader.select({
+    wins: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 1 ELSE 0 END), 0)`,
+    losses: sql`COALESCE(SUM(CASE WHEN ${onlineMatches.winnerId} = ${userId} THEN 0 ELSE 1 END), 0)`,
+    scored: sql`COUNT(*)`,
+    sumPlayer: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP1} ELSE ${onlineMatches.scoreP2} END), 0)`,
+    sumOpponent: sql`COALESCE(SUM(CASE WHEN ${isP1} THEN ${onlineMatches.scoreP2} ELSE ${onlineMatches.scoreP1} END), 0)`,
+  }).from(onlineMatches)
+    .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)));
+  return toTotals(row as Record<string, unknown>);
 }
 
 // ── Online Match History ──
@@ -1528,13 +1622,40 @@ export async function getMatchHistory(userId: number, period: 'day' | 'week' | '
 export async function getOnlineMatchHistory(userId: number, limit = 30) {
   const db = await getDb();
   if (!db) return [];
-  const result = await db
+  return selectOnlineList(db, userId, limit);
+}
+
+function selectOnlineList(reader: MatchReader, userId: number, limit: number) {
+  return reader
     .select()
     .from(onlineMatches)
     .where(or(eq(onlineMatches.player1Id, userId), eq(onlineMatches.player2Id, userId)))
     .orderBy(desc(onlineMatches.playedAt))
     .limit(limit);
-  return result;
+}
+
+/**
+ * Perfil: linha do tempo (listas) e indicadores (totais) lidos na mesma foto do banco
+ * (P3-033-03 do parecer do GPT), com a mesma leitura consistente do histórico.
+ */
+export async function getProfileMatchSnapshot(userId: number, opts: SnapshotReadOptions = {}) {
+  const db = await getDb();
+  if (!db) {
+    return {
+      localMatches: [] as Awaited<ReturnType<typeof selectMatchList>>,
+      onlineMatches: [] as Awaited<ReturnType<typeof selectOnlineList>>,
+      localTotals: { ...EMPTY_TOTALS },
+      onlineTotals: { ...EMPTY_TOTALS },
+    };
+  }
+  return db.transaction(async tx => {
+    const localMatches = await selectMatchList(tx, userId, null);
+    await opts.betweenReads?.();
+    const onlineList = await selectOnlineList(tx, userId, 100);
+    const localTotals = await selectMatchTotals(tx, userId, null);
+    const onlineTotals = await selectOnlineTotals(tx, userId);
+    return { localMatches, onlineMatches: onlineList, localTotals, onlineTotals };
+  }, SNAPSHOT_READ);
 }
 
 // ── Active online game snapshots ─────────────────────────────────────────────
@@ -1619,23 +1740,75 @@ export function executedRows<T = Record<string, unknown>>(result: unknown): T[] 
   );
 }
 
+/** Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking vazio. */
+function rankingDbUnavailable(): never[] {
+  // Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
+  if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
+    throw new Error("Não foi possível carregar o ranking agora.");
+  }
+  return [];
+}
+
+/** Filtros de estado e cidade (Sugestão 9: cidade sem diferenciar maiúsculas). */
+function rankingFilters(filters?: { state?: string; city?: string }) {
+  let where = sql``;
+  if (filters?.state) where = sql`${where} AND u.state = ${filters.state}`;
+  if (filters?.city) where = sql`${where} AND LOWER(u.city) = LOWER(${filters.city.trim()})`;
+  return where;
+}
+
 /**
- * Sugestão 6: Ranking global inclui todos os usuários (local + OAuth).
- * Sugestão 9: Filtro de cidade usa LOWER() para comparação case-insensitive.
+ * Ranking global oficial (decisão do Will em 2026-12-07, P1-001 da auditoria geral): conta
+ * só as partidas online que o próprio servidor gravou ao fim da partida (`onlineMatches`,
+ * hoje as de 1×1, inclusive campeonatos online e W.O.). Resultados enviados pelo navegador
+ * não entram aqui; eles ficam no ranking contra a máquina (`getMachineRanking`).
+ * Mesmas colunas e mesma ordem de antes: vitórias, depois % de vitórias. Empate nos dois
+ * critérios: menor id primeiro, só para a ordem não mudar entre consultas (P3-035-01); não é
+ * uma regra esportiva de desempate.
  */
 export async function getRanking(filters?: { state?: string; city?: string }) {
   const db = await getDb();
-  if (!db) {
-    // Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking
-    // vazio. Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
-    if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
-      throw new Error("Não foi possível carregar o ranking agora.");
-    }
-    return [];
-  }
+  if (!db) return rankingDbUnavailable();
 
   try {
-    let rawSql = sql`
+    const rawSql = sql`
+      SELECT
+        u.id, u.name, u.state, u.city,
+        SUM(CASE WHEN om.winnerId = u.id THEN 1 ELSE 0 END) as wins,
+        SUM(CASE WHEN om.winnerId = u.id THEN 0 ELSE 1 END) as losses,
+        COUNT(om.id) as total,
+        ROUND(SUM(CASE WHEN om.winnerId = u.id THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(om.id), 0), 0) as winRate,
+        AVG(CASE WHEN om.player1Id = u.id THEN om.scoreP1 ELSE om.scoreP2 END) as avgScorePlayer,
+        AVG(CASE WHEN om.player1Id = u.id THEN om.scoreP2 ELSE om.scoreP1 END) as avgScoreOpponent
+      FROM users u
+      JOIN onlineMatches om ON (om.player1Id = u.id OR om.player2Id = u.id)
+      WHERE u.name IS NOT NULL ${rankingFilters(filters)}
+      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC, u.id ASC LIMIT 100
+    `;
+    const result = await db.execute(rawSql);
+    return executedRows(result);
+  } catch (error) {
+    // Falha de consulta vira erro para o cliente (que mostra "tentar de novo"),
+    // em vez de uma lista vazia que pareceria "ninguém jogou ainda".
+    console.error('[Database] getRanking error:', error);
+    throw new Error('Não foi possível carregar o ranking agora.');
+  }
+}
+
+/**
+ * Ranking contra a máquina (antigo ranking global): partidas locais contra o Gauchão e
+ * os outros personagens, cujo resultado é informado pelo navegador (`localAuth.saveMatch`).
+ * Não é verificado pelo servidor e por isso fica separado do ranking oficial.
+ * Sugestão 6: inclui todos os usuários (local + OAuth).
+ */
+export async function getMachineRanking(filters?: { state?: string; city?: string }) {
+  const db = await getDb();
+  if (!db) return rankingDbUnavailable();
+
+  try {
+    // COUNT(m.id) e não COUNT(*): com o LEFT JOIN, quem não tem partidas gera uma linha
+    // com m.* nulo, que COUNT(*) contaria como 1 partida (e o HAVING deixaria passar).
+    const rawSql = sql`
       SELECT 
         u.id, u.name, u.state, u.city,
         COUNT(CASE WHEN m.result = 'win' THEN 1 END) as wins,
@@ -1646,27 +1819,13 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
         AVG(m.scoreOpponent) as avgScoreOpponent
       FROM users u
       LEFT JOIN matches m ON u.id = m.userId
-      WHERE u.name IS NOT NULL
+      WHERE u.name IS NOT NULL ${rankingFilters(filters)}
+      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100
     `;
-    // COUNT(m.id) e não COUNT(*): com o LEFT JOIN, quem não tem partidas gera uma linha
-    // com m.* nulo, que COUNT(*) contaria como 1 partida (e o HAVING deixaria passar).
-
-    if (filters?.state) {
-      rawSql = sql`${rawSql} AND u.state = ${filters.state}`;
-    }
-    // Sugestão 9: comparação case-insensitive para cidade
-    if (filters?.city) {
-      rawSql = sql`${rawSql} AND LOWER(u.city) = LOWER(${filters.city.trim()})`;
-    }
-
-    rawSql = sql`${rawSql} GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100`;
-
     const result = await db.execute(rawSql);
     return executedRows(result);
   } catch (error) {
-    // Falha de consulta vira erro para o cliente (que mostra "tentar de novo"),
-    // em vez de uma lista vazia que pareceria "ninguém jogou ainda".
-    console.error('[Database] getRanking error:', error);
+    console.error('[Database] getMachineRanking error:', error);
     throw new Error('Não foi possível carregar o ranking agora.');
   }
 }
@@ -1868,7 +2027,8 @@ export async function deleteSponsor(id: number) {
 export async function recordSponsorEvent(sponsorId: number, eventType: 'impression' | 'click') {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  // Dia de Brasília, o mesmo da vigência das campanhas (P3-002 da auditoria de 2026-12-07).
+  const today = brToday();
   // Try to increment existing row
   const existing = await db.select().from(sponsorEvents)
     .where(and(
@@ -1927,7 +2087,7 @@ export async function getSponsorDailyMetrics(sponsorId: number, fromDate?: strin
 export async function getTodayImpressions(sponsorId: number): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = brToday(); // dia de Brasília, como em recordSponsorEvent
   const rows = await db.select({ count: sponsorEvents.count })
     .from(sponsorEvents)
     .where(and(
