@@ -4,16 +4,19 @@ import { ENV } from "./env";
 
 /**
  * P1-002 (auditoria geral de 2026-12-07): a rota pede ao armazenamento uma URL assinada com a credencial do
- * servidor. Ela só atende chaves conhecidas:
- *   - imagens do jogo na raiz (avatares, ícone do PWA): públicas;
- *   - mídias de patrocinador (`sponsors/<id>.<ext>`, enviadas pelo administrador): públicas;
- *   - certificado do campeão (`certificates/tournament-<id>-champion.pdf`): só o campeão daquele torneio ou um
- *     administrador, com sessão válida;
- *   - qualquer outra chave: 404, sem consultar o armazenamento.
+ * servidor. Ela só atende chaves conhecidas, cada uma pela sua finalidade (rodada 2, P2-036-02):
+ *   - imagens do jogo na raiz, com o nome que o envio da Manus dá (`<nome>_<8 hex>.<png|jpg|webp>`: avatares,
+ *     ícone do PWA): públicas;
+ *   - mídias de patrocinador (`sponsors/<id>.<imagem ou vídeo>`, enviadas pelo administrador): públicas;
+ *   - certificado do campeão (`certificates/tournament-<id>-champion[-<aleatório>].pdf`): só o campeão daquele
+ *     torneio ou um administrador, com sessão válida;
+ *   - qualquer outra chave (outras pastas, `generated/`, outras extensões): 404, sem consultar o armazenamento.
  */
-const PUBLIC_ROOT_MEDIA = /^[A-Za-z0-9][A-Za-z0-9_-]*\.(png|jpe?g|webp|gif|svg|ico)$/i;
-const SPONSOR_MEDIA = /^sponsors\/[A-Za-z0-9_-]+\.[A-Za-z0-9]{1,10}$/;
-const CHAMPION_CERTIFICATE = /^certificates\/tournament-\d+-champion\.pdf$/;
+const PUBLIC_ROOT_MEDIA = /^[a-z0-9]+(?:-[a-z0-9]+)*_[0-9a-f]{8}\.(?:png|jpe?g|webp)$/;
+/** Formatos aceitos para mídia de patrocinador (o envio do administrador recusa os demais). */
+export const SPONSOR_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] as const;
+const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_MEDIA_EXTENSIONS.join("|")})$`);
+const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;
 
 export type StorageKeyAccess = "public" | "champion_certificate" | "denied";
 
@@ -21,6 +24,22 @@ export function classifyStorageKey(key: string): StorageKeyAccess {
   if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key)) return "public";
   if (CHAMPION_CERTIFICATE.test(key)) return "champion_certificate";
   return "denied";
+}
+
+/** Id do torneio escrito na chave do certificado, ou null se a chave não é de certificado. */
+export function tournamentIdFromCertificateKey(key: string): number | null {
+  const match = CHAMPION_CERTIFICATE.exec(key);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * P1-036-01: o único endereço do certificado que sai para o cliente ou fica gravado é o da rota protegida
+ * (`/manus-storage/<chave>`), que confere a sessão e o campeão. O endereço direto devolvido pelo envio ao
+ * armazenamento nunca é entregue.
+ */
+export function championCertificateLink(key: string | null | undefined): string | null {
+  if (!key || classifyStorageKey(key) !== "champion_certificate") return null;
+  return `/manus-storage/${key}`;
 }
 
 export type StorageProxyDeps = {
@@ -45,11 +64,18 @@ const defaultDeps: StorageProxyDeps = {
     const { onlineTournaments } = await import("../../drizzle/schema");
     const database = await getDb();
     if (!database) return null;
-    const [tournament] = await database.select({
+    // P3-036-03: a chave tem de ser a gravada no torneio cujo id ela traz; duas linhas com a mesma chave não
+    // são resolvidas pela primeira que vier.
+    const tournamentId = tournamentIdFromCertificateKey(key);
+    if (tournamentId === null) return null;
+    const rows = await database.select({
+      id: onlineTournaments.id,
       status: onlineTournaments.status,
       bracketData: onlineTournaments.bracketData,
-    }).from(onlineTournaments).where(eq(onlineTournaments.championCertificateKey, key)).limit(1);
-    if (!tournament || tournament.status !== "completed" || !tournament.bracketData) return null;
+    }).from(onlineTournaments).where(eq(onlineTournaments.championCertificateKey, key)).limit(2);
+    if (rows.length !== 1) return null;
+    const [tournament] = rows;
+    if (tournament.id !== tournamentId || tournament.status !== "completed" || !tournament.bracketData) return null;
     try {
       const bracket = JSON.parse(tournament.bracketData) as { rounds?: Array<Array<{ winnerId?: number | null }>> };
       const winnerId = bracket.rounds?.at(-1)?.[0]?.winnerId;

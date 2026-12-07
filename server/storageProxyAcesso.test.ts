@@ -104,4 +104,56 @@ describe("P1-002: /manus-storage só entrega o que é público ou do próprio do
       expect(res.status, key).toBe(307);
     }
   });
+
+  // Rodada 2 (P2-036-02): o que é público é decidido pela finalidade, não só pela extensão.
+  it("na raiz só passam as imagens com o nome que o envio da Manus dá; outros nomes e formatos: 404", async () => {
+    forgeHits.length = 0;
+    for (const key of ["logo.png", "contrato.svg", "qualquer.ico", "Foto_3A16A879.PNG", "x_3a16a879.gif", "gaucho_3a16a87.png"]) {
+      const res = await get(`/manus-storage/${key}`);
+      expect(res.status, key).toBe(404);
+    }
+    expect(forgeHits).toEqual([]);
+  });
+
+  it("em sponsors/ só passam imagem e vídeo; svg, html, pdf e outros: 404", async () => {
+    forgeHits.length = 0;
+    for (const key of ["sponsors/V1StGXR8_Z5j.svg", "sponsors/V1StGXR8_Z5j.html", "sponsors/V1StGXR8_Z5j.pdf", "sponsors/V1StGXR8_Z5j.bin", "sponsors/x.png"]) {
+      const res = await get(`/manus-storage/${key}`);
+      expect(res.status, key).toBe(404);
+    }
+    expect(forgeHits).toEqual([]);
+  });
+
+  it("certificado com a parte aleatória: protegido do mesmo jeito (sem login 401, campeão 307)", async () => {
+    const key = "certificates/tournament-7-champion-0123456789abcdef0123456789abcdef.pdf";
+    const local: Deps = { ...deps, certificateOwnerId: async k => (k === key ? 42 : null) };
+    vi.resetModules();
+    const { registerStorageProxy } = await import("./_core/storageProxy");
+    const other = express();
+    (registerStorageProxy as (a: express.Express, d?: Deps) => void)(other, local);
+    const server = other.listen(0, "127.0.0.1");
+    await new Promise<void>(resolve => server.once("listening", () => resolve()));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/manus-storage/${key}`;
+    try {
+      expect((await fetch(url, { redirect: "manual" })).status).toBe(401);
+      expect((await fetch(url, { redirect: "manual", headers: { "x-test-user": "outro" } })).status).toBe(403);
+      expect((await fetch(url, { redirect: "manual", headers: { "x-test-user": "campeao" } })).status).toBe(307);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  });
+});
+
+describe("P1-036-01: o endereço do certificado entregue é sempre o da rota protegida", () => {
+  it("championCertificateLink monta /manus-storage/<chave> e recusa o que não é chave de certificado", async () => {
+    const { championCertificateLink, tournamentIdFromCertificateKey } = await import("./_core/storageProxy");
+    const key = "certificates/tournament-12-champion-0123456789abcdef0123456789abcdef.pdf";
+    expect(championCertificateLink(key)).toBe(`/manus-storage/${key}`);
+    expect(championCertificateLink("certificates/tournament-12-champion.pdf")).toBe("/manus-storage/certificates/tournament-12-champion.pdf");
+    expect(championCertificateLink("https://bucket.example/certificates/tournament-12-champion.pdf")).toBeNull();
+    expect(championCertificateLink("sponsors/V1StGXR8_Z5j.png")).toBeNull();
+    expect(championCertificateLink(null)).toBeNull();
+    expect(tournamentIdFromCertificateKey(key)).toBe(12);
+    expect(tournamentIdFromCertificateKey("sponsors/x.png")).toBeNull();
+  });
 });

@@ -90,4 +90,55 @@ describe.skipIf(!mysqlTestUrl)("P1-002: certificado do campeão com sessão e ba
     const res = await fetch(`${base}/manus-storage/${key()}`, { redirect: "manual", headers: { cookie } });
     expect(res.status).toBe(401);
   });
+
+  // Rodada 2 (P1-036-01 e P3-036-03).
+  const extraTournaments: number[] = [];
+  async function insertTournament(name: string, championId: number, certKey: string, certUrl: string) {
+    const bracket = { rounds: [[{ p1Id: championId, p2Id: ids.admin, winnerId: championId }]] };
+    const [res] = await h.state.conn.execute(
+      "INSERT INTO onlineTournaments (creatorId, name, maxPlayers, status, bracketData, totalRounds, currentRound, completedAt, championCertificateKey, championCertificateUrl) VALUES (?, ?, 2, 'completed', ?, 1, 1, NOW(), ?, ?)",
+      [ids.admin, name, JSON.stringify(bracket), certKey, certUrl],
+    );
+    const id = (res as { insertId: number }).insertId;
+    extraTournaments.push(id);
+    return id;
+  }
+  afterAll(async () => {
+    for (const id of extraTournaments) await h.state.conn.execute("DELETE FROM onlineTournaments WHERE id = ?", [id]);
+  });
+
+  it("P3-036-03: chave que traz o id de OUTRO torneio não vale para o campeão da linha que a gravou", async () => {
+    // A linha deste torneio (campeão: "outro") gravou uma chave com o id de um torneio que não existe.
+    const strayKey = `certificates/tournament-${tournamentId + 1_000_000}-champion.pdf`;
+    await insertTournament("Taça chave trocada", ids.other, strayKey, `/manus-storage/${strayKey}`);
+    const res = await fetch(`${base}/manus-storage/${strayKey}`, { redirect: "manual", headers: { cookie: await cookieOf(ids.other) } });
+    expect(res.status).toBe(403);
+  });
+
+  it("P3-036-03: a mesma chave gravada em dois torneios não é resolvida pela primeira linha", async () => {
+    const sharedKey = key();
+    await insertTournament("Taça duplicada", ids.other, sharedKey, `/manus-storage/${sharedKey}`);
+    const duplicateId = extraTournaments.at(-1)!;
+    try {
+      for (const id of [ids.champion, ids.other]) {
+        const res = await fetch(`${base}/manus-storage/${sharedKey}`, { redirect: "manual", headers: { cookie: await cookieOf(id) } });
+        expect(res.status, String(id)).toBe(403);
+      }
+    } finally {
+      await h.state.conn.execute("UPDATE onlineTournaments SET championCertificateKey = NULL WHERE id = ?", [duplicateId]);
+    }
+  });
+
+  it("P1-036-01: linha antiga com o endereço direto do armazenamento gravado: o perfil entrega só a rota protegida", async () => {
+    const legacyKey = `certificates/tournament-${tournamentId}-champion.pdf`;
+    await h.state.conn.execute("UPDATE onlineTournaments SET championCertificateUrl = ? WHERE id = ?", ["https://bucket.example/public/certificates/direct.pdf", tournamentId]);
+    try {
+      const history = await db.getChampionTournamentHistory(ids.champion);
+      const mine = history.find(t => t.id === tournamentId);
+      expect(mine?.certificateUrl).toBe(`/manus-storage/${legacyKey}`);
+      expect(JSON.stringify(history)).not.toContain("bucket.example");
+    } finally {
+      await h.state.conn.execute("UPDATE onlineTournaments SET championCertificateUrl = ? WHERE id = ?", [`/manus-storage/${key()}`, tournamentId]);
+    }
+  });
 });
