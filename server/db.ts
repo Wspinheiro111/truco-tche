@@ -1616,23 +1616,73 @@ export function executedRows<T = Record<string, unknown>>(result: unknown): T[] 
   );
 }
 
+/** Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking vazio. */
+function rankingDbUnavailable(): never[] {
+  // Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
+  if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
+    throw new Error("Não foi possível carregar o ranking agora.");
+  }
+  return [];
+}
+
+/** Filtros de estado e cidade (Sugestão 9: cidade sem diferenciar maiúsculas). */
+function rankingFilters(filters?: { state?: string; city?: string }) {
+  let where = sql``;
+  if (filters?.state) where = sql`${where} AND u.state = ${filters.state}`;
+  if (filters?.city) where = sql`${where} AND LOWER(u.city) = LOWER(${filters.city.trim()})`;
+  return where;
+}
+
 /**
- * Sugestão 6: Ranking global inclui todos os usuários (local + OAuth).
- * Sugestão 9: Filtro de cidade usa LOWER() para comparação case-insensitive.
+ * Ranking global oficial (decisão do Will em 2026-12-07, P1-001 da auditoria geral): conta
+ * só as partidas online que o próprio servidor gravou ao fim da partida (`onlineMatches`,
+ * hoje as de 1×1, inclusive campeonatos online e W.O.). Resultados enviados pelo navegador
+ * não entram aqui; eles ficam no ranking contra a máquina (`getMachineRanking`).
+ * Mesmas colunas e mesma ordem de antes: vitórias, depois % de vitórias.
  */
 export async function getRanking(filters?: { state?: string; city?: string }) {
   const db = await getDb();
-  if (!db) {
-    // Banco configurado, mas a conexão não abriu: é indisponibilidade, não um ranking
-    // vazio. Sem DATABASE_URL (ferramentas locais) ou dentro dos testes, segue vazio.
-    if (process.env.DATABASE_URL && !process.env.VITEST && process.env.NODE_ENV !== "test") {
-      throw new Error("Não foi possível carregar o ranking agora.");
-    }
-    return [];
-  }
+  if (!db) return rankingDbUnavailable();
 
   try {
-    let rawSql = sql`
+    const rawSql = sql`
+      SELECT
+        u.id, u.name, u.state, u.city,
+        SUM(CASE WHEN om.winnerId = u.id THEN 1 ELSE 0 END) as wins,
+        SUM(CASE WHEN om.winnerId = u.id THEN 0 ELSE 1 END) as losses,
+        COUNT(om.id) as total,
+        ROUND(SUM(CASE WHEN om.winnerId = u.id THEN 1 ELSE 0 END) * 100.0 / NULLIF(COUNT(om.id), 0), 0) as winRate,
+        AVG(CASE WHEN om.player1Id = u.id THEN om.scoreP1 ELSE om.scoreP2 END) as avgScorePlayer,
+        AVG(CASE WHEN om.player1Id = u.id THEN om.scoreP2 ELSE om.scoreP1 END) as avgScoreOpponent
+      FROM users u
+      JOIN onlineMatches om ON (om.player1Id = u.id OR om.player2Id = u.id)
+      WHERE u.name IS NOT NULL ${rankingFilters(filters)}
+      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100
+    `;
+    const result = await db.execute(rawSql);
+    return executedRows(result);
+  } catch (error) {
+    // Falha de consulta vira erro para o cliente (que mostra "tentar de novo"),
+    // em vez de uma lista vazia que pareceria "ninguém jogou ainda".
+    console.error('[Database] getRanking error:', error);
+    throw new Error('Não foi possível carregar o ranking agora.');
+  }
+}
+
+/**
+ * Ranking contra a máquina (antigo ranking global): partidas locais contra o Gauchão e
+ * os outros personagens, cujo resultado é informado pelo navegador (`localAuth.saveMatch`).
+ * Não é verificado pelo servidor e por isso fica separado do ranking oficial.
+ * Sugestão 6: inclui todos os usuários (local + OAuth).
+ */
+export async function getMachineRanking(filters?: { state?: string; city?: string }) {
+  const db = await getDb();
+  if (!db) return rankingDbUnavailable();
+
+  try {
+    // COUNT(m.id) e não COUNT(*): com o LEFT JOIN, quem não tem partidas gera uma linha
+    // com m.* nulo, que COUNT(*) contaria como 1 partida (e o HAVING deixaria passar).
+    const rawSql = sql`
       SELECT 
         u.id, u.name, u.state, u.city,
         COUNT(CASE WHEN m.result = 'win' THEN 1 END) as wins,
@@ -1643,27 +1693,13 @@ export async function getRanking(filters?: { state?: string; city?: string }) {
         AVG(m.scoreOpponent) as avgScoreOpponent
       FROM users u
       LEFT JOIN matches m ON u.id = m.userId
-      WHERE u.name IS NOT NULL
+      WHERE u.name IS NOT NULL ${rankingFilters(filters)}
+      GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100
     `;
-    // COUNT(m.id) e não COUNT(*): com o LEFT JOIN, quem não tem partidas gera uma linha
-    // com m.* nulo, que COUNT(*) contaria como 1 partida (e o HAVING deixaria passar).
-
-    if (filters?.state) {
-      rawSql = sql`${rawSql} AND u.state = ${filters.state}`;
-    }
-    // Sugestão 9: comparação case-insensitive para cidade
-    if (filters?.city) {
-      rawSql = sql`${rawSql} AND LOWER(u.city) = LOWER(${filters.city.trim()})`;
-    }
-
-    rawSql = sql`${rawSql} GROUP BY u.id HAVING total > 0 ORDER BY wins DESC, winRate DESC LIMIT 100`;
-
     const result = await db.execute(rawSql);
     return executedRows(result);
   } catch (error) {
-    // Falha de consulta vira erro para o cliente (que mostra "tentar de novo"),
-    // em vez de uma lista vazia que pareceria "ninguém jogou ainda".
-    console.error('[Database] getRanking error:', error);
+    console.error('[Database] getMachineRanking error:', error);
     throw new Error('Não foi possível carregar o ranking agora.');
   }
 }

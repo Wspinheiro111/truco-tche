@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { getRanking } from "./db";
+import { getMachineRanking, getRanking } from "./db";
 
 // O ranking distingue "banco indisponível" de "ninguém no filtro": com DATABASE_URL
 // configurada e o pool sem abrir, a consulta falha com uma mensagem para o jogador,
@@ -22,6 +22,10 @@ describe("getRanking sem conexão com o banco", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = "isto-nao-e-uma-url"; // createPool falha ao ler a URL
     await expect(getRanking({ state: "RS" })).rejects.toThrow(
+      "Não foi possível carregar o ranking agora."
+    );
+    // O ranking contra a máquina (P1-001) segue a mesma regra.
+    await expect(getMachineRanking({ state: "RS" })).rejects.toThrow(
       "Não foi possível carregar o ranking agora."
     );
   });

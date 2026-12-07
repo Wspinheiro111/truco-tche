@@ -1,5 +1,6 @@
 /**
- * Teste de integração do ranking contra um MySQL de verdade.
+ * Teste de integração do ranking contra a máquina (antigo ranking global) num MySQL de verdade.
+ * Desde a auditoria de 2026-12-07 (P1-001) o ranking oficial é o online: ver rankingOnline.mysql.test.ts.
  * Roda só quando MYSQL_IT_DATABASE_URL aponta para um MySQL local (127.0.0.1 ou
  * localhost); sem isso, a suíte é pulada e aparece como "skipped". Nunca use o
  * banco de produção: o teste grava e apaga jogadores.
@@ -15,7 +16,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import mysql from "mysql2/promise";
-import { getRanking } from "./db";
+import { getMachineRanking } from "./db";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 const url =
@@ -25,7 +26,7 @@ const url =
 const TAG = `rk-test-${Date.now()}`;
 const CITY = 'Vila "A" & Centro';
 
-describe.skipIf(!url)("getRanking (MySQL real)", () => {
+describe.skipIf(!url)("getMachineRanking: ranking contra a máquina (MySQL real)", () => {
   let conn: mysql.Connection;
   const ids: Record<string, number> = {};
 
@@ -98,7 +99,7 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
   });
 
   it("conta só partidas reais: sem partidas fica fora, 1 derrota = 1 jogo, 2V/1D = 3 jogos e 67%", async () => {
-    const rows = (await getRanking({ state: "ZZ" })) as any[];
+    const rows = (await getMachineRanking({ state: "ZZ" })) as any[];
     const byName = Object.fromEntries(rows.map(r => [r.name, r]));
     expect(byName["Sem Partidas"]).toBeUndefined();
     expect(Number(byName["Uma Derrota"].total)).toBe(1);
@@ -115,21 +116,21 @@ describe.skipIf(!url)("getRanking (MySQL real)", () => {
   });
 
   it("filtra por estado", async () => {
-    const zy = (await getRanking({ state: "ZY" })) as any[];
+    const zy = (await getMachineRanking({ state: "ZY" })) as any[];
     expect(zy.map(r => r.name)).toEqual(["Outra Cidade"]);
   });
 
   it("filtra por cidade com aspas e & (sem diferenciar maiúsculas)", async () => {
-    const rows = (await getRanking({
+    const rows = (await getMachineRanking({
       state: "ZZ",
       city: '  vila "a" & centro ',
     })) as any[];
     expect(rows.map(r => r.name).sort()).toEqual(["Duas e Uma", "Uma Derrota"]);
-    const none = (await getRanking({ state: "ZY", city: CITY })) as any[];
+    const none = (await getMachineRanking({ state: "ZY", city: CITY })) as any[];
     expect(none).toEqual([]);
   });
 
   it("filtro sem ninguém devolve lista vazia", async () => {
-    expect(await getRanking({ state: "ZX" })).toEqual([]);
+    expect(await getMachineRanking({ state: "ZX" })).toEqual([]);
   });
 });
