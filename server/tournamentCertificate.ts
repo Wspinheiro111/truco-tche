@@ -1,5 +1,7 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
+import { randomBytes } from "node:crypto";
 import { storagePut } from "./storage";
+import { championCertificateLink } from "./_core/storageProxy";
 
 type ChampionCertificateInput = {
   tournamentId: number;
@@ -81,6 +83,11 @@ export async function buildChampionCertificatePdf(input: ChampionCertificateInpu
 
 export async function createChampionCertificate(input: ChampionCertificateInput) {
   const bytes = await buildChampionCertificatePdf(input);
-  const key = `certificates/tournament-${input.tournamentId}-champion.pdf`;
-  return storagePut(key, bytes, "application/pdf");
+  // P1-036-01: a chave leva uma parte aleatória (não dá para adivinhar o objeto no armazenamento) e o endereço
+  // devolvido é o da rota protegida, nunca o endereço direto que o envio ao armazenamento devolve.
+  const key = `certificates/tournament-${input.tournamentId}-champion-${randomBytes(16).toString("hex")}.pdf`;
+  const stored = await storagePut(key, bytes, "application/pdf");
+  const url = championCertificateLink(stored.key);
+  if (!url) throw new Error(`Chave de certificado inesperada: ${stored.key}`);
+  return { key: stored.key, url };
 }

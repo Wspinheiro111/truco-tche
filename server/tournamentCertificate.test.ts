@@ -2,10 +2,11 @@ import { PDFDocument } from "pdf-lib";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("./storage", () => ({
-  storagePut: vi.fn().mockResolvedValue({
-    key: "certificates/tournament-42-champion.pdf",
-    url: "https://storage.example/certificates/tournament-42-champion.pdf",
-  }),
+  // O envio devolve o endereço direto do armazenamento; ele nunca pode sair de createChampionCertificate.
+  storagePut: vi.fn().mockImplementation(async (key: string) => ({
+    key,
+    url: `https://storage.example/${key}`,
+  })),
 }));
 
 import { buildChampionCertificatePdf, createChampionCertificate } from "./tournamentCertificate";
@@ -25,7 +26,7 @@ describe("champion tournament certificate", () => {
     expect(pdf.getTitle()).toContain("Copa do Pago");
   });
 
-  it("stores the champion certificate with a stable tournament key", async () => {
+  it("stores the champion certificate under the tournament key with an unguessable part, and returns only the protected link", async () => {
     const saved = await createChampionCertificate({
       tournamentId: 42,
       tournamentName: "Copa do Pago",
@@ -33,10 +34,13 @@ describe("champion tournament certificate", () => {
       completedAt: new Date("2026-08-16T12:00:00.000Z"),
     });
     expect(storagePut).toHaveBeenCalledWith(
-      "certificates/tournament-42-champion.pdf",
+      expect.stringMatching(/^certificates\/tournament-42-champion-[0-9a-f]{32}\.pdf$/),
       expect.any(Buffer),
       "application/pdf",
     );
-    expect(saved.url).toContain("tournament-42-champion.pdf");
+    expect(saved.key).toMatch(/^certificates\/tournament-42-champion-[0-9a-f]{32}\.pdf$/);
+    // P1-036-01: o endereço devolvido (e gravado em championCertificateUrl) é o da rota protegida.
+    expect(saved.url).toBe(`/manus-storage/${saved.key}`);
+    expect(saved.url).not.toContain("storage.example");
   });
 });
