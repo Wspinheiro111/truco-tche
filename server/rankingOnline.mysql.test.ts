@@ -9,11 +9,13 @@
  * Brasil, e apaga tudo no fim. A parte do parecer do GPT (P3-035-01 e testes pedidos) usa
  * também "ZU", "ZS", "ZR", "ZQ" e "ZT".
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { MySqlDialect } from "drizzle-orm/mysql-core";
+import type { SQL } from "drizzle-orm";
 import mysql from "mysql2/promise";
 import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
-import { getDb } from "./db";
+import { getDb, getRanking } from "./db";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, settleOnlineResult } from "./onlineResults";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
@@ -196,5 +198,19 @@ describe.skipIf(!url)("ranking oficial online e ranking contra a máquina (MySQL
     expect(rows.map(r => r.name)).toEqual(["Fabi Real", "Eva Real"]);
     expect(Number(rows[0].wins)).toBe(1);
     expect(Number(rows[1].losses)).toBe(1);
+  });
+
+  it("P3-035-02: a consulta do ranking oficial ordena por vitórias, % de vitórias e id (detecta a remoção do desempate)", async () => {
+    // Neste MySQL a ordem por id sai por acaso mesmo sem o critério (ver o teste de empate);
+    // este teste olha a consulta enviada ao banco, então falha se "u.id ASC" sair dela.
+    const db = (await getDb())!;
+    const spy = vi.spyOn(db, "execute");
+    try {
+      await getRanking({ state: "ZU" });
+      const sent = spy.mock.calls.map(c => new MySqlDialect().sqlToQuery(c[0] as SQL).sql.replace(/\s+/g, " "));
+      expect(sent.some(q => /ORDER BY wins DESC, winRate DESC, u\.id ASC LIMIT 100/.test(q))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
   });
 });
