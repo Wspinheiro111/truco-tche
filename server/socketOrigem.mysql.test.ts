@@ -179,4 +179,75 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
       }
     }
   });
+
+  // Rodada 4 (P2-041-05 e P3-041-06), sockets de verdade em produção. O "próprio site" é
+  // https://127.0.0.1:<porta>. As entradas "quase origem" do auditor, escritas com o próprio site, eram
+  // normalizadas para ele e abriam a porta. O pedido sem Origin com Sec-Fetch-Site é o navegador: o GET de
+  // mesma origem do polling chega assim.
+  describe("rodada 4: lista conferida no texto original e pedido sem Origin, nos dois transportes", () => {
+    const ownSite = () => `https://127.0.0.1:${port}`;
+    const auditorCases = () => [`${ownSite()}/a/..`, `${ownSite()}/%2e`, `${ownSite()}/?`, `${ownSite()}/#`, `https:127.0.0.1:${port}`];
+    async function attempt(headers: Record<string, string>, transport: "websocket" | "polling") {
+      const client = connectClient(`http://127.0.0.1:${port}`, {
+        path: "/api/socketio", transports: [transport], forceNew: true, reconnection: false, extraHeaders: { cookie, ...headers },
+      });
+      clients.push(client);
+      const connected = await new Promise<boolean>(resolve => {
+        client.on("connect", () => resolve(true));
+        client.on("connect_error", () => resolve(false));
+      });
+      const auth = connected ? await client.timeout(5000).emitWithAck("auth", { userId: 999999, userName: "x" }).catch(() => null) : null;
+      client.close();
+      console.log(`[rodada 4] ${JSON.stringify(headers)} transporte=${transport} conectou=${connected} auth=${JSON.stringify(auth)}`);
+      return { connected, auth };
+    }
+    async function withList<T>(value: string | undefined, run: () => Promise<T>) {
+      const before = process.env.SOCKET_ALLOWED_ORIGINS;
+      if (value === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = value;
+      try { return await run(); } finally {
+        if (before === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = before;
+      }
+    }
+
+    for (const transport of ["websocket", "polling"] as const) {
+      for (const [index, label] of ["a/..", "%2e", "consulta vazia", "fragmento vazio", "https:host"].entries()) {
+        it(`P2-041-05, ${transport}: lista só com "${label}" do próprio site não deixa o próprio site entrar`, async () => {
+          const result = await withList(auditorCases()[index], () => attempt({ origin: ownSite() }, transport));
+          expect(result.connected).toBe(false);
+        });
+      }
+      it(`P2-041-05, ${transport}: os cinco casos do auditor mais a origem pura: só a pura vale`, async () => {
+        await withList([...auditorCases(), "https://app-parceiro.example"].join(", "), async () => {
+          expect((await attempt({ origin: ownSite() }, transport)).connected).toBe(false);
+          const partner = await attempt({ origin: "https://app-parceiro.example" }, transport);
+          expect(partner.connected).toBe(true);
+          expect(partner.auth?.success).toBe(true);
+        });
+      });
+
+      const configs: Array<[string, () => string | undefined, boolean]> = [
+        ["ausente", () => undefined, false],
+        ["vazia", () => "", false],
+        ["inválida (casos do auditor)", () => auditorCases().join(", "), false],
+        ["parcialmente inválida", () => `${auditorCases()[0]}, ${ownSite()}`, true],
+        ["correta", () => ownSite(), true],
+      ];
+      for (const [label, value, sameOriginEnters] of configs) {
+        it(`P3-041-06, lista ${label}, ${transport}: sem Origin, mesma origem ${sameOriginEnters ? "entra" : "é recusada"}; outro site, digitado e forjado são recusados; cliente que não é navegador entra`, async () => {
+          await withList(value(), async () => {
+            const same = await attempt({ "sec-fetch-site": "same-origin" }, transport);
+            expect(same.connected).toBe(sameOriginEnters);
+            if (sameOriginEnters) expect(same.auth?.success).toBe(true);
+            expect((await attempt({ "sec-fetch-site": "cross-site" }, transport)).connected).toBe(false);
+            expect((await attempt({ "sec-fetch-site": "same-site" }, transport)).connected).toBe(false);
+            expect((await attempt({ "sec-fetch-site": "none" }, transport)).connected).toBe(false);
+            expect((await attempt({ "sec-fetch-site": "cross-site", "x-forwarded-host": `127.0.0.1:${port}`, host: `127.0.0.1:${port}` }, transport)).connected).toBe(false);
+            const notBrowser = await attempt({}, transport);
+            expect(notBrowser.connected).toBe(true);
+            expect(notBrowser.auth?.success).toBe(true);
+          });
+        });
+      }
+    }
+  });
 });

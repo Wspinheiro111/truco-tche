@@ -909,7 +909,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
     },
     allowRequest: (req, callback) => {
       const allowed = isAllowedSocketOrigin(req);
-      if (!allowed) console.warn(`[Socket] Handshake recusado: origem ${String(req.headers.origin)} não é deste site`);
+      if (!allowed) {
+        const detail = req.headers.origin === undefined ? `sem Origin, Sec-Fetch-Site ${String(req.headers["sec-fetch-site"])}` : `origem ${String(req.headers.origin)}`;
+        console.warn(`[Socket] Handshake recusado: ${detail} não é deste site`);
+      }
       callback(allowed ? null : "origin_not_allowed", allowed);
     },
     path: "/api/socketio",

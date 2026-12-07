@@ -11,7 +11,8 @@ import type { IncomingMessage } from "node:http";
  *     X-Forwarded-Host não contam (P2-041-02);
  *   - rodada 3 (P2-041-04): em produção, sem lista válida, nenhum navegador entra; em desenvolvimento,
  *     sem lista, vale a mesma origem do pedido (Host, ou o primeiro X-Forwarded-Host atrás do proxy);
- *   - sem cabeçalho Origin (cliente que não é navegador): aceito, como antes;
+ *   - rodada 4 (P2-041-05): a lista é conferida no texto original, antes da normalização do leitor de URL;
+ *   - rodada 4 (P3-041-06): sem cabeçalho Origin, decide o Sec-Fetch-Site (ver isAllowedSocketOrigin);
  *   - "null" e o que não é URL http(s): recusado.
  * O CORS do transporte polling usa esta mesma decisão, com os cabeçalhos do pedido (P3-041-03).
  */
@@ -37,30 +38,71 @@ export type SocketOriginConfig = {
   origins: Set<string>;
   /** Entradas que não são uma origem http(s) pura (com caminho, consulta, "null", texto solto...). */
   invalid: string[];
+  /** Para cada entrada inválida, o motivo (vai para o diagnóstico de arranque). */
+  reasons: Record<string, string>;
   /** A variável existe e tem algum texto. */
   present: boolean;
 };
 
 /**
- * Lê SOCKET_ALLOWED_ORIGINS. Uma entrada vale só se for uma origem: http(s), host, porta opcional, e no
- * máximo uma barra no fim. Entrada com caminho, consulta ou fragmento é inválida (não vira a origem dela).
+ * Rodada 4 (P2-041-05): a FORMA da entrada é conferida no texto original, antes de qualquer normalização do
+ * leitor de URL (que transformava `https://x/a/..`, `https://x/%2e`, `https://x/?`, `https://x/#` e
+ * `https:x` em `https://x`). Só passa: esquema http ou https, "://", um host e, se houver, ":porta" e uma
+ * única "/" no fim. Host: nome de domínio em ASCII (rótulos de letras, dígitos e hífen; nome
+ * internacional em punycode, xn--), IPv4 ou IPv6 entre colchetes. Nada de credenciais, caminho, consulta,
+ * fragmento (nem vazios), barra invertida, barra a mais, espaço ou caractere de controle. Porta: 1 a 65535,
+ * sem zero à esquerda; a porta padrão escrita (:443 em https, :80 em http) é a mesma origem.
+ */
+const ORIGIN_SHAPE = /^(https?):\/\/(\[[0-9a-f:.]+\]|[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*)(?::([1-9][0-9]{0,4}))?\/?$/i;
+
+/** A origem que a entrada representa, ou o motivo de ela não ser uma origem pura. */
+export function parseConfiguredOrigin(entry: string): { origin: string } | { reason: string } {
+  // eslint-disable-next-line no-control-regex
+  if (/[\u0000-\u0020\u007f-\u009f]/.test(entry)) return { reason: "tem espaço ou caractere de controle" };
+  if (entry.includes("\\")) return { reason: "tem barra invertida" };
+  if (entry.includes("@")) return { reason: "tem credenciais (usuário@)" };
+  const shape = ORIGIN_SHAPE.exec(entry);
+  if (!shape) {
+    if (!/^https?:\/\//i.test(entry)) return { reason: "não começa com http:// ou https://" };
+    return { reason: "não é só a origem (tem caminho, consulta, fragmento, barra a mais ou host inválido)" };
+  }
+  const scheme = shape[1].toLowerCase();
+  const host = shape[2].toLowerCase();
+  const port = shape[3];
+  let url: URL;
+  try { url = new URL(entry); } catch { return { reason: "host ou porta inválidos" }; }
+  const defaultPort = scheme === "https" ? "443" : "80";
+  const origin = url.origin.toLowerCase();
+  if (host.startsWith("[")) {
+    // IPv6: o leitor só reescreve o endereço (zeros, maiúsculas); esquema e porta têm de bater.
+    const expectedPort = port && port !== defaultPort ? port : "";
+    if (url.protocol !== `${scheme}:` || url.port !== expectedPort) {
+      return { reason: "endereço IPv6 inválido" };
+    }
+    return { origin };
+  }
+  // Domínio e IPv4: a origem lida tem de ser exatamente a escrita. Assim, IPv4 em forma abreviada ou
+  // octal/hexadecimal (127.1, 0x7f.0.0.1), que o leitor convertia em outro endereço, é recusado.
+  const expected = `${scheme}://${host}${port && port !== defaultPort ? `:${port}` : ""}`;
+  if (origin !== expected) return { reason: `o leitor de URL a transformaria em ${origin}; escreva a origem exata` };
+  return { origin };
+}
+
+/**
+ * Lê SOCKET_ALLOWED_ORIGINS: entradas separadas por vírgula, com espaços em volta permitidos. Uma entrada
+ * vale só se for uma origem pura (ver parseConfiguredOrigin); a inválida nunca vira a origem dela.
  */
 export function readSocketOriginConfig(raw = process.env.SOCKET_ALLOWED_ORIGINS): SocketOriginConfig {
-  const entries = (raw ?? "").split(",").map(entry => entry.trim()).filter(Boolean);
+  const entries = (raw ?? "").split(",").map(entry => entry.replace(/^ +| +$/g, "")).filter(Boolean);
   const origins = new Set<string>();
   const invalid: string[] = [];
+  const reasons: Record<string, string> = {};
   for (const entry of entries) {
-    const origin = normalizeOrigin(entry);
-    let pure = false;
-    if (origin) {
-      try {
-        const url = new URL(entry);
-        pure = (url.pathname === "/" || url.pathname === "") && !url.search && !url.hash && !url.username && !url.password;
-      } catch { pure = false; }
-    }
-    if (origin && pure) origins.add(origin); else invalid.push(entry);
+    const parsed = parseConfiguredOrigin(entry);
+    if ("origin" in parsed) origins.add(parsed.origin);
+    else { invalid.push(entry); reasons[entry] = parsed.reason; }
   }
-  return { origins, invalid, present: entries.length > 0 };
+  return { origins, invalid, reasons, present: entries.length > 0 };
 }
 
 export function configuredSocketOrigins(): Set<string> {
@@ -72,26 +114,48 @@ export function configuredSocketOrigins(): Set<string> {
  * entrada válida: nenhum navegador entra (a barreira não cai para a regra do Host). Entradas inválidas
  * nunca liberam nada; as válidas continuam valendo. Em desenvolvimento, sem lista válida, vale a mesma
  * origem do pedido (Host ou primeiro X-Forwarded-Host), como antes.
+ *
+ * Rodada 4 (P3-041-06): pedido SEM Origin (tabela completa em SOCKET-ORIGENS.md). O navegador não manda Origin em todo pedido: o GET de mesma
+ * origem (o primeiro pedido do polling) e os pedidos "sem CORS" de outra página (<img>, <script>, link)
+ * chegam sem ele. Esses navegadores mandam Sec-Fetch-Site, que a página não consegue escrever nem apagar.
+ * Regra (ver socketClientWithoutOrigin):
+ *   - Sec-Fetch-Site "same-origin": é a página do próprio servidor. Entra se a lista tem origem válida
+ *     (produção) ou em desenvolvimento; em produção sem lista válida, não entra (nenhum navegador entra);
+ *   - qualquer outro Sec-Fetch-Site (cross-site, same-site, none) ou valor estranho: recusado;
+ *   - sem Origin e sem Sec-Fetch-Site: cliente que não é navegador (app, script, servidor, testes) ou
+ *     navegador antigo sem Sec-Fetch-Site. Entra, como antes. Isso não é autenticação: o jogador ainda
+ *     precisa da sessão no evento auth. Um cliente assim pode mandar qualquer cabeçalho, mas não carrega
+ *     o cookie de outra pessoa; quem carrega é o navegador, e o navegador moderno sempre se identifica.
  */
 export function isAllowedSocketOrigin(req: Pick<IncomingMessage, "headers">): boolean {
   const rawOrigin = firstHeader(req.headers.origin);
-  if (rawOrigin === undefined) return true;
+  const production = process.env.NODE_ENV === "production";
+  const { origins } = readSocketOriginConfig();
+  if (rawOrigin === undefined) return socketClientWithoutOrigin(req, origins.size > 0, production) !== "refused";
   const origin = normalizeOrigin(rawOrigin);
   if (origin === null) return false; // "null" e valores que não são origem http(s)
 
-  const { origins } = readSocketOriginConfig();
   if (origins.size > 0) return origins.has(origin);
-  if (process.env.NODE_ENV === "production") return false;
+  if (production) return false;
 
   const hosts = [firstHeader(req.headers.host), firstHeader(req.headers["x-forwarded-host"])].filter((h): h is string => Boolean(h));
   return hosts.some(host => ["https:", "http:"].some(scheme => normalizeOrigin(`${scheme}//${host}`) === origin));
+}
+
+/** Decisão para o pedido sem Origin, com o nome do caso (vai para o log quando recusa). */
+export function socketClientWithoutOrigin(req: Pick<IncomingMessage, "headers">, hasValidList: boolean, production: boolean): "same-origin" | "not-a-browser" | "refused" {
+  const raw = req.headers["sec-fetch-site"];
+  if (raw === undefined) return "not-a-browser";
+  if (raw !== "same-origin") return "refused"; // cross-site, same-site, none, repetido ou valor estranho
+  return hasValidList || !production ? "same-origin" : "refused";
 }
 
 /** Diagnóstico de inicialização: diz o que está errado na lista, sem esconder nada. */
 export function socketOriginDiagnostics(config = readSocketOriginConfig(), production = process.env.NODE_ENV === "production"): string[] {
   const messages: string[] = [];
   if (config.invalid.length > 0) {
-    messages.push(`[Socket] SOCKET_ALLOWED_ORIGINS tem entradas inválidas, ignoradas: ${config.invalid.map(e => JSON.stringify(e)).join(", ")}. Use só a origem, por exemplo https://novotrucotche.manus.space`);
+    const listed = config.invalid.map(e => `${JSON.stringify(e)} (${config.reasons[e] ?? "inválida"})`).join(", ");
+    messages.push(`[Socket] SOCKET_ALLOWED_ORIGINS tem entradas inválidas, ignoradas: ${listed}. Use só a origem, por exemplo https://novotrucotche.manus.space`);
   }
   if (production && config.origins.size === 0) {
     messages.push(config.present
