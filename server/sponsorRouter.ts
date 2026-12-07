@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { publicProcedure, adminProcedure, router } from "./_core/trpc";
 import {
   listAllSponsors,
@@ -13,6 +14,7 @@ import {
   getTodayImpressions,
 } from "./db";
 import { storagePut } from "./storage";
+import { SPONSOR_MEDIA_EXTENSIONS } from "./_core/storageProxy";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
 import { brToday, isValidCpfCnpj, normalizeDocument, publicSponsor, sponsorsRunningOn } from "./sponsorRules";
@@ -78,7 +80,12 @@ export const sponsorRouter = router({
     )
     .mutation(async ({ input }) => {
       const buffer = Buffer.from(input.fileData, "base64");
-      const ext = input.fileName.split(".").pop() || "bin";
+      const ext = (input.fileName.split(".").pop() || "").toLowerCase();
+      // P2-036-02: a rota pública do armazenamento só serve estes formatos em sponsors/; outro formato
+      // ficaria gravado e sem acesso.
+      if (!(SPONSOR_MEDIA_EXTENSIONS as readonly string[]).includes(ext)) {
+        throw new TRPCError({ code: "BAD_REQUEST", message: `Formato não aceito. Use: ${SPONSOR_MEDIA_EXTENSIONS.join(", ")}` });
+      }
       const key = `sponsors/${nanoid(12)}.${ext}`;
       const { url } = await storagePut(key, buffer, input.contentType);
       return { url };
