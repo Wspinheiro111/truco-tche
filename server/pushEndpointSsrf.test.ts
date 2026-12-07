@@ -97,3 +97,44 @@ describe("P1-003: endpoint de Web Push só em serviços de push conhecidos", () 
     });
   });
 });
+
+describe("rodada 2 (P3-037-01): inscrição antiga inválida fica em quarentena, sem repetir o aviso", () => {
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    process.env.VAPID_PUBLIC_KEY = "BPublicKey-for-tests-1234567890-abcdefghijklmnopqrstuvwxyz";
+    process.env.VAPID_PRIVATE_KEY = "private-key-for-tests";
+    process.env.VAPID_SUBJECT = "mailto:teste@example.com";
+    dbMocks.claimTournamentPushDelivery.mockResolvedValue(true);
+    webPushMocks.sendNotification.mockResolvedValue({});
+    (await import("./tournamentReminders") as { __resetPushQuarantineForTests?: () => void }).__resetPushQuarantineForTests?.();
+  });
+
+  it("três rodadas do lembrete: nenhum envio para ela, nada apagado, e o aviso sai uma vez só", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const base = { tournamentId: 9, tournamentName: "Taça", scheduledStartAt: new Date("2026-08-17T13:00:00.000Z"), userId: 7, ...keys };
+    dbMocks.listTournamentPushTargets.mockResolvedValue([{ ...base, subscriptionId: 31, endpoint: "https://10.0.0.5/push" }]);
+    for (let i = 0; i < 3; i++) {
+      const result = await sendTournamentReminders(new Date("2026-08-17T12:00:00.000Z"));
+      expect(result).toMatchObject({ quarantined: 1, sent: 0, reserved: 0 });
+    }
+    expect(webPushMocks.sendNotification).not.toHaveBeenCalled();
+    expect(dbMocks.removePushSubscriptionById).not.toHaveBeenCalled();
+    expect(warn.mock.calls.filter(call => String(call[0]).includes("Endpoint fora"))).toHaveLength(1);
+  });
+});
+
+describe("rodada 2: a lista cobre os serviços de push conhecidos em uso", () => {
+  // Lista pública de serviços de push (github.com/pushpad/known-push-services, arquivo whitelist), lida em
+  // 2026-12-07: fcm.googleapis.com, updates.push.services.mozilla.com, *.notify.windows.com, *.push.apple.com.
+  // Ficam de fora android.googleapis.com (GCM, desligado pelo Google), jmt17.google.com e os de teste da Mozilla.
+  it.each([
+    "https://fcm.googleapis.com/fcm/send/x",
+    "https://updates.push.services.mozilla.com/wpush/v2/x",
+    "https://wns2-bl2p.notify.windows.com/w/?token=x",
+    "https://db5p.notify.windows.com/w/?token=x",
+    "https://web.push.apple.com/x",
+    "https://api.push.apple.com/3/device/x",
+  ])("aceita %s", endpoint => {
+    expect(pushSubscriptionSchema.safeParse({ endpoint, ...keys }).success).toBe(true);
+  });
+});

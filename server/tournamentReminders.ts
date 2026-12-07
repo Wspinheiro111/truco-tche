@@ -53,17 +53,29 @@ function configureWebPush(): void {
   webpush.setVapidDetails(subject, publicKey, privateKey);
 }
 
+/**
+ * P3-037-01 (rodada 2): inscrições antigas fora dos serviços de push ficam em quarentena nesta instância:
+ * nunca recebem envio, e o aviso no log sai uma vez por inscrição (não a cada rodada do lembrete). Elas não
+ * são apagadas do banco; o relatório `scripts/diagnostico-push-endpoints.mts` lista quantas existem.
+ */
+const quarantinedSubscriptions = new Set<number>();
+export function __resetPushQuarantineForTests() { quarantinedSubscriptions.clear(); }
+
 export async function sendTournamentReminders(now = new Date()) {
   configureWebPush();
   const targets = await listTournamentPushTargets(now);
-  const result = { checked: targets.length, reserved: 0, sent: 0, expiredSubscriptionsRemoved: 0, errors: 0 };
+  const result = { checked: targets.length, reserved: 0, sent: 0, expiredSubscriptionsRemoved: 0, errors: 0, quarantined: 0 };
 
   for (const target of targets) {
     const reminderKind = getTournamentReminderKind(target.scheduledStartAt.getTime() - now.getTime());
     if (!reminderKind) continue;
     // P1-003: inscrição gravada antes da regra, fora dos serviços de push: o servidor não se conecta a ela.
     if (!isAllowedPushEndpoint(target.endpoint)) {
-      console.warn("[Tournament reminders] Endpoint fora dos serviços de push, ignorado", { subscriptionId: target.subscriptionId });
+      result.quarantined += 1;
+      if (!quarantinedSubscriptions.has(target.subscriptionId)) {
+        quarantinedSubscriptions.add(target.subscriptionId);
+        console.warn("[Tournament reminders] Endpoint fora dos serviços de push, em quarentena (sem envio)", { subscriptionId: target.subscriptionId, userId: target.userId });
+      }
       continue;
     }
     const claimed = await claimTournamentPushDelivery({

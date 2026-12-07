@@ -7,6 +7,14 @@
  *   Firefox: *.push.services.mozilla.com
  *   Safari (macOS e iOS 16.4+): *.push.apple.com
  *   Edge no Windows: *.notify.windows.com
+ *
+ * Conferido (rodada 2) com a lista pública github.com/pushpad/known-push-services (arquivo whitelist, lida em
+ * 2026-12-07) e com a Apple ("allow access for https://*.push.apple.com"). Não foi possível obter uma
+ * inscrição real no Chromium sem tela da nuvem ("Registration failed - permission denied"); a conferência em
+ * aparelho de verdade (Android/Chrome, iPhone/Safari, Firefox, Edge) fica para a homologação.
+ *
+ * Saída da infraestrutura: esta regra é da aplicação. A plataforma (Manus) deveria, se oferecer, limitar a
+ * saída do servidor a estes hosts na porta 443; não há configuração disso no repositório.
  */
 const EXACT_HOSTS = new Set(["fcm.googleapis.com", "web.push.apple.com"]);
 const HOST_SUFFIXES = [".push.services.mozilla.com", ".push.apple.com", ".notify.windows.com"];
