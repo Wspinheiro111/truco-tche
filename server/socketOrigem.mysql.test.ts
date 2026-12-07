@@ -235,7 +235,10 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
       for (const [label, value, sameOriginEnters] of configs) {
         it(`P3-041-06, lista ${label}, ${transport}: sem Origin, mesma origem ${sameOriginEnters ? "entra" : "é recusada"}; outro site, digitado e forjado são recusados; cliente que não é navegador entra`, async () => {
           await withList(value(), async () => {
-            const same = await attempt({ "sec-fetch-site": "same-origin" }, transport);
+            // Rodada 5 (P2-041-07): o same-origin só entra se a origem efetiva do pedido estiver na lista. O
+            // "próprio site" é https://127.0.0.1:<porta> atrás de um proxy confiável, que põe os X-Forwarded-*.
+            process.env.SOCKET_TRUST_FORWARDED_HEADERS = "1";
+            const same = await attempt({ "sec-fetch-site": "same-origin", "x-forwarded-host": `127.0.0.1:${port}`, "x-forwarded-proto": "https" }, transport).finally(() => { delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; });
             expect(same.connected).toBe(sameOriginEnters);
             if (sameOriginEnters) expect(same.auth?.success).toBe(true);
             expect((await attempt({ "sec-fetch-site": "cross-site" }, transport)).connected).toBe(false);
@@ -248,6 +251,67 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
           });
         });
       }
+    }
+  });
+
+  // Rodada 5 (P2-041-07): sem Origin e com Sec-Fetch-Site same-origin, a origem pública efetiva do pedido tem
+  // de estar na lista. Sem proxy (padrão): Host + TLS do soquete (aqui, http). Com
+  // SOCKET_TRUST_FORWARDED_HEADERS=1: X-Forwarded-Host + X-Forwarded-Proto, um valor cada.
+  describe("rodada 5 (P2-041-07): o same-origin sem Origin confere a origem efetiva", () => {
+    const direct = () => `http://127.0.0.1:${port}`;
+    async function sameOrigin(headers: Record<string, string>, transport: "websocket" | "polling", list: string, trust?: string) {
+      const before = { list: process.env.SOCKET_ALLOWED_ORIGINS, trust: process.env.SOCKET_TRUST_FORWARDED_HEADERS };
+      process.env.SOCKET_ALLOWED_ORIGINS = list;
+      if (trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = trust;
+      try {
+        const client = connectClient(`http://127.0.0.1:${port}`, {
+          path: "/api/socketio", transports: [transport], forceNew: true, reconnection: false,
+          extraHeaders: { cookie, "sec-fetch-site": "same-origin", ...headers },
+        });
+        clients.push(client);
+        const connected = await new Promise<boolean>(resolve => {
+          client.on("connect", () => resolve(true));
+          client.on("connect_error", () => resolve(false));
+        });
+        const auth = connected ? await client.timeout(5000).emitWithAck("auth", { userId: 999999, userName: "x" }).catch(() => null) : null;
+        client.close();
+        console.log(`[rodada 5] lista=${list} confia=${trust ?? "não"} ${JSON.stringify(headers)} ${transport} conectou=${connected} auth=${JSON.stringify(auth)}`);
+        return { connected, auth };
+      } finally {
+        if (before.list === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = before.list;
+        if (before.trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = before.trust;
+      }
+    }
+
+    for (const transport of ["websocket", "polling"] as const) {
+      it(`${transport}, sem proxy: origem pública autorizada entra e o auth com a sessão vale`, async () => {
+        const r = await sameOrigin({}, transport, direct());
+        expect(r.connected).toBe(true);
+        expect(r.auth?.success).toBe(true);
+      });
+      it(`${transport}, sem proxy: lista válida de outro domínio recusa`, async () => {
+        expect((await sameOrigin({}, transport, "https://outro-dominio.example")).connected).toBe(false);
+      });
+      it(`${transport}, sem proxy: protocolo divergente (lista https, pedido http) e porta divergente recusam`, async () => {
+        expect((await sameOrigin({}, transport, `https://127.0.0.1:${port}`)).connected).toBe(false);
+        expect((await sameOrigin({}, transport, `http://127.0.0.1:${port + 1}`)).connected).toBe(false);
+      });
+      it(`${transport}, sem proxy: X-Forwarded-Host/Proto não confiáveis não abrem a porta`, async () => {
+        expect((await sameOrigin({ "x-forwarded-host": "app-parceiro.example", "x-forwarded-proto": "https" }, transport, "https://app-parceiro.example")).connected).toBe(false);
+      });
+      it(`${transport}, proxy confiável: origem pública autorizada entra e o auth vale`, async () => {
+        const r = await sameOrigin({ "x-forwarded-host": "jogo.example", "x-forwarded-proto": "https" }, transport, "https://jogo.example", "1");
+        expect(r.connected).toBe(true);
+        expect(r.auth?.success).toBe(true);
+      });
+      it(`${transport}, proxy confiável: domínio alternativo, protocolo, porta e valor acrescentado recusam`, async () => {
+        expect((await sameOrigin({ "x-forwarded-host": "alias.example", "x-forwarded-proto": "https" }, transport, "https://jogo.example", "1")).connected).toBe(false);
+        expect((await sameOrigin({ "x-forwarded-host": "jogo.example", "x-forwarded-proto": "http" }, transport, "https://jogo.example", "1")).connected).toBe(false);
+        expect((await sameOrigin({ "x-forwarded-host": "jogo.example:8443", "x-forwarded-proto": "https" }, transport, "https://jogo.example", "1")).connected).toBe(false);
+        expect((await sameOrigin({ "x-forwarded-host": "alias.example, jogo.example", "x-forwarded-proto": "https" }, transport, "https://jogo.example", "1")).connected).toBe(false);
+        // Com a confiança ligada, o Host direto deixa de contar.
+        expect((await sameOrigin({}, transport, direct(), "1")).connected).toBe(false);
+      });
     }
   });
 });

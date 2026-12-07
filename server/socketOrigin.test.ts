@@ -289,7 +289,9 @@ describe("rodada 4 (P3-041-06): pedido sem Origin", () => {
   it("produção com lista válida: navegador de mesma origem entra; de outro site, do mesmo site-pai ou digitado não", () => {
     process.env.NODE_ENV = "production";
     process.env.SOCKET_ALLOWED_ORIGINS = `https://${host}`;
-    expect(isAllowedSocketOrigin(noOrigin("same-origin"))).toBe(true);
+    // Rodada 5 (P2-041-07): o same-origin só entra quando a origem efetiva do pedido está na lista; aqui o
+    // pedido chega por TLS direto no servidor (https) com o Host do site.
+    expect(isAllowedSocketOrigin({ headers: { host, "sec-fetch-site": "same-origin" }, socket: { encrypted: true } } as never)).toBe(true);
     expect(isAllowedSocketOrigin(noOrigin("cross-site"))).toBe(false);
     expect(isAllowedSocketOrigin(noOrigin("same-site"))).toBe(false);
     expect(isAllowedSocketOrigin(noOrigin("none"))).toBe(false);
@@ -325,5 +327,107 @@ describe("rodada 4 (P3-041-06): pedido sem Origin", () => {
     delete process.env.SOCKET_ALLOWED_ORIGINS;
     expect(isAllowedSocketOrigin(noOrigin("same-origin"))).toBe(true);
     expect(isAllowedSocketOrigin(noOrigin("cross-site"))).toBe(false);
+  });
+});
+
+describe("rodada 5 (P2-041-07): sem Origin, same-origin só entra se a origem pública efetiva está na lista", () => {
+  const saved = { NODE_ENV: process.env.NODE_ENV, TRUST: process.env.SOCKET_TRUST_FORWARDED_HEADERS };
+  afterEach(() => {
+    process.env.NODE_ENV = saved.NODE_ENV;
+    if (saved.TRUST === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = saved.TRUST;
+  });
+  const site = "novotrucotche.manus.space";
+  /** Navegador sem Origin, mesma origem; tls: o pedido chegou por TLS direto no servidor. */
+  const browser = (headers: Record<string, string>, tls = false) =>
+    ({ headers: { "sec-fetch-site": "same-origin", ...headers }, socket: { encrypted: tls } }) as never;
+  const prod = (list: string, trust?: string) => {
+    process.env.NODE_ENV = "production";
+    process.env.SOCKET_ALLOWED_ORIGINS = list;
+    if (trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = trust;
+  };
+
+  describe("sem proxy (padrão): vale o Host que o navegador escreveu e o TLS do próprio soquete", () => {
+    it("origem pública autorizada: entra", () => {
+      prod(`https://${site}`);
+      expect(isAllowedSocketOrigin(browser({ host: site }, true))).toBe(true);
+      expect(isAllowedSocketOrigin(browser({ host: `${site}:443` }, true))).toBe(true);
+    });
+    it("origem pública não autorizada, com lista válida (domínio alternativo, alias, endereço antigo): recusado", () => {
+      prod(`https://${site}`);
+      for (const alias of ["trucotche-antigo.manus.space", "alias.example", "10.0.0.7", "localhost"]) {
+        expect(isAllowedSocketOrigin(browser({ host: alias }, true)), alias).toBe(false);
+      }
+    });
+    it("lista válida referente a outro domínio: recusado", () => {
+      prod("https://outro-dominio.example");
+      expect(isAllowedSocketOrigin(browser({ host: site }, true))).toBe(false);
+    });
+    it("protocolo divergente (pedido sem TLS, lista https) e porta divergente: recusado", () => {
+      prod(`https://${site}`);
+      expect(isAllowedSocketOrigin(browser({ host: site }, false))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: `${site}:8443` }, true))).toBe(false);
+      prod(`http://${site}`);
+      expect(isAllowedSocketOrigin(browser({ host: site }, true))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: site }, false))).toBe(true);
+    });
+    it("cabeçalhos de encaminhamento não confiáveis são ignorados: X-Forwarded-Host/Proto não abrem a porta", () => {
+      prod(`https://${site}`);
+      expect(isAllowedSocketOrigin(browser({ host: "10.0.0.7:8080", "x-forwarded-host": site, "x-forwarded-proto": "https" }, false))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: "alias.example", "x-forwarded-host": site, "x-forwarded-proto": "https" }, true))).toBe(false);
+    });
+    it("Host ausente, repetido ou que não é host: recusado", () => {
+      prod(`https://${site}`);
+      expect(isAllowedSocketOrigin(browser({}, true))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: `${site}, alias.example` }, true))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: `${site}/x` }, true))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ host: `user@${site}` }, true))).toBe(false);
+    });
+  });
+
+  describe("atrás de proxy confiável (SOCKET_TRUST_FORWARDED_HEADERS=1): valem X-Forwarded-Host e X-Forwarded-Proto", () => {
+    it("origem pública autorizada: entra (o Host interno não conta)", () => {
+      prod(`https://${site}`, "1");
+      expect(isAllowedSocketOrigin(browser({ host: "10.0.0.7:8080", "x-forwarded-host": site, "x-forwarded-proto": "https" }))).toBe(true);
+      prod(`https://${site}`, "true");
+      expect(isAllowedSocketOrigin(browser({ host: "10.0.0.7:8080", "x-forwarded-host": site, "x-forwarded-proto": "HTTPS" }))).toBe(true);
+    });
+    it("domínio alternativo, outro domínio na lista, protocolo e porta divergentes: recusado", () => {
+      prod(`https://${site}`, "1");
+      expect(isAllowedSocketOrigin(browser({ host: site, "x-forwarded-host": "alias.example", "x-forwarded-proto": "https" }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": site, "x-forwarded-proto": "http" }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": `${site}:8443`, "x-forwarded-proto": "https" }))).toBe(false);
+      prod("https://outro-dominio.example", "1");
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": site, "x-forwarded-proto": "https" }))).toBe(false);
+    });
+    it("valor acrescentado pelo cliente (lista), cabeçalho faltando ou protocolo estranho: recusado", () => {
+      prod(`https://${site}`, "1");
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": `${site}, alias.example`, "x-forwarded-proto": "https" }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": `alias.example, ${site}`, "x-forwarded-proto": "https" }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": site, "x-forwarded-proto": "https, http" }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": site }))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-proto": "https", host: site }, true))).toBe(false);
+      expect(isAllowedSocketOrigin(browser({ "x-forwarded-host": site, "x-forwarded-proto": "ws" }))).toBe(false);
+    });
+    it("outros valores da variável não ligam a confiança", () => {
+      for (const value of ["0", "false", "sim", "yes", ""]) {
+        prod(`https://${site}`, value);
+        expect(isAllowedSocketOrigin(browser({ host: "10.0.0.7", "x-forwarded-host": site, "x-forwarded-proto": "https" })), value).toBe(false);
+      }
+    });
+  });
+
+  it("o resto da política não muda: Origin presente segue a lista; sem Origin e sem Sec-Fetch-Site entra; outro Sec-Fetch-Site é recusado", () => {
+    prod(`https://${site}`, "1");
+    expect(isAllowedSocketOrigin(req({ origin: `https://${site}`, host: "10.0.0.7" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://alias.example", host: "10.0.0.7", "x-forwarded-host": "alias.example", "x-forwarded-proto": "https" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ host: "10.0.0.7" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ host: "10.0.0.7", "sec-fetch-site": "cross-site", "x-forwarded-host": site, "x-forwarded-proto": "https" }))).toBe(false);
+  });
+
+  it("desenvolvimento sem lista: same-origin continua entrando", () => {
+    process.env.NODE_ENV = "development";
+    delete process.env.SOCKET_ALLOWED_ORIGINS;
+    delete process.env.SOCKET_TRUST_FORWARDED_HEADERS;
+    expect(isAllowedSocketOrigin(browser({ host: "localhost:3000" }))).toBe(true);
   });
 });

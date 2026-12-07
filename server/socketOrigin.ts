@@ -119,19 +119,20 @@ export function configuredSocketOrigins(): Set<string> {
  * origem (o primeiro pedido do polling) e os pedidos "sem CORS" de outra página (<img>, <script>, link)
  * chegam sem ele. Esses navegadores mandam Sec-Fetch-Site, que a página não consegue escrever nem apagar.
  * Regra (ver socketClientWithoutOrigin):
- *   - Sec-Fetch-Site "same-origin": é a página do próprio servidor. Entra se a lista tem origem válida
- *     (produção) ou em desenvolvimento; em produção sem lista válida, não entra (nenhum navegador entra);
+ *   - Sec-Fetch-Site "same-origin": é uma página do próprio servidor. Rodada 5 (P2-041-07): entra só se a
+ *     origem pública efetiva do pedido (effectivePublicOrigin) estiver na lista; em produção sem lista
+ *     válida, não entra; em desenvolvimento sem lista, entra;
  *   - qualquer outro Sec-Fetch-Site (cross-site, same-site, none) ou valor estranho: recusado;
  *   - sem Origin e sem Sec-Fetch-Site: cliente que não é navegador (app, script, servidor, testes) ou
  *     navegador antigo sem Sec-Fetch-Site. Entra, como antes. Isso não é autenticação: o jogador ainda
  *     precisa da sessão no evento auth. Um cliente assim pode mandar qualquer cabeçalho, mas não carrega
  *     o cookie de outra pessoa; quem carrega é o navegador, e o navegador moderno sempre se identifica.
  */
-export function isAllowedSocketOrigin(req: Pick<IncomingMessage, "headers">): boolean {
+export function isAllowedSocketOrigin(req: SocketRequest): boolean {
   const rawOrigin = firstHeader(req.headers.origin);
   const production = process.env.NODE_ENV === "production";
   const { origins } = readSocketOriginConfig();
-  if (rawOrigin === undefined) return socketClientWithoutOrigin(req, origins.size > 0, production) !== "refused";
+  if (rawOrigin === undefined) return socketClientWithoutOrigin(req, origins, production) !== "refused";
   const origin = normalizeOrigin(rawOrigin);
   if (origin === null) return false; // "null" e valores que não são origem http(s)
 
@@ -142,12 +143,61 @@ export function isAllowedSocketOrigin(req: Pick<IncomingMessage, "headers">): bo
   return hosts.some(host => ["https:", "http:"].some(scheme => normalizeOrigin(`${scheme}//${host}`) === origin));
 }
 
-/** Decisão para o pedido sem Origin, com o nome do caso (vai para o log quando recusa). */
-export function socketClientWithoutOrigin(req: Pick<IncomingMessage, "headers">, hasValidList: boolean, production: boolean): "same-origin" | "not-a-browser" | "refused" {
+/** O pedido como o handshake o vê: cabeçalhos e, se houver, o soquete (TLS direto no servidor). */
+export type SocketRequest = Pick<IncomingMessage, "headers"> & { socket?: object | null };
+
+/** Um único valor no cabeçalho: sem repetição e sem lista separada por vírgula. */
+function singleHeader(value: string | string[] | undefined): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed && !trimmed.includes(",") ? trimmed : undefined;
+}
+
+/** O proxy da frente sobrescreve X-Forwarded-Host e X-Forwarded-Proto? (SOCKET_TRUST_FORWARDED_HEADERS=1) */
+export function trustsForwardedHeaders(raw = process.env.SOCKET_TRUST_FORWARDED_HEADERS): boolean {
+  return raw === "1" || raw?.toLowerCase() === "true";
+}
+
+/**
+ * Rodada 5 (P2-041-07): a origem pública EFETIVA do pedido, isto é, o endereço que o navegador abriu.
+ * O GET de mesma origem do polling não traz Origin; Sec-Fetch-Site "same-origin" prova só que a página e o
+ * destino são da mesma origem, não que esse destino está na lista. Então o destino precisa ser lido de uma
+ * fonte confiável:
+ *   - sem proxy (padrão): o Host, que o navegador escreve com o endereço aberto e a página não muda, e o
+ *     protocolo do próprio soquete (TLS no servidor = https; senão http). X-Forwarded-* são ignorados;
+ *   - atrás de proxy, só com SOCKET_TRUST_FORWARDED_HEADERS=1, que o operador liga quando o proxy da frente
+ *     SOBRESCREVE X-Forwarded-Host e X-Forwarded-Proto: valem esses dois, e cada um tem de ter um único
+ *     valor (um proxy que acrescenta ao valor do cliente gera lista, e a lista é recusada). O Host, que o
+ *     proxy troca pelo endereço interno, deixa de contar.
+ * O texto vira origem pelo mesmo parseConfiguredOrigin da lista; o que não for origem pura dá null.
+ */
+export function effectivePublicOrigin(req: SocketRequest, trustForwarded = trustsForwardedHeaders()): string | null {
+  let scheme: string | undefined;
+  let host: string | undefined;
+  if (trustForwarded) {
+    scheme = singleHeader(req.headers["x-forwarded-proto"])?.toLowerCase();
+    host = singleHeader(req.headers["x-forwarded-host"]);
+  } else {
+    scheme = (req.socket as { encrypted?: boolean } | null | undefined)?.encrypted ? "https" : "http";
+    host = singleHeader(req.headers.host);
+  }
+  if (!host || (scheme !== "http" && scheme !== "https")) return null;
+  const parsed = parseConfiguredOrigin(`${scheme}://${host}`);
+  return "origin" in parsed ? parsed.origin : null;
+}
+
+/**
+ * Decisão para o pedido sem Origin, com o nome do caso (vai para o log quando recusa).
+ * Rodada 5 (P2-041-07): "same-origin" só entra se a origem pública efetiva do pedido estiver NA LISTA. Sem
+ * lista válida: em produção, recusado; em desenvolvimento, entra (como antes).
+ */
+export function socketClientWithoutOrigin(req: SocketRequest, origins: Set<string>, production: boolean): "same-origin" | "not-a-browser" | "refused" {
   const raw = req.headers["sec-fetch-site"];
   if (raw === undefined) return "not-a-browser";
   if (raw !== "same-origin") return "refused"; // cross-site, same-site, none, repetido ou valor estranho
-  return hasValidList || !production ? "same-origin" : "refused";
+  if (origins.size === 0) return production ? "refused" : "same-origin";
+  const effective = effectivePublicOrigin(req);
+  return effective !== null && origins.has(effective) ? "same-origin" : "refused";
 }
 
 /** Diagnóstico de inicialização: diz o que está errado na lista, sem esconder nada. */
