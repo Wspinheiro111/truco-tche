@@ -11,7 +11,7 @@ import {
   callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, isBeforeFirstCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
-import { acceptTeamEnvido, acceptTeamFlor, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
+import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
@@ -1745,7 +1745,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
             announce = st0.florChain.length > 0
               ? announceTeamFlor(io, room, st0, before, true)
               : () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
-          case "accept_envido": result = acceptTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, teamGame: true }); } break;
+          case "accept_envido": { const envidoPoints = { A: bestTeamPoint(room.state, "A"), B: bestTeamPoint(room.state, "B") }; result = acceptTeamEnvido(room.state, player); room.state = result.state; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, envidoPoints, teamGame: true }); } break;
           case "refuse_envido": result = refuseTeamEnvido(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
           case "call_flor": { const before = room.state.score; room.state = callTeamFlor(room.state, player, data.action || "flor"); announce = announceTeamFlor(io, room, room.state!, before, false); } break;
           case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
@@ -1915,6 +1915,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        // Pedido do Will (07/12): no Quero, os pontos de envido dos dois aparecem (só os números; as cartas
+        // seguem a regra da casa e só saem no fim da mão, de quem ganhou).
+        const envidoPoints = { p1: room.state.envidoPoints.p1, p2: room.state.envidoPoints.p2 };
         const result = acceptEnvido(room.state, player);
         room.state = result.state;
         if (!await persistAndEmitGameState(io, room, "accept_envido")) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
@@ -1922,8 +1925,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           accepted: true,
           winnerName: room.nameMap[result.envidoWinner],
           points: result.points,
-          // Regra da casa (privacidade): as cartas e os pontos de quem ganhou só saem quando o Envido fecha
-          // a partida (vencedor confirmado); no meio da mão, só o vencedor e os pontos ganhos.
+          envidoPoints,
+          // Regra da casa (privacidade): as cartas de quem ganhou só saem quando o Envido fecha a partida
+          // (vencedor confirmado); no meio da mão, o vencedor, os pontos ganhos e os pontos dos dois.
           ...(result.gameWinner && { showdown: room.state.showdown ?? [] }),
         });
         if (result.gameWinner) finishOnlineGame(io, room, result.gameWinner);

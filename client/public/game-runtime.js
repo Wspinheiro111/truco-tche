@@ -6930,11 +6930,14 @@ function ensureSocket() {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-envido');
     if (data.accepted && !data.teamGame) {
-      // 1×1: o aviso do resultado. Regra da casa (privacidade): no meio da mão, só o vencedor e os
-      // pontos ganhos; os pontos dos dois só vêm (envidoPoints) quando o Envido fecha a partida.
+      // 1×1: o aviso do resultado, com os pontos de envido dos dois (pedido de 07/12). As cartas
+      // seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
       showOnlineEnvidoResult(data);
     } else if (data.accepted) {
-      toast(`Envido resolvido! ${data.winnerName} ganhou ${data.points} pts`, 'info');
+      // Duplas e trios: o melhor envido de cada equipe, quando o servidor manda.
+      const pair = onlineEnvidoPair(data.envidoPoints, 'A', 'B');
+      const both = pair ? `Envido: Equipe A ${pair[0]} × Equipe B ${pair[1]}. ` : 'Envido resolvido! ';
+      toast(`${both}${data.winnerName} ganhou ${data.points} pts`, 'info');
     } else {
       toast(`Envido recusado. +${data.points} pts`, 'info');
     }
@@ -9911,8 +9914,32 @@ function forgetOnlineEnvidoReveal() {
   document.getElementById('og-gameover-showdown')?.remove();
 }
 
+// Um ponto de envido válido: número inteiro de 0 a 33 (o máximo é 20 + 7 + 6). Booleano, texto, lista,
+// negativo, fração ou acima de 33 não são pontos. Vale para o 1×1 e para as equipes.
+function onlineEnvidoPointValue(value) {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 33 ? value : null;
+}
+// Os dois pontos de envido do evento, pelas chaves dadas; sem os dois válidos, nada (o aviso volta ao antigo).
+function onlineEnvidoPair(points, first, second) {
+  if (!points || typeof points !== 'object') return null;
+  const a = onlineEnvidoPointValue(points[first]);
+  const b = onlineEnvidoPointValue(points[second]);
+  return a === null || b === null ? null : [a, b];
+}
+
+// Os pontos de envido dos dois no 1×1, como o servidor mandou no Quero (envidoPoints), do teu lado:
+// os teus primeiro, depois os do adversário. Sem os dois números válidos, nada.
+function onlineEnvidoBoth(data, state) {
+  const me = state?.myRole;
+  if (me !== 'p1' && me !== 'p2') return null;
+  const pair = onlineEnvidoPair(data?.envidoPoints, me, me === 'p1' ? 'p2' : 'p1');
+  if (!pair) return null;
+  return { mine: pair[0], other: pair[1], name: escapeRoomText(state.opponentName || 'Adversário') };
+}
+
 function showOnlineEnvidoResult(data) {
   const winner = escapeRoomText(data.winnerName || '');
+  const both = onlineEnvidoBoth(data, sioGameState);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;
@@ -9928,7 +9955,7 @@ function showOnlineEnvidoResult(data) {
     room: String(final.roomCode),
     winner: final.winner,
     score: { p1: Number(final.score?.p1), p2: Number(final.score?.p2) },
-    text: `Envido: ${winner} tinha ${shownPoints}`,
+    text: both ? `Envido: Tu ${both.mine} × ${both.name} ${both.other}` : `Envido: ${winner} tinha ${shownPoints}`,
   } : null;
   const id = 'm-online-envido-result';
   document.getElementById(id)?.remove();
@@ -9939,7 +9966,8 @@ function showOnlineEnvidoResult(data) {
     <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
       <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:none">
         <div class="sh-ttl">Envido</div>
-        ${reveal ? `<div class="sh-stakes">${winner}: <strong>${shownPoints}</strong></div>` : ''}
+        ${both ? `<div class="sh-stakes">Tu: <strong>${both.mine}</strong> · ${both.name}: <strong>${both.other}</strong></div>`
+          : reveal ? `<div class="sh-stakes">${winner}: <strong>${shownPoints}</strong></div>` : ''}
         <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
         <div class="mbtns"><button class="mb mb-yes" type="button" style="pointer-events:auto" onclick="closeOnlineModal('${id}')">Ok</button></div>
       </div>
