@@ -8,6 +8,7 @@ import {
   removePushSubscriptionById,
 } from "./db";
 import { sdk } from "./_core/sdk";
+import { isAllowedPushEndpoint } from "./pushEndpoint";
 import { HttpError } from "@shared/_core/errors";
 
 export const TOURNAMENT_REMINDER_JOB_NAME = "tournament-reminders";
@@ -60,6 +61,11 @@ export async function sendTournamentReminders(now = new Date()) {
   for (const target of targets) {
     const reminderKind = getTournamentReminderKind(target.scheduledStartAt.getTime() - now.getTime());
     if (!reminderKind) continue;
+    // P1-003: inscrição gravada antes da regra, fora dos serviços de push: o servidor não se conecta a ela.
+    if (!isAllowedPushEndpoint(target.endpoint)) {
+      console.warn("[Tournament reminders] Endpoint fora dos serviços de push, ignorado", { subscriptionId: target.subscriptionId });
+      continue;
+    }
     const claimed = await claimTournamentPushDelivery({
       tournamentId: target.tournamentId,
       userId: target.userId,
