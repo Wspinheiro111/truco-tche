@@ -355,7 +355,8 @@ export function bracketHumanSide(match: BracketMatch): BracketPlayer {
  * 4. só então insere a partida, marca o vencedor, gera a rodada seguinte ou o campeão e
  *    grava o progresso sobre o estado travado. Dois envios simultâneos ficam em fila na
  *    trava, e o segundo trabalha sobre a chave que o primeiro acabou de gravar.
- * Vitórias, derrotas e a fórmula do prêmio são as mesmas de antes.
+ * Rodada e partida são obrigatórias (P2-032-01). Vitórias contam só as do jogador (id 0) nas
+ * partidas dele (decisão do Will, 07/12); derrotas e a fórmula do prêmio são as de antes.
  */
 export async function recordBracketRound(userId: number, tournamentId: number, input: BracketRoundInput): Promise<BracketRoundOutcome> {
   const db = await getDb();
@@ -373,8 +374,14 @@ export async function recordBracketRound(userId: number, tournamentId: number, i
     catch { throw new BracketRoundError("INTERNAL_SERVER_ERROR", "Erro ao ler bracket."); }
     if (!Array.isArray(bd?.rounds)) throw new BracketRoundError("INTERNAL_SERVER_ERROR", "Erro ao ler bracket.");
 
-    const roundIdx = input.roundIndex ?? bd.currentRoundIdx;
-    const matchIdx = input.matchIndex ?? 0;
+    // A partida é identificada pelo próprio envio, nunca pelo estado atual da chave
+    // (P2-032-01 do parecer do GPT): sem os dois índices, um reenvio depois de a rodada
+    // avançar cairia em outra partida. O jogo sempre manda os dois.
+    if (input.roundIndex == null || input.matchIndex == null) {
+      throw new BracketRoundError("BAD_REQUEST", "Informe a rodada e a partida da chave.");
+    }
+    const roundIdx = input.roundIndex;
+    const matchIdx = input.matchIndex;
     const round = bd.rounds[roundIdx];
     const match = round?.matches?.[matchIdx];
     if (!round || !match) throw new BracketRoundError("BAD_REQUEST", "Partida não encontrada no bracket.");
@@ -434,7 +441,11 @@ export async function recordBracketRound(userId: number, tournamentId: number, i
     match.score = input.score;
 
     const isWin = input.result === "win";
-    const wins = t.wins + (isWin ? 1 : 0);
+    // Decisão do Will (card de 2026-12-07): o prêmio conta só as vitórias do jogador (id 0)
+    // nas partidas que ele joga. As partidas da chave sem ele não somam vitória, então o
+    // campeão leva exatamente prizeCoins. As derrotas seguem a regra de antes.
+    const humanWon = (match.p1.id === 0 || match.p2.id === 0) && winner.id === 0;
+    const wins = t.wins + (humanWon ? 1 : 0);
     const losses = t.losses + (isWin ? 0 : 1);
     let status: "active" | "completed" = "active";
     if (isRoundComplete(round)) {

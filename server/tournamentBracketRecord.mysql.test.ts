@@ -32,16 +32,17 @@ const four = (): P[] => [
 describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
   let conn: mysql.Connection;
   let userId = 0;
+  let otherUserId = 0;
   const savedEnv = {
     VITEST: process.env.VITEST,
     NODE_ENV: process.env.NODE_ENV,
     DATABASE_URL: process.env.DATABASE_URL,
   };
 
-  const caller = () =>
+  const caller = (as = userId) =>
     appRouter.createCaller({
       user: {
-        id: userId, openId: TAG, name: "Chave Teste", role: "user", loginMethod: "local",
+        id: as, openId: TAG, name: "Chave Teste", role: "user", loginMethod: "local",
         createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date(),
       },
       req: { protocol: "https", headers: {} },
@@ -86,14 +87,17 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
     conn = await mysql.createConnection(url!);
     const [res] = await conn.execute("INSERT INTO users (openId, name) VALUES (?, 'Chave Teste')", [TAG]);
     userId = (res as mysql.ResultSetHeader).insertId;
+    const [res2] = await conn.execute("INSERT INTO users (openId, name) VALUES (?, 'Outro Dono')", [`${TAG}-outro`]);
+    otherUserId = (res2 as mysql.ResultSetHeader).insertId;
   });
 
   afterAll(async () => {
     if (userId) {
       await conn.execute("DELETE FROM tournamentMatches WHERE userId = ?", [userId]);
       await conn.execute("DELETE FROM tournaments WHERE userId = ?", [userId]);
-      await conn.execute("DELETE FROM users WHERE id = ?", [userId]);
+      await conn.execute("DELETE FROM users WHERE id IN (?, ?)", [userId, otherUserId]);
     }
+    await conn.query("DROP TRIGGER IF EXISTS br_test_fail_update");
     await conn.end();
     for (const [k, v] of Object.entries(savedEnv)) {
       if (v === undefined) delete process.env[k];
@@ -229,7 +233,7 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
     expect((await state(tid)).matches).toHaveLength(1);
   });
 
-  it("caminho feliz: chave de 4 até o campeão, com a mesma premiação de antes", async () => {
+  it("caminho feliz: chave de 4 até o campeão, com o prêmio anunciado (decisão do Will, 07/12)", async () => {
     const tid = await newBracket();
     await winM0(tid);
     const r1 = await m1(tid, 2);
@@ -242,10 +246,11 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
       result: "win", score: "12×8", scorePlayer: 12, scoreOpponent: 8, roundIndex: 1, matchIndex: 0,
       winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
     });
-    // prizeCoins = 4 jogadores × 50 = 200; vitórias 3 de totalRounds 2 → floor(200 × 3 / 2) = 300 (fórmula inalterada).
-    expect(fin).toMatchObject({ status: "completed", champion: { id: 0 }, wins: 3, losses: 0, coinsAwarded: 300 });
+    // prizeCoins = 4 jogadores × 50 = 200. Só contam as vitórias do jogador (id 0): 2 de
+    // totalRounds 2 → 200. Antes contava também a vitória da Cida sobre o Bento (3 → 300).
+    expect(fin).toMatchObject({ status: "completed", champion: { id: 0 }, wins: 2, losses: 0, coinsAwarded: 200 });
     const s = await state(tid);
-    expect(s.t).toMatchObject({ status: "completed", wins: 3, coinsAwarded: 300 });
+    expect(s.t).toMatchObject({ status: "completed", wins: 2, coinsAwarded: 200 });
     expect(s.matches).toHaveLength(3);
   });
 
@@ -257,7 +262,8 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
       expect(s.matches, `repetição ${i}`).toHaveLength(2);
       expect(s.bd.rounds[0].matches.map((m: any) => m.winner?.id), `repetição ${i}`).toEqual([0, 2]);
       expect(s.bd.rounds, `repetição ${i}`).toHaveLength(2);
-      expect(s.t, `repetição ${i}`).toMatchObject({ wins: 2, losses: 0, currentRound: 1 });
+      // Vitória do jogador na partida 0; a da Cida (partida 1, sem o jogador) não soma (decisão do Will).
+      expect(s.t, `repetição ${i}`).toMatchObject({ wins: 1, losses: 0, currentRound: 1 });
     }
   });
 
@@ -279,5 +285,150 @@ describe.skipIf(!url)("recordMatchResult na chave local (MySQL real)", () => {
         { id: 0, name: "Clone", avatar: "🌄", seed: 1 },
       ],
     })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  // ── Parecer do GPT (07/12): P2-032-01, testes adicionais e o prêmio (decisão do Will) ──
+
+  it("P2-032-01: sem rodada ou sem partida, o envio é recusado e nada é gravado", async () => {
+    const tid = await newBracket();
+    await expect(send(tid, {
+      result: "win", score: "12×3", scorePlayer: 12, scoreOpponent: 3, matchIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(send(tid, {
+      result: "win", score: "12×3", scorePlayer: 12, scoreOpponent: 3, roundIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const s = await state(tid);
+    expect(s.matches).toHaveLength(0);
+    expect(s.t).toMatchObject({ wins: 0, losses: 0 });
+  });
+
+  it("P2-032-01: reenvio sem índices depois de a rodada avançar não cai na partida seguinte", async () => {
+    const tid = await newBracket();
+    await winM0(tid);
+    await m1(tid, 2); // rodada 0 completa: a final (0 × 2) já existe
+    // O mesmo resultado da partida 0, reenviado sem índices. Antes: o servidor usava a rodada
+    // atual (a final) e gravava a final como vitória do jogador.
+    await expect(send(tid, {
+      result: "win", score: "12×3", scorePlayer: 12, scoreOpponent: 3,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const s = await state(tid);
+    expect(s.matches).toHaveLength(2);
+    expect(s.bd.rounds[1].matches[0].winner).toBeNull();
+    expect(s.t).toMatchObject({ status: "active", currentRound: 1 });
+  });
+
+  it("dois vencedores diferentes enviados ao mesmo tempo para a mesma partida: um grava, o outro é CONFLICT (10 repetições)", async () => {
+    for (let i = 0; i < 10; i++) {
+      const tid = await newBracket();
+      const lose = send(tid, {
+        result: "lose", score: "3×12", scorePlayer: 3, scoreOpponent: 12, roundIndex: 0, matchIndex: 0,
+        winnerPlayer: { id: 3, name: "Duda", avatar: "🌄", seed: 3 },
+      });
+      const out = await Promise.allSettled([winM0(tid), lose]);
+      const ok = out.filter(o => o.status === "fulfilled");
+      const bad = out.filter(o => o.status === "rejected") as PromiseRejectedResult[];
+      expect(ok, `repetição ${i}`).toHaveLength(1);
+      expect(bad.map(b => b.reason?.code), `repetição ${i}`).toEqual(["CONFLICT"]);
+      const s = await state(tid);
+      expect(s.matches, `repetição ${i}`).toHaveLength(1);
+      const winnerId = s.bd.rounds[0].matches[0].winner.id;
+      expect(s.t, `repetição ${i}`).toMatchObject(winnerId === 0 ? { wins: 1, losses: 0 } : { wins: 0, losses: 1 });
+    }
+  });
+
+  it("reenvio idêntico da final depois do torneio concluído: nada muda e o prêmio é o mesmo", async () => {
+    const tid = await newBracket();
+    await winM0(tid);
+    await m1(tid, 2);
+    const final = {
+      result: "win", score: "12×8", scorePlayer: 12, scoreOpponent: 8, roundIndex: 1, matchIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    };
+    const fin = await send(tid, final);
+    const again = await send(tid, final);
+    expect(again).toMatchObject({ duplicate: true, status: "completed", coinsAwarded: (fin as any).coinsAwarded, wins: 2 });
+    const s = await state(tid);
+    expect(s.matches).toHaveLength(3);
+    expect(s.t).toMatchObject({ status: "completed", wins: 2, coinsAwarded: 200 });
+  });
+
+  it("falha do banco entre gravar a partida e atualizar a chave: nada fica gravado (rollback real)", async () => {
+    const tid = await newBracket();
+    const mark = `FALHA-${TAG}`.slice(0, 60);
+    await conn.execute("UPDATE tournaments SET name = ? WHERE id = ?", [mark, tid]);
+    // Gatilho no MySQL: qualquer UPDATE desta chave falha, depois do INSERT da partida.
+    await conn.query("DROP TRIGGER IF EXISTS br_test_fail_update");
+    await conn.query(`CREATE TRIGGER br_test_fail_update BEFORE UPDATE ON tournaments FOR EACH ROW
+      BEGIN IF OLD.name = '${mark}' AND NEW.bracketData <> OLD.bracketData THEN
+        SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada'; END IF; END`);
+    try {
+      await expect(winM0(tid)).rejects.toBeTruthy();
+    } finally {
+      await conn.query("DROP TRIGGER IF EXISTS br_test_fail_update");
+    }
+    const s = await state(tid);
+    expect(s.matches).toHaveLength(0);
+    expect(s.bd.rounds[0].matches[0].winner).toBeNull();
+    expect(s.t).toMatchObject({ wins: 0, losses: 0, status: "active" });
+    // Sem o gatilho, o mesmo envio grava normalmente.
+    await winM0(tid);
+    expect((await state(tid)).matches).toHaveLength(1);
+  });
+
+  it("outro usuário não grava na chave de quem a criou", async () => {
+    const tid = await newBracket();
+    await expect(caller(otherUserId).tournament.recordMatchResult({
+      tournamentId: tid, result: "win", score: "12×3", scorePlayer: 12, scoreOpponent: 3, roundIndex: 0, matchIndex: 0,
+      winnerPlayer: { id: 0, name: "Eu", avatar: "🤠", seed: 0 },
+    } as any)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    const s = await state(tid);
+    expect(s.matches).toHaveLength(0);
+    expect(s.t).toMatchObject({ wins: 0, losses: 0 });
+  });
+
+  // Joga a chave inteira pelo servidor. O jogador (id 0) vence até `humanWinsUntil` rodadas
+  // (Infinity = campeão) e perde a seguinte; nas partidas sem ele vence o p2, o lado que o
+  // aparelho joga ("win" no envio): era o caso que inflava o prêmio.
+  async function playOut(tid: number, humanWinsUntil: number) {
+    for (let guard = 0; guard < 40; guard++) {
+      const s = await state(tid);
+      if (s.t.status === "completed") return s;
+      const ri = s.bd.currentRoundIdx;
+      const round = s.bd.rounds[ri];
+      for (let mi = 0; mi < round.matches.length; mi++) {
+        const m = round.matches[mi];
+        if (m.winner) continue;
+        const humanIn = m.p1.id === 0 || m.p2.id === 0;
+        const winner = humanIn ? (ri < humanWinsUntil ? (m.p1.id === 0 ? m.p1 : m.p2) : (m.p1.id === 0 ? m.p2 : m.p1)) : m.p2;
+        const side = m.p1.id === 0 ? m.p1 : m.p2; // lado "humano" do aparelho
+        const win = winner.id === side.id;
+        await send(tid, {
+          result: win ? "win" : "lose", score: win ? "12×4" : "4×12",
+          scorePlayer: win ? 12 : 4, scoreOpponent: win ? 4 : 12,
+          roundIndex: ri, matchIndex: mi, winnerPlayer: { id: winner.id, name: winner.name, avatar: winner.avatar, seed: winner.seed },
+        });
+      }
+    }
+    throw new Error("a chave não terminou");
+  }
+  const players = (n: number): P[] => Array.from({ length: n }, (_, i) => ({ id: i, name: i === 0 ? "Eu" : `J${i}`, avatar: "🌄", seed: i }));
+
+  for (const n of [2, 4, 8, 16]) {
+    it(`chave de ${n}: campeão leva exatamente o prêmio anunciado (${n * 50}) e vitórias = rodadas`, async () => {
+      const tid = await newBracket(players(n));
+      const s = await playOut(tid, Infinity);
+      const rounds = Math.log2(n);
+      expect(s.t).toMatchObject({ status: "completed", wins: rounds, coinsAwarded: n * 50 });
+      expect(s.matches).toHaveLength(n - 1);
+    });
+  }
+
+  it("chave de 8: quem cai na 2ª rodada leva a fração das rodadas vencidas (1 de 3)", async () => {
+    const tid = await newBracket(players(8));
+    const s = await playOut(tid, 1);
+    expect(s.t).toMatchObject({ status: "completed", wins: 1, coinsAwarded: Math.floor(400 * 1 / 3) });
   });
 });
