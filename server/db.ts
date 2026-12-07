@@ -3,6 +3,7 @@ import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } 
 import { drizzle } from "drizzle-orm/mysql2";
 import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
 import { ENV } from './_core/env';
+import { brToday } from './sponsorRules';
 
 import mysql from 'mysql2/promise';
 
@@ -1865,7 +1866,8 @@ export async function deleteSponsor(id: number) {
 export async function recordSponsorEvent(sponsorId: number, eventType: 'impression' | 'click') {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  const today = new Date().toISOString().slice(0, 10); // YYYY-MM-DD
+  // Dia de Brasília, o mesmo da vigência das campanhas (P3-002 da auditoria de 2026-12-07).
+  const today = brToday();
   // Try to increment existing row
   const existing = await db.select().from(sponsorEvents)
     .where(and(
@@ -1924,7 +1926,7 @@ export async function getSponsorDailyMetrics(sponsorId: number, fromDate?: strin
 export async function getTodayImpressions(sponsorId: number): Promise<number> {
   const db = await getDb();
   if (!db) return 0;
-  const today = new Date().toISOString().slice(0, 10);
+  const today = brToday(); // dia de Brasília, como em recordSponsorEvent
   const rows = await db.select({ count: sponsorEvents.count })
     .from(sponsorEvents)
     .where(and(
