@@ -1049,7 +1049,9 @@ function endGame(winner){
     };
     if (BRACKET.dbId) {
       const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
-      trpcMutation('tournament.recordMatchResult', {
+      // Envio com reenvio e prêmio entregue uma única vez (decisão do Will, 07/12): ver
+      // sendBracketResult. O prêmio sai mesmo que a chave já não esteja na tela.
+      sendBracketResult({ ownerId: bracketOwner, dbId: bracketDbId }, {
         tournamentId: BRACKET.dbId,
         result: isHuWin ? 'win' : 'lose',
         score: match.score,
@@ -1062,8 +1064,9 @@ function endGame(winner){
         matchIndex: matchIdx,
         winnerPlayer: { id: winnerPlayer.id, name: winnerPlayer.name, avatar: winnerPlayer.avatar || winnerPlayer.av || '🌄', seed: winnerPlayer.seed || 0 },
       }).then(res => {
-        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): descarta.
-        if (!sameBracket()) return;
+        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): a tela
+        // não muda (o prêmio, se houver, já foi anotado para a conta dona).
+        if (!res || !sameBracket()) return;
         if (res && res.bracketData) {
           // Sync local bracket with server state
           BRACKET.rounds = res.bracketData.rounds.map(r => ({
@@ -3079,15 +3082,57 @@ function applyPendingTourneyPrizes() {
   }
   writeTourneyPrizes(store);
 }
+// ── Chave local: envio do resultado e prêmio (decisão do Will, 07/12) ──
+// O resultado de cada partida da chave é enviado com reenvio nas falhas temporárias (rede,
+// 5xx, 429: até 6 tentativas, espera crescente). O servidor reconhece um reenvio idêntico
+// (duplicate) e devolve o mesmo estado. Quando a resposta diz que a chave terminou, o
+// prêmio (coinsAwarded) vai para a conta dona da chave pela mesma entrega única dos
+// Piquetes: a anotação "bracket-db-<id>" impede pagar duas vezes, mesmo com respostas
+// repetidas. Recusa definitiva ou sessão expirada: não reenvia e não paga.
+// Devolve a resposta do servidor, ou null se não houve resposta válida.
+const BRACKET_SEND_RETRIES = 6;
+// Prêmios da chave confirmados pelo servidor cuja anotação no aparelho falhou (só nesta página).
+const BRACKET_PRIZE_RETRY = new Map();
+async function sendBracketResult(owner, payload, waitMs = (n) => 1000 * 2 ** Math.min(n - 1, 5)) {
+  let res = null;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      res = await trpcMutation('tournament.recordMatchResult', payload);
+      break;
+    } catch (e) {
+      if (tourneySendFailure(e) !== 'transient' || attempt >= BRACKET_SEND_RETRIES) {
+        console.warn('Bracket persist error:', e);
+        return null;
+      }
+      await new Promise(r => setTimeout(r, waitMs(attempt)));
+    }
+  }
+  if (res && res.status === 'completed' && res.coinsAwarded != null && owner && owner.dbId != null && owner.ownerId != null) {
+    const ref = 'bracket-db-' + owner.dbId;
+    if (!awardTourneyPrize({ ownerId: owner.ownerId }, ref, res.coinsAwarded)) {
+      // A anotação no aparelho falhou: guarda para tentar de novo no próximo login ou resultado.
+      BRACKET_PRIZE_RETRY.set(ref, { ownerId: owner.ownerId, coins: res.coinsAwarded });
+    } else {
+      BRACKET_PRIZE_RETRY.delete(ref);
+    }
+  }
+  return res;
+}
+function retryBracketPrizes() {
+  for (const [ref, p] of [...BRACKET_PRIZE_RETRY]) {
+    if (awardTourneyPrize({ ownerId: p.ownerId }, ref, p.coins)) BRACKET_PRIZE_RETRY.delete(ref);
+  }
+}
 // Quando a conta muda (login), entrega o prêmio guardado dela e retoma o envio dos
 // resultados do torneio dela que ficaram esperando.
 function onTourneyAccountChanged() {
+  retryBracketPrizes();
   applyPendingTourneyPrizes();
   restoreTourneyForCurrentUser();
   resumeTourneyQueuesForCurrentUser();
   if (document.getElementById('tourney-body')) renderTournament();
 }
-window.addEventListener('online', () => resumeTourneyQueuesForCurrentUser());
+window.addEventListener('online', () => { retryBracketPrizes(); resumeTourneyQueuesForCurrentUser(); });
 window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); } catch (e) {} });
 
 // O torneio em memória pertence à conta que o criou.
