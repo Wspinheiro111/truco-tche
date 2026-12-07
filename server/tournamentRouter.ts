@@ -7,10 +7,10 @@ import { z } from "zod";
 import { protectedProcedure, router } from "./_core/trpc";
 import {
   getTournamentById, getActiveTournament,
-  getTournamentHistory, updateTournamentProgress, abandonActiveTournaments, startBracketAtomic,
-  saveTournamentMatch, getTournamentMatches,
-  generateFirstRound, generateNextRound, isRoundComplete, getBracketChampion,
-  BracketData, BracketPlayer, recordAiRound, AiRoundError, BracketSupersededError, startAIAtomic,
+  getTournamentHistory, abandonActiveTournaments, startBracketAtomic,
+  getTournamentMatches, generateFirstRound,
+  BracketData, recordAiRound, AiRoundError, BracketSupersededError, startAIAtomic,
+  recordBracketRound, BracketRoundError,
 } from "./tournamentDb";
 
 // ─── Shared schemas ───────────────────────────────────────────────────────────
@@ -73,7 +73,9 @@ export const tournamentRouter = router({
   startBracket: protectedProcedure
     .input(z.object({
       name: z.string().min(1).max(100).default("Torneio Gaúcho"),
-      players: z.array(bracketPlayerSchema).min(2).max(16),
+      // Ids únicos: o resultado de cada partida aponta o vencedor pelo id (P1-004).
+      players: z.array(bracketPlayerSchema).min(2).max(16)
+        .refine(ps => new Set(ps.map(p => p.id)).size === ps.length, { message: "Jogadores repetidos na chave." }),
       /** Identidade desta tentativa de criação, gerada pelo cliente. Um reenvio com a mesma
        *  identidade devolve a chave já criada em vez de criar outra. */
       requestId: z.string().regex(/^[A-Za-z0-9_-]{8,64}$/).optional(),
@@ -199,94 +201,24 @@ export const tournamentRouter = router({
         }
       }
 
-      if (tournament.status !== "active") {
-        throw new TRPCError({ code: "BAD_REQUEST", message: "Este torneio já foi encerrado." });
-      }
-
-      // Save the match record
-      await saveTournamentMatch({
-        tournamentId: tournament.id,
-        userId: ctx.user.id,
-        roundIndex: input.roundIndex ?? tournament.currentRound,
-        matchIndex: input.matchIndex ?? 0,
-        result: input.result,
-        score: input.score,
-        scorePlayer: input.scorePlayer ?? null,
-        scoreOpponent: input.scoreOpponent ?? null,
-        opponentName: input.opponentName ?? null,
-        opponentAvatar: input.opponentAvatar ?? null,
-        durationSeconds: input.durationSeconds ?? null,
-      });
-
-      const isWin = input.result === "win";
-      const newWins = tournament.wins + (isWin ? 1 : 0);
-      const newLosses = tournament.losses + (isWin ? 0 : 1);
-
-      // ── Bracket Tournament ──
-      if (tournament.type === "bracket") {
-        if (!tournament.bracketData) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Dados do bracket não encontrados." });
-        }
-
-        let bracketData: BracketData;
-        try { bracketData = JSON.parse(tournament.bracketData); }
-        catch { throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Erro ao ler bracket." }); }
-
-        const roundIdx = input.roundIndex ?? bracketData.currentRoundIdx;
-        const matchIdx = input.matchIndex ?? 0;
-        const round = bracketData.rounds[roundIdx];
-
-        if (!round || !round.matches[matchIdx]) {
-          throw new TRPCError({ code: "BAD_REQUEST", message: "Partida não encontrada no bracket." });
-        }
-
-        // Update the match winner
-        if (input.winnerPlayer) {
-          round.matches[matchIdx].winner = input.winnerPlayer;
-          round.matches[matchIdx].score = input.score;
-        }
-
-        // Check if round is complete → generate next round
-        let newStatus: "active" | "completed" = "active";
-        let champion: BracketPlayer | null = null;
-
-        if (isRoundComplete(round)) {
-          champion = getBracketChampion(bracketData);
-          if (champion) {
-            newStatus = "completed";
-          } else {
-            const nextRound = generateNextRound(round);
-            if (nextRound) {
-              bracketData.rounds.push(nextRound);
-              bracketData.currentRoundIdx = bracketData.rounds.length - 1;
-            }
-          }
-        }
-
-        const coinsAwarded = newStatus === "completed"
-          ? Math.floor(tournament.prizeCoins * newWins / Math.max(1, tournament.totalRounds))
-          : undefined;
-
-        await updateTournamentProgress(tournament.id, {
-          currentRound: bracketData.currentRoundIdx,
-          wins: newWins,
-          losses: newLosses,
-          status: newStatus,
-          bracketData,
-          ...(newStatus === "completed" ? { coinsAwarded, completedAt: new Date() } : {}),
+      // ── Chave local: validação completa e gravação numa transação só (ver recordBracketRound) ──
+      try {
+        return await recordBracketRound(ctx.user.id, tournament.id, {
+          roundIndex: input.roundIndex,
+          matchIndex: input.matchIndex,
+          result: input.result,
+          score: input.score,
+          scorePlayer: input.scorePlayer,
+          scoreOpponent: input.scoreOpponent,
+          opponentName: input.opponentName,
+          opponentAvatar: input.opponentAvatar,
+          durationSeconds: input.durationSeconds,
+          winnerPlayer: input.winnerPlayer,
         });
-
-        return {
-          status: newStatus,
-          bracketData,
-          champion,
-          wins: newWins,
-          losses: newLosses,
-          coinsAwarded,
-        };
+      } catch (e) {
+        if (e instanceof BracketRoundError) throw new TRPCError({ code: e.code, message: e.message });
+        throw e;
       }
-
-      return { status: "active" };
     }),
 
   /**

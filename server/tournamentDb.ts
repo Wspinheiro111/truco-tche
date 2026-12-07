@@ -291,6 +291,182 @@ export async function recordAiRound(userId: number, tournamentId: number, input:
   });
 }
 
+// ─── Chave local: uma gravação atômica por partida ────────────────────────────
+
+export type BracketRoundInput = {
+  roundIndex?: number;
+  matchIndex?: number;
+  result: "win" | "lose";
+  score: string;
+  scorePlayer?: number | null;
+  scoreOpponent?: number | null;
+  opponentName?: string | null;
+  opponentAvatar?: string | null;
+  durationSeconds?: number | null;
+  /** Vencedor indicado pelo cliente: só o id é usado, para achar o jogador na chave. */
+  winnerPlayer?: { id: number } | null;
+};
+
+export type BracketRoundOutcome = {
+  status: "active" | "completed" | "abandoned";
+  bracketData: BracketData;
+  champion: BracketPlayer | null;
+  wins: number;
+  losses: number;
+  coinsAwarded: number | undefined;
+  /** true quando a partida já estava gravada com o mesmo vencedor e placar (reenvio). */
+  duplicate: boolean;
+};
+
+export class BracketRoundError extends Error {
+  constructor(public code: "NOT_FOUND" | "FORBIDDEN" | "BAD_REQUEST" | "CONFLICT" | "INTERNAL_SERVER_ERROR", message: string) {
+    super(message);
+  }
+}
+
+/** "12×3" ou "12x3" → [12, 3]; qualquer outra coisa → null. */
+export function parseBracketScore(score: string): [number, number] | null {
+  const m = /^\s*(\d{1,2})\s*[×xX]\s*(\d{1,2})\s*$/.exec(score);
+  if (!m) return null;
+  const a = Number(m[1]);
+  const b = Number(m[2]);
+  return a <= 30 && b <= 30 ? [a, b] : null;
+}
+
+/**
+ * Lado da partida que o aparelho joga (o "humano"): o jogador de id 0 quando ele está na
+ * partida, senão o segundo jogador. É a mesma regra do cliente (game-runtime.js), que manda
+ * `result` do ponto de vista desse lado.
+ */
+export function bracketHumanSide(match: BracketMatch): BracketPlayer {
+  return match.p1.id === 0 ? match.p1 : match.p2;
+}
+
+/**
+ * Grava o resultado de uma partida da chave local numa transação só (P1-004 e P2-004 da
+ * auditoria geral de 2026-12-07):
+ * 1. trava a linha do torneio (SELECT ... FOR UPDATE) e confere dono e tipo;
+ * 2. lê a chave já travada e confere rodada, partida, vencedor (precisa ser um dos dois
+ *    jogadores da partida, e vale o jogador como está na chave, não o objeto do cliente),
+ *    resultado (coerente com o vencedor) e placar (texto e números coerentes entre si e
+ *    com o resultado), tudo ANTES de gravar qualquer coisa;
+ * 3. partida já decidida: o mesmo vencedor e placar é reenvio (`duplicate`, nada gravado);
+ *    outro vencedor ou placar é CONFLICT;
+ * 4. só então insere a partida, marca o vencedor, gera a rodada seguinte ou o campeão e
+ *    grava o progresso sobre o estado travado. Dois envios simultâneos ficam em fila na
+ *    trava, e o segundo trabalha sobre a chave que o primeiro acabou de gravar.
+ * Vitórias, derrotas e a fórmula do prêmio são as mesmas de antes.
+ */
+export async function recordBracketRound(userId: number, tournamentId: number, input: BracketRoundInput): Promise<BracketRoundOutcome> {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+
+  return db.transaction(async (tx) => {
+    const [t] = await tx.select().from(tournaments).where(eq(tournaments.id, tournamentId)).limit(1).for("update");
+    if (!t) throw new BracketRoundError("NOT_FOUND", "Torneio não encontrado.");
+    if (t.userId !== userId) throw new BracketRoundError("FORBIDDEN", "Acesso negado.");
+    if (t.type !== "bracket") throw new BracketRoundError("BAD_REQUEST", "Este torneio não é uma chave.");
+    if (!t.bracketData) throw new BracketRoundError("BAD_REQUEST", "Dados do bracket não encontrados.");
+
+    let bd: BracketData;
+    try { bd = JSON.parse(t.bracketData); }
+    catch { throw new BracketRoundError("INTERNAL_SERVER_ERROR", "Erro ao ler bracket."); }
+    if (!Array.isArray(bd?.rounds)) throw new BracketRoundError("INTERNAL_SERVER_ERROR", "Erro ao ler bracket.");
+
+    const roundIdx = input.roundIndex ?? bd.currentRoundIdx;
+    const matchIdx = input.matchIndex ?? 0;
+    const round = bd.rounds[roundIdx];
+    const match = round?.matches?.[matchIdx];
+    if (!round || !match) throw new BracketRoundError("BAD_REQUEST", "Partida não encontrada no bracket.");
+
+    if (!input.winnerPlayer) throw new BracketRoundError("BAD_REQUEST", "Informe o vencedor da partida.");
+    const winner = [match.p1, match.p2].find(p => p.id === input.winnerPlayer!.id);
+    if (!winner) throw new BracketRoundError("BAD_REQUEST", "O vencedor informado não joga esta partida.");
+
+    const human = bracketHumanSide(match);
+    if ((input.result === "win") !== (winner.id === human.id)) {
+      throw new BracketRoundError("BAD_REQUEST", "O resultado não corresponde ao vencedor informado.");
+    }
+
+    const parsed = parseBracketScore(input.score);
+    if (!parsed) throw new BracketRoundError("BAD_REQUEST", "Placar inválido.");
+    const hasNumbers = input.scorePlayer != null || input.scoreOpponent != null;
+    if (hasNumbers && (input.scorePlayer !== parsed[0] || input.scoreOpponent !== parsed[1])) {
+      throw new BracketRoundError("BAD_REQUEST", "O placar em texto não corresponde aos números.");
+    }
+    if (input.result === "win" ? parsed[0] <= parsed[1] : parsed[0] >= parsed[1]) {
+      throw new BracketRoundError("BAD_REQUEST", "O resultado deve ser compatível com o placar.");
+    }
+
+    const outcome = (src: { status: BracketRoundOutcome["status"]; wins: number; losses: number; coinsAwarded: number | null }, data: BracketData, duplicate: boolean): BracketRoundOutcome => ({
+      status: src.status,
+      bracketData: data,
+      champion: src.status === "completed" ? getBracketChampion(data) : null,
+      wins: src.wins,
+      losses: src.losses,
+      coinsAwarded: src.status === "completed" ? src.coinsAwarded ?? undefined : undefined,
+      duplicate,
+    });
+
+    // Partida já decidida: reenvio idêntico é reconhecido; outro vencedor ou placar é conflito.
+    if (match.winner) {
+      if (match.winner.id === winner.id && match.score === input.score) return outcome(t, bd, true);
+      throw new BracketRoundError("CONFLICT", "Esta partida da chave já foi registrada com outro resultado.");
+    }
+    if (t.status !== "active") throw new BracketRoundError("BAD_REQUEST", "Este torneio já foi encerrado.");
+    if (roundIdx !== bd.currentRoundIdx) throw new BracketRoundError("CONFLICT", "Esta partida não é da rodada atual da chave.");
+
+    await tx.insert(tournamentMatches).values({
+      tournamentId: t.id,
+      userId,
+      roundIndex: roundIdx,
+      matchIndex: matchIdx,
+      result: input.result,
+      score: input.score,
+      scorePlayer: parsed[0],
+      scoreOpponent: parsed[1],
+      opponentName: input.opponentName ?? null,
+      opponentAvatar: input.opponentAvatar ?? null,
+      durationSeconds: input.durationSeconds ?? null,
+    });
+
+    match.winner = { ...winner };
+    match.score = input.score;
+
+    const isWin = input.result === "win";
+    const wins = t.wins + (isWin ? 1 : 0);
+    const losses = t.losses + (isWin ? 0 : 1);
+    let status: "active" | "completed" = "active";
+    if (isRoundComplete(round)) {
+      if (getBracketChampion(bd)) {
+        status = "completed";
+      } else {
+        const next = generateNextRound(round);
+        if (next) {
+          bd.rounds.push(next);
+          bd.currentRoundIdx = bd.rounds.length - 1;
+        }
+      }
+    }
+    const coinsAwarded = status === "completed"
+      ? Math.floor(t.prizeCoins * wins / Math.max(1, t.totalRounds))
+      : null;
+
+    const now = new Date();
+    await tx.update(tournaments).set({
+      currentRound: bd.currentRoundIdx,
+      wins,
+      losses,
+      status,
+      bracketData: JSON.stringify(bd),
+      updatedAt: now,
+      ...(status === "completed" ? { coinsAwarded, completedAt: now } : {}),
+    }).where(eq(tournaments.id, t.id));
+
+    return outcome({ status, wins, losses, coinsAwarded }, bd, false);
+  });
+}
+
 /** A criação chegou depois de outra mais recente do mesmo aparelho: nada foi alterado. */
 export class BracketSupersededError extends Error {
   constructor(message = "Esta criação de chave foi substituída por uma mais recente.") { super(message); }
