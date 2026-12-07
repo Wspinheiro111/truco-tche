@@ -99,9 +99,12 @@ describe("cartas na mesa no fim da mão (online)", () => {
 describe("botões de Envido e Flor nas equipes", () => {
   const from = runtime.indexOf("function normalizeTeamStateForTable(");
   const to = runtime.indexOf("\n}\n", from) + 3;
+  // `canFlorAnswer` (PR da Flor online) vem de onlineCanAnswerFlor: o corpo é lido do runtime, não redefinido aqui.
+  const answerFrom = runtime.indexOf("function onlineCanAnswerFlor(");
+  const answerTo = runtime.indexOf("\n}\n", answerFrom) + 3;
   const context: Record<string, unknown> = {};
   vm.createContext(context);
-  vm.runInContext(runtime.slice(from, to), context);
+  vm.runInContext(runtime.slice(answerFrom, answerTo) + "\n" + runtime.slice(from, to), context);
   const normalize = vm.runInContext("normalizeTeamStateForTable", context) as (s: unknown) => { canEnvido: boolean; canFlor: boolean };
   const teams = { p1: "A", p2: "B", p3: "A", p4: "B" };
   const base = (extra: Record<string, unknown> = {}) => ({

@@ -499,6 +499,8 @@ function engineWorld(state: Record<string, unknown>, opts: { random?: () => numb
     saveMatchHistory: (entry: unknown) => histories.push(entry), claimTourneyRound: () => null,
     getMyElo: () => 1000, calcElo: () => 1010, lvlOf: () => 1, initAdvStats: () => {},
     aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", escapeRoomText: (text: unknown) => String(text),
+    // A mostra das cartas de quem corre é só tela; o tempo até a próxima mão (baralho) segue os 1,2 s de antes.
+    playMachineFoldReveal: () => 1200,
   });
   store.w = w;
   return Object.assign(w, { hist, histories, closed, stats });

@@ -1,0 +1,188 @@
+/**
+ * Rodada 2 do PR da Flor online, P2-FLOR-03: o prazo da próxima mão (a mostra das cartas de quem corre) vai
+ * no snapshot (`nextHandNotBefore`) e vale em TODO caminho, também numa segunda instância que adota o estado
+ * gravado e marca a distribuição pelo caminho de recuperação (antes: 1,5 s fixos).
+ *
+ *   MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco \
+ *     pnpm vitest run --no-file-parallelism server/socketFlorProximaMao.mysql.test.ts
+ */
+import { createServer, type Server as HttpServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { io as connectClient, type Socket as ClientSocket } from "socket.io-client";
+import mysql from "mysql2/promise";
+import type { Server } from "socket.io";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { activeOnlineGames, users } from "../drizzle/schema";
+import { eq } from "drizzle-orm";
+import * as dbA from "./db";
+import * as serverA from "./socketServer";
+import * as engine from "../shared/gameEngine";
+import { mysqlTestUrl } from "./authMysqlTestHarness";
+
+const TAG = `fl2i-${Date.now()}`.slice(0, 20);
+const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+type View = { myRole: "p1" | "p2"; turn: "p1" | "p2"; myHand: { id: string }[]; roomCode: string; synchronized?: boolean; reconnected?: boolean };
+type Player = { client: ClientSocket; userId: number; userName: string; states: View[]; events: string[]; last: () => View };
+
+describe.skipIf(!mysqlTestUrl)("prazo da próxima mão depois de correr (duas cópias do servidor, MySQL real, sockets de verdade)", () => {
+  let conn: mysql.Connection;
+  let httpA: HttpServer;
+  let httpB: HttpServer;
+  let ioA: Server;
+  let ioB: Server;
+  let urlA = "";
+  let urlB = "";
+  let serverB: typeof serverA;
+  const userIds: number[] = [];
+  const roomCodes: string[] = [];
+  const clients: ClientSocket[] = [];
+  const saved = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
+  let seq = 0;
+
+  beforeAll(async () => {
+    delete process.env.VITEST;
+    process.env.NODE_ENV = "development";
+    process.env.DATABASE_URL = mysqlTestUrl;
+    conn = await mysql.createConnection(mysqlTestUrl!);
+    httpA = createServer();
+    ioA = serverA.initSocketServer(httpA);
+    await new Promise<void>(resolve => httpA.listen(0, "127.0.0.1", resolve));
+    urlA = `http://127.0.0.1:${(httpA.address() as AddressInfo).port}`;
+    // A segunda instância: outra cópia do módulo (memória, mapas e cronômetros próprios), o mesmo banco.
+    vi.resetModules();
+    serverB = await import("./socketServer");
+    expect(serverB.__rooms).not.toBe(serverA.__rooms);
+    httpB = createServer();
+    ioB = serverB.initSocketServer(httpB);
+    await new Promise<void>(resolve => httpB.listen(0, "127.0.0.1", resolve));
+    urlB = `http://127.0.0.1:${(httpB.address() as AddressInfo).port}`;
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    
+  });
+
+  afterAll(async () => {
+    for (const client of clients) client.close();
+    for (const code of roomCodes) { serverA.__rooms.delete(code); serverB.__rooms.delete(code); }
+    ioA.close();
+    ioB.close();
+    await new Promise(resolve => httpA.close(resolve));
+    await new Promise(resolve => httpB.close(resolve));
+    for (const code of roomCodes) {
+      await conn.execute("DELETE FROM activeOnlineGames WHERE roomCode = ?", [code]);
+      await conn.execute("DELETE FROM onlineMatches WHERE roomCode = ?", [code]);
+      await conn.execute("DELETE FROM onlineRooms WHERE code = ?", [code]);
+    }
+    if (userIds.length) await conn.query(`DELETE FROM users WHERE id IN (${userIds.map(() => "?").join(",")})`, userIds);
+    await conn.end();
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  async function connectAs(url: string, userId: number, userName: string): Promise<Player> {
+    const client = connectClient(url, { path: "/api/socketio", transports: ["websocket"], forceNew: true, reconnection: false });
+    clients.push(client);
+    await new Promise<void>(resolve => client.on("connect", () => resolve()));
+    const auth = await client.timeout(6000).emitWithAck("auth", { userId, userName });
+    expect(auth?.success).toBe(true);
+    const states: View[] = [];
+    const events: string[] = [];
+    client.on("game_state", (state: View) => states.push(state));
+    for (const name of ["game_over", "opponent_disconnected", "opponent_disconnected_temp", "opponent_reconnected"]) client.on(name, () => events.push(name));
+    return { client, userId, userName, states, events, last: () => states[states.length - 1] };
+  }
+
+  async function newPlayer(url: string, label: string) {
+    const d = (await dbA.getDb())!;
+    seq += 1;
+    const userName = `Jogador ${label}`;
+    const [row] = await d.insert(users).values({ openId: `local:${TAG}-${seq}-${label}`, name: userName });
+    userIds.push(row.insertId);
+    return connectAs(url, row.insertId, userName);
+  }
+
+  /** A partida começa na instância A (os dois jogadores ligados a ela); semente 56: p1 tem Flor e p2 não. */
+  async function openMatchOnA() {
+    const deal = engine.dealHand;
+    vi.spyOn(engine, "dealHand").mockImplementationOnce(state => deal(state, engine.makeDeckSeeded(56)));
+    const host = await newPlayer(urlA, "anfitrião");
+    const guest = await newPlayer(urlA, "convidado");
+    const created = await host.client.timeout(6000).emitWithAck("create_room", { mode: "1v1" });
+    expect(created?.success).toBe(true);
+    const code = created.code as string;
+    roomCodes.push(code);
+    expect((await guest.client.timeout(6000).emitWithAck("join_room", { code }))?.success).toBe(true);
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && !(host.last()?.myHand?.length === 3 && guest.last()?.myHand?.length === 3)) await sleep(50);
+    expect(host.last()?.myHand).toHaveLength(3);
+    expect(guest.last()?.myHand).toHaveLength(3);
+    return { code, host, guest };
+  }
+
+  async function stored(code: string) {
+    const d = (await dbA.getDb())!;
+    const [row] = await d.select().from(activeOnlineGames).where(eq(activeOnlineGames.roomCode, code));
+    return row;
+  }
+
+  async function drop(player: Player) {
+    player.client.close();
+    await sleep(250); // a instância A percebe a queda e arma o prazo
+  }
+
+  it("a instância que adota o estado depois da Flor mostrada só dá a próxima mão no prazo gravado (≥ 3,2 s), não em 1,5 s", async () => {
+    const { code, host, guest } = await openMatchOnA();
+    const first = host.last().turn === host.last().myRole ? host : guest;
+    expect(first.last().myRole).toBe("p1");
+    expect((await first.client.timeout(6000).emitWithAck("call_flor", { action: "flor" }))?.ok).toBe(true);
+    const foldedAt = Date.now();
+    expect((await first.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
+    // Só a instância B distribui: o temporizador da A (que processou a desistência) é cancelado.
+    const roomA = serverA.__rooms.get(code)!;
+    if (roomA.nextHandTimer) clearTimeout(roomA.nextHandTimer);
+    roomA.nextHandTimer = null;
+    roomA.gameEnded = false;
+    const row = await stored(code);
+    const snapshot = JSON.parse(row.stateJson) as { phase: string; nextHandNotBefore?: number | null };
+    expect(snapshot.phase).toBe("between_hands");
+    expect(typeof snapshot.nextHandNotBefore).toBe("number");
+    expect((snapshot.nextHandNotBefore as number) - foldedAt).toBeGreaterThanOrEqual(2900);
+    // Quem volta pela B sincroniza: a B adota a mão encerrada e marca a próxima mão pelo caminho de recuperação.
+    const back = await connectAs(urlB, first.userId, first.userName);
+    const dealtAt: number[] = [];
+    back.client.on("game_state", (state: { phase: string; table?: unknown[]; roundWins?: unknown[] }) => {
+      if (state.phase === "playing" && (state.table?.length ?? 0) === 0 && (state.roundWins?.length ?? 0) === 0) dealtAt.push(Date.now());
+    });
+    expect((await back.client.timeout(6000).emitWithAck("sync_game_state", { roomCode: code }))?.ok).toBe(true);
+    const deadline = Date.now() + 7000;
+    while (Date.now() < deadline && dealtAt.length === 0) await sleep(50);
+    expect(dealtAt.length).toBeGreaterThan(0);
+    // Nem antes do prazo gravado (folga de 150 ms de relógio e de entrega), nem muito depois dele.
+    expect(dealtAt[0] - foldedAt).toBeGreaterThanOrEqual(3050);
+    expect(dealtAt[0] - foldedAt).toBeLessThan(6000);
+    const after = JSON.parse((await stored(code)).stateJson) as { phase: string; nextHandNotBefore?: number | null };
+    expect(after.phase).toBe("playing");
+    expect(after.nextHandNotBefore ?? null).toBeNull(); // a mão nova limpa o prazo
+  });
+
+  it("correr sem Flor nem Envido ganho (baralho): o prazo gravado é o curto (~1,5 s) e a próxima mão vem nele", async () => {
+    const { code, host, guest } = await openMatchOnA();
+    const second = host.last().turn === host.last().myRole ? guest : host;
+    const first = second === host ? guest : host;
+    // p2 (sem Flor) corre na sua vez depois de p1 jogar uma carta: baralho.
+    expect((await first.client.timeout(6000).emitWithAck("play_card", { cardId: first.last().myHand[0].id }))?.ok).toBe(true);
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline && second.last()?.turn !== second.last()?.myRole) await sleep(50);
+    const foldedAt = Date.now();
+    expect((await second.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
+    const snapshot = JSON.parse((await stored(code)).stateJson) as { nextHandNotBefore?: number | null };
+    const wait = (snapshot.nextHandNotBefore as number) - foldedAt;
+    expect(wait).toBeGreaterThanOrEqual(1300);
+    expect(wait).toBeLessThanOrEqual(1700);
+  });
+});
