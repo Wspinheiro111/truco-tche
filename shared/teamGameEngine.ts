@@ -98,7 +98,8 @@ function firstOpponent(state: TeamGameState, player: TeamPlayer): TeamPlayer {
   return candidate;
 }
 
-function bestTeamPoint(state: TeamGameState, team: Team): number {
+// O melhor envido de uma equipe (o servidor manda os das duas equipes no Quero).
+export function bestTeamPoint(state: TeamGameState, team: Team): number {
   return Math.max(...state.playerOrder.filter(player => state.teams[player] === team).map(player => state.envidoPoints[player]));
 }
 

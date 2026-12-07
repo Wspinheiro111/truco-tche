@@ -151,9 +151,9 @@ describe("pedido de Envido na mesa online", () => {
 });
 
 describe("resultado do Envido na mesa online", () => {
-  it("no meio da mão mostra só o vencedor e os pontos ganhos (regra da casa: privacidade), sem bloquear a mesa, e some sozinho", () => {
+  it("sem os pontos dos dois (servidor antigo), mostra só o vencedor e os pontos ganhos, sem bloquear a mesa, e some sozinho", () => {
     const { call, nodes } = load(myState({ phase: "playing" }));
-    // Tu (p2) ganhas o Envido de 2. O servidor não manda os pontos dos dois no meio da mão.
+    // Tu (p2) ganhas o Envido de 2; o evento não traz envidoPoints.
     call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2 });
     const banner = nodes.get("m-online-envido-result")!;
     expect(banner.html).not.toContain("<strong>27</strong>");
@@ -169,13 +169,35 @@ describe("resultado do Envido na mesa online", () => {
     expect(banner.removed).toBe(true);
   });
 
-  it("mesmo que um servidor antigo mande os pontos no meio da mão, eles não aparecem", () => {
+  it("no Quero, no meio da mão, aparecem os pontos dos dois (os teus primeiro), sem as cartas", () => {
     const { call, nodes } = load(myState({ phase: "playing" }));
     call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2, envidoPoints: { p1: 27, p2: 33 } });
     const html = nodes.get("m-online-envido-result")!.html;
-    expect(html).not.toContain("<strong>33</strong>");
-    expect(html).not.toContain("<strong>27</strong>");
+    // O nome do adversário entra escapado.
+    expect(html).toContain("Tu: <strong>33</strong> · W9 &#60;Distribuidora&#62;: <strong>27</strong>");
     expect(html).toContain("Will ganhou 2 pontos");
+    expect(html).not.toContain("og-show-cards");
+  });
+
+  it("quem é p1 vê os próprios pontos primeiro; números inválidos não aparecem", () => {
+    const p1 = load(myState({ phase: "playing", myRole: "p1" }));
+    p1.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Fulano", points: 2, envidoPoints: { p1: 27, p2: 33 } });
+    expect(p1.nodes.get("m-online-envido-result")!.html).toContain("Tu: <strong>27</strong> · W9 &#60;Distribuidora&#62;: <strong>33</strong>");
+    for (const envidoPoints of [{ p1: 27 }, { p1: "x", p2: 33 }, null]) {
+      const h = load(myState({ phase: "playing" }));
+      h.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2, envidoPoints });
+      expect(h.nodes.get("m-online-envido-result")!.html).not.toContain("Tu:");
+    }
+  });
+
+  it("Envido que fecha a partida com os pontos dos dois: a tela de fim traz os dois", () => {
+    const h = load(myState({ phase: "game_over", winner: "p2", score: { p1: 0, p2: 12 } }));
+    h.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 12, envidoPoints: { p1: 27, p2: 33 },
+      showdown: [{ player: "p2", kind: "envido", points: 33, cards: [{ id: "7-Copas", rank: 7, suit: "Copas", tv: 0, ev: 7 }, { id: "6-Copas", rank: 6, suit: "Copas", tv: 0, ev: 6 }] }] });
+    expect(h.nodes.get("m-online-envido-result")!.html).toContain("Tu: <strong>33</strong>");
+    h.call("releaseOnlineTable");
+    h.call("showOnlineGameOver", true, { winner: "p2", score: { p1: 0, p2: 12 }, roomCode: "SALA1" });
+    expect(h.nodes.get("m-online-gameover")!.html).toContain("Envido: Tu 33 × W9 &#60;Distribuidora&#62; 27");
   });
 
   it("Envido que fecha a partida: o aviso traz os pontos de quem ganhou, e só os dele (vencedor confirmado)", () => {
@@ -677,3 +699,29 @@ describe("cartas mostradas na tela de fim e o ciclo de vida do painel", () => {
   });
 });
 
+
+describe("resultado do Envido em duplas e trios", () => {
+  const handler = slice("sio.on('envido_resolved'", "sio.on('flor_called'");
+  const run = (data: Record<string, unknown>) => {
+    const toasts: string[] = [];
+    const context: Record<string, unknown> = {
+      sio: { on: (_e: string, fn: (d: unknown) => void) => { context.fire = fn; } },
+      fromOtherOnlineTable: () => false, closeOnlineModal: () => {}, showOnlineEnvidoResult: () => { toasts.push("1x1"); },
+      toast: (text: string) => { toasts.push(text); },
+    };
+    vm.createContext(context);
+    vm.runInContext(handler, context);
+    (context.fire as (d: unknown) => void)(data);
+    return toasts;
+  };
+
+  it("no Quero, o aviso traz o melhor envido de cada equipe", () => {
+    expect(run({ accepted: true, teamGame: true, winnerName: "Equipe B", points: 2, envidoPoints: { A: 28, B: 31 } }))
+      .toEqual(["Envido: Equipe A 28 × Equipe B 31. Equipe B ganhou 2 pts"]);
+  });
+
+  it("sem os pontos (servidor antigo) ou recusado, fica como antes", () => {
+    expect(run({ accepted: true, teamGame: true, winnerName: "Equipe A", points: 2 })).toEqual(["Envido resolvido! Equipe A ganhou 2 pts"]);
+    expect(run({ accepted: false, teamGame: true, points: 1 })).toEqual(["Envido recusado. +1 pts"]);
+  });
+});

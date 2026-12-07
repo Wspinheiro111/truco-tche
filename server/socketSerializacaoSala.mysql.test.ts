@@ -223,6 +223,48 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(florResolved.map(event => (event as { points: number; direct: boolean }).points)).toEqual([3]);
   });
 
+  it("Envido aceito no 1×1: o anúncio traz os pontos de envido dos dois (pedido de 07/12), e o estado continua sem eles", async () => {
+    const { code, first, second } = await openMatch({ deckSeed: 1 });
+    const dealt = __rooms.get(code)!.state!;
+    const seenFirst = collect(first.client, "envido_resolved");
+    const seenSecond = collect(second.client, "envido_resolved");
+    expect(await first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" })).toEqual({ ok: true });
+    expect(await second.client.timeout(10000).emitWithAck("accept_envido", {})).toEqual({ ok: true });
+    await sleep(300);
+    for (const seen of [seenFirst, seenSecond]) {
+      expect(seen).toHaveLength(1);
+      expect(seen[0]).toMatchObject({ accepted: true, envidoPoints: { p1: dealt.envidoPoints.p1, p2: dealt.envidoPoints.p2 } });
+    }
+    // A regra da casa segue no estado: no meio da mão, nem os pontos do adversário nem as cartas dele.
+    const state = memory(code).state!;
+    if (state.phase === "playing") {
+      for (const player of [first, second]) {
+        const view = player.last();
+        const other = view.myRole === "p1" ? "p2" : "p1";
+        expect(view.envidoPoints[other]).toBe(0);
+        expect(view.showdown ?? []).toEqual([]);
+      }
+    }
+  });
+
+  it("Envido aceito em duplas: o anúncio traz o melhor envido de cada equipe", async () => {
+    let match = await openTeamMatch();
+    // Com Flor na mesa o envido vira flor (regra da casa); abre outra mesa até sair uma sem Flor.
+    for (let tries = 0; tries < 8 && Object.values(teamMemory(match.code).state!.hasFlor).some(Boolean); tries++) match = await openTeamMatch();
+    const { code, players, turn } = match;
+    const dealt = teamMemory(code).state!;
+    expect(Object.values(dealt.hasFlor).some(Boolean)).toBe(false);
+    const best = (team: string) => Math.max(...dealt.playerOrder.filter(p => dealt.teams[p] === team).map(p => dealt.envidoPoints[p]));
+    const seen = collect(players[0].client, "envido_resolved");
+    expect(await turn.client.timeout(10000).emitWithAck("team_action", { type: "call_envido", action: "envido" })).toEqual({ ok: true });
+    const responderRole = teamMemory(code).state!.turn;
+    const responder = players.find(player => player.last().myRole === responderRole)!;
+    expect(await responder.client.timeout(10000).emitWithAck("team_action", { type: "accept_envido" })).toEqual({ ok: true });
+    await sleep(300);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ accepted: true, teamGame: true, envidoPoints: { A: best("A"), B: best("B") } });
+  });
+
   it("P2-23-11 online: correr repetido (três cliques do jogador e um do adversário, juntos): um ponto, um aviso, uma mão seguinte", async () => {
     const { code, first, second } = await openMatch({ deckSeed: 1 });
     const foldedFirst = collect(first.client, "player_folded");
