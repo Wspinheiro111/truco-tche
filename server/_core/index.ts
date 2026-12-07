@@ -59,7 +59,8 @@ async function startServer() {
   // Mercado Pago Pix webhook for payment notifications
   app.post('/api/webhooks/mercadopago', createMercadoPagoWebhookHandler());
 
-  // Health check: vivacidade em /api/health (com o estado do banco) e prontidão em /api/health/ready (P3-003).
+  // Health check: vivacidade em /api/health, prontidão em /api/health/ready (é a que o monitor de "fora do ar"
+  // deve usar) e métricas só para administrador em /api/health/details. Ver MONITORAMENTO.md.
   registerHealthRoutes(app);
 
   // Initialize Socket.io for multiplayer
