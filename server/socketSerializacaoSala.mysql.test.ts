@@ -18,6 +18,7 @@ import { activeOnlineGames, onlineRooms, users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import * as db from "./db";
 import * as engine from "../shared/gameEngine";
+import * as teamEngine from "../shared/teamGameEngine";
 import { __rooms, __socketToRoom, __teamRooms, initSocketServer } from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
 import { configureRoomLockForTests, roomLockStats } from "./roomLock";
@@ -223,7 +224,15 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(florResolved.map(event => (event as { points: number; direct: boolean }).points)).toEqual([3]);
   });
 
-  it("Envido aceito no 1×1: o anúncio traz os pontos de envido dos dois (pedido de 07/12), e o estado continua sem eles", async () => {
+  // P3-031-03: o evento do Envido aceito traz EXATAMENTE estes campos (nenhum showdown nem carta), e o da recusa
+  // não traz número nenhum. `toMatchObject` deixaria passar uma propriedade a mais; aqui as chaves são conferidas.
+  const ACCEPTED_KEYS = ["accepted", "envidoPoints", "points", "roomCode", "winnerName"];
+  const ACCEPTED_TEAM_KEYS = [...ACCEPTED_KEYS, "teamGame"].sort();
+  const REFUSED_KEYS = ["accepted", "points", "roomCode"];
+  const REFUSED_TEAM_KEYS = [...REFUSED_KEYS, "teamGame"].sort();
+  const noCards = (event: unknown) => expect(JSON.stringify(event)).not.toMatch(/showdown|cards|"rank"|"suit"/);
+
+  it("Envido aceito no 1×1: o anúncio traz os pontos de envido dos dois e nenhuma carta, e o estado continua sem eles", async () => {
     const { code, first, second } = await openMatch({ deckSeed: 1 });
     const dealt = __rooms.get(code)!.state!;
     const seenFirst = collect(first.client, "envido_resolved");
@@ -233,36 +242,85 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     await sleep(300);
     for (const seen of [seenFirst, seenSecond]) {
       expect(seen).toHaveLength(1);
-      expect(seen[0]).toMatchObject({ accepted: true, envidoPoints: { p1: dealt.envidoPoints.p1, p2: dealt.envidoPoints.p2 } });
+      expect(Object.keys(seen[0] as object).sort()).toEqual(ACCEPTED_KEYS);
+      expect(seen[0]).toMatchObject({ accepted: true, roomCode: code, envidoPoints: { p1: dealt.envidoPoints.p1, p2: dealt.envidoPoints.p2 } });
+      expect(Object.keys((seen[0] as { envidoPoints: object }).envidoPoints).sort()).toEqual(["p1", "p2"]);
+      noCards(seen[0]);
     }
     // A regra da casa segue no estado: no meio da mão, nem os pontos do adversário nem as cartas dele.
-    const state = memory(code).state!;
-    if (state.phase === "playing") {
-      for (const player of [first, second]) {
-        const view = player.last();
-        const other = view.myRole === "p1" ? "p2" : "p1";
-        expect(view.envidoPoints[other]).toBe(0);
-        expect(view.showdown ?? []).toEqual([]);
-      }
+    expect(memory(code).state!.phase).toBe("playing");
+    for (const player of [first, second]) {
+      const view = player.last() as unknown as { myRole: "p1" | "p2"; envidoPoints: Record<string, number>; showdown?: unknown[] };
+      const other = view.myRole === "p1" ? "p2" : "p1";
+      expect(view.envidoPoints[other]).toBe(0);
+      expect(view.showdown ?? []).toEqual([]);
     }
   });
 
-  it("Envido aceito em duplas: o anúncio traz o melhor envido de cada equipe", async () => {
-    let match = await openTeamMatch();
-    // Com Flor na mesa o envido vira flor (regra da casa); abre outra mesa até sair uma sem Flor.
-    for (let tries = 0; tries < 8 && Object.values(teamMemory(match.code).state!.hasFlor).some(Boolean); tries++) match = await openTeamMatch();
-    const { code, players, turn } = match;
-    const dealt = teamMemory(code).state!;
-    expect(Object.values(dealt.hasFlor).some(Boolean)).toBe(false);
-    const best = (team: string) => Math.max(...dealt.playerOrder.filter(p => dealt.teams[p] === team).map(p => dealt.envidoPoints[p]));
-    const seen = collect(players[0].client, "envido_resolved");
-    expect(await turn.client.timeout(10000).emitWithAck("team_action", { type: "call_envido", action: "envido" })).toEqual({ ok: true });
-    const responderRole = teamMemory(code).state!.turn;
-    const responder = players.find(player => player.last().myRole === responderRole)!;
-    expect(await responder.client.timeout(10000).emitWithAck("team_action", { type: "accept_envido" })).toEqual({ ok: true });
+  it("Envido recusado no 1×1: o anúncio não traz número nenhum nem carta", async () => {
+    const { first, second } = await openMatch({ deckSeed: 1 });
+    const seenFirst = collect(first.client, "envido_resolved");
+    const seenSecond = collect(second.client, "envido_resolved");
+    expect(await first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" })).toEqual({ ok: true });
+    expect(await second.client.timeout(10000).emitWithAck("refuse_envido", {})).toEqual({ ok: true });
     await sleep(300);
-    expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ accepted: true, teamGame: true, envidoPoints: { A: best("A"), B: best("B") } });
+    for (const seen of [seenFirst, seenSecond]) {
+      expect(seen).toHaveLength(1);
+      expect(Object.keys(seen[0] as object).sort()).toEqual(REFUSED_KEYS);
+      expect(seen[0]).toMatchObject({ accepted: false });
+      noCards(seen[0]);
+    }
+  });
+
+  // Duplas e trios, com baralho fixo e sem Flor (semente 1: a equipe A e a B têm melhores envidos diferentes), em vez de sorteio.
+  describe.each(["2v2", "3v3"] as const)("Envido aceito e recusado em %s (baralho fixo)", mode => {
+    const openFixed = async () => {
+      const deal = teamEngine.dealTeamHand;
+      vi.spyOn(teamEngine, "dealTeamHand").mockImplementationOnce(state => deal(state, engine.makeDeckSeeded(1)));
+      const match = await openTeamMatch(mode);
+      const dealt = teamMemory(match.code).state!;
+      expect(Object.values(dealt.hasFlor).some(Boolean)).toBe(false);
+      const expected = teamEngine.dealTeamHand(dealt, engine.makeDeckSeeded(1));
+      expect(dealt.hands).toEqual(expected.hands);
+      return { ...match, dealt };
+    };
+    const negotiate = async (match: Awaited<ReturnType<typeof openFixed>>, answer: "accept_envido" | "refuse_envido") => {
+      const { code, players, turn } = match;
+      const seen = players.map(player => collect(player.client, "envido_resolved"));
+      expect(await turn.client.timeout(10000).emitWithAck("team_action", { type: "call_envido", action: "envido" })).toEqual({ ok: true });
+      const responderRole = teamMemory(code).state!.turn;
+      const responder = players.find(player => player.last().myRole === responderRole)!;
+      expect(await responder.client.timeout(10000).emitWithAck("team_action", { type: answer })).toEqual({ ok: true });
+      await sleep(300);
+      return seen;
+    };
+
+    it("aceito: todos os jogadores recebem o melhor envido de cada equipe, sem carta nenhuma", async () => {
+      const match = await openFixed();
+      const { dealt, players } = match;
+      const best = (team: string) => Math.max(...dealt.playerOrder.filter(p => dealt.teams[p] === team).map(p => dealt.envidoPoints[p]));
+      expect(best("A")).not.toBe(best("B"));
+      expect(players).toHaveLength(mode === "2v2" ? 4 : 6);
+      const seen = await negotiate(match, "accept_envido");
+      for (const events of seen) {
+        expect(events).toHaveLength(1);
+        expect(Object.keys(events[0] as object).sort()).toEqual(ACCEPTED_TEAM_KEYS);
+        expect(events[0]).toMatchObject({ accepted: true, teamGame: true, envidoPoints: { A: best("A"), B: best("B") } });
+        expect(Object.keys((events[0] as { envidoPoints: object }).envidoPoints).sort()).toEqual(["A", "B"]);
+        noCards(events[0]);
+      }
+    });
+
+    it("recusado: nenhum jogador recebe número nem carta", async () => {
+      const match = await openFixed();
+      const seen = await negotiate(match, "refuse_envido");
+      for (const events of seen) {
+        expect(events).toHaveLength(1);
+        expect(Object.keys(events[0] as object).sort()).toEqual(REFUSED_TEAM_KEYS);
+        expect(events[0]).toMatchObject({ accepted: false, teamGame: true });
+        noCards(events[0]);
+      }
+    });
   });
 
   it("P2-23-11 online: correr repetido (três cliques do jogador e um do adversário, juntos): um ponto, um aviso, uma mão seguinte", async () => {
@@ -554,13 +612,14 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
   });
 
   /** Uma mesa de duplas (Mesa Presencial 2×2) começada, com o estado de cada jogador. */
-  async function openTeamMatch() {
+  async function openTeamMatch(mode: "2v2" | "3v3" = "2v2") {
     const host = await newPlayer("dupla-1");
-    const created = await host.client.timeout(6000).emitWithAck("create_in_person_table", { mode: "2v2" });
+    const created = await host.client.timeout(6000).emitWithAck("create_in_person_table", { mode });
     expect(created?.success).toBe(true);
     const code = created.code as string;
     roomCodes.push(code);
     const others = [await newPlayer("dupla-2"), await newPlayer("dupla-3"), await newPlayer("dupla-4")];
+    if (mode === "3v3") others.push(await newPlayer("trio-5"), await newPlayer("trio-6"));
     for (const other of others) {
       const joined = await other.client.timeout(6000).emitWithAck("join_room", { code, inPersonToken: created.inviteToken });
       expect(joined?.success).toBe(true);

@@ -183,7 +183,11 @@ describe("resultado do Envido na mesa online", () => {
     const p1 = load(myState({ phase: "playing", myRole: "p1" }));
     p1.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Fulano", points: 2, envidoPoints: { p1: 27, p2: 33 } });
     expect(p1.nodes.get("m-online-envido-result")!.html).toContain("Tu: <strong>27</strong> · W9 &#60;Distribuidora&#62;: <strong>33</strong>");
-    for (const envidoPoints of [{ p1: 27 }, { p1: "x", p2: 33 }, null]) {
+    // P3-031-01: só inteiros de 0 a 33 valem (booleano, texto vazio, lista, negativo, fração e 99 não).
+    const invalid = [{ p1: 27 }, { p1: "x", p2: 33 }, null, "33", 5, { p1: false, p2: 33 }, { p1: true, p2: 33 }, { p1: "", p2: 33 },
+      { p1: [], p2: 33 }, { p1: -1, p2: 33 }, { p1: 2.5, p2: 33 }, { p1: 27, p2: 99 }, { p1: 27, p2: 34 }, { p1: 27, p2: NaN },
+      { p1: 27, p2: Infinity }, { p1: 27, p2: null }, { p1: "27", p2: "33" }];
+    for (const envidoPoints of invalid) {
       const h = load(myState({ phase: "playing" }));
       h.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Will", points: 2, envidoPoints });
       expect(h.nodes.get("m-online-envido-result")!.html).not.toContain("Tu:");
@@ -702,6 +706,7 @@ describe("cartas mostradas na tela de fim e o ciclo de vida do painel", () => {
 
 describe("resultado do Envido em duplas e trios", () => {
   const handler = slice("sio.on('envido_resolved'", "sio.on('flor_called'");
+  const helpers = slice("function onlineEnvidoPointValue(", "// Os pontos de envido dos dois no 1×1,");
   const run = (data: Record<string, unknown>) => {
     const toasts: string[] = [];
     const context: Record<string, unknown> = {
@@ -710,6 +715,7 @@ describe("resultado do Envido em duplas e trios", () => {
       toast: (text: string) => { toasts.push(text); },
     };
     vm.createContext(context);
+    vm.runInContext(helpers, context);
     vm.runInContext(handler, context);
     (context.fire as (d: unknown) => void)(data);
     return toasts;
@@ -718,6 +724,16 @@ describe("resultado do Envido em duplas e trios", () => {
   it("no Quero, o aviso traz o melhor envido de cada equipe", () => {
     expect(run({ accepted: true, teamGame: true, winnerName: "Equipe B", points: 2, envidoPoints: { A: 28, B: 31 } }))
       .toEqual(["Envido: Equipe A 28 × Equipe B 31. Equipe B ganhou 2 pts"]);
+  });
+
+  it("P3-031-01: números inválidos nas equipes (e limites 0 e 33) seguem o mesmo contrato do 1×1", () => {
+    for (const envidoPoints of [{ A: false, B: 31 }, { A: true, B: 31 }, { A: "", B: 31 }, { A: [], B: 31 }, { A: -1, B: 31 }, { A: 2.5, B: 31 },
+      { A: 28, B: 99 }, { A: 28, B: 34 }, { A: 28 }, { A: "28", B: "31" }, { A: NaN, B: 31 }, null, "x"]) {
+      expect(run({ accepted: true, teamGame: true, winnerName: "Equipe B", points: 2, envidoPoints }), JSON.stringify(envidoPoints))
+        .toEqual(["Envido resolvido! Equipe B ganhou 2 pts"]);
+    }
+    expect(run({ accepted: true, teamGame: true, winnerName: "Equipe A", points: 2, envidoPoints: { A: 33, B: 0 } }))
+      .toEqual(["Envido: Equipe A 33 × Equipe B 0. Equipe A ganhou 2 pts"]);
   });
 
   it("sem os pontos (servidor antigo) ou recusado, fica como antes", () => {
