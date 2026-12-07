@@ -1049,9 +1049,10 @@ function endGame(winner){
     };
     if (BRACKET.dbId) {
       const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
-      // Envio com reenvio e prêmio entregue uma única vez (decisão do Will, 07/12): ver
-      // sendBracketResult. O prêmio sai mesmo que a chave já não esteja na tela.
-      sendBracketResult({ ownerId: bracketOwner, dbId: bracketDbId }, {
+      // Resultado guardado na fila do aparelho e enviado em ordem, com reenvio; o prêmio é
+      // entregue uma única vez (decisão do Will, 07/12; ver flushBracketQueue). A tela da
+      // chave recebe o estado do servidor quando o último resultado pendente é confirmado.
+      enqueueBracketResult(bracketOwner, bracketDbId, {
         tournamentId: BRACKET.dbId,
         result: isHuWin ? 'win' : 'lose',
         score: match.score,
@@ -1063,26 +1064,8 @@ function endGame(winner){
         roundIndex: roundIdx,
         matchIndex: matchIdx,
         winnerPlayer: { id: winnerPlayer.id, name: winnerPlayer.name, avatar: winnerPlayer.avatar || winnerPlayer.av || '🌄', seed: winnerPlayer.seed || 0 },
-      }).then(res => {
-        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): a tela
-        // não muda (o prêmio, se houver, já foi anotado para a conta dona).
-        if (!res || !sameBracket()) return;
-        if (res && res.bracketData) {
-          // Sync local bracket with server state
-          BRACKET.rounds = res.bracketData.rounds.map(r => ({
-            ...r,
-            matches: r.matches.map(m => ({
-              ...m,
-              p1: { ...m.p1, av: m.p1.avatar },
-              p2: { ...m.p2, av: m.p2.avatar },
-              winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
-            }))
-          }));
-          if (res.status === 'completed' && res.champion) {
-            toast(res.champion.name === TT_P.name ? '🏆 Você é o Campeão!' : '🎖️ Torneio finalizado!', 'unlock', 4000);
-          }
-        }
-      }).catch(e => console.warn('Bracket persist error:', e));
+      });
+      flushBracketQueue();
     }
     setTimeout(() => {
       if (!sameBracket()) return;
@@ -3046,9 +3029,29 @@ function deliverTourneyPrize(t, ref, coins) {
 // nada muda: o saldo e a lista voltam ao que eram e o prêmio continua à espera. Se ela
 // passa e depois a anotação em truco_tourney_prizes não for atualizada, a lista do perfil
 // impede que o prêmio entre de novo.
+// Entre abas (rodada 2 do GPT no PR #46, P2-046-04): a aplicação roda sob a trava do aparelho
+// (withDeviceLock), uma aba por vez, e parte do que está gravado: se outra aba já aplicou
+// prêmios (a lista gravada tem chaves que esta aba não conhece), esta aba adota o saldo e a
+// lista gravados antes de decidir. Assim um prêmio nunca entra duas vezes, nem por duas abas.
+const TOURNEY_PRIZE_LOCK = 'truco_tourney_prize';
 function applyPendingTourneyPrizes() {
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, applyPendingTourneyPrizesNow);
+}
+// Traz para esta aba o saldo e a lista de prêmios pagos que outra aba gravou.
+function adoptSavedTourneyPrizes() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { return; }
+  if (!saved || typeof saved !== 'object' || !Array.isArray(saved.tourneyPrizesPaid)) return;
+  const mine = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
+  const fresh = saved.tourneyPrizesPaid.filter(k => !mine.includes(k));
+  if (!fresh.length) return;
+  TT_P.tourneyPrizesPaid = mine.concat(fresh).slice(-200);
+  if (typeof saved.coins === 'number') TT_P.coins = saved.coins;
+}
+function applyPendingTourneyPrizesNow() {
   const me = currentLocalUserId();
   if (me === undefined) return;
+  adoptSavedTourneyPrizes();
   const store = readTourneyPrizes();
   const paid = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
   const keys = [];
@@ -3082,58 +3085,204 @@ function applyPendingTourneyPrizes() {
   }
   writeTourneyPrizes(store);
 }
-// ── Chave local: envio do resultado e prêmio (decisão do Will, 07/12) ──
-// O resultado de cada partida da chave é enviado com reenvio nas falhas temporárias (rede,
-// 5xx, 429: até 6 tentativas, espera crescente). O servidor reconhece um reenvio idêntico
-// (duplicate) e devolve o mesmo estado. Quando a resposta diz que a chave terminou, o
-// prêmio (coinsAwarded) vai para a conta dona da chave pela mesma entrega única dos
-// Piquetes: a anotação "bracket-db-<id>" impede pagar duas vezes, mesmo com respostas
-// repetidas. Recusa definitiva ou sessão expirada: não reenvia e não paga.
-// Devolve a resposta do servidor, ou null se não houve resposta válida.
-const BRACKET_SEND_RETRIES = 6;
-// Prêmios da chave confirmados pelo servidor cuja anotação no aparelho falhou (só nesta página).
-const BRACKET_PRIZE_RETRY = new Map();
-async function sendBracketResult(owner, payload, waitMs = (n) => 1000 * 2 ** Math.min(n - 1, 5)) {
-  let res = null;
-  for (let attempt = 1; ; attempt++) {
-    try {
-      res = await trpcMutation('tournament.recordMatchResult', payload);
-      break;
-    } catch (e) {
-      if (tourneySendFailure(e) !== 'transient' || attempt >= BRACKET_SEND_RETRIES) {
-        console.warn('Bracket persist error:', e);
-        return null;
-      }
-      await new Promise(r => setTimeout(r, waitMs(attempt)));
+// ── Trava do aparelho: uma aba por vez ──
+// Usa a trava do navegador entre abas (Web Locks, navigator.locks). Sem ela (navegador
+// antigo), serializa só dentro desta aba.
+const DEVICE_LOCK_CHAINS = new Map();
+function withDeviceLock(name, fn) {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+      return navigator.locks.request(name, () => fn());
     }
-  }
-  if (res && res.status === 'completed' && res.coinsAwarded != null && owner && owner.dbId != null && owner.ownerId != null) {
-    const ref = 'bracket-db-' + owner.dbId;
-    if (!awardTourneyPrize({ ownerId: owner.ownerId }, ref, res.coinsAwarded)) {
-      // A anotação no aparelho falhou: guarda para tentar de novo no próximo login ou resultado.
-      BRACKET_PRIZE_RETRY.set(ref, { ownerId: owner.ownerId, coins: res.coinsAwarded });
-    } else {
-      BRACKET_PRIZE_RETRY.delete(ref);
-    }
-  }
-  return res;
+  } catch (e) { /* cai para a fila desta aba */ }
+  const prev = DEVICE_LOCK_CHAINS.get(name) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => fn());
+  DEVICE_LOCK_CHAINS.set(name, next);
+  return next;
 }
-function retryBracketPrizes() {
-  for (const [ref, p] of [...BRACKET_PRIZE_RETRY]) {
-    if (awardTourneyPrize({ ownerId: p.ownerId }, ref, p.coins)) BRACKET_PRIZE_RETRY.delete(ref);
+
+// ── Chave local: fila de resultados e prêmio (decisão do Will, 07/12; rodada 2 do PR #46) ──
+// Cada resultado de partida da chave entra numa fila gravada no aparelho
+// (truco_bracket_pending), identificada por conta, chave, rodada e partida. A fila sai em
+// ordem, um envio por vez, sob a trava do aparelho (uma aba por vez), e só para a conta dona
+// que está conectada; se a conta muda, para e espera a dona voltar. Um resultado só sai da
+// fila depois que o servidor o confirma com o estado da chave; falha temporária (rede, 5xx,
+// 429 ou resposta fora do formato) é reenviada igual, até 6 vezes por rodada de envio, e
+// depois espera: volta a sair ao carregar a página, no login e quando a rede volta. Recusa
+// definitiva: o resultado fica guardado para conferência e a chave não anda.
+// Quando a resposta diz que a chave terminou, o prêmio (coinsAwarded) é anotado para a
+// conta dona ANTES de o resultado sair da fila: se a anotação falha, o reenvio devolve o
+// mesmo prêmio (duplicate) e ela é tentada de novo. A entrega usa a anotação
+// "bracket-db-<id>" da entrega única dos Piquetes, sob a mesma trava.
+const BRACKET_QUEUE_KEY = 'truco_bracket_pending';
+const BRACKET_SEND_RETRIES = 6;
+const BRACKET_SEND_LOCK = 'truco_bracket_send';
+let BRACKET_QUEUE_MEM = null; // cópia em memória se o aparelho recusar a gravação
+let BRACKET_WAIT_MS = (n) => 1000 * 2 ** Math.min(n - 1, 5);
+function bracketEntryKey(e) { return e.owner + ':' + e.dbId + ':' + e.roundIndex + ':' + e.matchIndex; }
+function readBracketQueue() {
+  let q = [];
+  try {
+    const s = JSON.parse(localStorage.getItem(BRACKET_QUEUE_KEY) || '[]');
+    if (Array.isArray(s)) q = s.filter(e => e && typeof e === 'object' && e.payload);
+  } catch (e) { q = []; }
+  if (BRACKET_QUEUE_MEM) {
+    const have = new Set(q.map(bracketEntryKey));
+    for (const e of BRACKET_QUEUE_MEM) if (!have.has(bracketEntryKey(e))) q.push(e);
   }
+  return q;
+}
+function writeBracketQueue(q) {
+  try {
+    localStorage.setItem(BRACKET_QUEUE_KEY, JSON.stringify(q));
+    BRACKET_QUEUE_MEM = null;
+    return true;
+  } catch (e) {
+    BRACKET_QUEUE_MEM = q.slice();
+    return false;
+  }
+}
+// Guarda o resultado de uma partida. Uma partida já guardada não é trocada por outra.
+function enqueueBracketResult(owner, dbId, payload) {
+  const entry = { owner, dbId, roundIndex: payload.roundIndex, matchIndex: payload.matchIndex, payload };
+  const q = readBracketQueue();
+  if (q.some(e => bracketEntryKey(e) === bracketEntryKey(entry))) return false;
+  q.push(entry);
+  writeBracketQueue(q);
+  return true;
+}
+function updateBracketEntry(entry, change) {
+  const k = bracketEntryKey(entry);
+  const q = readBracketQueue();
+  const out = change ? q.map(e => (bracketEntryKey(e) === k ? { ...e, ...change } : e)) : q.filter(e => bracketEntryKey(e) !== k);
+  writeBracketQueue(out);
+}
+function bracketPendingOf(owner, dbId) {
+  return readBracketQueue().filter(e => e.owner === owner && e.dbId === dbId);
+}
+// Só uma resposta com o estado da chave confirma o resultado (P3-046-06).
+function validBracketResponse(res) {
+  return !!res && typeof res === 'object' && (res.status === 'active' || res.status === 'completed') &&
+    !!res.bracketData && Array.isArray(res.bracketData.rounds);
+}
+// Anota o prêmio da chave para a conta dona e o aplica ao saldo, sob a trava do aparelho.
+// Devolve true quando a anotação ficou gravada (ou o prêmio já estava pago).
+function awardBracketPrize(owner, dbId, coins) {
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, () => {
+    const key = String(owner) + ':bracket-db-' + dbId;
+    adoptSavedTourneyPrizes();
+    if (currentLocalUserId() === owner && Array.isArray(TT_P.tourneyPrizesPaid) && TT_P.tourneyPrizesPaid.includes(key)) return true;
+    const store = readTourneyPrizes();
+    if (!store[key]) {
+      store[key] = { owner, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
+      if (!writeTourneyPrizes(store) || !readTourneyPrizes()[key]) return false;
+    }
+    applyPendingTourneyPrizesNow();
+    return true;
+  });
+}
+// A chave na tela recebe o estado do servidor só quando esta resposta é a última pendente
+// dela: uma resposta antiga nunca passa por cima de um resultado mais novo (P2-046-02).
+function applyBracketResponse(entry, res) {
+  if (BRACKET.dbId !== entry.dbId || BRACKET.ownerId !== entry.owner || currentLocalUserId() !== entry.owner) return;
+  if (bracketPendingOf(entry.owner, entry.dbId).length) return;
+  BRACKET.rounds = res.bracketData.rounds.map(r => ({
+    ...r,
+    matches: r.matches.map(m => ({
+      ...m,
+      p1: { ...m.p1, av: m.p1.avatar },
+      p2: { ...m.p2, av: m.p2.avatar },
+      winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
+    })),
+  }));
+  if (res.status === 'completed' && res.champion) {
+    toast(res.champion.name === TT_P.name ? '🏆 Você é o Campeão!' : '🎖️ Torneio finalizado!', 'unlock', 4000);
+  }
+  const panel = document.getElementById('tourney-panel-bracket');
+  if (panel && panel.style.display !== 'none' && typeof renderBracketInner === 'function') renderBracketInner();
+}
+// Envia a fila da conta conectada, em ordem, um resultado por vez.
+function flushBracketQueue() {
+  return withDeviceLock(BRACKET_SEND_LOCK, async () => {
+    const me = currentLocalUserId();
+    if (me === undefined || me === null) return;
+    let retries = 0;
+    for (;;) {
+      // P3-046-05: a conta dona precisa continuar conectada antes de cada envio.
+      if (currentLocalUserId() !== me) return;
+      const blocked = new Set();
+      let item = null;
+      for (const e of readBracketQueue()) {
+        if (e.owner !== me) continue;
+        if (e.conflict) { blocked.add(e.dbId); continue; }
+        if (!blocked.has(e.dbId)) { item = e; break; }
+      }
+      if (!item) return;
+      let res, err = null;
+      try { res = await trpcMutation('tournament.recordMatchResult', item.payload); }
+      catch (e) { err = e; }
+      if (!err && !validBracketResponse(res)) err = { invalidResponse: true };
+      if (err) {
+        const kind = err.invalidResponse ? 'transient' : tourneySendFailure(err);
+        if (kind === 'definitive') {
+          updateBracketEntry(item, { conflict: { code: err.code || null, message: err.message || '' } });
+          console.warn('Chave: o servidor recusou um resultado; ele fica guardado para conferência.', err);
+          if (currentLocalUserId() === me) toast('O servidor não aceitou um resultado da chave. Ele ficou guardado para conferência.', 'info', 5000);
+          continue;
+        }
+        if (kind === 'session') return;
+        if (++retries >= BRACKET_SEND_RETRIES) { console.warn('Chave: servidor indisponível; o resultado fica guardado.', err); return; }
+        await new Promise(r => setTimeout(r, BRACKET_WAIT_MS(retries)));
+        continue;
+      }
+      retries = 0;
+      if (res.status === 'completed' && res.coinsAwarded != null) {
+        // Prêmio anotado antes de o resultado sair da fila: se falhar, o resultado fica e o
+        // reenvio traz o mesmo prêmio de novo.
+        if (!(await awardBracketPrize(item.owner, item.dbId, res.coinsAwarded))) {
+          console.warn('Chave: não foi possível anotar o prêmio no aparelho; o resultado fica na fila.');
+          return;
+        }
+      }
+      updateBracketEntry(item, null);
+      applyBracketResponse(item, res);
+    }
+  }).catch(e => console.warn('Chave: erro no envio da fila', e));
+}
+// Partidas da chave na tela que ainda esperam o servidor aparecem como jogadas.
+function overlayPendingBracketResults(b) {
+  for (const e of bracketPendingOf(b.ownerId, b.dbId)) {
+    const m = b.rounds[e.roundIndex] && b.rounds[e.roundIndex].matches[e.matchIndex];
+    const w = e.payload.winnerPlayer;
+    if (m && !m.winner && w) { m.winner = { ...w, av: w.avatar }; m.score = e.payload.score; }
+  }
+}
+// Pode jogar esta partida agora? Não, se ela já tem resultado guardado, se uma rodada
+// anterior ainda não foi confirmada pelo servidor, ou se algum resultado da chave espera
+// conferência (P2-046-02).
+function bracketMatchBlocked(roundIdx, matchIdx) {
+  if (!BRACKET.dbId) return null;
+  const pend = bracketPendingOf(BRACKET.ownerId, BRACKET.dbId);
+  if (pend.some(e => e.conflict)) return 'Um resultado desta chave ficou guardado para conferência.';
+  if (pend.some(e => e.roundIndex === roundIdx && e.matchIndex === matchIdx)) return 'Esta partida já foi jogada e está esperando o servidor confirmar.';
+  if (pend.some(e => e.roundIndex < roundIdx)) return 'Aguardando o servidor confirmar a rodada anterior.';
+  return null;
 }
 // Quando a conta muda (login), entrega o prêmio guardado dela e retoma o envio dos
 // resultados do torneio dela que ficaram esperando.
 function onTourneyAccountChanged() {
-  retryBracketPrizes();
   applyPendingTourneyPrizes();
   restoreTourneyForCurrentUser();
   resumeTourneyQueuesForCurrentUser();
+  flushBracketQueue();
   if (document.getElementById('tourney-body')) renderTournament();
 }
-window.addEventListener('online', () => { retryBracketPrizes(); resumeTourneyQueuesForCurrentUser(); });
-window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); } catch (e) {} });
+// Rede de volta: aplica o prêmio que ficou sem gravar no saldo (P2-046-03) e retoma as filas.
+window.addEventListener('online', () => { applyPendingTourneyPrizes(); flushBracketQueue(); resumeTourneyQueuesForCurrentUser(); });
+window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); flushBracketQueue(); } catch (e) {} });
+// Outra aba aplicou um prêmio: esta aba passa a ver o saldo gravado, para não gravar por cima
+// um saldo velho.
+window.addEventListener('storage', e => { if (e.key === 'truco_P5') { try { adoptSavedTourneyPrizes(); } catch (_) {} } });
 
 // O torneio em memória pertence à conta que o criou.
 function tourneyIsMine(t) {
@@ -4994,6 +5143,10 @@ function restoreActiveBracket() {
         winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
       })),
     }));
+    // Resultados jogados neste aparelho que o servidor ainda não confirmou: aparecem como
+    // jogados e voltam a ser enviados.
+    overlayPendingBracketResults(BRACKET);
+    flushBracketQueue();
     document.getElementById('bracket-setup-inner').style.display = 'none';
     document.getElementById('bracket-view-inner').style.display = 'block';
     renderBracketInner();
@@ -5062,7 +5215,10 @@ function renderBracketInner() {
   const actions = document.getElementById('bracket-actions-inner');
   if (!actions) return;
   const pending = lastRound?.matches.filter(m => !m.winner).length ?? 0;
-  if (pending === 0 && BRACKET.rounds.length && !champion) {
+  const waiting = BRACKET.dbId ? bracketPendingOf(BRACKET.ownerId, BRACKET.dbId).length : 0;
+  if (waiting && !champion) {
+    actions.innerHTML = `<div style="text-align:center;font-size:.72rem;color:var(--txt3)">☁️ Aguardando o servidor confirmar ${waiting === 1 ? '1 resultado' : waiting + ' resultados'}…</div>`;
+  } else if (pending === 0 && BRACKET.rounds.length && !champion) {
     actions.innerHTML = `<button class="mb mb-yes" onclick="advanceBracketLocal()">Próxima rodada →</button>`;
   } else if (champion) {
     if (champion.name === TT_P.name && TT_P.advStats) { TT_P.advStats.tourneyWins = (TT_P.advStats.tourneyWins || 0) + 1; saveP(); }
@@ -5073,6 +5229,8 @@ function renderBracketInner() {
 }
 
 function playBracketMatch(roundIdx, matchIdx) {
+  const blocked = bracketMatchBlocked(roundIdx, matchIdx);
+  if (blocked) { toast(blocked, 'info', 3500); flushBracketQueue(); return; }
   const match = BRACKET.rounds[roundIdx].matches[matchIdx];
   BRACKET.currentMatch = { roundIdx, matchIdx, p1: match.p1, p2: match.p2 };
   // Opponent is the non-human player
@@ -5083,6 +5241,13 @@ function playBracketMatch(roundIdx, matchIdx) {
 }
 
 function advanceBracketLocal() {
+  // Chave salva no servidor: a próxima rodada vem dele, depois de confirmados todos os
+  // resultados desta (P2-046-02).
+  if (BRACKET.dbId && bracketPendingOf(BRACKET.ownerId, BRACKET.dbId).length) {
+    toast('Aguardando o servidor confirmar a rodada.', 'info', 3500);
+    flushBracketQueue();
+    return;
+  }
   const lastRound = BRACKET.rounds[BRACKET.rounds.length - 1];
   const winners = lastRound.matches.map(m => m.winner).filter(Boolean);
   if (winners.length < 2) return;

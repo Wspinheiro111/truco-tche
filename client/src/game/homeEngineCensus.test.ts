@@ -1174,8 +1174,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Chaves em variável: os prêmios do torneio, a falha de regras já vista e, vinda da main (P2-17-15), a lista de avisos de
     // campeonato que esta aba já mostrou (c8e042c, P2-17-15; `const TOURNAMENT_NOTICE_KEY = 'tt_tournament_notices'`, fixada no teste das chaves).
     expect(storage.filter(call => !/^[\w-]+$/.test(call.key)).map(call => call.key).sort()).toEqual([
-      "(Identifier) TOURNAMENT_NOTICE_KEY", "(Identifier) TOURNEY_PRIZES_KEY", "(Identifier) key",
+      "(Identifier) BRACKET_QUEUE_KEY", "(Identifier) TOURNAMENT_NOTICE_KEY", "(Identifier) TOURNEY_PRIZES_KEY", "(Identifier) key",
     ]);
+    // BRACKET_QUEUE_KEY: fila dos resultados da chave local que esperam o servidor (PR #46, prêmio da chave no saldo).
     expect([...members].sort()).toEqual([
       "localStorage.getItem", "localStorage.removeItem", "localStorage.setItem", "sessionStorage.getItem", "sessionStorage.removeItem", "sessionStorage.setItem",
     ]);
@@ -1482,6 +1483,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(Object.fromEntries(Object.entries(used).sort(([a], [b]) => a.localeCompare(b)))).toEqual({
       "localStorage.removeItem truco_local_user": 2,
       "localStorage.removeItem truco_save": 1,
+      "localStorage.setItem (Identifier) BRACKET_QUEUE_KEY": 1,
       "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": 1,
       "localStorage.setItem (Identifier) key": 1,
       "localStorage.setItem sb_key": 1,
@@ -1505,11 +1507,13 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     });
     // As três gravações com chave em variável vêm de funções conhecidas, que não têm como chegar a "truco_hist" ou "truco_P5".
     expect(owners).toEqual({
+      "localStorage.setItem (Identifier) BRACKET_QUEUE_KEY": "writeBracketQueue", // `const BRACKET_QUEUE_KEY = 'truco_bracket_pending'`
       "localStorage.setItem (Identifier) TOURNEY_PRIZES_KEY": "writeTourneyPrizes", // `const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes'`
       "localStorage.setItem (Identifier) key": "markRulesFailureSeen", // marca a falha de regras já vista (o painel do administrador)
       "sessionStorage.setItem (Identifier) TOURNAMENT_NOTICE_KEY": "ensureSocket", // avisos de campeonato já mostrados nesta aba (c8e042c, P2-17-15, da main)
     });
     expect(game).toContain(squash("const TOURNEY_PRIZES_KEY = 'truco_tourney_prizes';"));
+    expect(game).toContain(squash("const BRACKET_QUEUE_KEY = 'truco_bracket_pending';"));
     expect(game).toContain(squash("const TOURNAMENT_NOTICE_KEY = 'tt_tournament_notices';"));
     expect(game).toContain(squash("return user && user.id ? 'truco_rules_failure_seen_' + user.id : null;")); // a chave de `markRulesFailureSeen`
     // A sala ativa da aba (`truco_active_room`) é gravada em quatro lugares, e todos fazem a mesma coisa: depois de sentar numa mesa,

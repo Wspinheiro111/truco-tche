@@ -45,18 +45,35 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
       res: { clearCookie: () => {} },
     } as unknown as TrpcContext);
 
-  // Aparelho: o código do cliente num contexto isolado. `loseReply` decide, a cada envio,
-  // se a resposta do servidor (já gravada) se perde na rede.
-  function device(loseReply: (n: number) => boolean) {
+  // Aparelho: armazenamento e trava entre abas compartilhados pelas páginas (abas) dele.
+  function makeDevice() {
     const store = new Map<string, string>();
+    const chains = new Map<string, Promise<unknown>>();
+    const locks = { request(name: string, cb: () => unknown) {
+      const run = (chains.get(name) ?? Promise.resolve()).then(() => cb());
+      chains.set(name, run.catch(() => {}));
+      return run;
+    } };
+    return { store, locks };
+  }
+  // Página: o código real do cliente num contexto isolado. `loseReply` decide, a cada envio,
+  // se a resposta do servidor (já gravada) se perde na rede.
+  function page(dev: ReturnType<typeof makeDevice>, loseReply: (n: number) => boolean) {
     let sent = 0;
+    const handlers: Record<string, Array<() => void>> = {};
+    const saved = dev.store.get("truco_P5");
     const ctx: Record<string, any> = {
-      TT_P: { coins: 0, tourneyPrizesPaid: [] as string[] },
-      localStorage: { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => { store.set(k, v); } },
+      TT_P: saved ? JSON.parse(saved) : { coins: 0, tourneyPrizesPaid: [] as string[] },
+      BRACKET: { rounds: [], players: [], dbId: null },
+      localStorage: { getItem: (k: string) => dev.store.get(k) ?? null, setItem: (k: string, v: string) => { dev.store.set(k, v); } },
+      navigator: { locks: dev.locks },
+      window: { addEventListener: (ev: string, fn: () => void) => { (handlers[ev] ??= []).push(fn); } },
+      document: { getElementById: () => null },
       toast: () => {},
       console: { warn: () => {}, log: () => {} },
-      setTimeout: (fn: () => void) => { fn(); return 0; },
+      setTimeout: (fn: () => void) => { Promise.resolve().then(fn); return 0; },
       TOURNEY_UNSYNCED: new Set(),
+      renderTournament: () => {}, restoreTourneyForCurrentUser: () => {}, resumeTourneyQueuesForCurrentUser: () => {},
       currentLocalUserId: () => userId,
       trpcMutation: async (name: string, payload: any) => {
         expect(name).toBe("tournament.recordMatchResult");
@@ -68,22 +85,27 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
     vm.createContext(ctx);
     vm.runInContext(
       `${cut("const TRANSIENT_TRPC_CODES", "function enqueueTourneyFlush")}
-       ${cut("const TOURNEY_PRIZES_KEY", "// Quando a conta muda (login)")}
-       globalThis.send = sendBracketResult;`,
+       ${cut("const TOURNEY_PRIZES_KEY", "// O torneio em memória pertence à conta que o criou.")}
+       globalThis.api = { enqueueBracketResult, flushBracketQueue };`,
       ctx
     );
-    return { ctx, sentCount: () => sent };
+    // Dispara o evento e espera o envio que ele começou (a fila roda sob a trava: a chamada
+    // seguinte só termina depois da anterior).
+    const fire = async (ev: string) => { for (const fn of handlers[ev] ?? []) fn(); await ctx.api.flushBracketQueue(); await settle(); };
+    return { ctx, api: ctx.api as any, fire, sentCount: () => sent };
   }
+  const settle = async () => { for (let i = 0; i < 300; i++) await new Promise(r => setImmediate(r)); };
 
   // Joga a chave inteira como o aparelho joga: o jogador (id 0) vence até `humanWinsUntil`
   // rodadas e perde a seguinte; nas partidas sem ele, o aparelho joga pelo p2 e vence.
-  async function playOut(tid: number, humanWinsUntil: number, dev: ReturnType<typeof device>) {
+  async function playOut(tid: number, humanWinsUntil: number, pg: ReturnType<typeof page>, stopBeforeFinal = false) {
     for (let guard = 0; guard < 40; guard++) {
       const [[t]] = (await conn.query("SELECT status, bracketData FROM tournaments WHERE id = ?", [tid])) as any;
       if (t.status === "completed") return;
       const bd = JSON.parse(t.bracketData);
       const ri = bd.currentRoundIdx;
       const round = bd.rounds[ri];
+      if (stopBeforeFinal && round.matches.length === 1) return round.matches[0];
       for (let mi = 0; mi < round.matches.length; mi++) {
         const m = round.matches[mi];
         if (m.winner) continue;
@@ -91,17 +113,18 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
         const side = m.p1.id === 0 ? m.p1 : m.p2;
         const winner = humanIn ? (ri < humanWinsUntil ? side : (m.p1.id === 0 ? m.p2 : m.p1)) : m.p2;
         const win = winner.id === side.id;
-        const res = await dev.ctx.send({ ownerId: userId, dbId: tid }, {
+        pg.api.enqueueBracketResult(userId, tid, {
           tournamentId: tid, result: win ? "win" : "lose", score: win ? "12×4" : "4×12",
           scorePlayer: win ? 12 : 4, scoreOpponent: win ? 4 : 12, roundIndex: ri, matchIndex: mi,
           winnerPlayer: { id: winner.id, name: winner.name, avatar: winner.avatar, seed: winner.seed },
-        }, () => 0);
-        expect(res).not.toBeNull();
+        });
       }
+      await pg.api.flushBracketQueue(); await settle();
     }
     throw new Error("a chave não terminou");
   }
   const players = (n: number) => Array.from({ length: n }, (_, i) => ({ id: i, name: i === 0 ? "Eu" : `J${i}`, avatar: "🌄", seed: i }));
+  const state = async (tid: number) => ((await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [tid])) as any)[0][0];
   const row = async (tid: number) => ((await conn.query("SELECT status, wins, coinsAwarded FROM tournaments WHERE id = ?", [tid])) as any)[0][0];
 
   beforeAll(async () => {
@@ -126,40 +149,87 @@ describe.skipIf(!url)("prêmio da chave: servidor real + envio real do cliente",
     }
   });
 
-  it("campeão com todas as respostas perdidas uma vez: servidor conta certo e o saldo recebe o prêmio uma vez", async () => {
+  const queue = (dev: ReturnType<typeof makeDevice>) => JSON.parse(dev.store.get("truco_bracket_pending") ?? "[]");
+  const coins = (dev: ReturnType<typeof makeDevice>) => JSON.parse(dev.store.get("truco_P5") ?? "{}").coins ?? 0;
+
+  it("campeão com toda primeira resposta perdida: servidor conta certo e o saldo recebe o prêmio uma vez", async () => {
     const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(8) });
-    const dev = device(n => n % 2 === 1); // toda primeira resposta de cada partida se perde
-    await playOut(tid, Infinity, dev);
+    const dev = makeDevice();
+    const pg = page(dev, n => n % 2 === 1);
+    await playOut(tid, Infinity, pg);
     expect(await row(tid)).toMatchObject({ status: "completed", wins: 3, coinsAwarded: 400 });
-    expect(dev.ctx.TT_P.coins).toBe(400);
-    expect(dev.ctx.TT_P.tourneyPrizesPaid).toEqual([`${userId}:bracket-db-${tid}`]);
-    expect(dev.sentCount()).toBe(14); // 7 partidas, cada uma enviada duas vezes
+    expect(pg.ctx.TT_P.coins).toBe(400);
+    expect(pg.ctx.TT_P.tourneyPrizesPaid).toEqual([`${userId}:bracket-db-${tid}`]);
+    expect(pg.sentCount()).toBe(14); // 7 partidas, cada uma enviada duas vezes
+    expect(queue(dev)).toEqual([]);
   });
 
-  it("a final reenviada de novo depois de paga (outra aba, nova tentativa) não paga outra vez", async () => {
+  it("final gravada, todas as respostas perdidas e a página recarregada: a página nova paga uma vez", async () => {
     const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(4) });
-    const dev = device(() => false);
-    await playOut(tid, Infinity, dev);
-    expect(dev.ctx.TT_P.coins).toBe(200);
+    const dev = makeDevice();
+    const p1 = page(dev, () => false);
+    await playOut(tid, Infinity, p1, true);
+    const lost = page(dev, () => true); // a mesma aba, agora sem nenhuma resposta
+    const fin = (JSON.parse((await state(tid)).bracketData).rounds[1].matches[0]);
+    lost.api.enqueueBracketResult(userId, tid, {
+      tournamentId: tid, result: "win", score: "12×4", scorePlayer: 12, scoreOpponent: 4, roundIndex: 1, matchIndex: 0,
+      winnerPlayer: { id: 0, name: fin.p1.id === 0 ? fin.p1.name : fin.p2.name, avatar: "🌄", seed: 0 },
+    });
+    await lost.api.flushBracketQueue(); await settle();
+    expect(lost.sentCount()).toBe(6);
+    expect(await row(tid)).toMatchObject({ status: "completed", wins: 2, coinsAwarded: 200 });
+    expect(coins(dev)).toBe(0);
+    expect(queue(dev)).toHaveLength(1);
+    const p2 = page(dev, () => false); // recarregou
+    await p2.fire("load");
+    expect(p2.ctx.TT_P.coins).toBe(200);
+    expect(coins(dev)).toBe(200);
+    expect(queue(dev)).toEqual([]);
+    expect(await row(tid)).toMatchObject({ wins: 2, coinsAwarded: 200 });
+  });
+
+  it("duas abas independentes reenviando a mesma final já gravada: o prêmio entra uma vez", async () => {
+    const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(4) });
+    const dev = makeDevice();
+    const p1 = page(dev, () => false);
+    await playOut(tid, Infinity, p1);
+    expect(coins(dev)).toBe(200);
     const [[t]] = (await conn.query("SELECT bracketData FROM tournaments WHERE id = ?", [tid])) as any;
     const fin = JSON.parse(t.bracketData).rounds[1].matches[0];
-    for (let i = 0; i < 3; i++) {
-      const res = await dev.ctx.send({ ownerId: userId, dbId: tid }, {
+    const a = page(dev, () => false);
+    const b = page(dev, () => false);
+    for (const tab of [a, b]) {
+      tab.api.enqueueBracketResult(userId, tid, {
         tournamentId: tid, result: "win", score: fin.score, scorePlayer: 12, scoreOpponent: 4,
         roundIndex: 1, matchIndex: 0, winnerPlayer: fin.winner,
-      }, () => 0);
-      expect(res).toMatchObject({ status: "completed", coinsAwarded: 200, duplicate: true });
+      });
     }
-    expect(dev.ctx.TT_P.coins).toBe(200);
+    await Promise.all([a.fire("load"), b.fire("load"), a.fire("online"), b.fire("online")]);
+    expect(coins(dev)).toBe(200);
+    expect(a.ctx.TT_P.coins).toBe(200);
+    expect(b.ctx.TT_P.coins).toBe(200);
     expect(await row(tid)).toMatchObject({ wins: 2, coinsAwarded: 200 });
   });
 
   it("jogador eliminado na semifinal: recebe só a parte das vitórias dele, uma vez", async () => {
     const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(8) });
-    const dev = device(n => n === 7); // uma resposta perdida no meio
-    await playOut(tid, 1, dev);
+    const dev = makeDevice();
+    const pg = page(dev, n => n === 7); // uma resposta perdida no meio
+    await playOut(tid, 1, pg);
     // 8 jogadores, prêmio 400, 3 rodadas; o jogador venceu 1 partida: floor(400 × 1 / 3) = 133.
     expect(await row(tid)).toMatchObject({ status: "completed", wins: 1, coinsAwarded: 133 });
-    expect(dev.ctx.TT_P.coins).toBe(133);
+    expect(pg.ctx.TT_P.coins).toBe(133);
+  });
+
+  it("sem pagamento retroativo: chave concluída antes, sem nada na fila do aparelho, não paga", async () => {
+    const { tournamentId: tid } = await caller().tournament.startBracket({ name: "Chave", players: players(4) });
+    const elsewhere = page(makeDevice(), () => false); // concluída em outro aparelho
+    await playOut(tid, Infinity, elsewhere);
+    const dev = makeDevice();
+    const pg = page(dev, () => false);
+    await pg.fire("load"); await pg.fire("online");
+    expect(pg.sentCount()).toBe(0);
+    expect(pg.ctx.TT_P.coins).toBe(0);
+    expect(JSON.parse(dev.store.get("truco_tourney_prizes") ?? "{}")).toEqual({});
   });
 });
