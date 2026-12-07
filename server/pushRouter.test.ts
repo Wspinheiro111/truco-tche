@@ -3,7 +3,8 @@ import { pushSubscriptionSchema } from "./pushRouter";
 
 describe("Web Push subscription contract", () => {
   const validSubscription = {
-    endpoint: "https://push.example.test/subscription/abc",
+    // P1-003: o endpoint precisa ser de um serviço de push dos navegadores (antes: push.example.test).
+    endpoint: "https://fcm.googleapis.com/fcm/send/subscription-abc",
     p256dh: "BK8qL4qA0c9gPjM-random-public-key-value-1234567890",
     auth: "web-push-authentication-secret-12345",
   };

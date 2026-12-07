@@ -24,7 +24,8 @@ const target = {
   scheduledStartAt: new Date("2026-08-17T13:00:00.000Z"),
   userId: 7,
   subscriptionId: 12,
-  endpoint: "https://push.example.test/subscription/12",
+  // P1-003: o endpoint precisa ser de um serviço de push dos navegadores (antes: push.example.test).
+  endpoint: "https://fcm.googleapis.com/fcm/send/subscription-12",
   p256dh: "public-key",
   auth: "auth-key",
 };
