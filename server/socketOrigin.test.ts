@@ -28,3 +28,37 @@ describe("P2-003: isAllowedSocketOrigin", () => {
     expect(isAllowedSocketOrigin(req({ origin: "https://c.example", host: "x" }))).toBe(false);
   });
 });
+
+describe("rodada 2 (P2-041-01/02): origem completa, e a lista manda quando existe", () => {
+  const saved = process.env.NODE_ENV;
+  afterEach(() => { process.env.NODE_ENV = saved; });
+
+  it("P2-041-01: mesmo host com outro protocolo não é a mesma origem (produção exige https)", () => {
+    process.env.NODE_ENV = "production";
+    const host = "novotrucotche.manus.space";
+    expect(isAllowedSocketOrigin(req({ origin: "http://novotrucotche.manus.space", host }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "ws://novotrucotche.manus.space", host }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host }))).toBe(true);
+  });
+
+  it("P2-041-01: porta padrão escrita ou não é a mesma origem; porta diferente não", () => {
+    process.env.NODE_ENV = "production";
+    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space:443", host: "novotrucotche.manus.space" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "novotrucotche.manus.space:8443" }))).toBe(false);
+  });
+
+  it("P2-041-02: com SOCKET_ALLOWED_ORIGINS, Host e X-Forwarded-Host forjados não abrem a porta", () => {
+    process.env.NODE_ENV = "production";
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://novotrucotche.manus.space";
+    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "site-malicioso.example" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "novotrucotche.manus.space", "x-forwarded-host": "site-malicioso.example" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "10.0.0.7:8080" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "http://novotrucotche.manus.space", host: "novotrucotche.manus.space" }))).toBe(false);
+  });
+
+  it("a lista aceita a origem escrita com barra, maiúsculas ou porta padrão, e ignora o que não é origem", () => {
+    process.env.SOCKET_ALLOWED_ORIGINS = "HTTPS://Novotrucotche.Manus.Space:443/, null, lixo";
+    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "x" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "null", host: "x" }))).toBe(false);
+  });
+});

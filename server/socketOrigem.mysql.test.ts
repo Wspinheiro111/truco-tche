@@ -102,8 +102,19 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
     expect((await tryAs("null")).connected).toBe(false);
   });
 
-  it("o próprio site (Origin igual ao Host): conecta e o auth com o cookie vale", async () => {
-    const result = await tryAs(`http://127.0.0.1:${port}`);
+  it("com a lista configurada, Origin igual ao Host mas fora da lista: recusada (a lista manda, P2-041-02)", async () => {
+    expect((await tryAs(`http://127.0.0.1:${port}`)).connected).toBe(false);
+  });
+
+  it("o próprio site, listado em SOCKET_ALLOWED_ORIGINS: conecta e o auth com o cookie vale", async () => {
+    const before = process.env.SOCKET_ALLOWED_ORIGINS;
+    process.env.SOCKET_ALLOWED_ORIGINS = `${before}, http://127.0.0.1:${port}`;
+    let result: Awaited<ReturnType<typeof tryAs>>;
+    try {
+      result = await tryAs(`http://127.0.0.1:${port}`);
+    } finally {
+      process.env.SOCKET_ALLOWED_ORIGINS = before;
+    }
     expect(result.connected).toBe(true);
     expect(result.auth?.success).toBe(true);
   });
@@ -114,5 +125,16 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
 
   it("cliente sem Origin (não é navegador, não carrega cookie de terceiros): conecta como antes", async () => {
     expect((await tryAs(null)).connected).toBe(true);
+  });
+
+  it("P3-041-03: polling da origem listada recebe CORS com credenciais; outro site não recebe CORS", async () => {
+    const poll = (origin: string) => fetch(`http://127.0.0.1:${port}/api/socketio/?EIO=4&transport=polling`, { headers: { origin, cookie } });
+    const ok = await poll("https://app-parceiro.example");
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("access-control-allow-origin")).toBe("https://app-parceiro.example");
+    expect(ok.headers.get("access-control-allow-credentials")).toBe("true");
+    const evil = await poll("https://site-malicioso.example");
+    expect(evil.status).not.toBe(200);
+    expect(evil.headers.get("access-control-allow-origin")).toBeNull();
   });
 });
