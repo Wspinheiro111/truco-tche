@@ -143,11 +143,42 @@ export function isAllowedSocketOrigin(req: SocketRequest): boolean {
   return hosts.some(host => ["https:", "http:"].some(scheme => normalizeOrigin(`${scheme}//${host}`) === origin));
 }
 
-/** O pedido como o handshake o vê: cabeçalhos e, se houver, o soquete (TLS direto no servidor). */
-export type SocketRequest = Pick<IncomingMessage, "headers"> & { socket?: object | null };
+/**
+ * O pedido como o handshake o vê: cabeçalhos e, se houver, o soquete (TLS direto no servidor).
+ * Fechamento (P3-041-08): rawHeaders/headersDistinct são as linhas como chegaram no fio. O Node, em
+ * req.headers, DESCARTA as repetições de alguns cabeçalhos (o Host fica só com o primeiro) e junta as de
+ * outros com ", "; só a lista bruta mostra que a linha veio duas vezes.
+ */
+export type SocketRequest = Pick<IncomingMessage, "headers"> & {
+  socket?: object | null;
+  rawHeaders?: string[];
+  headersDistinct?: Record<string, string[] | undefined>;
+};
 
-/** Um único valor no cabeçalho: sem repetição e sem lista separada por vírgula. */
-function singleHeader(value: string | string[] | undefined): string | undefined {
+/** Quantas linhas com esse nome chegaram de fato (rawHeaders; na falta, headersDistinct; na falta, req.headers). */
+export function headerOccurrences(req: SocketRequest, name: string): number {
+  const wanted = name.toLowerCase();
+  if (Array.isArray(req.rawHeaders)) {
+    let count = 0;
+    for (let i = 0; i < req.rawHeaders.length; i += 2) {
+      if (String(req.rawHeaders[i]).toLowerCase() === wanted) count++;
+    }
+    return count;
+  }
+  const distinct = req.headersDistinct?.[wanted];
+  if (Array.isArray(distinct)) return distinct.length;
+  const value = req.headers[wanted];
+  if (value === undefined) return 0;
+  return Array.isArray(value) ? value.length : 1;
+}
+
+/**
+ * Um único valor no cabeçalho: uma só linha no pedido bruto (fechamento P3-041-08) e sem lista separada
+ * por vírgula. Qualquer outra forma dá undefined, e quem chama recusa.
+ */
+function singleHeader(req: SocketRequest, name: string): string | undefined {
+  if (headerOccurrences(req, name) !== 1) return undefined;
+  const value = req.headers[name];
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
   return trimmed && !trimmed.includes(",") ? trimmed : undefined;
@@ -168,18 +199,20 @@ export function trustsForwardedHeaders(raw = process.env.SOCKET_TRUST_FORWARDED_
  *   - atrás de proxy, só com SOCKET_TRUST_FORWARDED_HEADERS=1, que o operador liga quando o proxy da frente
  *     SOBRESCREVE X-Forwarded-Host e X-Forwarded-Proto: valem esses dois, e cada um tem de ter um único
  *     valor (um proxy que acrescenta ao valor do cliente gera lista, e a lista é recusada). O Host, que o
- *     proxy troca pelo endereço interno, deixa de contar.
+ *     proxy troca pelo endereço interno, deixa de contar. Ligar só se o servidor NÃO for alcançável sem
+ *     passar por esse proxy (ver "Fronteira do proxy" em SOCKET-ORIGENS.md).
+ * Fechamento (P3-041-08): "um único valor" é uma linha só no pedido bruto, contada em rawHeaders.
  * O texto vira origem pelo mesmo parseConfiguredOrigin da lista; o que não for origem pura dá null.
  */
 export function effectivePublicOrigin(req: SocketRequest, trustForwarded = trustsForwardedHeaders()): string | null {
   let scheme: string | undefined;
   let host: string | undefined;
   if (trustForwarded) {
-    scheme = singleHeader(req.headers["x-forwarded-proto"])?.toLowerCase();
-    host = singleHeader(req.headers["x-forwarded-host"]);
+    scheme = singleHeader(req, "x-forwarded-proto")?.toLowerCase();
+    host = singleHeader(req, "x-forwarded-host");
   } else {
     scheme = (req.socket as { encrypted?: boolean } | null | undefined)?.encrypted ? "https" : "http";
-    host = singleHeader(req.headers.host);
+    host = singleHeader(req, "host");
   }
   if (!host || (scheme !== "http" && scheme !== "https")) return null;
   const parsed = parseConfiguredOrigin(`${scheme}://${host}`);
@@ -193,7 +226,8 @@ export function effectivePublicOrigin(req: SocketRequest, trustForwarded = trust
  */
 export function socketClientWithoutOrigin(req: SocketRequest, origins: Set<string>, production: boolean): "same-origin" | "not-a-browser" | "refused" {
   const raw = req.headers["sec-fetch-site"];
-  if (raw === undefined) return "not-a-browser";
+  if (raw === undefined && headerOccurrences(req, "sec-fetch-site") === 0) return "not-a-browser";
+  if (headerOccurrences(req, "sec-fetch-site") > 1) return "refused"; // linha repetida no pedido bruto
   if (raw !== "same-origin") return "refused"; // cross-site, same-site, none, repetido ou valor estranho
   if (origins.size === 0) return production ? "refused" : "same-origin";
   const effective = effectivePublicOrigin(req);

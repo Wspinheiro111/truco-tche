@@ -14,7 +14,7 @@
  *     pnpm vitest run --no-file-parallelism server/socketOrigem.mysql.test.ts
  */
 import { createServer, type Server as HttpServer } from "node:http";
-import type { AddressInfo } from "node:net";
+import { connect as connectTcp, type AddressInfo } from "node:net";
 import { io as connectClient, type Socket as ClientSocket } from "socket.io-client";
 import mysql from "mysql2/promise";
 import type { Server } from "socket.io";
@@ -311,6 +311,79 @@ describe.skipIf(!mysqlTestUrl)("P2-003: o handshake do WebSocket confere a orige
         expect((await sameOrigin({ "x-forwarded-host": "alias.example, jogo.example", "x-forwarded-proto": "https" }, transport, "https://jogo.example", "1")).connected).toBe(false);
         // Com a confiança ligada, o Host direto deixa de contar.
         expect((await sameOrigin({}, transport, direct(), "1")).connected).toBe(false);
+      });
+    }
+  });
+
+  // Fechamento (P3-041-08): cabeçalhos FISICAMENTE repetidos, escritos linha a linha num soquete TCP cru,
+  // como chegam no fio. Não é valor separado por vírgula: o Node guarda só o primeiro Host em req.headers e
+  // junta as repetições de X-Forwarded-* e Sec-Fetch-Site com ", "; o servidor tem de ver a repetição.
+  describe("fechamento (P3-041-08): cabeçalhos fisicamente repetidos, em HTTP real", () => {
+    const direct = () => `127.0.0.1:${port}`;
+    /** Abre o handshake do Socket.IO à mão e devolve o código HTTP da resposta (101 = WebSocket aceito). */
+    function rawHandshake(lines: string[], transport: "polling" | "websocket"): Promise<number> {
+      const upgrade = transport === "websocket"
+        ? ["Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="]
+        : ["Connection: close"];
+      const request = [`GET /api/socketio/?EIO=4&transport=${transport} HTTP/1.1`, ...lines, `Cookie: ${cookie}`, "Sec-Fetch-Mode: cors", ...upgrade, "", ""].join("\r\n");
+      return new Promise((resolve, reject) => {
+        const tcp = connectTcp(port, "127.0.0.1", () => tcp.write(request));
+        let head = "";
+        tcp.setTimeout(5000, () => { tcp.destroy(); reject(new Error("sem resposta")); });
+        tcp.on("data", chunk => {
+          head += chunk.toString("latin1");
+          if (head.includes("\r\n")) {
+            tcp.destroy();
+            const status = Number(head.split(" ")[1]);
+            console.log(`[fechamento] ${transport} ${JSON.stringify(lines)} -> ${status}`);
+            resolve(status);
+          }
+        });
+        tcp.on("error", reject);
+      });
+    }
+    const accepted = (transport: "polling" | "websocket") => (transport === "websocket" ? 101 : 200);
+    async function withEnv<T>(list: string, trust: string | undefined, run: () => Promise<T>): Promise<T> {
+      const before = { list: process.env.SOCKET_ALLOWED_ORIGINS, trust: process.env.SOCKET_TRUST_FORWARDED_HEADERS };
+      process.env.SOCKET_ALLOWED_ORIGINS = list;
+      if (trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = trust;
+      try { return await run(); } finally {
+        if (before.list === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = before.list;
+        if (before.trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = before.trust;
+      }
+    }
+
+    for (const transport of ["polling", "websocket"] as const) {
+      it(`${transport}, sem proxy: um Host só, autorizado, entra (controle)`, async () => {
+        const status = await withEnv(`http://${direct()}`, undefined, () => rawHandshake([`Host: ${direct()}`, "Sec-Fetch-Site: same-origin"], transport));
+        expect(status).toBe(accepted(transport));
+      });
+      it(`${transport}, sem proxy: dois Host (o autorizado primeiro, depois um alternativo) recusam`, async () => {
+        const status = await withEnv(`http://${direct()}`, undefined, () => rawHandshake([`Host: ${direct()}`, "Host: alias.example", "Sec-Fetch-Site: same-origin"], transport));
+        expect(status).not.toBe(accepted(transport));
+      });
+      it(`${transport}, sem proxy: dois Host iguais e autorizados também recusam; o alternativo primeiro recusa`, async () => {
+        await withEnv(`http://${direct()}`, undefined, async () => {
+          expect(await rawHandshake([`Host: ${direct()}`, `Host: ${direct()}`, "Sec-Fetch-Site: same-origin"], transport)).not.toBe(accepted(transport));
+          expect(await rawHandshake(["Host: alias.example", `Host: ${direct()}`, "Sec-Fetch-Site: same-origin"], transport)).not.toBe(accepted(transport));
+        });
+      });
+      it(`${transport}, sem proxy: Sec-Fetch-Site repetido recusa`, async () => {
+        const status = await withEnv(`http://${direct()}`, undefined, () => rawHandshake([`Host: ${direct()}`, "Sec-Fetch-Site: same-origin", "Sec-Fetch-Site: same-origin"], transport));
+        expect(status).not.toBe(accepted(transport));
+      });
+      it(`${transport}, proxy confiável: um X-Forwarded-Host e um X-Forwarded-Proto entram (controle); repetidos recusam`, async () => {
+        await withEnv("https://jogo.example", "1", async () => {
+          const base = [`Host: ${direct()}`, "Sec-Fetch-Site: same-origin"];
+          expect(await rawHandshake([...base, "X-Forwarded-Host: jogo.example", "X-Forwarded-Proto: https"], transport)).toBe(accepted(transport));
+          expect(await rawHandshake([...base, "X-Forwarded-Host: jogo.example", "X-Forwarded-Host: jogo.example", "X-Forwarded-Proto: https"], transport)).not.toBe(accepted(transport));
+          expect(await rawHandshake([...base, "X-Forwarded-Host: jogo.example", "X-Forwarded-Host: alias.example", "X-Forwarded-Proto: https"], transport)).not.toBe(accepted(transport));
+          expect(await rawHandshake([...base, "X-Forwarded-Host: jogo.example", "X-Forwarded-Proto: https", "X-Forwarded-Proto: https"], transport)).not.toBe(accepted(transport));
+        });
+      });
+      it(`${transport}: cliente que não é navegador (sem Origin e sem Sec-Fetch-Site) segue entrando, mesmo com Host repetido`, async () => {
+        const status = await withEnv(`http://${direct()}`, undefined, () => rawHandshake([`Host: ${direct()}`, "Host: alias.example"], transport));
+        expect(status).toBe(accepted(transport));
       });
     }
   });

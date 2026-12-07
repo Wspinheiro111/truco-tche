@@ -1,6 +1,6 @@
 /** P2-003: regra de origem do handshake (sem banco; o teste com sockets de verdade está em socketOrigem.mysql.test.ts). */
 import { afterEach, describe, expect, it } from "vitest";
-import { isAllowedSocketOrigin, readSocketOriginConfig, socketOriginDiagnostics } from "./socketOrigin";
+import { headerOccurrences, isAllowedSocketOrigin, readSocketOriginConfig, socketOriginDiagnostics } from "./socketOrigin";
 
 const req = (headers: Record<string, string | undefined>) => ({ headers }) as never;
 afterEach(() => { delete process.env.SOCKET_ALLOWED_ORIGINS; });
@@ -429,5 +429,85 @@ describe("rodada 5 (P2-041-07): sem Origin, same-origin só entra se a origem p�
     delete process.env.SOCKET_ALLOWED_ORIGINS;
     delete process.env.SOCKET_TRUST_FORWARDED_HEADERS;
     expect(isAllowedSocketOrigin(browser({ host: "localhost:3000" }))).toBe(true);
+  });
+});
+
+describe("fechamento (P3-041-08): cabeçalho repetido no pedido bruto, que o Node normaliza em req.headers", () => {
+  const saved = { NODE_ENV: process.env.NODE_ENV, LIST: process.env.SOCKET_ALLOWED_ORIGINS, TRUST: process.env.SOCKET_TRUST_FORWARDED_HEADERS };
+  afterEach(() => {
+    process.env.NODE_ENV = saved.NODE_ENV;
+    if (saved.LIST === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = saved.LIST;
+    if (saved.TRUST === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = saved.TRUST;
+  });
+  const site = "novotrucotche.manus.space";
+  /**
+   * Monta o pedido como o Node monta a partir das linhas do fio: req.headers guarda só o primeiro Host e junta
+   * as outras repetições com ", "; rawHeaders e headersDistinct guardam tudo.
+   */
+  function wire(lines: Array<[string, string]>, tls = true) {
+    const headers: Record<string, string> = {};
+    const headersDistinct: Record<string, string[]> = {};
+    for (const [name, value] of lines) {
+      const key = name.toLowerCase();
+      (headersDistinct[key] ??= []).push(value);
+      if (key === "host") headers[key] ??= value;
+      else headers[key] = headers[key] === undefined ? value : `${headers[key]}, ${value}`;
+    }
+    return { headers, rawHeaders: lines.flat(), headersDistinct, socket: { encrypted: tls } } as never;
+  }
+  const prod = (list: string, trust?: string) => {
+    process.env.NODE_ENV = "production";
+    process.env.SOCKET_ALLOWED_ORIGINS = list;
+    if (trust === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = trust;
+  };
+  const same: [string, string] = ["Sec-Fetch-Site", "same-origin"];
+
+  it("conta as linhas pelo rawHeaders, sem diferenciar maiúsculas; na falta, headersDistinct; na falta, req.headers", () => {
+    const req = wire([["Host", site], ["host", "alias.example"], same]);
+    expect(headerOccurrences(req, "host")).toBe(2);
+    expect(headerOccurrences(req, "Sec-Fetch-Site")).toBe(1);
+    expect(headerOccurrences({ headers: { host: site }, headersDistinct: { host: [site, "alias.example"] } } as never, "host")).toBe(2);
+    expect(headerOccurrences({ headers: { host: site } } as never, "host")).toBe(1);
+    expect(headerOccurrences({ headers: {} } as never, "host")).toBe(0);
+  });
+
+  it("sem proxy: um Host só, autorizado, entra (controle)", () => {
+    prod(`https://${site}`);
+    expect(isAllowedSocketOrigin(wire([["Host", site], same]))).toBe(true);
+  });
+
+  it("sem proxy: dois Host, o autorizado primeiro, recusam (req.headers.host mostraria só o autorizado)", () => {
+    prod(`https://${site}`);
+    const req = wire([["Host", site], ["Host", "alias.example"], same]);
+    expect((req as { headers: Record<string, string> }).headers.host).toBe(site);
+    expect(isAllowedSocketOrigin(req)).toBe(false);
+  });
+
+  it("sem proxy: dois Host iguais e autorizados também recusam; o alternativo primeiro recusa", () => {
+    prod(`https://${site}`);
+    expect(isAllowedSocketOrigin(wire([["Host", site], ["Host", site], same]))).toBe(false);
+    expect(isAllowedSocketOrigin(wire([["Host", "alias.example"], ["Host", site], same]))).toBe(false);
+  });
+
+  it("Sec-Fetch-Site em duas linhas recusa, mesmo com os dois valores same-origin", () => {
+    prod(`https://${site}`);
+    expect(isAllowedSocketOrigin(wire([["Host", site], same, same]))).toBe(false);
+  });
+
+  it("proxy confiável: um X-Forwarded-Host e um X-Forwarded-Proto entram; qualquer um repetido recusa", () => {
+    prod(`https://${site}`, "1");
+    const base: Array<[string, string]> = [["Host", "10.0.0.7"], same];
+    expect(isAllowedSocketOrigin(wire([...base, ["X-Forwarded-Host", site], ["X-Forwarded-Proto", "https"]], false))).toBe(true);
+    expect(isAllowedSocketOrigin(wire([...base, ["X-Forwarded-Host", site], ["X-Forwarded-Host", site], ["X-Forwarded-Proto", "https"]], false))).toBe(false);
+    expect(isAllowedSocketOrigin(wire([...base, ["X-Forwarded-Host", site], ["X-Forwarded-Host", "alias.example"], ["X-Forwarded-Proto", "https"]], false))).toBe(false);
+    expect(isAllowedSocketOrigin(wire([...base, ["X-Forwarded-Host", site], ["X-Forwarded-Proto", "https"], ["X-Forwarded-Proto", "https"]], false))).toBe(false);
+    // Com a confiança ligada, o Host não conta: repetido não muda a decisão.
+    expect(isAllowedSocketOrigin(wire([["Host", "10.0.0.7"], ["Host", "10.0.0.8"], same, ["X-Forwarded-Host", site], ["X-Forwarded-Proto", "https"]], false))).toBe(true);
+  });
+
+  it("o resto não muda: Origin presente segue a lista; cliente sem Origin e sem Sec-Fetch-Site entra", () => {
+    prod(`https://${site}`);
+    expect(isAllowedSocketOrigin(wire([["Host", site], ["Host", "alias.example"], ["Origin", `https://${site}`]]))).toBe(true);
+    expect(isAllowedSocketOrigin(wire([["Host", site], ["Host", "alias.example"]]))).toBe(true);
   });
 });
