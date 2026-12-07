@@ -1075,7 +1075,10 @@ function endGame(winner){
     };
     if (BRACKET.dbId) {
       const dur = _gameStart ? Math.round((Date.now() - _gameStart) / 1000) : undefined;
-      trpcMutation('tournament.recordMatchResult', {
+      // Resultado guardado na fila do aparelho e enviado em ordem, com reenvio; o prêmio é
+      // entregue uma única vez (decisão do Will, 07/12; ver flushBracketQueue). A tela da
+      // chave recebe o estado do servidor quando o último resultado pendente é confirmado.
+      enqueueBracketResult(bracketOwner, bracketDbId, {
         tournamentId: BRACKET.dbId,
         result: isHuWin ? 'win' : 'lose',
         score: match.score,
@@ -1087,25 +1090,7 @@ function endGame(winner){
         roundIndex: roundIdx,
         matchIndex: matchIdx,
         winnerPlayer: { id: winnerPlayer.id, name: winnerPlayer.name, avatar: winnerPlayer.avatar || winnerPlayer.av || '🌄', seed: winnerPlayer.seed || 0 },
-      }).then(res => {
-        // Resposta de uma chave que já não está na tela (outra conta ou outra chave): descarta.
-        if (!sameBracket()) return;
-        if (res && res.bracketData) {
-          // Sync local bracket with server state
-          BRACKET.rounds = res.bracketData.rounds.map(r => ({
-            ...r,
-            matches: r.matches.map(m => ({
-              ...m,
-              p1: { ...m.p1, av: m.p1.avatar },
-              p2: { ...m.p2, av: m.p2.avatar },
-              winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
-            }))
-          }));
-          if (res.status === 'completed' && res.champion) {
-            toast(res.champion.name === TT_P.name ? '🏆 Você é o Campeão!' : '🎖️ Torneio finalizado!', 'unlock', 4000);
-          }
-        }
-      }).catch(e => console.warn('Bracket persist error:', e));
+      }).then(() => flushBracketQueue());
     }
     setTimeout(() => {
       if (!sameBracket()) return;
@@ -2953,7 +2938,7 @@ async function flushTourneyResults(t) {
   if (!tourneyIsMine(t)) return;
   // Prêmio confirmado pelo servidor cuja anotação no aparelho falhou: tenta anotar de novo
   // antes de qualquer outra coisa.
-  if (t.prizeUndelivered) deliverTourneyPrize(t, t.prizeUndelivered.ref, t.prizeUndelivered.coins);
+  if (t.prizeUndelivered) await deliverTourneyPrize(t, t.prizeUndelivered.ref, t.prizeUndelivered.coins);
   if (!t.dbId) {
     // Sem torneio no servidor (a criação falhou): prêmio local, uma única vez por instância.
     t.pending = [];
@@ -2961,7 +2946,7 @@ async function flushTourneyResults(t) {
       const total = t.opponents.length;
       // A chave é fixada uma vez por instância; uma nova tentativa usa a mesma.
       t.localPrizeRef = 'local-' + Date.now() + '-' + t.uid;
-      deliverTourneyPrize(t, t.localPrizeRef, t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
+      await deliverTourneyPrize(t, t.localPrizeRef, t.wins === total ? t.prizeCoins : Math.floor(t.prizeCoins * t.wins / total));
     }
     if (!t.prizeUndelivered) TOURNEY_UNSYNCED.delete(t);
     return;
@@ -3008,7 +2993,7 @@ async function flushTourneyResults(t) {
       t.pending.shift();
       // O prêmio vem só quando o servidor diz que o torneio terminou. Num reenvio
       // (duplicate) ele vem de novo, e awardTourneyPrize paga uma única vez por torneio.
-      if (res.status === 'completed' && res.coinsAwarded != null) deliverTourneyPrize(t, 'db-' + t.dbId, res.coinsAwarded);
+      if (res.status === 'completed' && res.coinsAwarded != null) await deliverTourneyPrize(t, 'db-' + t.dbId, res.coinsAwarded);
     }
     t.syncWaiting = false;
     // Com o prêmio ainda sem anotação, o torneio continua na lista dos que têm algo a
@@ -3042,23 +3027,30 @@ function writeTourneyPrizes(s) {
   return true;
 }
 // Anota o prêmio e diz se ele ficou registrado no aparelho: já aplicado ao perfil, já
-// anotado antes, ou gravado agora e conferido por leitura. Devolve false se a anotação falhou.
+// anotado antes, ou gravado agora e conferido por leitura. Devolve (em promessa) false se a
+// anotação falhou. Piquetes ("db-<id>", "local-…") e chave local ("bracket-db-<id>") passam
+// por aqui: anotação e aplicação acontecem juntas, sob a trava do aparelho (uma aba por vez),
+// e nenhuma gravação em truco_tourney_prizes fica fora dela (PR #46, rodada 3, P2-046-04).
 function awardTourneyPrize(t, ref, coins) {
-  const key = String(t.ownerId) + ':' + ref;
-  if (currentLocalUserId() === t.ownerId && Array.isArray(TT_P.tourneyPrizesPaid) && TT_P.tourneyPrizesPaid.includes(key)) return true;
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, () => awardTourneyPrizeNow(t.ownerId, ref, coins));
+}
+function awardTourneyPrizeNow(owner, ref, coins) {
+  const key = String(owner) + ':' + ref;
+  adoptSavedTourneyPrizes();
+  if (currentLocalUserId() === owner && Array.isArray(TT_P.tourneyPrizesPaid) && TT_P.tourneyPrizesPaid.includes(key)) return true;
   const store = readTourneyPrizes();
   if (!store[key]) {
-    store[key] = { owner: t.ownerId, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
+    store[key] = { owner, coins: Math.max(0, Math.floor(Number(coins) || 0)), paid: false };
     if (!writeTourneyPrizes(store) || !readTourneyPrizes()[key]) return false;
   }
-  applyPendingTourneyPrizes();
+  applyPendingTourneyPrizesNow();
   return true;
 }
 // Entrega o prêmio de um torneio confirmado pelo servidor. Se a anotação falha, o torneio
 // guarda uma pendência de entrega (prizeUndelivered) e continua em TOURNEY_UNSYNCED até a
 // anotação passar. A chave db-<id> impede pagar duas vezes, mesmo com confirmação repetida.
-function deliverTourneyPrize(t, ref, coins) {
-  if (awardTourneyPrize(t, ref, coins)) { t.prizeUndelivered = null; return true; }
+async function deliverTourneyPrize(t, ref, coins) {
+  if (await awardTourneyPrize(t, ref, coins)) { t.prizeUndelivered = null; return true; }
   t.prizeUndelivered = { ref, coins };
   TOURNEY_UNSYNCED.add(t);
   console.warn('Prêmio do torneio: não foi possível anotar no aparelho; fica pendente.');
@@ -3069,9 +3061,130 @@ function deliverTourneyPrize(t, ref, coins) {
 // nada muda: o saldo e a lista voltam ao que eram e o prêmio continua à espera. Se ela
 // passa e depois a anotação em truco_tourney_prizes não for atualizada, a lista do perfil
 // impede que o prêmio entre de novo.
+// Entre abas (rodada 2 do GPT no PR #46, P2-046-04): a aplicação roda sob a trava do aparelho
+// (withDeviceLock), uma aba por vez, e parte do que está gravado: se outra aba já aplicou
+// prêmios (a lista gravada tem chaves que esta aba não conhece), esta aba adota o saldo e a
+// lista gravados antes de decidir. Assim um prêmio nunca entra duas vezes, nem por duas abas.
+const TOURNEY_PRIZE_LOCK = 'truco_tourney_prize';
 function applyPendingTourneyPrizes() {
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, applyPendingTourneyPrizesNow);
+}
+// Traz para esta aba o saldo e a lista de prêmios pagos que outra aba gravou.
+function adoptSavedTourneyPrizes() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { return; }
+  adoptSavedChampionTitles(saved);
+  if (!saved || typeof saved !== 'object' || !Array.isArray(saved.tourneyPrizesPaid)) return;
+  const mine = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
+  const fresh = saved.tourneyPrizesPaid.filter(k => !mine.includes(k));
+  if (!fresh.length) return;
+  TT_P.tourneyPrizesPaid = mine.concat(fresh).slice(-200);
+  if (typeof saved.coins === 'number') TT_P.coins = saved.coins;
+}
+// Títulos de campeão da chave que outra aba contou (P3-046-12, rodada 4): a gravação do saldo
+// dos prêmios parte do perfil desta aba, então ela traz antes a lista de chaves contadas e o
+// total de títulos gravados (o total só cresce: vale o maior). Assim entregar um prêmio não
+// apaga um título contado por outra aba, nem contar um título apaga um prêmio.
+function adoptSavedChampionTitles(saved) {
+  if (!saved || typeof saved !== 'object') return;
+  const list = Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
+  if (list.length) {
+    const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
+    const fresh = list.filter(k => !mine.includes(k));
+    if (fresh.length) TT_P.bracketChampionsCounted = mine.concat(fresh).slice(-200);
+  }
+  const w = saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : null;
+  if (w !== null && TT_P.advStats && (TT_P.advStats.tourneyWins || 0) < w) TT_P.advStats.tourneyWins = w;
+}
+// ── Título de campeão da chave (P3-046-12, rodada 4; P3-046-15, rodada 5) ──
+// countBracketTitleNow conta um título (+1 em tourneyWins, uma vez por chave), sempre sob a
+// trava dos prêmios: parte do perfil gravado, grava e confere por leitura. Devolve true se o
+// título está contado (agora ou antes) e false se não conseguiu gravar (nada fica contado).
+function countBracketTitleNow(key) {
+  if (!TT_P.advStats) return false;
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { saved = null; }
+  adoptSavedTourneyPrizes();
+  const savedList = saved && Array.isArray(saved.bracketChampionsCounted) ? saved.bracketChampionsCounted : [];
+  const mine = Array.isArray(TT_P.bracketChampionsCounted) ? TT_P.bracketChampionsCounted : [];
+  const list = mine.concat(savedList.filter(k => !mine.includes(k)));
+  const savedWins = saved && saved.advStats && typeof saved.advStats.tourneyWins === 'number' ? saved.advStats.tourneyWins : 0;
+  const wins = Math.max(TT_P.advStats.tourneyWins || 0, savedWins);
+  TT_P.advStats.tourneyWins = wins;
+  TT_P.bracketChampionsCounted = list;
+  if (key && list.includes(key)) return true;
+  TT_P.advStats.tourneyWins = wins + 1;
+  if (key) TT_P.bracketChampionsCounted = list.concat([key]).slice(-200);
+  saveP();
+  let back = null;
+  try { back = JSON.parse(localStorage.getItem('truco_P5') || 'null'); } catch (e) { back = null; }
+  const ok = !!back && !!back.advStats && back.advStats.tourneyWins === wins + 1 &&
+    (!key || (Array.isArray(back.bracketChampionsCounted) && back.bracketChampionsCounted.includes(key)));
+  if (!ok) {
+    TT_P.advStats.tourneyWins = wins;
+    TT_P.bracketChampionsCounted = list;
+    return false;
+  }
+  return true;
+}
+// Título pendente durável (P3-046-15): quando o servidor confirma que o jogador foi campeão
+// de uma chave salva nele, o título fica anotado em truco_bracket_titles ANTES de o resultado
+// sair da fila, como o prêmio. A anotação é aplicada junto com os prêmios pendentes (ao
+// carregar, no login, com a rede de volta e em cada entrega), sem depender da tela do
+// campeão. A lista do perfil (bracketChampionsCounted) impede contar duas vezes, venha a
+// contagem da anotação ou da tela. Só nasce de uma confirmação nova: nada retroativo.
+const BRACKET_TITLES_KEY = 'truco_bracket_titles';
+function readPendingBracketTitles() {
+  try {
+    const s = JSON.parse(localStorage.getItem(BRACKET_TITLES_KEY) || '{}');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) { return {}; }
+}
+function writePendingBracketTitles(s) {
+  try { localStorage.setItem(BRACKET_TITLES_KEY, JSON.stringify(s)); return true; } catch (e) { return false; }
+}
+// Anota o título (sob a trava dos prêmios) e diz se ficou gravado.
+function notePendingBracketTitle(owner, dbId) {
+  return withDeviceLock(TOURNEY_PRIZE_LOCK, () => {
+    const key = 'db-' + dbId;
+    const id = owner + ':' + key;
+    const s = readPendingBracketTitles();
+    if (s[id]) return true;
+    s[id] = { owner, key };
+    return writePendingBracketTitles(s) && !!readPendingBracketTitles()[id];
+  });
+}
+function clearPendingBracketTitle(owner, key) {
+  const s = readPendingBracketTitles();
+  const id = owner + ':' + key;
+  if (!s[id]) return;
+  delete s[id];
+  writePendingBracketTitles(s); // se não gravar, a lista do perfil já impede contar de novo
+}
+function applyPendingBracketTitlesNow(me) {
+  const s = readPendingBracketTitles();
+  for (const id of Object.keys(s)) {
+    const t = s[id];
+    if (!t || t.owner !== me || typeof t.key !== 'string') continue;
+    if (countBracketTitleNow(t.key)) clearPendingBracketTitle(me, t.key);
+    else console.warn('Título da chave: não foi possível gravar o perfil; o título fica pendente.');
+  }
+}
+// O campeão na resposta do servidor, pela mesma regra da tela (renderBracketInner): a final
+// decidida e o vencedor é o jogador humano da chave, que tem o id 0 desde a criação dela
+// (startBracket) e no servidor (tournamentDb). O nome não serve: muda, repete e pode ser o
+// da conta conectada quando a resposta chega (P2-046-16).
+function bracketChampionIsMe(res) {
+  const rounds = res && res.bracketData && res.bracketData.rounds;
+  const last = Array.isArray(rounds) ? rounds[rounds.length - 1] : null;
+  const w = last && last.matches && last.matches.length === 1 ? last.matches[0].winner : null;
+  return !!w && w.id === 0;
+}
+function applyPendingTourneyPrizesNow() {
   const me = currentLocalUserId();
   if (me === undefined) return;
+  applyPendingBracketTitlesNow(me);
+  adoptSavedTourneyPrizes();
   const store = readTourneyPrizes();
   const paid = Array.isArray(TT_P.tourneyPrizesPaid) ? TT_P.tourneyPrizesPaid : [];
   const keys = [];
@@ -3105,16 +3218,459 @@ function applyPendingTourneyPrizes() {
   }
   writeTourneyPrizes(store);
 }
+// ── Trava do aparelho: uma aba por vez ──
+// Usa a trava do navegador entre abas (Web Locks, navigator.locks). Sem ela (navegador
+// antigo), a trava vale só dentro desta aba: duas abas abertas ao mesmo tempo nesse
+// navegador não ficam protegidas uma da outra. Isso fica registrado uma vez no console
+// (deviceLockMode() diz qual trava está em uso).
+const DEVICE_LOCK_CHAINS = new Map();
+let DEVICE_LOCK_WARNED = false;
+function deviceLockMode() {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') return 'web-locks';
+  } catch (e) { /* sem trava do navegador */ }
+  return 'tab-only';
+}
+function withDeviceLock(name, fn) {
+  if (deviceLockMode() === 'web-locks') return navigator.locks.request(name, () => fn());
+  if (!DEVICE_LOCK_WARNED) {
+    DEVICE_LOCK_WARNED = true;
+    console.warn('Trava entre abas indisponível neste navegador: a fila da chave e os prêmios ficam protegidos só dentro desta aba.');
+  }
+  const prev = DEVICE_LOCK_CHAINS.get(name) || Promise.resolve();
+  const next = prev.catch(() => {}).then(() => fn());
+  DEVICE_LOCK_CHAINS.set(name, next);
+  return next;
+}
+
+// ── Chave local: fila de resultados e prêmio (decisão do Will, 07/12; PR #46, rodadas 2 e 3) ──
+// Cada resultado de partida da chave entra numa fila gravada no aparelho
+// (truco_bracket_pending), identificada por conta, chave, rodada e partida. A fila sai em
+// ordem, um envio por vez, e só para a conta dona que está conectada; se a conta muda, para
+// e espera a dona voltar. Falha temporária (rede, 5xx, 429 ou resposta incompleta) é
+// reenviada igual, até 6 vezes por rodada de envio, e depois espera: volta a sair ao
+// carregar a página, no login e quando a rede volta. Recusa definitiva: o resultado fica
+// guardado para conferência e a chave não anda.
+// - Toda leitura-alteração-gravação da fila (inserir, tirar, marcar conflito) acontece sob a
+//   trava "truco_bracket_queue", curta, nunca segurada durante uma requisição ao servidor.
+//   O envio usa outra trava ("truco_bracket_send"), que só pega a da fila para cada
+//   alteração: a ordem das travas é sempre envio → fila → prêmio, sem ciclo (P2-046-02).
+// - Uma alteração que o aparelho não consegue gravar fica num diário em memória
+//   (BRACKET_QUEUE_JOURNAL), aplicado por cima da fila gravada em toda leitura: uma partida
+//   tirada não volta, e um conflito marcado não some. A cada nova alteração o diário inteiro
+//   é gravado de novo; quando a gravação passa, ele se esvazia (P2-046-01).
+// - O envio só continua enquanto o progresso fica gravado: se tirar da fila ou marcar um
+//   conflito não grava, o envio para (sem reenvio infinito) e volta a tentar no próximo
+//   carregamento, login ou retorno da rede. Se a página fechar antes, a partida volta da
+//   fila gravada uma única vez e o servidor a reconhece (duplicate); o prêmio já pago não
+//   paga de novo.
+// - O resultado só sai da fila depois de o servidor confirmar com uma resposta completa
+//   (validBracketResponse) e de o prêmio, se houver, ficar anotado ANTES (o reenvio devolve o
+//   mesmo prêmio se a anotação falhar).
+// - O último estado confirmado de cada chave fica gravado (truco_bracket_state): outra aba
+//   com a mesma chave aberta passa a mostrá-lo (evento storage), e uma partida confirmada
+//   não pode ser jogada de novo em nenhuma aba (P2-046-07).
+const BRACKET_QUEUE_KEY = 'truco_bracket_pending';
+const BRACKET_STATE_KEY = 'truco_bracket_state';
+const BRACKET_SEND_RETRIES = 6;
+const BRACKET_SEND_LOCK = 'truco_bracket_send';
+const BRACKET_QUEUE_LOCK = 'truco_bracket_queue';
+let BRACKET_QUEUE_JOURNAL = []; // alterações da fila que o aparelho ainda não gravou
+let BRACKET_WAIT_MS = (n) => 1000 * 2 ** Math.min(n - 1, 5);
+function bracketEntryKey(e) { return e.owner + ':' + e.dbId + ':' + e.roundIndex + ':' + e.matchIndex; }
+function readSavedBracketQueue() {
+  try {
+    const s = JSON.parse(localStorage.getItem(BRACKET_QUEUE_KEY) || '[]');
+    return Array.isArray(s) ? s.filter(e => e && typeof e === 'object' && e.payload) : [];
+  } catch (e) { return []; }
+}
+// P2-046-14 (rodada 5): uma inclusão do diário pode chegar atrasada (mensagem de outra aba
+// entregue depois, aba suspensa que acorda com o diário velho, armazenamento que volta). Ela
+// não vale se a partida já foi confirmada e tirada da fila. A prova durável é o estado
+// confirmado gravado (truco_bracket_state): um resultado só sai da fila depois de o estado com
+// o vencedor dessa partida ficar gravado (P2-046-09). Também não vale uma inclusão quando o
+// próprio diário tem a saída da mesma partida, em qualquer ordem: cada partida entra uma vez
+// e só sai confirmada, então a saída é sempre a última palavra. Nada disso depende da ordem
+// de entrega do canal.
+function bracketEntryConfirmed(e, states) {
+  const s = states[e.owner + ':' + e.dbId];
+  const r = s && Array.isArray(s.rounds) ? s.rounds[e.roundIndex] : null;
+  const m = r && Array.isArray(r.matches) ? r.matches[e.matchIndex] : null;
+  return !!(m && m.winner);
+}
+function applyBracketJournal(q, journal) {
+  let out = q.slice();
+  const removed = new Set(journal.filter(op => op.type === 'remove').map(op => op.key));
+  let states = null;
+  for (const op of journal) {
+    if (op.type === 'add') {
+      if (removed.has(bracketEntryKey(op.entry))) continue;
+      if (!states) states = readBracketStates();
+      if (bracketEntryConfirmed(op.entry, states)) continue;
+      if (!out.some(e => bracketEntryKey(e) === bracketEntryKey(op.entry))) out.push(op.entry);
+    }
+    else if (op.type === 'remove') out = out.filter(e => bracketEntryKey(e) !== op.key);
+    else if (op.type === 'mark') out = out.map(e => (bracketEntryKey(e) === op.key ? { ...e, ...op.change } : e));
+  }
+  return out;
+}
+// Fila como esta aba a vê: a gravada, com as alterações ainda não gravadas por cima.
+function readBracketQueue() {
+  return applyBracketJournal(readSavedBracketQueue(), BRACKET_QUEUE_JOURNAL);
+}
+// ── Parada segura entre abas (P2-046-10, rodada 4) ──
+// O diário é da aba, então uma aba com alterações sem gravar avisa as outras de dois jeitos:
+// - pelo canal "truco_bracket" (BroadcastChannel) manda o próprio diário; quem recebe o
+//   junta ao seu, e passa a ver a partida tirada e o conflito marcado;
+// - segura a trava "truco_bracket_halt" (Web Locks, modo compartilhado) enquanto o diário
+//   não grava. Antes de cada envio, a aba confere no navegador se alguém segura essa trava;
+//   se sim, não envia nada. A trava cai sozinha quando a aba fecha ou recarrega.
+// Quando o diário grava, a aba solta a trava e avisa pelo canal ("persisted"), e as outras
+// retomam o envio. Sem Web Locks não há como saber se outra aba parou: fica só o canal, que
+// é um aviso sem garantia (limite registrado no LEIA-ME do PR).
+const BRACKET_HALT_LOCK = 'truco_bracket_halt';
+let BRACKET_HALT = null; // { release } enquanto esta aba segura a trava de parada
+let BRACKET_CHANNEL = null;
+try { if (typeof BroadcastChannel === 'function') BRACKET_CHANNEL = new BroadcastChannel('truco_bracket'); } catch (e) { BRACKET_CHANNEL = null; }
+function bracketBroadcast(msg) {
+  try { if (BRACKET_CHANNEL) BRACKET_CHANNEL.postMessage(msg); } catch (e) { /* sem canal */ }
+}
+// Segura a trava de parada (sem bloquear ninguém: modo compartilhado) até o diário gravar.
+function holdBracketHalt() {
+  if (BRACKET_HALT || deviceLockMode() !== 'web-locks') return Promise.resolve();
+  const halt = { release: null };
+  BRACKET_HALT = halt;
+  return new Promise(granted => {
+    navigator.locks.request(BRACKET_HALT_LOCK, { mode: 'shared' }, () => {
+      granted();
+      return new Promise(r => { halt.release = r; });
+    }).catch(() => granted());
+  });
+}
+function releaseBracketHalt() {
+  const halt = BRACKET_HALT;
+  BRACKET_HALT = null;
+  if (halt && halt.release) halt.release();
+}
+// Outra aba deste aparelho parou por falta de gravação? (só com Web Locks dá para saber)
+async function bracketHaltedElsewhere() {
+  if (BRACKET_HALT || deviceLockMode() !== 'web-locks' || typeof navigator.locks.query !== 'function') return false;
+  try {
+    const s = await navigator.locks.query();
+    return (s.held || []).some(l => l.name === BRACKET_HALT_LOCK) || (s.pending || []).some(l => l.name === BRACKET_HALT_LOCK);
+  } catch (e) { return true; } // sem resposta do navegador: não envia (falha segura)
+}
+function mergeBracketJournal(ops) {
+  const have = new Set(BRACKET_QUEUE_JOURNAL.map(o => JSON.stringify(o)));
+  for (const op of ops || []) {
+    if (!op || (op.type !== 'add' && op.type !== 'remove' && op.type !== 'mark')) continue;
+    const k = JSON.stringify(op);
+    if (!have.has(k)) { have.add(k); BRACKET_QUEUE_JOURNAL.push(op); }
+  }
+}
+if (BRACKET_CHANNEL) {
+  BRACKET_CHANNEL.onmessage = (ev) => {
+    const msg = ev && ev.data;
+    if (!msg || typeof msg !== 'object') return;
+    try {
+      if (msg.type === 'journal') { mergeBracketJournal(msg.ops); syncBracketFromSaved(); }
+      else if (msg.type === 'persisted') {
+        const retry = BRACKET_QUEUE_JOURNAL.length ? mutateBracketQueue(null) : Promise.resolve(true);
+        Promise.resolve(retry).then(() => { syncBracketFromSaved(); flushBracketQueue(); });
+      }
+    } catch (e) { /* aviso de outra aba: nada a fazer */ }
+  };
+}
+// Aplica uma alteração sob a trava da fila e diz se ela (e as anteriores) ficou gravada.
+function mutateBracketQueue(op) {
+  return withDeviceLock(BRACKET_QUEUE_LOCK, async () => {
+    const had = BRACKET_QUEUE_JOURNAL.length > 0;
+    const journal = op ? BRACKET_QUEUE_JOURNAL.concat([op]) : BRACKET_QUEUE_JOURNAL.slice();
+    const next = applyBracketJournal(readSavedBracketQueue(), journal);
+    let saved = false;
+    try {
+      localStorage.setItem(BRACKET_QUEUE_KEY, JSON.stringify(next));
+      const back = readSavedBracketQueue();
+      saved = back.length === next.length && next.every(e => back.some(b => bracketEntryKey(b) === bracketEntryKey(e) && !!b.conflict === !!e.conflict));
+    } catch (e) { saved = false; }
+    BRACKET_QUEUE_JOURNAL = saved ? [] : journal;
+    if (saved) {
+      if (had || BRACKET_HALT) { releaseBracketHalt(); bracketBroadcast({ type: 'persisted' }); }
+    } else {
+      // Antes de soltar a trava da fila, as outras abas ficam sabendo (P2-046-10).
+      bracketBroadcast({ type: 'journal', ops: journal });
+      await holdBracketHalt();
+    }
+    return saved;
+  });
+}
+// Guarda o resultado de uma partida. Uma partida já guardada não é trocada por outra.
+function enqueueBracketResult(owner, dbId, payload) {
+  const entry = { owner, dbId, roundIndex: payload.roundIndex, matchIndex: payload.matchIndex, payload };
+  return mutateBracketQueue({ type: 'add', entry });
+}
+function bracketPendingOf(owner, dbId) {
+  return readBracketQueue().filter(e => e.owner === owner && e.dbId === dbId);
+}
+// ── Estado confirmado de cada chave, para todas as abas ──
+function readBracketStates() {
+  try {
+    const s = JSON.parse(localStorage.getItem(BRACKET_STATE_KEY) || '{}');
+    return s && typeof s === 'object' && !Array.isArray(s) ? s : {};
+  } catch (e) { return {}; }
+}
+function confirmedBracketState(owner, dbId) {
+  const s = readBracketStates()[owner + ':' + dbId];
+  return s && Array.isArray(s.rounds) ? s : null;
+}
+function bracketProgress(rounds) {
+  let n = 0;
+  for (const r of rounds || []) for (const m of (r && r.matches) || []) if (m && m.winner) n++;
+  return n;
+}
+// Grava o estado confirmado, sem trocar um mais adiantado por um mais atrasado, e diz se ele
+// ficou gravado (conferido por leitura). Sem ele gravado, o resultado não sai da fila: é a
+// fila que protege a partida nas outras abas enquanto isso (P2-046-09, rodada 4).
+function saveBracketState(owner, dbId, res) {
+  return withDeviceLock(BRACKET_QUEUE_LOCK, () => {
+    const all = readBracketStates();
+    const k = owner + ':' + dbId;
+    const cur = all[k];
+    const progress = bracketProgress(res.bracketData.rounds);
+    if (cur && Array.isArray(cur.rounds) && bracketProgress(cur.rounds) >= progress) return true; // já gravado igual ou mais adiantado
+    all[k] = { status: res.status, rounds: res.bracketData.rounds, at: Date.now() };
+    // Guarda só as 20 chaves mais recentes.
+    const keys = Object.keys(all).sort((a, b) => (all[b].at || 0) - (all[a].at || 0));
+    for (const old of keys.slice(20)) delete all[old];
+    try {
+      localStorage.setItem(BRACKET_STATE_KEY, JSON.stringify(all));
+      const back = confirmedBracketState(owner, dbId);
+      return !!back && bracketProgress(back.rounds) >= progress;
+    } catch (e) { return false; }
+  });
+}
+// Só confirma uma resposta com tudo o que o cliente usa (P3-046-06): status, rodadas com
+// partidas, os dois jogadores de cada partida com id, vencedor válido quando houver e, se a
+// chave terminou, um prêmio numérico de 0 para cima (0 é prêmio legítimo; a parte
+// fracionária é descartada na anotação, como já era).
+function validBracketPlayer(p) {
+  return !!p && typeof p === 'object' && typeof p.id === 'number' && Number.isFinite(p.id);
+}
+// Rodada 4 (P3-046-11): a resposta também precisa confirmar o resultado enviado, no contrato
+// real do servidor (recordBracketRound em server/tournamentDb.ts):
+// - a rodada e a partida enviadas existem na chave devolvida;
+// - essa partida tem vencedor, ele é um dos dois jogadores dela e é o vencedor enviado (o
+//   servidor grava esse vencedor ou, no reenvio, só devolve duplicate se for o mesmo); se a
+//   partida traz placar, é o placar enviado;
+// - todo vencedor da chave é um dos dois jogadores da sua partida;
+// - "completed" se e só se a última rodada é a final (uma partida) já decidida, que é como o
+//   servidor decide o campeão; "abandoned" só chega num reenvio (duplicate) de uma chave que
+//   o jogador trocou por outra: confirma a partida, sem prêmio.
+function bracketMatchHasPlayer(m, p) {
+  return !!p && (p.id === m.p1.id || p.id === m.p2.id);
+}
+function validBracketResponse(res, item) {
+  if (!res || typeof res !== 'object' || (res.status !== 'active' && res.status !== 'completed' && res.status !== 'abandoned')) return false;
+  const bd = res.bracketData;
+  if (!bd || typeof bd !== 'object' || !Array.isArray(bd.rounds) || !bd.rounds.length) return false;
+  for (const r of bd.rounds) {
+    if (!r || typeof r !== 'object' || !Array.isArray(r.matches) || !r.matches.length) return false;
+    for (const m of r.matches) {
+      if (!m || typeof m !== 'object' || !validBracketPlayer(m.p1) || !validBracketPlayer(m.p2)) return false;
+      if (m.winner != null && (!validBracketPlayer(m.winner) || !bracketMatchHasPlayer(m, m.winner))) return false;
+    }
+  }
+  if (res.status === 'abandoned' && res.duplicate !== true) return false;
+  const last = bd.rounds[bd.rounds.length - 1];
+  const decidedFinal = last.matches.length === 1 && !!last.matches[0].winner;
+  if (res.status === 'completed' && !decidedFinal) return false;
+  if (res.status === 'active' && decidedFinal) return false;
+  if (res.status === 'completed') {
+    const c = res.coinsAwarded;
+    if (typeof c !== 'number' || !Number.isFinite(c) || c < 0) return false;
+  }
+  if (item) {
+    const p = item.payload || {};
+    const r = bd.rounds[item.roundIndex];
+    const m = r && r.matches[item.matchIndex];
+    if (!m || !m.winner) return false;
+    const sent = p.winnerPlayer;
+    if (!sent || typeof sent.id !== 'number' || m.winner.id !== sent.id) return false;
+    if (m.score != null && p.score != null && m.score !== p.score) return false;
+  }
+  return true;
+}
+// Anota o prêmio da chave para a conta dona e o aplica ao saldo, pela mesma operação
+// protegida dos Piquetes (awardTourneyPrize).
+function awardBracketPrize(owner, dbId, coins) {
+  return awardTourneyPrize({ ownerId: owner }, 'bracket-db-' + dbId, coins);
+}
+function bracketRoundsForScreen(rounds) {
+  return rounds.map(r => ({
+    ...r,
+    matches: r.matches.map(m => ({
+      ...m,
+      p1: { ...m.p1, av: m.p1.avatar },
+      p2: { ...m.p2, av: m.p2.avatar },
+      winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
+    })),
+  }));
+}
+function refreshBracketIfShown() {
+  const panel = document.getElementById('tourney-panel-bracket');
+  if (panel && panel.style.display !== 'none' && typeof renderBracketInner === 'function') renderBracketInner();
+}
+// A chave na tela recebe o estado do servidor só quando esta resposta é a última pendente
+// dela: uma resposta antiga nunca passa por cima de um resultado mais novo (P2-046-02).
+function applyBracketResponse(entry, res) {
+  if (BRACKET.dbId !== entry.dbId || BRACKET.ownerId !== entry.owner || currentLocalUserId() !== entry.owner) return;
+  if (bracketPendingOf(entry.owner, entry.dbId).length) return;
+  BRACKET.rounds = bracketRoundsForScreen(res.bracketData.rounds);
+  if (res.status === 'completed' && res.champion) {
+    toast(res.champion.name === TT_P.name ? '🏆 Você é o Campeão!' : '🎖️ Torneio finalizado!', 'unlock', 4000);
+  }
+  refreshBracketIfShown();
+}
+// Outra aba confirmou um resultado ou mudou a fila: esta aba mostra o estado confirmado
+// mais adiantado, com os pendentes por cima (P2-046-07).
+function syncBracketFromSaved() {
+  if (!BRACKET.dbId || currentLocalUserId() !== BRACKET.ownerId) return;
+  const st = confirmedBracketState(BRACKET.ownerId, BRACKET.dbId);
+  // Partidas mostradas como jogadas que ainda esperam o servidor não contam como confirmadas.
+  const pending = bracketPendingOf(BRACKET.ownerId, BRACKET.dbId).length;
+  if (st && bracketProgress(st.rounds) >= bracketProgress(BRACKET.rounds) - pending) {
+    BRACKET.rounds = bracketRoundsForScreen(st.rounds);
+  }
+  overlayPendingBracketResults(BRACKET);
+  refreshBracketIfShown();
+}
+// Envia a fila da conta conectada, em ordem, um resultado por vez.
+function flushBracketQueue() {
+  return withDeviceLock(BRACKET_SEND_LOCK, async () => {
+    const me = currentLocalUserId();
+    if (me === undefined || me === null) return;
+    // Alterações que ficaram sem gravar: grava antes de enviar qualquer coisa. Sem
+    // gravação, não há progresso garantido: para aqui.
+    if (BRACKET_QUEUE_JOURNAL.length && !(await mutateBracketQueue(null))) return;
+    let retries = 0;
+    for (;;) {
+      // P3-046-05: a conta dona precisa continuar conectada antes de cada envio.
+      if (currentLocalUserId() !== me) return;
+      // P2-046-10: outra aba parou por não conseguir gravar a fila: ninguém envia até ela
+      // gravar (ou fechar). Ela avisa quando gravar.
+      if (await bracketHaltedElsewhere()) return;
+      // P2-046-13 (rodada 5): a conta pode ter mudado durante a consulta acima.
+      if (currentLocalUserId() !== me) return;
+      const blocked = new Set();
+      let item = null;
+      for (const e of readBracketQueue()) {
+        if (e.owner !== me) continue;
+        if (e.conflict) { blocked.add(e.dbId); continue; }
+        if (!blocked.has(e.dbId)) { item = e; break; }
+      }
+      if (!item) return;
+      let res, err = null;
+      // Conferida de novo logo antes de enviar: nenhuma requisição sai com outra conta.
+      if (currentLocalUserId() !== me) return;
+      try { res = await trpcMutation('tournament.recordMatchResult', item.payload); }
+      catch (e) { err = e; }
+      // Recusa que chega depois de a conta mudar durante a requisição pode ser da sessão nova
+      // (por exemplo, "acesso negado"): não marca a pendência como conflito; ela fica como
+      // está e sai de novo quando a dona voltar.
+      if (err && currentLocalUserId() !== me) return;
+      if (!err && !validBracketResponse(res, item)) err = { invalidResponse: true };
+      if (err) {
+        const kind = err.invalidResponse ? 'transient' : tourneySendFailure(err);
+        if (kind === 'definitive') {
+          const kept = await mutateBracketQueue({ type: 'mark', key: bracketEntryKey(item), change: { conflict: { code: err.code || null, message: err.message || '' } } });
+          console.warn('Chave: o servidor recusou um resultado; ele fica guardado para conferência.', err);
+          if (currentLocalUserId() === me) toast('O servidor não aceitou um resultado da chave. Ele ficou guardado para conferência.', 'info', 5000);
+          if (!kept) return; // marcação sem gravar: vale nesta aba, e o envio para
+          continue;
+        }
+        if (kind === 'session') return;
+        if (++retries >= BRACKET_SEND_RETRIES) { console.warn('Chave: servidor indisponível; o resultado fica guardado.', err); return; }
+        await new Promise(r => setTimeout(r, BRACKET_WAIT_MS(retries)));
+        continue;
+      }
+      retries = 0;
+      if (res.status === 'completed') {
+        // P3-046-15: o título do campeão fica anotado antes, como o prêmio.
+        if (item.dbId && bracketChampionIsMe(res) && !(await notePendingBracketTitle(item.owner, item.dbId))) {
+          console.warn('Chave: não foi possível anotar o título no aparelho; o resultado fica na fila.');
+          return;
+        }
+        // Prêmio anotado antes de o resultado sair da fila: se falhar, o resultado fica e o
+        // reenvio traz o mesmo prêmio de novo. (validBracketResponse garante o valor.)
+        if (!(await awardBracketPrize(item.owner, item.dbId, res.coinsAwarded))) {
+          console.warn('Chave: não foi possível anotar o prêmio no aparelho; o resultado fica na fila.');
+          return;
+        }
+      }
+      if (!(await saveBracketState(item.owner, item.dbId, res))) {
+        // P2-046-09: sem o estado confirmado gravado, o resultado fica na fila (é ela que
+        // impede as outras abas de jogar a partida de novo) e o envio para. Quando o aparelho
+        // voltar a gravar, o reenvio volta como duplicate e o prêmio já pago não entra de novo.
+        console.warn('Chave: não foi possível gravar o estado confirmado; o resultado fica na fila.');
+        return;
+      }
+      const removed = await mutateBracketQueue({ type: 'remove', key: bracketEntryKey(item) });
+      applyBracketResponse(item, res);
+      if (!removed) {
+        // A saída da fila não gravou: nesta aba ela vale (não reenvia), mas não há progresso
+        // gravado. Para; o próximo carregamento, login ou retorno da rede tenta gravar.
+        console.warn('Chave: não foi possível gravar a fila; o envio para até o aparelho voltar a gravar.');
+        return;
+      }
+    }
+  }).catch(e => console.warn('Chave: erro no envio da fila', e));
+}
+// Partidas da chave na tela que ainda esperam o servidor aparecem como jogadas.
+function overlayPendingBracketResults(b) {
+  for (const e of bracketPendingOf(b.ownerId, b.dbId)) {
+    const m = b.rounds[e.roundIndex] && b.rounds[e.roundIndex].matches[e.matchIndex];
+    const w = e.payload.winnerPlayer;
+    if (m && !m.winner && w) { m.winner = { ...w, av: w.avatar }; m.score = e.payload.score; }
+  }
+}
+// Pode jogar esta partida agora? Não, se ela já tem vencedor (nesta tela ou no estado
+// confirmado gravado por qualquer aba), se já tem resultado guardado, se uma rodada
+// anterior ainda não foi confirmada pelo servidor, ou se algum resultado da chave espera
+// conferência (P2-046-02 e P2-046-07).
+function bracketMatchBlocked(roundIdx, matchIdx) {
+  if (!BRACKET.dbId) return null;
+  const pend = bracketPendingOf(BRACKET.ownerId, BRACKET.dbId);
+  if (pend.some(e => e.conflict)) return 'Um resultado desta chave ficou guardado para conferência.';
+  if (pend.some(e => e.roundIndex === roundIdx && e.matchIndex === matchIdx)) return 'Esta partida já foi jogada e está esperando o servidor confirmar.';
+  const st = confirmedBracketState(BRACKET.ownerId, BRACKET.dbId);
+  const done = st && st.rounds[roundIdx] && Array.isArray(st.rounds[roundIdx].matches) && st.rounds[roundIdx].matches[matchIdx];
+  const local = BRACKET.rounds[roundIdx] && BRACKET.rounds[roundIdx].matches[matchIdx];
+  if ((done && done.winner) || (local && local.winner)) {
+    syncBracketFromSaved();
+    return 'Esta partida já foi confirmada.';
+  }
+  if (pend.some(e => e.roundIndex < roundIdx)) return 'Aguardando o servidor confirmar a rodada anterior.';
+  return null;
+}
 // Quando a conta muda (login), entrega o prêmio guardado dela e retoma o envio dos
 // resultados do torneio dela que ficaram esperando.
 function onTourneyAccountChanged() {
   applyPendingTourneyPrizes();
   restoreTourneyForCurrentUser();
   resumeTourneyQueuesForCurrentUser();
+  flushBracketQueue();
   if (document.getElementById('tourney-body')) renderTournament();
 }
-window.addEventListener('online', () => resumeTourneyQueuesForCurrentUser());
-window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); } catch (e) {} });
+// Rede de volta: aplica o prêmio que ficou sem gravar no saldo (P2-046-03) e retoma as filas.
+window.addEventListener('online', () => { applyPendingTourneyPrizes(); flushBracketQueue(); resumeTourneyQueuesForCurrentUser(); });
+window.addEventListener('load', () => { try { applyPendingTourneyPrizes(); flushBracketQueue(); } catch (e) {} });
+// Outra aba aplicou um prêmio: esta aba passa a ver o saldo gravado, para não gravar por cima
+// um saldo velho. Outra aba confirmou um resultado da chave ou mudou a fila: esta aba mostra
+// o estado confirmado (P2-046-07).
+window.addEventListener('storage', e => {
+  if (e.key === 'truco_P5') { try { adoptSavedTourneyPrizes(); } catch (_) {} }
+  if (e.key === BRACKET_STATE_KEY || e.key === BRACKET_QUEUE_KEY) { try { syncBracketFromSaved(); } catch (_) {} }
+});
 
 // O torneio em memória pertence à conta que o criou.
 function tourneyIsMine(t) {
@@ -4975,6 +5531,10 @@ function restoreActiveBracket() {
         winner: m.winner ? { ...m.winner, av: m.winner.avatar } : null,
       })),
     }));
+    // Resultados jogados neste aparelho que o servidor ainda não confirmou: aparecem como
+    // jogados e voltam a ser enviados.
+    overlayPendingBracketResults(BRACKET);
+    flushBracketQueue();
     document.getElementById('bracket-setup-inner').style.display = 'none';
     document.getElementById('bracket-view-inner').style.display = 'block';
     renderBracketInner();
@@ -5043,17 +5603,58 @@ function renderBracketInner() {
   const actions = document.getElementById('bracket-actions-inner');
   if (!actions) return;
   const pending = lastRound?.matches.filter(m => !m.winner).length ?? 0;
-  if (pending === 0 && BRACKET.rounds.length && !champion) {
+  const waiting = BRACKET.dbId ? bracketPendingOf(BRACKET.ownerId, BRACKET.dbId).length : 0;
+  if (waiting && !champion) {
+    actions.innerHTML = `<div style="text-align:center;font-size:.72rem;color:var(--txt3)">☁️ Aguardando o servidor confirmar ${waiting === 1 ? '1 resultado' : waiting + ' resultados'}…</div>`;
+  } else if (pending === 0 && BRACKET.rounds.length && !champion) {
     actions.innerHTML = `<button class="mb mb-yes" onclick="advanceBracketLocal()">Próxima rodada →</button>`;
   } else if (champion) {
-    if (champion.name === TT_P.name && TT_P.advStats) { TT_P.advStats.tourneyWins = (TT_P.advStats.tourneyWins || 0) + 1; saveP(); }
+    if (champion.id === 0 && TT_P.advStats) countBracketChampionOnce();
     actions.innerHTML = `<button class="mb mb-sec" onclick="resetBracket()">Novo Torneio</button>`;
   } else {
     actions.innerHTML = '';
   }
 }
 
+// O título de campeão da chave conta uma vez por chave, por mais que a tela seja desenhada
+// de novo (P3-046-08). A regra da contagem não muda: +1 em tourneyWins para o campeão.
+// Chave salva no servidor: a marca fica no perfil (bracketChampionsCounted), e vale
+// também depois de recarregar a página ou em outra aba. Chave só local: a marca fica na
+// própria chave.
+// Rodada 4 (P3-046-12): a contagem roda sob a mesma trava do saldo dos prêmios
+// (truco_tourney_prize), parte do perfil gravado (outra aba pode ter contado outro título ou
+// aplicado um prêmio: a lista gravada entra, o maior total de títulos vale, e o saldo e as
+// marcas de prêmio são adotados como na entrega dos prêmios), grava e confere por leitura.
+// Só depois disso a chave fica marcada como contada; se a gravação falha, nada fica contado e
+// o próximo desenho da tela tenta de novo. A lista guarda as 200 últimas chaves contadas:
+// uma chave só volta à tela enquanto está ativa no servidor ou aberta numa aba, então 200
+// cobre de sobra as que ainda podem aparecer.
+function countBracketChampionOnce() {
+  const b = BRACKET;
+  if (b._championCounted) return Promise.resolve(true);
+  if (b._championCounting) return b._championCounting;
+  const owner = b.ownerId;
+  const run = withDeviceLock(TOURNEY_PRIZE_LOCK, () => {
+    if (b._championCounted) return true;
+    if (b.dbId && currentLocalUserId() !== owner) return false; // outra conta: não conta agora
+    if (!TT_P.advStats) return false;
+    const key = b.dbId ? 'db-' + b.dbId : null;
+    if (!countBracketTitleNow(key)) {
+      console.warn('Título da chave: não foi possível gravar o perfil; conta de novo no próximo desenho da tela ou quando o título pendente for aplicado.');
+      return false;
+    }
+    if (key) clearPendingBracketTitle(owner, key);
+    b._championCounted = true;
+    return true;
+  });
+  const done = Promise.resolve(run).catch(() => false).then(r => { b._championCounting = null; return r; });
+  b._championCounting = done;
+  return done;
+}
+
 function playBracketMatch(roundIdx, matchIdx) {
+  const blocked = bracketMatchBlocked(roundIdx, matchIdx);
+  if (blocked) { toast(blocked, 'info', 3500); flushBracketQueue(); return; }
   const match = BRACKET.rounds[roundIdx].matches[matchIdx];
   BRACKET.currentMatch = { roundIdx, matchIdx, p1: match.p1, p2: match.p2 };
   // Opponent is the non-human player
@@ -5064,6 +5665,13 @@ function playBracketMatch(roundIdx, matchIdx) {
 }
 
 function advanceBracketLocal() {
+  // Chave salva no servidor: a próxima rodada vem dele, depois de confirmados todos os
+  // resultados desta (P2-046-02).
+  if (BRACKET.dbId && bracketPendingOf(BRACKET.ownerId, BRACKET.dbId).length) {
+    toast('Aguardando o servidor confirmar a rodada.', 'info', 3500);
+    flushBracketQueue();
+    return;
+  }
   const lastRound = BRACKET.rounds[BRACKET.rounds.length - 1];
   const winners = lastRound.matches.map(m => m.winner).filter(Boolean);
   if (winners.length < 2) return;
