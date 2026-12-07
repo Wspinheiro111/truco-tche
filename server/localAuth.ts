@@ -557,7 +557,21 @@ export const localAuthRouter = router({
       })
     )
     .query(async ({ input }) => {
+      // Ranking oficial: só partidas online gravadas pelo servidor (P1-001).
       const ranking = await db.getRanking(input);
       return ranking;
     }),
+
+  /**
+   * Ranking contra a máquina: partidas locais informadas pelo navegador, não verificadas
+   * pelo servidor. Separado do ranking oficial (decisão do Will, 2026-12-07).
+   */
+  machineRanking: publicProcedure
+    .input(
+      z.object({
+        state: z.string().length(2).regex(NO_MARKUP).optional(),
+        city: displayText(100).optional(),
+      })
+    )
+    .query(async ({ input }) => db.getMachineRanking(input)),
 });

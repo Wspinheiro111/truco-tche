@@ -554,10 +554,18 @@ async function renderRanking() {
   // Filtros de estado e cidade
   const filterState = window._rankingFilterState || '';
   const filterCity = window._rankingFilterCity || '';
+  // Dois rankings (auditoria de 2026-12-07, P1-001): o oficial conta só as partidas online
+  // gravadas pelo servidor; o contra a máquina mostra as partidas locais, não verificadas.
+  const kind = window._rankingKind === 'machine' ? 'machine' : 'online';
 
   // O formulário é montado uma vez e fica; só o painel de resultados troca de conteúdo.
   if (!document.getElementById('rank-results')) {
     body.innerHTML = `
+      <div role="group" aria-label="Qual ranking" style="display:flex;gap:.5rem;margin-bottom:.5rem">
+        <button type="button" id="rank-kind-online" onclick="setRankingKind('online')" style="flex:1;padding:.45rem .6rem;border:1px solid var(--bdr);border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🌐 Online</button>
+        <button type="button" id="rank-kind-machine" onclick="setRankingKind('machine')" style="flex:1;padding:.45rem .6rem;border:1px solid var(--bdr);border-radius:var(--r);font-weight:700;font-size:.75rem;cursor:pointer">🤖 Contra a máquina</button>
+      </div>
+      <div id="rank-kind-info" style="font-size:.68rem;color:var(--txt3);margin-bottom:.6rem"></div>
       <div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;margin-bottom:.75rem">
         <div style="font-size:.7rem;color:var(--txt3);margin-bottom:.4rem;text-transform:uppercase;letter-spacing:.08em">Filtrar por região</div>
         <div style="display:flex;gap:.5rem;flex-wrap:wrap">
@@ -573,6 +581,19 @@ async function renderRanking() {
       <div id="rank-results"></div>
     `;
   }
+  for (const k of ['online', 'machine']) {
+    const b = document.getElementById('rank-kind-' + k);
+    if (!b) continue;
+    const on = k === kind;
+    b.setAttribute('aria-pressed', on ? 'true' : 'false');
+    // Fora de seleção: fundo transparente e texto dourado, legível no tema claro e no escuro.
+    b.style.background = on ? 'var(--gold)' : 'transparent';
+    b.style.color = on ? '#000' : 'var(--gold)';
+    b.style.borderColor = 'var(--gold)';
+  }
+  document.getElementById('rank-kind-info').textContent = kind === 'online'
+    ? 'Ranking oficial: partidas online 1×1 registradas pelo servidor.'
+    : 'Partidas contra a máquina, informadas pelo próprio aparelho. Não verificado e fora do ranking oficial.';
   // Valores do filtro entram pelas propriedades do DOM, nunca dentro de HTML.
   document.getElementById('rank-filter-state').value = filterState;
   document.getElementById('rank-filter-city').value = filterCity;
@@ -585,7 +606,7 @@ async function renderRanking() {
 
   let ranking;
   try {
-    ranking = await window.trpcQuery('localAuth.ranking', { state: filterState || undefined, city: filterCity || undefined });
+    ranking = await window.trpcQuery(kind === 'online' ? 'localAuth.ranking' : 'localAuth.machineRanking', { state: filterState || undefined, city: filterCity || undefined });
   } catch (err) {
     if (reqId !== _rankingReq) return;
     console.error('Erro ao carregar ranking:', err);
@@ -595,7 +616,7 @@ async function renderRanking() {
   if (reqId !== _rankingReq) return; // resposta de um filtro antigo: descarta
 
   if (!Array.isArray(ranking) || ranking.length === 0) {
-    _rankingMsg(panel, filterState || filterCity ? 'Nenhum jogador encontrado com esses filtros.' : 'Ninguém entrou no ranking ainda.', 'var(--txt3)', false);
+    _rankingMsg(panel, filterState || filterCity ? 'Nenhum jogador encontrado com esses filtros.' : (kind === 'online' ? 'Ninguém entrou no ranking online ainda.' : 'Ninguém entrou no ranking ainda.'), 'var(--txt3)', false);
     return;
   }
 
@@ -631,6 +652,11 @@ async function renderRanking() {
       </table>
     </div>
   `;
+}
+
+function setRankingKind(kind) {
+  window._rankingKind = kind === 'machine' ? 'machine' : 'online';
+  renderRanking();
 }
 
 function applyRankingFilter() {
