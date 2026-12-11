@@ -7,6 +7,9 @@ Ela decide só **quem pode abrir a conexão**. Entrar como jogador continua exig
 
 Origens separadas por vírgula (espaços em volta podem). Em produção ela é obrigatória para navegador:
 `SOCKET_ALLOWED_ORIGINS=https://novotrucotche.manus.space`.
+Quando o domínio próprio `trucomeugalo.com.br` estiver apontado para a Manus com HTTPS válido, a lista passa a ser
+`SOCKET_ALLOWED_ORIGINS=https://novotrucotche.manus.space,https://www.trucomeugalo.com.br,https://trucomeugalo.com.br`
+(com e sem `www`; o endereço da Manus fica enquanto ainda for usado).
 
 Uma entrada só vale se, **como foi escrita**, for uma origem pura: `http://` ou `https://`, o host e, se houver,
 `:porta` e uma única `/` no fim. Host: domínio em ASCII (nome internacional em punycode, `xn--`), IPv4 escrito por
