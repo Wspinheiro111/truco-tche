@@ -1,4 +1,4 @@
-# Contexto da Cópia de Desenvolvimento — Truco Tchê
+# Contexto da Cópia de Desenvolvimento — Truco Meu Galo
 
 ## Objetivo
 
@@ -36,7 +36,7 @@ O baralho usa 40 cartas espanholas, sem 8 e 9, com hierarquia e valores de envid
 - `drizzle/schema.ts`: modelo de dados.
 - `todo.md`: histórico de implementação e pendências.
 - `auditoria_sistema.md`: auditoria técnica anterior.
-- `regras_truco_tche.md`: documento completo de regras.
+- `regras_truco_meu_galo.md`: documento completo de regras.
 
 ## Próximo trabalho recomendado
 

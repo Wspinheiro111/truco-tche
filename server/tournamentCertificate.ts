@@ -40,7 +40,7 @@ function wrapText(text: string, maxWidth: number, font: Awaited<ReturnType<PDFDo
 export async function buildChampionCertificatePdf(input: ChampionCertificateInput) {
   const pdf = await PDFDocument.create();
   pdf.setTitle(`Certificado de Campeão — ${input.tournamentName}`);
-  pdf.setAuthor("Truco Tchê");
+  pdf.setAuthor("Truco Meu Galo");
   pdf.setSubject("Certificado do campeão do torneio mano a mano");
   pdf.setCreationDate(input.completedAt);
 
@@ -53,7 +53,7 @@ export async function buildChampionCertificatePdf(input: ChampionCertificateInpu
   page.drawRectangle({ x: 13, y: 13, width: width - 26, height: height - 26, borderColor: COLORS.couro, borderWidth: 2.2 });
   page.drawRectangle({ x: 21, y: 21, width: width - 42, height: height - 42, borderColor: COLORS.ouro, borderWidth: 0.9 });
 
-  centered(page, "TRUCO TCHÊ", 535, bold, 13, COLORS.erva);
+  centered(page, "TRUCO MEU GALO", 535, bold, 13, COLORS.erva);
   centered(page, "CERTIFICADO DE CAMPEÃO", 482, bold, 29, COLORS.ouro);
   centered(page, "TORNEIO MANO A MANO · 1 CONTRA 1", 450, bold, 11, COLORS.erva);
   centered(page, "Certificamos, para honra da cancha e memória do pago, que", 397, serif, 13);
@@ -76,7 +76,7 @@ export async function buildChampionCertificatePdf(input: ChampionCertificateInpu
   centered(page, "Organização do torneio", 87, serif, 9);
   page.drawText("Data da conquista", { x: 177, y: 72, size: 8, font: serif, color: COLORS.couro });
   page.drawText("Assinatura da organização", { x: 565, y: 72, size: 8, font: serif, color: COLORS.couro });
-  centered(page, "Truco Tchê · Onde a tradição encontra a cancha digital", 45, bold, 8.5, COLORS.erva);
+  centered(page, "Truco Meu Galo · Onde a tradição encontra a cancha digital", 45, bold, 8.5, COLORS.erva);
 
   return Buffer.from(await pdf.save());
 }

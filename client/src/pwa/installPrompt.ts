@@ -1,4 +1,4 @@
-// Convite para instalar o Truco Tchê como app (PWA).
+// Convite para instalar o Truco Meu Galo como app (PWA).
 // Android/Chrome: guarda o evento beforeinstallprompt e mostra um botão próprio
 // que abre a instalação na hora. iPhone/iPad: o Safari não tem esse evento, então
 // mostra o passo a passo (Compartilhar > Adicionar à Tela de Início); dentro de
@@ -275,13 +275,13 @@ function bannerHtml(kind: InstallBannerKind, device: "iPhone" | "iPad"): string 
   const close = `<button type="button" class="tti-close" aria-label="Fechar o convite de instalar">✕</button>`;
   if (kind === "android") {
     return `${close}
-      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê</p>
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Meu Galo</p>
       <p class="tti-text">Fica na tela do celular e abre direto, igual a um app. Sem procurar nos três pontinhos.</p>
-      <button type="button" class="tti-btn" data-tti="install">Instalar o Truco Tchê</button>`;
+      <button type="button" class="tti-btn" data-tti="install">Instalar o Truco Meu Galo</button>`;
   }
   if (kind === "ios-in-app") {
     return `${close}
-      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Meu Galo no ${device}</p>
       <p class="tti-text">Aqui dentro deste app não dá pra instalar. Abre o jogo no Safari:</p>
       <ol>
         ${step(1, `Toca no menu <span class="tti-ico">${MORE_ICON}</span> deste app (em cima ou embaixo)`)}
@@ -292,7 +292,7 @@ function bannerHtml(kind: InstallBannerKind, device: "iPhone" | "iPad"): string 
   }
   if (kind === "ios-unknown") {
     return `${close}
-      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Meu Galo no ${device}</p>
       <p class="tti-text">A instalação funciona pelo Safari. Se não estiveres nele:</p>
       <ol>
         ${step(1, `Se este jogo abriu dentro de outro app, toca no menu <span class="tti-ico">${MORE_ICON}</span> desse app e escolhe <b>Abrir no Safari</b>`)}
@@ -303,7 +303,7 @@ function bannerHtml(kind: InstallBannerKind, device: "iPhone" | "iPad"): string 
   }
   if (kind === "ios-other-browser") {
     return `${close}
-      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Meu Galo no ${device}</p>
       <p class="tti-text">Fica na tela de início e abre direto, igual a um app.</p>
       <ol>
         ${step(1, `Toca em <b>Compartilhar</b> <span class="tti-ico">${SHARE_ICON}</span> (perto da barra de endereço)`)}
@@ -313,7 +313,7 @@ function bannerHtml(kind: InstallBannerKind, device: "iPhone" | "iPad"): string 
       <button type="button" class="tti-btn tti-soft" data-tti="ok">Entendi</button>`;
   }
   return `${close}
-      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Tchê no ${device}</p>
+      <p class="tti-title" id="${BANNER_ID}-title">Instala o Truco Meu Galo no ${device}</p>
       <p class="tti-text">Fica na tela de início e abre direto, igual a um app.</p>
       <ol>
         ${step(1, `Toca em <b>Compartilhar</b> <span class="tti-ico">${SHARE_ICON}</span>. Se não vir, toca antes no menu <span class="tti-ico">${MORE_ICON}</span> ao lado do endereço`)}

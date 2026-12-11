@@ -3,12 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-<title>Truco Tchê</title>
+<title>Truco Meu Galo</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <link rel="manifest" href="data:application/json,%7B%22name%22%3A%22Truco%20Tch%C3%AA%22%2C%22short_name%22%3A%22Truco%20Tch%C3%AA%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f5f1ea%22%2C%22theme_color%22%3A%22%23b8860b%22%2C%22start_url%22%3A%22.%2F%22%7D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
-<meta name="apple-mobile-web-app-title" content="Truco Tchê">
+<meta name="apple-mobile-web-app-title" content="Truco Meu Galo">
 <meta name="theme-color" content="#b8860b">
 <style>
 /* ══════════════════════════════════════════
@@ -1047,7 +1047,7 @@ body, .scr {
 <!-- ══ HOME ══ -->
 <div id="home" class="scr on">
   <div class="hero">
-    <h1>Truco Tchê</h1>
+    <h1>Truco Meu Galo</h1>
     <p>O Desafio do Pago Virtual</p>
     <div class="profile-bar">
       <span class="pb-name" id="pb-name">Peão</span>
@@ -2802,9 +2802,9 @@ function aiRespondFlor(){
 // ══════════════════════════════════════════════════════════════
 function shareResult(){
   const hw=G.score.hu>=G.target;
-  const msg=`${hw?'Ganhei':'Perdi'} no Truco Tchê! ${G.score.hu}×${G.score.ai} contra ${G.char.name} | Nível ${P.lv} | ${P.wins} vitórias 🤠🃏`;
+  const msg=`${hw?'Ganhei':'Perdi'} no Truco Meu Galo! ${G.score.hu}×${G.score.ai} contra ${G.char.name} | Nível ${P.lv} | ${P.wins} vitórias 🤠🃏`;
   try{
-    if(navigator.share)navigator.share({title:'Truco Tchê',text:msg}).catch(()=>copyText(msg));
+    if(navigator.share)navigator.share({title:'Truco Meu Galo',text:msg}).catch(()=>copyText(msg));
     else copyText(msg);
   }catch(e){copyText(msg);}
 }
@@ -4661,7 +4661,7 @@ function advanceBracket() {
 //  ONBOARDING — guided first game
 // ╚══════════════════════════════════════════════════════════════╝
 const OB_STEPS = [
-  { title:'Bem-vindo ao Truco Tchê! 🤠', body:'Vou te guiar pela sua primeira partida. Você vai aprender jogando!', target:null },
+  { title:'Bem-vindo ao Truco Meu Galo! 🤠', body:'Vou te guiar pela sua primeira partida. Você vai aprender jogando!', target:null },
   { title:'Suas cartas', body:'Estas são suas 3 cartas. As com ★ são manilhas — as mais fortes do baralho!', target:'p-hand' },
   { title:'O mano 👑', body:'O mano (indicado por 👑) joga primeiro. Em empate geral, o mano vence!', target:'mano-hu-label' },
   { title:'Jogar uma carta', body:'Toque em qualquer carta para jogá-la. Comece com uma carta média para não revelar suas manilhas!', target:'p-hand' },
@@ -4954,7 +4954,7 @@ Para publicar como App nativo (iOS/Android):
    npm install @capacitor/android @capacitor/ios
 
 2. Inicialize:
-   npx cap init "Truco Tchê" "br.trucotche.app"
+   npx cap init "Truco Meu Galo" "br.trucomeugalo.app"
 
 3. Adicione as plataformas:
    npx cap add android
@@ -5033,7 +5033,7 @@ const _baseSaveMatchHist = saveMatchHistory;
 const _baseRenderRanking = renderRanking;
 // ── Region selection in profile ──
 const _baseRenderProfile2 = renderProfile;
-console.log('🤠 Truco Tchê v8 carregado — todas as features ativas!');
+console.log('🤠 Truco Meu Galo v8 carregado — todas as features ativas!');
 </script>
 </body>
 </html>

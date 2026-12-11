@@ -99,7 +99,7 @@ describe("P1-002: /manus-storage só entrega o que é público ou do próprio do
   });
 
   it("as imagens do jogo (raiz) e as mídias de patrocinador continuam públicas", async () => {
-    for (const key of ["gaucho-apartamento_3a16a879.png", "truco-tche-pwa-icon_ae86865a.png", "sponsors/AbC_12-xyz9Q.mp4", "sponsors/V1StGXR8_Z5j.jpeg"]) {
+    for (const key of ["gaucho-apartamento_3a16a879.png", "truco-meu-galo-pwa-icon_ae86865a.png", "sponsors/AbC_12-xyz9Q.mp4", "sponsors/V1StGXR8_Z5j.jpeg"]) {
       const res = await get(`/manus-storage/${key}`);
       expect(res.status, key).toBe(307);
     }

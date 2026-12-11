@@ -66,12 +66,12 @@ export const pilasRouter = router({
       const totalPilas = pkg.pilas + pkg.bonusPilas;
       const idempotencyKey = randomUUID();
 
-      const userEmail = ctx.user.email || `user${ctx.user.id}@trucotche.com`;
+      const userEmail = ctx.user.email || `user${ctx.user.id}@trucomeugalo.com.br`;
 
       try {
         const mpResult = await createPixPayment({
           amountBRL,
-          description: `Truco Tchê - ${pkg.name} (${totalPilas} pilas)`,
+          description: `Truco Meu Galo - ${pkg.name} (${totalPilas} pilas)`,
           payerEmail: userEmail,
           idempotencyKey,
           expirationMinutes: 30,

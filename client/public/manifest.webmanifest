@@ -1,33 +1,33 @@
 {
-  "name": "Truco Tchê",
-  "short_name": "Truco Tchê",
+  "name": "Truco Meu Galo",
+  "short_name": "Truco Meu Galo",
   "description": "Truco gaúcho on-line, desafios e torneios mano a mano.",
   "id": "/",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#123919",
+  "background_color": "#1e120a",
   "theme_color": "#b8860b",
   "icons": [
     {
-      "src": "/icons/truco-tche-icon-any-192.png",
+      "src": "/icons/truco-meu-galo-icon-any-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/truco-tche-icon-any-512.png",
+      "src": "/icons/truco-meu-galo-icon-any-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "any"
     },
     {
-      "src": "/icons/truco-tche-icon-maskable-192.png",
+      "src": "/icons/truco-meu-galo-icon-maskable-192.png",
       "sizes": "192x192",
       "type": "image/png",
       "purpose": "maskable"
     },
     {
-      "src": "/icons/truco-tche-icon-maskable-512.png",
+      "src": "/icons/truco-meu-galo-icon-maskable-512.png",
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"

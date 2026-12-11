@@ -423,7 +423,7 @@ export const localAuthRouter = router({
       if (!canSendEmail()) {
         throw new TRPCError({
           code: 'SERVICE_UNAVAILABLE',
-          message: 'O envio de e-mails ainda não está ativo no Truco Tchê. Fale com o suporte para recuperar o acesso.',
+          message: 'O envio de e-mails ainda não está ativo no Truco Meu Galo. Fale com o suporte para recuperar o acesso.',
         });
       }
 

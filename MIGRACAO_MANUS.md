@@ -6,7 +6,7 @@ O projeto `truco-tche-dev` foi transferido para `truco-tche-manus` mantendo a in
 |---|---|---|
 | Socket.IO | `initSocketServer(server)` continua registrado no entry point em `/api/socketio`. | O cliente Socket.IO respondeu `200`; testes de criação de sala, distribuição de cartas e reconexão foram concluídos. |
 | Webhook Pix | A rota `/api/webhooks/mercadopago` usa `verifyMercadoPagoWebhookSignature`. | Três testes unitários cobrem assinatura válida, payload adulterado e metadados ausentes. Sem secret configurado, o bypass é limitado ao desenvolvimento. |
-| Fallback SPA | Rotas não-API são atendidas por Vite em desenvolvimento e por `serveStatic` em produção. | `GET /partida/inexistente` retornou `200` e a página `Truco Tchê`; a rota Socket.IO permanece isolada. |
+| Fallback SPA | Rotas não-API são atendidas por Vite em desenvolvimento e por `serveStatic` em produção. | `GET /partida/inexistente` retornou `200` e a página `Truco Meu Galo`; a rota Socket.IO permanece isolada. |
 | Banco gerenciado | O `DATABASE_URL` nativo do projeto Manus é usado pelo pool MySQL. | As 16 tabelas de domínio e autenticação foram verificadas no banco gerenciado. |
 
 ## Reconciliação do schema legado

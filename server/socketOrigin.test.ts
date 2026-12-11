@@ -6,18 +6,18 @@ const req = (headers: Record<string, string | undefined>) => ({ headers }) as ne
 afterEach(() => { delete process.env.SOCKET_ALLOWED_ORIGINS; });
 
 describe("P2-003: isAllowedSocketOrigin", () => {
-  it("sem Origin: aceito", () => { expect(isAllowedSocketOrigin(req({ host: "novotrucotche.manus.space" }))).toBe(true); });
+  it("sem Origin: aceito", () => { expect(isAllowedSocketOrigin(req({ host: "www.trucomeugalo.com.br" }))).toBe(true); });
   it("mesmo host: aceito (com e sem porta, maiúsculas)", () => {
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "novotrucotche.manus.space" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "www.trucomeugalo.com.br" }))).toBe(true);
     expect(isAllowedSocketOrigin(req({ origin: "http://localhost:3000", host: "localhost:3000" }))).toBe(true);
-    expect(isAllowedSocketOrigin(req({ origin: "https://NovoTrucoTche.manus.space", host: "novotrucotche.manus.space" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "www.trucomeugalo.com.br" }))).toBe(true);
   });
   it("atrás de proxy: vale o primeiro X-Forwarded-Host", () => {
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "10.0.0.7:8080", "x-forwarded-host": "novotrucotche.manus.space, interno" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "10.0.0.7:8080", "x-forwarded-host": "www.trucomeugalo.com.br, interno" }))).toBe(true);
   });
   it("outro site, subdomínio parecido, porta diferente e 'null': recusado", () => {
-    const host = "novotrucotche.manus.space";
-    for (const origin of ["https://site-malicioso.example", "https://novotrucotche.manus.space.evil.example", "https://evil-novotrucotche.manus.space", "https://novotrucotche.manus.space:8443", "null", "lixo"]) {
+    const host = "www.trucomeugalo.com.br";
+    for (const origin of ["https://site-malicioso.example", "https://www.trucomeugalo.com.br.evil.example", "https://evil-www.trucomeugalo.com.br", "https://www.trucomeugalo.com.br:8443", "null", "lixo"]) {
       expect(isAllowedSocketOrigin(req({ origin, host })), origin).toBe(false);
     }
   });
@@ -36,32 +36,32 @@ describe("rodada 2 (P2-041-01/02): origem completa, e a lista manda quando exist
   it("P2-041-01: mesmo host com outro protocolo não é a mesma origem (produção exige https)", () => {
     process.env.NODE_ENV = "production";
     // Rodada 3: em produção a lista é obrigatória; o caso continua o mesmo, agora com a lista do site.
-    process.env.SOCKET_ALLOWED_ORIGINS = "https://novotrucotche.manus.space";
-    const host = "novotrucotche.manus.space";
-    expect(isAllowedSocketOrigin(req({ origin: "http://novotrucotche.manus.space", host }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "ws://novotrucotche.manus.space", host }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host }))).toBe(true);
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://www.trucomeugalo.com.br";
+    const host = "www.trucomeugalo.com.br";
+    expect(isAllowedSocketOrigin(req({ origin: "http://www.trucomeugalo.com.br", host }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "ws://www.trucomeugalo.com.br", host }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host }))).toBe(true);
   });
 
   it("P2-041-01: porta padrão escrita ou não é a mesma origem; porta diferente não", () => {
     process.env.NODE_ENV = "production";
-    process.env.SOCKET_ALLOWED_ORIGINS = "https://novotrucotche.manus.space";
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space:443", host: "novotrucotche.manus.space" }))).toBe(true);
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space:8443", host: "novotrucotche.manus.space:8443" }))).toBe(false);
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://www.trucomeugalo.com.br";
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br:443", host: "www.trucomeugalo.com.br" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br:8443", host: "www.trucomeugalo.com.br:8443" }))).toBe(false);
   });
 
   it("P2-041-02: com SOCKET_ALLOWED_ORIGINS, Host e X-Forwarded-Host forjados não abrem a porta", () => {
     process.env.NODE_ENV = "production";
-    process.env.SOCKET_ALLOWED_ORIGINS = "https://novotrucotche.manus.space";
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://www.trucomeugalo.com.br";
     expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "site-malicioso.example" }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "novotrucotche.manus.space", "x-forwarded-host": "site-malicioso.example" }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "10.0.0.7:8080" }))).toBe(true);
-    expect(isAllowedSocketOrigin(req({ origin: "http://novotrucotche.manus.space", host: "novotrucotche.manus.space" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "www.trucomeugalo.com.br", "x-forwarded-host": "site-malicioso.example" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "10.0.0.7:8080" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "http://www.trucomeugalo.com.br", host: "www.trucomeugalo.com.br" }))).toBe(false);
   });
 
   it("a lista aceita a origem escrita com barra, maiúsculas ou porta padrão, e ignora o que não é origem", () => {
-    process.env.SOCKET_ALLOWED_ORIGINS = "HTTPS://Novotrucotche.Manus.Space:443/, null, lixo";
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "x" }))).toBe(true);
+    process.env.SOCKET_ALLOWED_ORIGINS = "HTTPS://www.trucomeugalo.com.br:443/, null, lixo";
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "x" }))).toBe(true);
     expect(isAllowedSocketOrigin(req({ origin: "null", host: "x" }))).toBe(false);
   });
 });
@@ -69,8 +69,8 @@ describe("rodada 2 (P2-041-01/02): origem completa, e a lista manda quando exist
 describe("rodada 3 (P2-041-04): configuração ausente ou inválida não reabre a regra do Host em produção", () => {
   const saved = process.env.NODE_ENV;
   afterEach(() => { process.env.NODE_ENV = saved; });
-  const site = "https://novotrucotche.manus.space";
-  const host = "novotrucotche.manus.space";
+  const site = "https://www.trucomeugalo.com.br";
+  const host = "www.trucomeugalo.com.br";
   // O pedido de um navegador no próprio site e o de um site estranho que forja o X-Forwarded-Host.
   const ownSite = req({ origin: site, host });
   const forged = req({ origin: "https://site-malicioso.example", host, "x-forwarded-host": "site-malicioso.example" });
@@ -78,7 +78,7 @@ describe("rodada 3 (P2-041-04): configuração ausente ou inválida não reabre 
     ["ausente", undefined],
     ["vazia", ""],
     ["só espaços e vírgulas", " , ,"],
-    ["inválida (texto solto, null, caminho, esquema errado)", "novotrucotche.manus.space, null, https://novotrucotche.manus.space/jogo, ws://novotrucotche.manus.space"],
+    ["inválida (texto solto, null, caminho, esquema errado)", "www.trucomeugalo.com.br, null, https://www.trucomeugalo.com.br/jogo, ws://www.trucomeugalo.com.br"],
   ];
 
   for (const [label, value] of cases) {
@@ -249,13 +249,13 @@ describe("rodada 4 (P2-041-05): a lista é conferida no texto original, antes da
 
   it("produção, lista parcialmente inválida com os casos do auditor: só a entrada pura vale", () => {
     process.env.NODE_ENV = "production";
-    const value = "https://a.example/a/.., https://a.example/%2e, https://a.example/?, https://a.example/#, https:a.example, https://novotrucotche.manus.space";
+    const value = "https://a.example/a/.., https://a.example/%2e, https://a.example/?, https://a.example/#, https:a.example, https://www.trucomeugalo.com.br";
     process.env.SOCKET_ALLOWED_ORIGINS = value;
     const config = readSocketOriginConfig(value);
-    expect([...config.origins]).toEqual(["https://novotrucotche.manus.space"]);
+    expect([...config.origins]).toEqual(["https://www.trucomeugalo.com.br"]);
     expect(config.invalid).toHaveLength(5);
     expect(isAllowedSocketOrigin(req({ origin: "https://a.example", host: "a.example" }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "https://novotrucotche.manus.space", host: "x" }))).toBe(true);
+    expect(isAllowedSocketOrigin(req({ origin: "https://www.trucomeugalo.com.br", host: "x" }))).toBe(true);
     const messages = socketOriginDiagnostics(config, true);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toContain("entradas inválidas");
@@ -274,16 +274,16 @@ describe("rodada 4 (P2-041-05): a lista é conferida no texto original, antes da
 
   it("com lista válida, Host e X-Forwarded-Host forjados continuam sem efeito", () => {
     process.env.NODE_ENV = "production";
-    process.env.SOCKET_ALLOWED_ORIGINS = "https://novotrucotche.manus.space";
+    process.env.SOCKET_ALLOWED_ORIGINS = "https://www.trucomeugalo.com.br";
     expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "site-malicioso.example", "x-forwarded-host": "site-malicioso.example" }))).toBe(false);
-    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "novotrucotche.manus.space", "x-forwarded-host": "novotrucotche.manus.space" }))).toBe(false);
+    expect(isAllowedSocketOrigin(req({ origin: "https://site-malicioso.example", host: "www.trucomeugalo.com.br", "x-forwarded-host": "www.trucomeugalo.com.br" }))).toBe(false);
   });
 });
 
 describe("rodada 4 (P3-041-06): pedido sem Origin", () => {
   const saved = process.env.NODE_ENV;
   afterEach(() => { process.env.NODE_ENV = saved; });
-  const host = "novotrucotche.manus.space";
+  const host = "www.trucomeugalo.com.br";
   const noOrigin = (site?: string) => req(site === undefined ? { host } : { host, "sec-fetch-site": site });
 
   it("produção com lista válida: navegador de mesma origem entra; de outro site, do mesmo site-pai ou digitado não", () => {
@@ -336,7 +336,7 @@ describe("rodada 5 (P2-041-07): sem Origin, same-origin só entra se a origem p�
     process.env.NODE_ENV = saved.NODE_ENV;
     if (saved.TRUST === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = saved.TRUST;
   });
-  const site = "novotrucotche.manus.space";
+  const site = "www.trucomeugalo.com.br";
   /** Navegador sem Origin, mesma origem; tls: o pedido chegou por TLS direto no servidor. */
   const browser = (headers: Record<string, string>, tls = false) =>
     ({ headers: { "sec-fetch-site": "same-origin", ...headers }, socket: { encrypted: tls } }) as never;
@@ -354,7 +354,7 @@ describe("rodada 5 (P2-041-07): sem Origin, same-origin só entra se a origem p�
     });
     it("origem pública não autorizada, com lista válida (domínio alternativo, alias, endereço antigo): recusado", () => {
       prod(`https://${site}`);
-      for (const alias of ["trucotche-antigo.manus.space", "alias.example", "10.0.0.7", "localhost"]) {
+      for (const alias of ["trucomeugalo-antigo.manus.space", "alias.example", "10.0.0.7", "localhost"]) {
         expect(isAllowedSocketOrigin(browser({ host: alias }, true)), alias).toBe(false);
       }
     });
@@ -439,7 +439,7 @@ describe("fechamento (P3-041-08): cabeçalho repetido no pedido bruto, que o Nod
     if (saved.LIST === undefined) delete process.env.SOCKET_ALLOWED_ORIGINS; else process.env.SOCKET_ALLOWED_ORIGINS = saved.LIST;
     if (saved.TRUST === undefined) delete process.env.SOCKET_TRUST_FORWARDED_HEADERS; else process.env.SOCKET_TRUST_FORWARDED_HEADERS = saved.TRUST;
   });
-  const site = "novotrucotche.manus.space";
+  const site = "www.trucomeugalo.com.br";
   /**
    * Monta o pedido como o Node monta a partir das linhas do fio: req.headers guarda só o primeiro Host e junta
    * as outras repetições com ", "; rawHeaders e headersDistinct guardam tudo.

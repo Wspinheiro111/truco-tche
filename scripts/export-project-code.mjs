@@ -3,7 +3,7 @@ import { join, relative } from "node:path";
 
 const projectRoot = "/home/ubuntu/truco-tche-manus";
 const outputDirectory = "/home/ubuntu/Downloads";
-const outputPath = join(outputDirectory, "truco-tche-codigo-completo.txt");
+const outputPath = join(outputDirectory, "truco-meu-galo-codigo-completo.txt");
 const includedRoots = ["client", "server", "shared", "drizzle", "scripts"];
 const rootFiles = [
   ".gitignore", ".prettierignore", ".prettierrc", "README.md", "MIGRACAO_MANUS.md",
@@ -39,7 +39,7 @@ for (const file of rootFiles) {
 
 const uniqueFiles = [...new Set(files)].sort((a, b) => relative(projectRoot, a).localeCompare(relative(projectRoot, b)));
 const lines = [
-  "TRUCO TCHÊ — CÓDIGO CONSOLIDADO",
+  "TRUCO MEU GALO — CÓDIGO CONSOLIDADO",
   "Gerado para leitura e download. Segredos, dependências instaladas, arquivos binários e artefatos de build foram excluídos.",
   `Arquivos incluídos: ${uniqueFiles.length}`,
   "",

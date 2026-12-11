@@ -45,9 +45,9 @@ describe.skipIf(!mysqlTestUrl)("Rodada 4: comportamento por caminhos públicos (
 
   beforeAll(async () => {
     await h.setup();
-    ENV.appId = "truco-tche-teste";
+    ENV.appId = "truco-meu-galo-teste";
     process.env.RESEND_API_KEY = "re_teste";
-    process.env.EMAIL_FROM = "Truco Tchê <nao-responda@trucotche.com.br>";
+    process.env.EMAIL_FROM = "Truco Meu Galo <nao-responda@trucomeugalo.com.br>";
     delete process.env.RESEND_API_URL;
     const app = express();
     registerOAuthRoutes(app);

@@ -1,4 +1,4 @@
-// Espaços de patrocinador do Truco Tchê.
+// Espaços de patrocinador do Truco Meu Galo.
 //
 // Dois lugares, alimentados pelos patrocinadores ativos do painel
 // (sponsor.listActive), com exibição e clique contados em sponsor.trackEvent:

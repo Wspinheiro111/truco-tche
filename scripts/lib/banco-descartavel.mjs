@@ -15,7 +15,7 @@
 import bcrypt from "bcryptjs";
 
 export const MARKER_TABLE = "tt_banco_descartavel";
-export const MARKER_TEXT = "banco descartável de teste do Truco Tchê: pode apagar";
+export const MARKER_TEXT = "banco descartável de teste do Truco Meu Galo: pode apagar";
 export const AUTH_VALUE = "apagar-dados-de-teste";
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const TEST_DB_NAME = /(^|_)(teste|test|e2e|descartavel)(_|$)/i;

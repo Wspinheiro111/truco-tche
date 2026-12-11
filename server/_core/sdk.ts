@@ -206,7 +206,7 @@ class SDKServer {
     return this.signSession(
       {
         openId,
-        appId: ENV.appId || (openId.startsWith("local:") ? "truco-tche" : ""),
+        appId: ENV.appId || (openId.startsWith("local:") ? "truco-meu-galo" : ""),
         name: options.name || "",
         sessionVersion: options.sessionVersion ?? 0,
       },

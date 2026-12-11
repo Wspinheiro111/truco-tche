@@ -174,7 +174,7 @@ describe('P2-17-11: fila de nova senha', () => {
 describe('P3-17-14: timeout do Resend', () => {
   it('um Resend que não responde é abandonado no prazo e vira send_failed', async () => {
     vi.stubEnv('RESEND_API_KEY', 're_teste');
-    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucotche.com.br');
+    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucomeugalo.com.br');
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const hang = vi.fn((_url: unknown, init?: RequestInit) => new Promise<Response>((_resolve, reject) => {
       init?.signal?.addEventListener('abort', () => reject(init.signal!.reason));

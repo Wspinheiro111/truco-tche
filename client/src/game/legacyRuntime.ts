@@ -13,7 +13,7 @@ export function bootLegacyRuntime(): Promise<void> {
       }
       resolve();
     };
-    script.onerror = () => reject(new Error("Não foi possível carregar o runtime do Truco Tchê"));
+    script.onerror = () => reject(new Error("Não foi possível carregar o runtime do Truco Meu Galo"));
     document.body.appendChild(script);
   });
   return bootPromise;

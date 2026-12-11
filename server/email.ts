@@ -1,9 +1,9 @@
 /**
- * E-mails transacionais do Truco Tchê, enviados pela API do Resend.
+ * E-mails transacionais do Truco Meu Galo, enviados pela API do Resend.
  *
  * Variáveis de ambiente:
  * - RESEND_API_KEY: chave da conta no Resend (obrigatória em produção).
- * - EMAIL_FROM: remetente, ex. "Truco Tchê <nao-responda@trucotche.com.br>".
+ * - EMAIL_FROM: remetente, ex. "Truco Meu Galo <nao-responda@trucomeugalo.com.br>".
  *   O domínio precisa estar verificado no Resend (SPF e DKIM no DNS).
  * - EMAIL_REPLY_TO (opcional): endereço que recebe as respostas dos jogadores.
  * - PUBLIC_APP_URL: endereço público do jogo, usado nos links dos e-mails. Precisa ser
@@ -176,7 +176,7 @@ function layout(options: { title: string; greeting: string; paragraphs: string[]
 <body style="margin:0;padding:28px 14px;background:#2b1a0f;font-family:Arial,Helvetica,sans-serif;">
   <div style="max-width:520px;margin:0 auto;background:#4a2c17;border:2px solid #8a6a3c;border-radius:22px;overflow:hidden;">
     <div style="background:#1d5536;padding:22px 24px;text-align:center;">
-      <div style="font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;color:#f2b938;">Truco Tchê</div>
+      <div style="font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:700;color:#f2b938;">Truco Meu Galo</div>
       <div style="font-size:13px;color:#d8c3a0;margin-top:4px;">O Desafio do Pago Virtual</div>
     </div>
     <div style="padding:26px 24px 22px;">
@@ -196,47 +196,47 @@ function greet(name: string): string {
 export function buildPasswordResetEmail(name: string, resetUrl: string, firstPassword = false) {
   if (firstPassword) {
     return {
-      subject: 'Crie uma senha para sua conta do Truco Tchê',
+      subject: 'Crie uma senha para sua conta do Truco Meu Galo',
       html: layout({
         title: 'Criar senha',
         greeting: greet(name),
-        paragraphs: ['Recebemos um pedido para criar uma senha na sua conta do Truco Tchê. Com ela, você entra também com e-mail e senha, além do Google.'],
+        paragraphs: ['Recebemos um pedido para criar uma senha na sua conta do Truco Meu Galo. Com ela, você entra também com e-mail e senha, além do Google.'],
         button: { label: 'Criar minha senha', url: resetUrl },
         footer: 'O link vale por 15 minutos e só pode ser usado uma vez. Se não foi você, ignore este e-mail: nada muda na sua conta.',
       }),
-      text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma senha na sua conta do Truco Tchê.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail.`,
+      text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma senha na sua conta do Truco Meu Galo.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail.`,
     };
   }
   return {
-    subject: 'Redefinir sua senha do Truco Tchê',
+    subject: 'Redefinir sua senha do Truco Meu Galo',
     html: layout({
       title: 'Redefinir senha',
       greeting: greet(name),
-      paragraphs: ['Recebemos um pedido para criar uma nova senha na sua conta do Truco Tchê.'],
+      paragraphs: ['Recebemos um pedido para criar uma nova senha na sua conta do Truco Meu Galo.'],
       button: { label: 'Criar nova senha', url: resetUrl },
       footer: 'O link vale por 15 minutos e só pode ser usado uma vez. Ao trocar a senha, as sessões abertas em outros aparelhos são encerradas. Se não foi você, ignore este e-mail: sua senha continua a mesma.',
     }),
-    text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma nova senha na sua conta do Truco Tchê.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail: sua senha continua a mesma.`,
+    text: `Olá, ${name}!\n\nRecebemos um pedido para criar uma nova senha na sua conta do Truco Meu Galo.\n\nAbra este link (vale por 15 minutos):\n${resetUrl}\n\nSe não foi você, ignore este e-mail: sua senha continua a mesma.`,
   };
 }
 
 export function buildVerificationEmail(name: string, verifyUrl: string) {
   return {
-    subject: 'Confirme seu e-mail no Truco Tchê',
+    subject: 'Confirme seu e-mail no Truco Meu Galo',
     html: layout({
       title: 'Confirmar e-mail',
       greeting: greet(name),
       paragraphs: ['Falta só um passo: confirme que este e-mail é seu para garantir a recuperação da conta e receber os avisos de campeonatos.'],
       button: { label: 'Confirmar meu e-mail', url: verifyUrl },
-      footer: 'O link vale por 24 horas. Se você não criou uma conta no Truco Tchê, ignore este e-mail.',
+      footer: 'O link vale por 24 horas. Se você não criou uma conta no Truco Meu Galo, ignore este e-mail.',
     }),
-    text: `Olá, ${name}!\n\nConfirme seu e-mail no Truco Tchê abrindo este link (vale por 24 horas):\n${verifyUrl}\n\nSe você não criou uma conta, ignore este e-mail.`,
+    text: `Olá, ${name}!\n\nConfirme seu e-mail no Truco Meu Galo abrindo este link (vale por 24 horas):\n${verifyUrl}\n\nSe você não criou uma conta, ignore este e-mail.`,
   };
 }
 
 export function buildWelcomeEmail(name: string, appUrl: string) {
   return {
-    subject: 'Bem-vindo ao Truco Tchê, tchê!',
+    subject: 'Bem-vindo ao Truco Meu Galo, tchê!',
     html: layout({
       title: 'Bem-vindo',
       greeting: greet(name),
@@ -245,7 +245,7 @@ export function buildWelcomeEmail(name: string, appUrl: string) {
         'Treine contra o Gauchão, desafie a gauchada online em 1×1, duplas ou trios e acompanhe sua posição no ranking.',
       ],
       button: { label: 'Jogar agora', url: appUrl },
-      footer: 'Você recebeu este e-mail porque confirmou uma conta no Truco Tchê. Bom jogo!',
+      footer: 'Você recebeu este e-mail porque confirmou uma conta no Truco Meu Galo. Bom jogo!',
     }),
     text: `Olá, ${name}!\n\nSeu e-mail está confirmado e a conta está pronta.\nJogue agora: ${appUrl}\n\nBom jogo!`,
   };

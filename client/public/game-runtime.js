@@ -2397,9 +2397,9 @@ function aiRespondFlor(){
 // ══════════════════════════════════════════════════════════════
 function shareResult(){
   const hw=TT_G.score.hu>=TT_G.target;
-  const msg=`${hw?'Ganhei':'Perdi'} no Truco Tchê! ${TT_G.score.hu}×${TT_G.score.ai} contra ${TT_G.char.name} | Nível ${TT_P.lv} | ${TT_P.wins} vitórias 🤠🃏`;
+  const msg=`${hw?'Ganhei':'Perdi'} no Truco Meu Galo! ${TT_G.score.hu}×${TT_G.score.ai} contra ${TT_G.char.name} | Nível ${TT_P.lv} | ${TT_P.wins} vitórias 🤠🃏`;
   try{
-    if(navigator.share)navigator.share({title:'Truco Tchê',text:msg}).catch(()=>copyText(msg));
+    if(navigator.share)navigator.share({title:'Truco Meu Galo',text:msg}).catch(()=>copyText(msg));
     else copyText(msg);
   }catch(e){copyText(msg);}
 }
@@ -4583,7 +4583,7 @@ async function searchFriends() {
   try {
     var users = await trpcQuery('friends.search', { query: query });
     target.innerHTML = users.length ? users.map(function(friend) {
-      return '<div class="friend-row"><span class="friend-av">🤠</span><div class="friend-info"><div class="friend-name">' + escapeRoomText(friend.name) + '</div><div class="friend-status offline">' + escapeRoomText([friend.city, friend.state].filter(Boolean).join(' · ') || 'Jogador do Truco Tchê') + '</div></div><button onclick="sendFriendRequest(' + Number(friend.id) + ')" style="background:#3675ba;border:0;border-radius:7px;color:#fff;padding:.32rem .48rem;font-weight:800;font-size:.62rem;cursor:pointer">Adicionar</button></div>';
+      return '<div class="friend-row"><span class="friend-av">🤠</span><div class="friend-info"><div class="friend-name">' + escapeRoomText(friend.name) + '</div><div class="friend-status offline">' + escapeRoomText([friend.city, friend.state].filter(Boolean).join(' · ') || 'Jogador do Truco Meu Galo') + '</div></div><button onclick="sendFriendRequest(' + Number(friend.id) + ')" style="background:#3675ba;border:0;border-radius:7px;color:#fff;padding:.32rem .48rem;font-weight:800;font-size:.62rem;cursor:pointer">Adicionar</button></div>';
     }).join('') : '<div style="font-size:.68rem;color:rgba(255,255,255,.55);padding:.25rem">Nenhum jogador encontrado.</div>';
   } catch (error) { target.innerHTML = '<div style="font-size:.68rem;color:#f7a0a0">Busca indisponível. Tente novamente.</div>'; }
 }
@@ -4641,7 +4641,7 @@ function renderFriends() {
   if (inviteCard) inviteCard.style.display = data.invites.length ? 'block' : 'none';
   if (inviteList) inviteList.innerHTML = data.invites.map(function(invite) { return '<div class="friend-row"><span class="friend-av">🃏</span><div class="friend-info"><div class="friend-name">' + escapeRoomText(invite.senderName) + ' te desafiou</div><div class="friend-status online">Sala privada · ' + escapeRoomText(roomStakeLabel(invite.stakeTier)) + ' · ' + escapeRoomText(roomRegionLabel(invite.region)) + '</div></div><button onclick="acceptFriendInvite(\'' + escapeRoomText(invite.roomCode) + '\')" style="background:#3675ba;border:0;color:#fff;border-radius:7px;padding:.3rem .45rem;font-size:.6rem;font-weight:800;cursor:pointer">Entrar</button></div>'; }).join('');
   if (!list) return;
-  list.innerHTML = data.friends.length ? data.friends.map(function(friend) { return '<div class="friend-row"><span class="friend-av">🤠</span><div class="friend-info"><div class="friend-name">' + escapeRoomText(friend.name) + '</div><div class="friend-status online">Amigo · ' + escapeRoomText([friend.city, friend.state].filter(Boolean).join(' · ') || 'Truco Tchê') + '</div></div><button onclick="inviteFriend(' + Number(friend.id) + ')" style="background:#3675ba;border:0;color:#fff;border-radius:7px;padding:.32rem .48rem;font-size:.62rem;font-weight:800;cursor:pointer">Desafiar</button><button onclick="removeFriend(' + Number(friend.id) + ')" style="background:none;border:none;color:rgba(255,255,255,.55);cursor:pointer;padding:.2rem .35rem;font-size:.8rem">✕</button></div>'; }).join('') : '<div style="color:rgba(255,255,255,.55);font-style:italic;font-size:.72rem;text-align:center;padding:1rem">Ainda não há amigos. Busque um jogador para enviar sua primeira solicitação.</div>';
+  list.innerHTML = data.friends.length ? data.friends.map(function(friend) { return '<div class="friend-row"><span class="friend-av">🤠</span><div class="friend-info"><div class="friend-name">' + escapeRoomText(friend.name) + '</div><div class="friend-status online">Amigo · ' + escapeRoomText([friend.city, friend.state].filter(Boolean).join(' · ') || 'Truco Meu Galo') + '</div></div><button onclick="inviteFriend(' + Number(friend.id) + ')" style="background:#3675ba;border:0;color:#fff;border-radius:7px;padding:.32rem .48rem;font-size:.62rem;font-weight:800;cursor:pointer">Desafiar</button><button onclick="removeFriend(' + Number(friend.id) + ')" style="background:none;border:none;color:rgba(255,255,255,.55);cursor:pointer;padding:.2rem .35rem;font-size:.8rem">✕</button></div>'; }).join('') : '<div style="color:rgba(255,255,255,.55);font-style:italic;font-size:.72rem;text-align:center;padding:1rem">Ainda não há amigos. Busque um jogador para enviar sua primeira solicitação.</div>';
 }
 
 // ╔══════════════════════════════════════════════════════════════╗
@@ -4912,7 +4912,7 @@ function _renderPilasContent(container) {
     container.innerHTML = `
       <div style="text-align:center;padding:2rem">
         <div style="font-size:2.5rem;margin-bottom:.5rem">💰</div>
-        <div style="font-size:1rem;font-weight:700;color:var(--txt);margin-bottom:.5rem">Pilas - Moeda do Truco Tchê</div>
+        <div style="font-size:1rem;font-weight:700;color:var(--txt);margin-bottom:.5rem">Pilas - Moeda do Truco Meu Galo</div>
         <div style="font-size:.8rem;color:var(--txt3);margin-bottom:1rem">1 Pila = R$1,00</div>
         <div style="font-size:.78rem;color:var(--txt3)">Nenhum pacote disponível no momento.<br>Volte em breve!</div>
       </div>`;
@@ -5741,7 +5741,7 @@ document.addEventListener('DOMContentLoaded', () => { renderBracketPlayerSlots()
 //  ONBOARDING — guided first game
 // ╚══════════════════════════════════════════════════════════════╝
 const OB_STEPS = [
-  { title:'Bem-vindo ao Truco Tchê! 🤠', body:'Vou te guiar pela sua primeira partida. Você vai aprender jogando!', target:null },
+  { title:'Bem-vindo ao Truco Meu Galo! 🤠', body:'Vou te guiar pela sua primeira partida. Você vai aprender jogando!', target:null },
   { title:'Suas cartas', body:'Estas são suas 3 cartas. As com ★ são manilhas — as mais fortes do baralho!', target:'p-hand' },
   { title:'A mão 👑', body:'A mão (indicado por 👑) joga primeiro. Em empate geral, a mão vence!', target:'mano-hu-label' },
   { title:'Jogar uma carta', body:'Toque em qualquer carta para jogá-la. Comece com uma carta média para não revelar suas manilhas!', target:'p-hand' },
@@ -6042,7 +6042,7 @@ Para publicar como App nativo (iOS/Android):
    npm install @capacitor/android @capacitor/ios
 
 2. Inicialize:
-   npx cap init "Truco Tchê" "br.trucotche.app"
+   npx cap init "Truco Meu Galo" "br.trucomeugalo.app"
 
 3. Adicione as plataformas:
    npx cap add android
@@ -6113,7 +6113,7 @@ const _baseSaveMatchHist = saveMatchHistory;
 const _baseRenderRanking = renderRanking;
 // ── Region selection in profile ──
 const _baseRenderProfile2 = renderProfile;
-// Truco Tchê v8 carregado
+// Truco Meu Galo v8 carregado
 
 // ── Histórico de Partidas Online ──
 async function renderOnlineHistory() {
@@ -6681,7 +6681,7 @@ async function renderOnlineHistory() {
     if (delivery === 'sent') {
       verificationNotice = `Enviamos um link para ${email}. Abra-o para confirmar a conta (vale por 24 horas). Confira também o spam.`;
     } else if (delivery === 'not_configured') {
-      verificationNotice = 'Sua conta foi criada, mas o envio de e-mails ainda não está ativo no Truco Tchê. Você já pode jogar; a confirmação fica para depois.';
+      verificationNotice = 'Sua conta foi criada, mas o envio de e-mails ainda não está ativo no Truco Meu Galo. Você já pode jogar; a confirmação fica para depois.';
     } else {
       verificationNotice = 'Sua conta foi criada, mas o e-mail de confirmação não saiu agora. Tente reenviar em alguns minutos.';
     }
@@ -6974,7 +6974,7 @@ async function renderOnlineHistory() {
       history.replaceState({}, '', url);
       openModal('m-auth');
       laShowScreen('la-login');
-      setTimeout(() => toast('Este e-mail já tem conta no Truco Tchê. Entre com seu e-mail e senha; para usar o Google, vincule depois em Conta.', 'info', 7000), 300);
+      setTimeout(() => toast('Este e-mail já tem conta no Truco Meu Galo. Entre com seu e-mail e senha; para usar o Google, vincule depois em Conta.', 'info', 7000), 300);
     }
     // Pedido de login vindo das partes em React (client/src/const.ts: getLoginUrl): abre a
     // tela de entrar do próprio app, onde o botão do Google pede ao servidor a ida com nonce.
@@ -6997,12 +6997,12 @@ async function renderOnlineHistory() {
       history.replaceState({}, '', url);
       setTimeout(() => toast('O login pelo Google expirou ou já foi usado. Tente entrar de novo.', 'error', 7000), 300);
     }
-    // Volta do login externo com um e-mail que já é de outra conta do Truco Tchê: nada
+    // Volta do login externo com um e-mail que já é de outra conta do Truco Meu Galo: nada
     // foi criado nem alterado.
     if (url.searchParams.get('conta') === 'email-em-uso') {
       url.searchParams.delete('conta');
       history.replaceState({}, '', url);
-      setTimeout(() => toast('Este e-mail já é de outra conta do Truco Tchê. Entre com ela ou fale com o suporte.', 'error', 8000), 300);
+      setTimeout(() => toast('Este e-mail já é de outra conta do Truco Meu Galo. Entre com ela ou fale com o suporte.', 'error', 8000), 300);
     }
     checkSession().finally(() => {
       if (verifyToken) verifyEmailFromLink(verifyToken);
@@ -8076,7 +8076,7 @@ function ensureSocket() {
     link.href = data.certificateUrl;
     link.target = '_blank';
     link.rel = 'noopener';
-    link.download = `certificado-${data.tournamentName || 'truco-tche'}.pdf`;
+    link.download = `certificado-${data.tournamentName || 'truco-meu-galo'}.pdf`;
     link.click();
   }
 
@@ -8215,9 +8215,9 @@ function copyRoomCode() {
 function shareRoomGeneric() {
   var code = sioRoom || document.getElementById('sio-rcode').textContent;
   var url = window.location.origin;
-  var text = '🃏 Me desafia no Truco Tchê! Código da sala: ' + code + ' — ' + url;
+  var text = '🃏 Me desafia no Truco Meu Galo! Código da sala: ' + code + ' — ' + url;
   if (navigator.share) {
-    navigator.share({ title: 'Truco Tchê', text: text, url: url })
+    navigator.share({ title: 'Truco Meu Galo', text: text, url: url })
       .catch(() => {});
   } else {
     // Fallback: copiar para área de transferência
@@ -8244,7 +8244,7 @@ function appendLobbyChat(name, msg, isMine) {
 function shareRoomWhatsApp() {
   var code = sioRoom || document.getElementById('sio-rcode').textContent;
   var url = window.location.origin;
-  var msg = '🃏 Me desafia no Truco Tchê!\n\n'
+  var msg = '🃏 Me desafia no Truco Meu Galo!\n\n'
     + 'Código da sala: *' + code + '*\n'
     + 'Entre pelo link: ' + url + '\n\n'
     + 'Clique em Jogar Online > Entrar na Sala e use o código acima. Bora trucar! 🤠';
@@ -8569,13 +8569,13 @@ let _inPersonQrScanner = null;
 let _inPersonScannerBusy = false;
 
 function getInPersonInvitePayload(code, inviteToken) {
-  return JSON.stringify({ type: 'truco-tche-in-person', version: 1, roomCode: code, inviteToken });
+  return JSON.stringify({ type: 'truco-meu-galo-in-person', version: 1, roomCode: code, inviteToken });
 }
 
 function parseInPersonInvitePayload(raw) {
   try {
     const parsed = JSON.parse(String(raw || '').trim());
-    if (parsed?.type !== 'truco-tche-in-person' || parsed?.version !== 1) return null;
+    if (parsed?.type !== 'truco-meu-galo-in-person' || parsed?.version !== 1) return null;
     if (!/^[A-Z2-9]{4}$/i.test(parsed.roomCode || '') || typeof parsed.inviteToken !== 'string' || parsed.inviteToken.length < 20) return null;
     return { roomCode: parsed.roomCode.toUpperCase(), inviteToken: parsed.inviteToken };
   } catch { return null; }
@@ -9727,7 +9727,7 @@ const ONLINE_GAME_AVATARS = [
 
 function onlineAvatarSeed(value) {
   let hash = 2166136261;
-  const text = String(value || 'truco-tche');
+  const text = String(value || 'truco-meu-galo');
   for (let index = 0; index < text.length; index += 1) {
     hash ^= text.charCodeAt(index);
     hash = Math.imul(hash, 16777619);

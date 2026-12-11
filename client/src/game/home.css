@@ -73,6 +73,7 @@
 #home.hm .hm-logo{grid-area:logo;display:flex;align-items:center;gap:8px;padding:14px 0 6px 14px;min-width:0}
 #home.hm .hm-logo .hm-art{width:32px;height:32px;border-width:2px}
 #home.hm .hm-logo h1{font-size:1.12rem;color:var(--hm-gold);text-shadow:0 2px 8px rgba(0,0,0,.6);white-space:nowrap}
+#home.hm .hm-logo h1.hm-brand{width:112px;height:44px;flex:none;background:url('/arte/home/logo-truco-meu-galo.webp') no-repeat left center/contain;overflow:hidden;text-indent:120%;white-space:nowrap;text-shadow:none;filter:drop-shadow(0 2px 6px rgba(0,0,0,.55))}
 #home.hm .hm-pills{grid-area:pills;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:6px;padding:12px 62px 6px 8px;min-width:0}
 #home.hm .hm-pill{display:inline-flex;align-items:center;gap:5px;min-height:32px;background:rgba(26,14,6,.82);border:1.5px solid rgba(242,185,56,.55);border-radius:999px;padding:3px 11px;font-weight:800;font-size:.88rem;white-space:nowrap}
 #home.hm .hm-pill-gold{color:var(--hm-gold);padding-left:5px}
@@ -271,6 +272,7 @@
   #home.hm .hm-logo{padding:20px 0 12px 36px}
   #home.hm .hm-logo .hm-art{width:44px;height:44px}
   #home.hm .hm-logo h1{font-size:1.6rem}
+  #home.hm .hm-logo h1.hm-brand{width:162px;height:64px}
   #home.hm .hm-pills{padding:20px 86px 12px 0;flex-wrap:nowrap}
   #home.hm .hm-hello{padding:2px 36px 8px}
   #home.hm .hm-hello b{display:inline;font-size:1.25rem}

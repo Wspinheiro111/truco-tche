@@ -139,7 +139,7 @@ export const rulesTestRouter = router({
       ownerNotified = input?.smokeFailure
         ? false
         : await notifyOwner({
-            title: "Falha na autoverificação do Truco Tchê",
+            title: "Falha na autoverificação do Truco Meu Galo",
             content: `${failedChecks.length} check(s) reprovado(s) na execução #${executionId}. Abra o painel administrativo para revisar o diagnóstico.`,
           });
       await setRulesTestExecutionOwnerNotification(executionId, ownerNotified);

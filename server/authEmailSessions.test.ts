@@ -30,26 +30,26 @@ describe('E-mail pelo Resend', () => {
 
   it('envia com remetente e resposta configurados e a chave no cabeçalho', async () => {
     vi.stubEnv('RESEND_API_KEY', 're_chave');
-    vi.stubEnv('EMAIL_FROM', 'Truco Tchê <nao-responda@trucotche.com.br>');
-    vi.stubEnv('EMAIL_REPLY_TO', 'contato@trucotche.com.br');
+    vi.stubEnv('EMAIL_FROM', 'Truco Meu Galo <nao-responda@trucomeugalo.com.br>');
+    vi.stubEnv('EMAIL_REPLY_TO', 'contato@trucomeugalo.com.br');
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'abc' }), { status: 200 }));
     await expect(sendEmail({ ...message, idempotencyKey: 'welcome-1' }, fetchMock)).resolves.toEqual({ ok: true, id: 'abc' });
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.resend.com/emails');
     expect(init.headers).toMatchObject({ Authorization: 'Bearer re_chave', 'Idempotency-Key': 'welcome-1' });
     expect(JSON.parse(init.body)).toEqual({
-      from: 'Truco Tchê <nao-responda@trucotche.com.br>',
+      from: 'Truco Meu Galo <nao-responda@trucomeugalo.com.br>',
       to: ['peao@example.test'],
       subject: 'Assunto',
       html: '<p>oi</p>',
       text: 'oi',
-      reply_to: 'contato@trucotche.com.br',
+      reply_to: 'contato@trucomeugalo.com.br',
     });
   });
 
   it('devolve send_failed quando o Resend recusa ou a rede cai', async () => {
     vi.stubEnv('RESEND_API_KEY', 're_chave');
-    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucotche.com.br');
+    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucomeugalo.com.br');
     vi.spyOn(console, 'error').mockImplementation(() => undefined);
     const refused = vi.fn().mockResolvedValue(new Response('{"message":"domain not verified"}', { status: 403 }));
     await expect(sendEmail(message, refused)).resolves.toEqual({ ok: false, reason: 'send_failed' });
@@ -58,10 +58,10 @@ describe('E-mail pelo Resend', () => {
   });
 
   it('escapa o nome do jogador no HTML do e-mail', () => {
-    const { html, text } = buildVerificationEmail('<img src=x onerror=alert(1)>', 'https://www.trucotche.com.br/?verifyEmail=abc');
+    const { html, text } = buildVerificationEmail('<img src=x onerror=alert(1)>', 'https://www.trucomeugalo.com.br/?verifyEmail=abc');
     expect(html).not.toContain('<img src=x');
     expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;');
-    expect(text).toContain('https://www.trucotche.com.br/?verifyEmail=abc');
+    expect(text).toContain('https://www.trucomeugalo.com.br/?verifyEmail=abc');
   });
 });
 
@@ -102,9 +102,9 @@ describe('Versão das sessões', () => {
     const previousSecret = ENV.cookieSecret;
     ENV.cookieSecret = 'segredo-de-teste-com-tamanho-suficiente';
     onTestFinished(() => { ENV.cookieSecret = previousSecret; });
-    const current = await sdk.signSession({ openId: 'local:a@b.c', appId: 'truco-tche', name: 'A', sessionVersion: 3 });
+    const current = await sdk.signSession({ openId: 'local:a@b.c', appId: 'truco-meu-galo', name: 'A', sessionVersion: 3 });
     expect(await sdk.verifySession(current)).toMatchObject({ openId: 'local:a@b.c', sessionVersion: 3 });
-    const legacy = await sdk.signSession({ openId: 'local:a@b.c', appId: 'truco-tche', name: 'A' });
+    const legacy = await sdk.signSession({ openId: 'local:a@b.c', appId: 'truco-meu-galo', name: 'A' });
     expect(await sdk.verifySession(legacy)).toMatchObject({ sessionVersion: 0 });
   });
 
@@ -127,9 +127,9 @@ describe('Endereços usados nos e-mails', () => {
   it('aceita só https com a origem do site; http só para localhost fora da produção', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     const fallback = 'https://novotrucotche.manus.space';
-    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucotche.com.br' })).toBe('https://www.trucotche.com.br');
-    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucotche.com.br/' })).toBe('https://www.trucotche.com.br');
-    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://www.trucotche.com.br' })).toBe(fallback);
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucomeugalo.com.br' })).toBe('https://www.trucomeugalo.com.br');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucomeugalo.com.br/' })).toBe('https://www.trucomeugalo.com.br');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://www.trucomeugalo.com.br' })).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://user:senha@outro.site' })).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://outro.site/caminho?x=1' })).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'javascript:alert(1)' })).toBe(fallback);
@@ -157,7 +157,7 @@ describe('Login pelo Google com o e-mail de uma conta local', () => {
     expect(decideAccountLink(local, { openId: 'g-1' }, intent, null)).toBe('refuse');
   });
 
-  it('liga só com pedido e sessão da mesma conta, na mesma versão, e e-mail confirmado no Truco Tchê', () => {
+  it('liga só com pedido e sessão da mesma conta, na mesma versão, e e-mail confirmado no Truco Meu Galo', () => {
     expect(decideAccountLink(local, { openId: 'g-1' }, intent, session)).toBe('link');
     expect(decideAccountLink({ ...local, emailVerifiedAt: null }, { openId: 'g-1' }, intent, session)).toBe('refuse');
     expect(decideAccountLink(local, { openId: 'g-1' }, { ...intent, userId: 8 }, session)).toBe('refuse');

@@ -1,7 +1,7 @@
 // Regras de patrocinador usadas pela rota pública, pelo painel e pelo início
 // da partida online. Um lugar só, para servidor e jogo seguirem o mesmo critério.
 
-/** Fuso comercial do Truco Tchê: as datas de campanha valem no horário de Brasília. */
+/** Fuso comercial do Truco Meu Galo: as datas de campanha valem no horário de Brasília. */
 export const SPONSOR_TIME_ZONE = "America/Sao_Paulo";
 
 /** Data de hoje (AAAA-MM-DD) no horário de Brasília. */
