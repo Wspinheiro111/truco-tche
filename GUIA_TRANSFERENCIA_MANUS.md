@@ -12,7 +12,7 @@ Não foram incluídos `node_modules`, `dist`, logs de desenvolvimento, `.project
 
 ## Como importar na outra conta Manus
 
-Na nova conta, crie uma tarefa/projeto de desenvolvimento e envie este ZIP. Peça ao agente para extrair o código, preservar a estrutura existente e ler primeiro `CONTEXTO_COPIA.md`, `auditoria_sistema_fornecida.md`, `auditoria_sistema.md`, `regras_truco_meu_galo.md` e `todo.md`.
+Na nova conta, crie uma tarefa/projeto de desenvolvimento e envie este ZIP. Peça ao agente para extrair o código, preservar a estrutura existente e ler primeiro `CONTEXTO_COPIA.md`, `auditoria_sistema_fornecida.md`, `auditoria_sistema.md`, `shared/gameEngine.ts` (regras no código) e `todo.md`.
 
 Depois da importação, execute a instalação das dependências com `pnpm install`, valide o projeto com `pnpm test` e execute o build com `pnpm build`. A nova conta deverá configurar novamente os secrets por meio do painel de Secrets, especialmente `DATABASE_URL`, `JWT_SECRET`, credenciais OAuth, chaves do Forge, Mercado Pago e variáveis de analytics. Os valores não estão neste pacote.
 
@@ -24,7 +24,7 @@ A nova conta deve criar seu próprio checkpoint antes de publicar. O domínio `t
 
 ## Prompt recomendado para a nova tarefa
 
-> Continue o desenvolvimento do Truco Meu Galo a partir deste pacote. Leia `CONTEXTO_COPIA.md`, `todo.md`, `auditoria_sistema_fornecida.md`, `auditoria_sistema.md` e `regras_truco_meu_galo.md` antes de alterar qualquer arquivo. Preserve o modo offline, as regras e as cartas existentes. Não substitua o sistema por outro projeto. Reconfigure secrets somente pelo painel apropriado, execute os testes antes de modificar a lógica e registre toda mudança no `todo.md`.
+> Continue o desenvolvimento do Truco Meu Galo a partir deste pacote. Leia `CONTEXTO_COPIA.md`, `todo.md`, `auditoria_sistema_fornecida.md`, `auditoria_sistema.md` e `shared/gameEngine.ts` (regras no código) antes de alterar qualquer arquivo. Preserve o modo offline, as regras e as cartas existentes. Não substitua o sistema por outro projeto. Reconfigure secrets somente pelo painel apropriado, execute os testes antes de modificar a lógica e registre toda mudança no `todo.md`.
 
 ## Verificação
 

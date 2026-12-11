@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
 <title>Truco Meu Galo</title>
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<link rel="manifest" href="data:application/json,%7B%22name%22%3A%22Truco%20Tch%C3%AA%22%2C%22short_name%22%3A%22Truco%20Tch%C3%AA%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f5f1ea%22%2C%22theme_color%22%3A%22%23b8860b%22%2C%22start_url%22%3A%22.%2F%22%7D">
+<link rel="manifest" href="data:application/json,%7B%22name%22%3A%22Truco%20Meu%20Galo%22%2C%22short_name%22%3A%22Truco%20Meu%20Galo%22%2C%22display%22%3A%22standalone%22%2C%22background_color%22%3A%22%23f5f1ea%22%2C%22theme_color%22%3A%22%23b8860b%22%2C%22start_url%22%3A%22.%2F%22%7D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Truco Meu Galo">

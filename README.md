@@ -206,7 +206,7 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 1. Clone o repositório:
 
    ```bash
-   git clone https://github.com/Wspinheiro111/truco-tche.git
+   git clone https://github.com/Wspinheiro111/truco-tche.git truco-meu-galo
    cd truco-meu-galo
    ```
 
