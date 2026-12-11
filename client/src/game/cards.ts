@@ -1,6 +1,6 @@
 import CARD_URLS, { type CardSuit } from "./cardsManifest";
 
-const CACHE_PREFIX = "truco-tche:card-url:";
+const CACHE_PREFIX = "truco-meu-galo:card-url:";
 
 export const CARD_IMGS = CARD_URLS;
 
