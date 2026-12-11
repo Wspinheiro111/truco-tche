@@ -1,6 +1,6 @@
 export type CardSuit = "Ouros" | "Bastos" | "Espadas" | "Copas";
 
-// Baralho gaúcho do Truco Tchê, servido de client/public/cartas.
+// Baralho gaúcho do Truco Meu Galo, servido de client/public/cartas.
 // 10 = prenda, 11 = gaúcho a cavalo, 12 = patrão.
 const CARD_PATHS: Record<CardSuit, Record<number, string>> = {
   "Ouros": {

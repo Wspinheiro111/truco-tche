@@ -1,4 +1,4 @@
-# Parecer Gemini — Multiplayer do Truco Tchê
+# Parecer Gemini — Multiplayer do Truco Meu Galo
 
 O Gemini avaliou a prontidão atual do multiplayer em **6/10**: há uma base de autenticação, salas, motor compartilhado e persistência de resultado, mas o estado exclusivamente em memória não é seguro no modo Autoscale.
 

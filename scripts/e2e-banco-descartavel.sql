@@ -5,4 +5,4 @@
 SET NAMES utf8mb4;
 CREATE TABLE IF NOT EXISTS `tt_banco_descartavel` (`texto` varchar(120) NOT NULL) DEFAULT CHARSET=utf8mb4;
 DELETE FROM `tt_banco_descartavel`;
-INSERT INTO `tt_banco_descartavel` (`texto`) VALUES ('banco descartável de teste do Truco Tchê: pode apagar');
+INSERT INTO `tt_banco_descartavel` (`texto`) VALUES ('banco descartável de teste do Truco Meu Galo: pode apagar');

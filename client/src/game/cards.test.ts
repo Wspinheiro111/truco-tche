@@ -21,7 +21,7 @@ describe("adaptador modular de cartas", () => {
     const url = cimg({ suit: "Espadas", rank: 1 });
 
     expect(url).toBe("/cartas/espadas-1.jpg");
-    expect(setItem).toHaveBeenCalledWith("truco-tche:card-url:Espadas:1", url);
+    expect(setItem).toHaveBeenCalledWith("truco-meu-galo:card-url:Espadas:1", url);
     expect(cimg({ suit: "Espadas", rank: 8 })).toBe("");
   });
 

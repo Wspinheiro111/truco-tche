@@ -28,7 +28,7 @@ from playwright.sync_api import sync_playwright
 
 # ── Trava do ambiente descartável ────────────────────────────────────────────
 AUTH_VALUE = "apagar-dados-de-teste"
-MARKER_TEXT = "banco descartável de teste do Truco Tchê: pode apagar"
+MARKER_TEXT = "banco descartável de teste do Truco Meu Galo: pode apagar"
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "[::1]"}
 TEST_DB_NAME = re.compile(r"(^|_)(teste|test|e2e|descartavel)(_|$)", re.I)
 

@@ -1,4 +1,4 @@
-# Auditoria ponta a ponta — Truco Tchê
+# Auditoria ponta a ponta — Truco Meu Galo
 
 **Data:** 14 de agosto de 2026  
 **Escopo:** interface, rotas HTTP, autenticação local, Socket.IO, regras de jogo, banco MySQL, build, logs e dependências de produção.

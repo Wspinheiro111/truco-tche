@@ -239,12 +239,12 @@ export function socketOriginDiagnostics(config = readSocketOriginConfig(), produ
   const messages: string[] = [];
   if (config.invalid.length > 0) {
     const listed = config.invalid.map(e => `${JSON.stringify(e)} (${config.reasons[e] ?? "inválida"})`).join(", ");
-    messages.push(`[Socket] SOCKET_ALLOWED_ORIGINS tem entradas inválidas, ignoradas: ${listed}. Use só a origem, por exemplo https://novotrucotche.manus.space`);
+    messages.push(`[Socket] SOCKET_ALLOWED_ORIGINS tem entradas inválidas, ignoradas: ${listed}. Use só a origem, por exemplo https://www.trucomeugalo.com.br`);
   }
   if (production && config.origins.size === 0) {
     messages.push(config.present
       ? "[Socket] SOCKET_ALLOWED_ORIGINS não tem nenhuma origem válida: em produção, nenhum navegador consegue abrir o socket (o jogo online fica fora). Corrija a variável."
-      : "[Socket] SOCKET_ALLOWED_ORIGINS não configurada: em produção, nenhum navegador consegue abrir o socket (o jogo online fica fora). Configure com o endereço do site, por exemplo https://novotrucotche.manus.space");
+      : "[Socket] SOCKET_ALLOWED_ORIGINS não configurada: em produção, nenhum navegador consegue abrir o socket (o jogo online fica fora). Configure com o endereço do site, por exemplo https://www.trucomeugalo.com.br");
   }
   return messages;
 }

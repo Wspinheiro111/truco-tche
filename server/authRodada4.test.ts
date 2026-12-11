@@ -23,9 +23,9 @@ import { initSocketServer, SESSION_UNVERIFIABLE_GRACE_MS, sweepRevokedSockets } 
 describe('P1-17-01: state do login externo', () => {
   it('o state continua sendo o endereço de retorno em Base64, com o nonce como fragmento tirado antes da troca', () => {
     const nonce = newOAuthNonce();
-    const state = encodeOAuthState('https://trucotche.com.br/api/oauth/callback', nonce);
-    expect(Buffer.from(state, 'base64').toString()).toBe(`https://trucotche.com.br/api/oauth/callback#tt=${nonce}`);
-    expect(decodeOAuthState(state)).toEqual({ redirectUri: 'https://trucotche.com.br/api/oauth/callback', nonce });
+    const state = encodeOAuthState('https://trucomeugalo.com.br/api/oauth/callback', nonce);
+    expect(Buffer.from(state, 'base64').toString()).toBe(`https://trucomeugalo.com.br/api/oauth/callback#tt=${nonce}`);
+    expect(decodeOAuthState(state)).toEqual({ redirectUri: 'https://trucomeugalo.com.br/api/oauth/callback', nonce });
     // State no formato antigo (sem nonce): lido, mas sem nonce, então a volta é recusada.
     expect(decodeOAuthState(Buffer.from('https://x.example/api/oauth/callback').toString('base64')).nonce).toBeNull();
     expect(newOAuthNonce()).not.toBe(nonce);
@@ -46,18 +46,18 @@ describe('P1-17-01: state do login externo', () => {
   });
 
   it('origem de retorno: só a configuração do servidor (e localhost fora da produção)', () => {
-    const prod = { NODE_ENV: 'production', PUBLIC_APP_URL: 'https://trucotche.com.br', OAUTH_ALLOWED_ORIGINS: 'https://novotrucotche.manus.space, http://inseguro.example' } as NodeJS.ProcessEnv;
-    expect(isTrustedOAuthOrigin('https://trucotche.com.br', prod)).toBe(true);
+    const prod = { NODE_ENV: 'production', PUBLIC_APP_URL: 'https://trucomeugalo.com.br', OAUTH_ALLOWED_ORIGINS: 'https://novotrucotche.manus.space, http://inseguro.example' } as NodeJS.ProcessEnv;
+    expect(isTrustedOAuthOrigin('https://trucomeugalo.com.br', prod)).toBe(true);
     expect(isTrustedOAuthOrigin('https://novotrucotche.manus.space', prod)).toBe(true);
     expect(isTrustedOAuthOrigin('http://inseguro.example', prod)).toBe(false);
     expect(isTrustedOAuthOrigin('https://atacante.example', prod)).toBe(false);
     expect(isTrustedOAuthOrigin('http://localhost:3000', prod)).toBe(false);
-    expect(isTrustedOAuthOrigin('https://trucotche.com.br/caminho', prod)).toBe(false);
+    expect(isTrustedOAuthOrigin('https://trucomeugalo.com.br/caminho', prod)).toBe(false);
     const dev = { NODE_ENV: 'development' } as NodeJS.ProcessEnv;
     expect(isTrustedOAuthOrigin('http://localhost:3001', dev)).toBe(true);
-    expect(isTrustedRedirectUri('https://trucotche.com.br/api/oauth/callback', prod)).toBe(true);
-    expect(isTrustedRedirectUri('https://trucotche.com.br/outro', prod)).toBe(false);
-    expect(isTrustedRedirectUri('https://trucotche.com.br/api/oauth/callback?x=1', prod)).toBe(false);
+    expect(isTrustedRedirectUri('https://trucomeugalo.com.br/api/oauth/callback', prod)).toBe(true);
+    expect(isTrustedRedirectUri('https://trucomeugalo.com.br/outro', prod)).toBe(false);
+    expect(isTrustedRedirectUri('https://trucomeugalo.com.br/api/oauth/callback?x=1', prod)).toBe(false);
     expect(isTrustedRedirectUri('https://atacante.example/api/oauth/callback', prod)).toBe(false);
   });
 

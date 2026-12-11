@@ -1,4 +1,4 @@
-// As 40 cartas do Truco Tchê ficam no próprio site, em client/public/cartas, e o
+// As 40 cartas do Truco Meu Galo ficam no próprio site, em client/public/cartas, e o
 // manifesto (client/src/game/cardsManifest.ts) aponta para /cartas/{naipe}-{número}.jpg.
 // Este script antes enviava as cartas para o armazenamento externo e reescrevia o
 // manifesto com endereços do CloudFront. Isso não é mais feito: agora ele só confere

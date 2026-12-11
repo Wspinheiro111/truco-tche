@@ -32,7 +32,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 6: sessão no SDK e posse da fila (MySQL 
 
   beforeAll(async () => {
     await h.setup();
-    ENV.appId = "truco-tche-teste";
+    ENV.appId = "truco-meu-galo-teste";
   });
 
   afterAll(async () => {

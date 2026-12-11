@@ -1,5 +1,5 @@
 /**
- * Socket.io server for Truco Tchê multiplayer.
+ * Socket.io server for Truco Meu Galo multiplayer.
  * Server-authoritative: game state lives on the server.
  */
 import { Server as HttpServer } from "http";

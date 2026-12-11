@@ -1,5 +1,5 @@
 /**
- * Truco Tchê — Game Engine (shared between server and client)
+ * Truco Meu Galo — Game Engine (shared between server and client)
  * Server-authoritative: all game logic runs here.
  */
 

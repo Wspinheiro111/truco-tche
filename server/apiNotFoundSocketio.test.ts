@@ -23,7 +23,7 @@ describe("P3-042-01: só o caminho real do Socket.IO escapa do 404 de API", () =
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "spa-io-"));
-    fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>Truco Tchê</title>");
+    fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>Truco Meu Galo</title>");
     const app = express();
     serveStatic(app, dir);
     http = createServer(app);
@@ -42,7 +42,7 @@ describe("P3-042-01: só o caminho real do Socket.IO escapa do 404 de API", () =
       const res = await fetch(`${base}${route}`, { method });
       expect(res.status, `${method} ${route}`).toBe(404);
       expect(res.headers.get("content-type"), route).toContain("application/json");
-      expect(await res.text(), route).not.toContain("<title>Truco Tchê</title>");
+      expect(await res.text(), route).not.toContain("<title>Truco Meu Galo</title>");
     }
   });
 

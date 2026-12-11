@@ -18,7 +18,7 @@ describe("P2-012: rota de API inexistente não recebe o index.html com 200", () 
 
   beforeAll(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "spa-"));
-    fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>Truco Tchê</title>");
+    fs.writeFileSync(path.join(dir, "index.html"), "<!doctype html><title>Truco Meu Galo</title>");
     const app = express();
     app.get("/api/health", (_req, res) => { res.json({ status: "ok" }); });
     serveStatic(app, dir);
@@ -34,7 +34,7 @@ describe("P2-012: rota de API inexistente não recebe o index.html com 200", () 
     expect(res.status).toBe(404);
     expect(res.headers.get("content-type")).toContain("application/json");
     const body = await res.text();
-    expect(body).not.toContain("<title>Truco Tchê</title>");
+    expect(body).not.toContain("<title>Truco Meu Galo</title>");
   });
 
   it("POST /api/trpc-errado/x também é 404", async () => {
@@ -52,7 +52,7 @@ describe("P2-012: rota de API inexistente não recebe o index.html com 200", () 
     for (const route of ["/", "/tournament/12", "/perfil", "/apix"]) {
       const res = await fetch(`${base}${route}`);
       expect(res.status, route).toBe(200);
-      expect(await res.text()).toContain("<title>Truco Tchê</title>");
+      expect(await res.text()).toContain("<title>Truco Meu Galo</title>");
     }
   });
 });

@@ -1,5 +1,5 @@
 /**
- * Tests for the 9 critical improvements to Truco Tchê
+ * Tests for the 9 critical improvements to Truco Meu Galo
  */
 import { afterEach, describe, it, expect, vi } from 'vitest';
 
@@ -132,8 +132,8 @@ describe('Cadastro, login e e-mails da conta', () => {
 
   it('manda o link de confirmação pelo Resend e guarda só o hash do token', async () => {
     vi.stubEnv('RESEND_API_KEY', 're_teste');
-    vi.stubEnv('EMAIL_FROM', 'Truco Tchê <nao-responda@trucotche.com.br>');
-    vi.stubEnv('PUBLIC_APP_URL', 'https://www.trucotche.com.br');
+    vi.stubEnv('EMAIL_FROM', 'Truco Meu Galo <nao-responda@trucomeugalo.com.br>');
+    vi.stubEnv('PUBLIC_APP_URL', 'https://www.trucomeugalo.com.br');
     const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ id: 'email-1' }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const { caller } = createCaller();
@@ -147,7 +147,7 @@ describe('Cadastro, login e e-mails da conta', () => {
     const token = /verifyEmail=([a-f0-9]{64})/.exec(body.text)?.[1];
     expect(token).toBeDefined();
     expect(link.mock.calls[0][2]).toBe(crypto.createHash('sha256').update(token!).digest('hex'));
-    expect(body.text).toContain('https://www.trucotche.com.br/?verifyEmail=');
+    expect(body.text).toContain('https://www.trucomeugalo.com.br/?verifyEmail=');
     vi.unstubAllGlobals();
   });
 
@@ -278,7 +278,7 @@ describe('Cadastro, login e e-mails da conta', () => {
 
   it('grava o pedido de nova senha antes de responder e não espera a busca da conta nem o Resend', async () => {
     vi.stubEnv('RESEND_API_KEY', 're_teste');
-    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucotche.com.br');
+    vi.stubEnv('EMAIL_FROM', 'nao-responda@trucomeugalo.com.br');
     const enqueue = vi.spyOn(db, 'enqueuePasswordResetJob').mockResolvedValue(1);
     // Quem processa a fila nunca termina: a resposta sai mesmo assim, igual para qualquer e-mail.
     vi.spyOn(db, 'claimPasswordResetJob').mockReturnValue(new Promise(() => undefined));

@@ -23,7 +23,7 @@ type ExistingAccount = Pick<User, "id" | "openId" | "email" | "loginMethod" | "g
  * não prova nada. Por isso, ter o mesmo e-mail nunca basta:
  * - "link" só quando o próprio dono pediu o vínculo logado na conta local (pedido
  *   assinado em cookie) e a sessão aberta neste navegador ainda é a mesma conta, na
- *   mesma versão; e a conta local já tem o e-mail confirmado pelo link do Truco Tchê;
+ *   mesma versão; e a conta local já tem o e-mail confirmado pelo link do Truco Meu Galo;
  * - "refuse" em qualquer outro caso com conta local do mesmo e-mail: não liga e não abre sessão;
  * - "none" quando não há conta local a ligar (conta nova ou o mesmo Google de sempre).
  */
@@ -57,7 +57,7 @@ async function currentSessionUser(req: Request): Promise<User | null> {
 /** Para onde vai quem volta sem um `state` válido para este navegador (ida vencida, de outro navegador ou repetida). */
 export const OAUTH_EXPIRED_REDIRECT = "/?conta=login-expirado";
 
-/** Para onde vai quem volta do login externo com um e-mail que já é de outra conta do Truco Tchê. */
+/** Para onde vai quem volta do login externo com um e-mail que já é de outra conta do Truco Meu Galo. */
 export const EMAIL_IN_USE_REDIRECT = "/?conta=email-em-uso";
 
 export function registerOAuthRoutes(app: Express) {

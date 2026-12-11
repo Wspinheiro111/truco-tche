@@ -690,6 +690,7 @@ describe("arte do Início", () => {
     const used = new Set(urls.map(url => url.split("/").pop()));
     for (const file of files) expect(used.has(file), file).toBe(true);
     const total = files.reduce((sum, file) => sum + statSync(resolve(artDir, file)).size, 0);
-    expect(total).toBeLessThan(130 * 1024);
+    // 140 KB desde a logo do Truco Meu Galo (logo-truco-meu-galo.webp, ~15 KB, 2x da altura exibida).
+    expect(total).toBeLessThan(140 * 1024);
   });
 });

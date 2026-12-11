@@ -1,4 +1,4 @@
-# Relatório de Auditoria do Sistema — Truco Tchê
+# Relatório de Auditoria do Sistema — Truco Meu Galo
 
 **Autor:** Manus AI  
 **Data:** 2026-05-22  

@@ -1,4 +1,4 @@
-# Truco Tchê
+# Truco Meu Galo
 
 Jogo de **Truco Gaúcho** com partidas contra IA, multiplayer em tempo real, salas privadas, torneios, perfil de jogador, notificações PWA e mesas presenciais por QR Code.
 
@@ -24,7 +24,7 @@ Jogo de **Truco Gaúcho** com partidas contra IA, multiplayer em tempo real, sal
 
 ## Visão geral
 
-O Truco Tchê possui um motor de regras compartilhado entre servidor e cliente. O servidor é autoritativo: jogadas, pedidos, pontuação e transições de fase são validados no backend antes de o novo estado ser transmitido aos jogadores.
+O Truco Meu Galo possui um motor de regras compartilhado entre servidor e cliente. O servidor é autoritativo: jogadas, pedidos, pontuação e transições de fase são validados no backend antes de o novo estado ser transmitido aos jogadores.
 
 O projeto foi estruturado para funcionar em infraestrutura stateless/autoscale. O estado necessário para recuperar uma partida é persistido no banco, enquanto o Socket.IO é usado para comunicação em tempo real entre as sessões conectadas.
 
@@ -206,8 +206,8 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
 1. Clone o repositório:
 
    ```bash
-   git clone https://github.com/Wspinheiro111/truco-tche.git
-   cd truco-tche
+   git clone https://github.com/Wspinheiro111/truco-tche.git truco-meu-galo
+   cd truco-meu-galo
    ```
 
 2. Instale as dependências:
@@ -223,7 +223,7 @@ O motor de regras fica em `shared/` para permitir validação consistente no ser
    PORT=3000
 
    # Banco MySQL/TiDB
-   DATABASE_URL=mysql://usuario:senha@localhost:3306/truco_tche
+   DATABASE_URL=mysql://usuario:senha@localhost:3306/truco_meu_galo
 
    # Sessão e autenticação
    JWT_SECRET=troque-por-um-segredo-longo-e-aleatorio
@@ -288,7 +288,7 @@ O endereço de retorno só é aceito quando a origem está na configuração do 
 | Variável | Para quê |
 |---|---|
 | `PUBLIC_APP_URL` | Também conta como origem confiável do login externo. |
-| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://www.trucotche.com.br`). |
+| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://www.trucomeugalo.com.br`). |
 
 Fora da produção, `http://localhost` em qualquer porta também é aceito. Em produção, cada domínio de onde os jogadores entram precisa estar numa das duas variáveis; sem isso, o botão de entrar recusa o pedido.
 
@@ -297,7 +297,7 @@ Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 | Variável | Para quê |
 |---|---|
 | `RESEND_API_KEY` | Chave da API do Resend. |
-| `EMAIL_FROM` | Remetente, por exemplo `Truco Tchê <nao-responda@trucotche.com.br>`. O domínio precisa estar verificado no Resend. |
+| `EMAIL_FROM` | Remetente, por exemplo `Truco Meu Galo <nao-responda@trucomeugalo.com.br>`. O domínio precisa estar verificado no Resend. |
 | `EMAIL_REPLY_TO` | Opcional: endereço que recebe as respostas. |
 | `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. Só `https://dominio`, sem caminho; outro valor é ignorado com aviso no log. |
 | `RESEND_API_URL` | Só para testes automáticos (Resend falso). Ignorada quando `NODE_ENV=production`. |
@@ -388,7 +388,7 @@ BASE_URL=http://localhost:3000 python scripts/e2e-acesso-1v1.py
 O teste da conta confere a confirmação de e-mail, o reenvio, as boas-vindas, a nova senha pelo e-mail, "Sair de todos os aparelhos", os limites e, com `MYSQL_E2E_URL` apontando para o MySQL local, a troca do PIN antigo. Ele sobe um Resend falso na porta 4010; suba o servidor apontando para ele:
 
 ```bash
-RESEND_API_KEY=re_teste EMAIL_FROM="Truco Tchê <nao-responda@trucotche.com.br>" \
+RESEND_API_KEY=re_teste EMAIL_FROM="Truco Meu Galo <nao-responda@trucomeugalo.com.br>" \
 RESEND_API_URL=http://127.0.0.1:4010/emails PUBLIC_APP_URL=http://localhost:3000 pnpm dev
 BASE_URL=http://localhost:3000 python scripts/e2e-conta-email.py
 ```

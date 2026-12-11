@@ -48,7 +48,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 5: sessões, fila e e-mail (MySQL real)",
 
   beforeAll(async () => {
     await h.setup();
-    ENV.appId = "truco-tche-teste";
+    ENV.appId = "truco-meu-galo-teste";
     const app = express();
     registerOAuthRoutes(app);
     server = app.listen(0);

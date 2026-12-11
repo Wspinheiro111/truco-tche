@@ -17,7 +17,7 @@ function createPublicCtx(cookie = vi.fn()): TrpcContext {
 
 // As origens de retorno vêm da configuração do servidor.
 const savedAllowed = process.env.OAUTH_ALLOWED_ORIGINS;
-beforeAll(() => { process.env.OAUTH_ALLOWED_ORIGINS = "https://example1.com,https://example2.com,https://trucotche.manus.space"; });
+beforeAll(() => { process.env.OAUTH_ALLOWED_ORIGINS = "https://example1.com,https://example2.com,https://trucomeugalo.manus.space"; });
 afterAll(() => {
   if (savedAllowed === undefined) delete process.env.OAUTH_ALLOWED_ORIGINS;
   else process.env.OAUTH_ALLOWED_ORIGINS = savedAllowed;
@@ -37,7 +37,7 @@ describe("auth.loginUrl", () => {
   it("URL contains the origin as returnPath base", async () => {
     const caller = appRouter.createCaller(createPublicCtx());
 
-    const origin = "https://trucotche.manus.space";
+    const origin = "https://trucomeugalo.manus.space";
     const result = await caller.auth.loginUrl({ origin });
     // The URL should be a valid URL
     expect(() => new URL(result.url)).not.toThrow();

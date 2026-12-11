@@ -22,7 +22,7 @@
 
 #align(center)[
   #v(3mm)
-  #text(size: 12pt, weight: "bold", fill: erva, tracking: 1.2pt)[TRUCO TCHÊ]
+  #text(size: 12pt, weight: "bold", fill: erva, tracking: 1.2pt)[TRUCO MEU GALO]
   #v(2mm)
   #text(size: 27pt, weight: "bold", fill: ouro, stroke: 0.35pt + couro)[CERTIFICADO DE CAMPEÃO]
   #v(1.5mm)
@@ -65,5 +65,5 @@
     ],
   )
   #v(4mm)
-  #text(size: 8pt, fill: erva, weight: "bold")[Truco Tchê · Onde a tradição encontra a cancha digital]
+  #text(size: 8pt, fill: erva, weight: "bold")[Truco Meu Galo · Onde a tradição encontra a cancha digital]
 ]

@@ -3,7 +3,7 @@
 Use uma aplicação local e um banco descartável. O teste sobe um Resend falso na porta
 MOCK_RESEND_PORT (padrão 4010) e lê os e-mails que o servidor "enviou". Suba o servidor com:
 
-  RESEND_API_KEY=re_teste EMAIL_FROM="Truco Tchê <nao-responda@trucotche.com.br>" \\
+  RESEND_API_KEY=re_teste EMAIL_FROM="Truco Meu Galo <nao-responda@trucomeugalo.com.br>" \\
   RESEND_API_URL=http://127.0.0.1:4010/emails PUBLIC_APP_URL=$BASE_URL ...
 
 Execute 'python scripts/e2e-conta-email.py' com BASE_URL (padrão localhost:3000).
@@ -151,7 +151,7 @@ def run(browser, contexts, errors):
     # 1. Cadastro: a conta abre, o e-mail de confirmação sai e a conta mostra o aviso.
     register_ui(page, "Peão Teste", email, "senha-forte-123")
     mail = wait_email(email, "Confirme seu e-mail")
-    assert "noreply" not in mail["from"] and mail["from"].endswith("<nao-responda@trucotche.com.br>"), mail["from"]
+    assert "noreply" not in mail["from"] and mail["from"].endswith("<nao-responda@trucomeugalo.com.br>"), mail["from"]
     page.evaluate("openModal('m-auth');laShowScreen('la-logged')")
     expect(page.locator("#la-verify-box")).to_be_visible()
     expect(page.locator("#la-verify-text")).to_contain_text(email)
@@ -292,7 +292,7 @@ def run(browser, contexts, errors):
     page.goto(BASE + "/?conta=entre-com-senha", wait_until="domcontentloaded")
     ready(page)
     expect(page.locator("#la-login")).to_be_visible()
-    expect(page.locator("body")).to_contain_text("Este e-mail já tem conta no Truco Tchê")
+    expect(page.locator("body")).to_contain_text("Este e-mail já tem conta no Truco Meu Galo")
     expect(page.locator("body")).to_contain_text("vincule depois em Conta")
     assert "conta=" not in page.url
     print("conta — volta do login externo sem vínculo mostra a tela de entrar com o aviso", flush=True)
