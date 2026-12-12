@@ -288,9 +288,23 @@ O endereço de retorno só é aceito quando a origem está na configuração do 
 | Variável | Para quê |
 |---|---|
 | `PUBLIC_APP_URL` | Também conta como origem confiável do login externo. |
-| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://trucomeugalo.com.br`). Sem `PUBLIC_APP_URL`, o endereço padrão é `https://www.trucomeugalo.com.br`; o endereço da Manus só continua aceito se estiver nesta lista. |
+| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://trucomeugalo.com.br`). |
+
+Quando `PUBLIC_APP_URL` está **ausente ou inválida** (http, com caminho, consulta, usuário ou senha), vale o endereço padrão `https://www.trucomeugalo.com.br`, com aviso no log no caso de valor inválido. Esse padrão é usado nos links dos e-mails e é a única origem confiável que não vem de `OAUTH_ALLOWED_ORIGINS`: o endereço da Manus e o domínio sem `www` só continuam aceitos se estiverem nessa lista.
 
 Fora da produção, `http://localhost` em qualquer porta também é aceito. Em produção, cada domínio de onde os jogadores entram precisa estar numa das duas variáveis; sem isso, o botão de entrar recusa o pedido.
+
+#### Publicação no domínio próprio (obrigatório configurar as três juntas)
+
+Antes de publicar a versão que usa `https://www.trucomeugalo.com.br` como padrão, e só depois que o domínio abrir com HTTPS válido na Manus, configure **as três** variáveis no mesmo passo:
+
+```
+PUBLIC_APP_URL=https://www.trucomeugalo.com.br
+OAUTH_ALLOWED_ORIGINS=https://novotrucotche.manus.space,https://trucomeugalo.com.br
+SOCKET_ALLOWED_ORIGINS=https://novotrucotche.manus.space,https://www.trucomeugalo.com.br,https://trucomeugalo.com.br
+```
+
+São independentes: `PUBLIC_APP_URL` e `OAUTH_ALLOWED_ORIGINS` decidem os links dos e-mails e de onde o login Google é aceito; `SOCKET_ALLOWED_ORIGINS` decide quais endereços abrem o jogo online (ver [SOCKET-ORIGENS.md](SOCKET-ORIGENS.md)). Faltando a última, o site abre e o login funciona, mas as partidas online não conectam naquele endereço. `SOCKET_TRUST_FORWARDED_HEADERS` continua ausente. `EMAIL_FROM` com o domínio novo só depois de o domínio aparecer como verificado no Resend (SPF e DKIM).
 
 Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 
@@ -299,7 +313,7 @@ Os e-mails saem pelo [Resend](https://resend.com). Variáveis:
 | `RESEND_API_KEY` | Chave da API do Resend. |
 | `EMAIL_FROM` | Remetente, por exemplo `Truco Meu Galo <nao-responda@trucomeugalo.com.br>`. O domínio precisa estar verificado no Resend. |
 | `EMAIL_REPLY_TO` | Opcional: endereço que recebe as respostas. |
-| `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. Só `https://dominio`, sem caminho; outro valor é ignorado com aviso no log. |
+| `PUBLIC_APP_URL` | Endereço público do jogo, usado nos links dos e-mails. Só `https://dominio`, sem caminho; ausente ou inválida (ignorada com aviso no log), vale `https://www.trucomeugalo.com.br`. |
 | `RESEND_API_URL` | Só para testes automáticos (Resend falso). Ignorada quando `NODE_ENV=production`. |
 | `TRUSTED_PROXY_HOPS` | Opcional (padrão `1`): quantos proxies acrescentam o `X-Forwarded-For` na frente do servidor. Use `0` sem proxy. |
 

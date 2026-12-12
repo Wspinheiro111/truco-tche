@@ -61,6 +61,38 @@ describe('P1-17-01: state do login externo', () => {
     expect(isTrustedRedirectUri('https://atacante.example/api/oauth/callback', prod)).toBe(false);
   });
 
+  it('P3-48-02: domínio oficial e transição dos três endereços', () => {
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const www = 'https://www.trucomeugalo.com.br';
+    const raiz = 'https://trucomeugalo.com.br';
+    const manus = 'https://novotrucotche.manus.space';
+    // Sem PUBLIC_APP_URL (ou com valor inválido): só o domínio oficial padrão é confiável.
+    for (const env of [
+      { NODE_ENV: 'production' },
+      { NODE_ENV: 'production', PUBLIC_APP_URL: 'http://www.trucomeugalo.com.br' },
+      { NODE_ENV: 'production', PUBLIC_APP_URL: 'https://outro.example/caminho' },
+    ] as NodeJS.ProcessEnv[]) {
+      expect(isTrustedOAuthOrigin(www, env)).toBe(true);
+      expect(isTrustedOAuthOrigin(raiz, env)).toBe(false);
+      expect(isTrustedOAuthOrigin(manus, env)).toBe(false);
+      expect(isTrustedRedirectUri(`${www}/api/oauth/callback`, env)).toBe(true);
+      expect(isTrustedRedirectUri(`${manus}/api/oauth/callback`, env)).toBe(false);
+    }
+    // Configuração da publicação: os três endereços aceitos, nada além deles.
+    const transicao = { NODE_ENV: 'production', PUBLIC_APP_URL: www, OAUTH_ALLOWED_ORIGINS: `${manus},${raiz}` } as NodeJS.ProcessEnv;
+    for (const origin of [www, raiz, manus]) {
+      expect(isTrustedOAuthOrigin(origin, transicao)).toBe(true);
+      expect(isTrustedRedirectUri(`${origin}/api/oauth/callback`, transicao)).toBe(true);
+    }
+    for (const origin of ['http://www.trucomeugalo.com.br', 'https://www.trucomeugalo.com.br.evil.example', 'https://evil-trucomeugalo.com.br', 'https://www.trucomeugalo.com.br:8443', 'https://outro.manus.space']) {
+      expect(isTrustedOAuthOrigin(origin, transicao)).toBe(false);
+    }
+    // PUBLIC_APP_URL já em produção (endereço da Manus): o padrão novo não é usado e o domínio novo só entra pela lista.
+    const antes = { NODE_ENV: 'production', PUBLIC_APP_URL: manus } as NodeJS.ProcessEnv;
+    expect(isTrustedOAuthOrigin(manus, antes)).toBe(true);
+    expect(isTrustedOAuthOrigin(www, antes)).toBe(false);
+  });
+
   it('provedor: só o Google conta para o vínculo', () => {
     expect(isGoogleProvider({ platform: 'google', loginMethod: 'google' })).toBe(true);
     expect(isGoogleProvider({ platform: 'REGISTERED_PLATFORM_GOOGLE' })).toBe(true);
