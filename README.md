@@ -288,7 +288,7 @@ O endereço de retorno só é aceito quando a origem está na configuração do 
 | Variável | Para quê |
 |---|---|
 | `PUBLIC_APP_URL` | Também conta como origem confiável do login externo. |
-| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://www.trucomeugalo.com.br`). |
+| `OAUTH_ALLOWED_ORIGINS` | Outras origens de onde se pode entrar, separadas por vírgula, só `https://dominio` (por exemplo `https://novotrucotche.manus.space,https://trucomeugalo.com.br`). Sem `PUBLIC_APP_URL`, o endereço padrão é `https://www.trucomeugalo.com.br`; o endereço da Manus só continua aceito se estiver nesta lista. |
 
 Fora da produção, `http://localhost` em qualquer porta também é aceito. Em produção, cada domínio de onde os jogadores entram precisa estar numa das duas variáveis; sem isso, o botão de entrar recusa o pedido.
 

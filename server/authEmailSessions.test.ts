@@ -126,9 +126,10 @@ describe('Endereços usados nos e-mails', () => {
 
   it('aceita só https com a origem do site; http só para localhost fora da produção', () => {
     vi.spyOn(console, 'warn').mockImplementation(() => undefined);
-    const fallback = 'https://novotrucotche.manus.space';
-    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucomeugalo.com.br' })).toBe('https://www.trucomeugalo.com.br');
-    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://www.trucomeugalo.com.br/' })).toBe('https://www.trucomeugalo.com.br');
+    const fallback = 'https://www.trucomeugalo.com.br';
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://novotrucotche.manus.space' })).toBe('https://novotrucotche.manus.space');
+    expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://trucomeugalo.com.br/' })).toBe('https://trucomeugalo.com.br');
+    expect(getPublicAppUrl({})).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'http://www.trucomeugalo.com.br' })).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://user:senha@outro.site' })).toBe(fallback);
     expect(getPublicAppUrl({ PUBLIC_APP_URL: 'https://outro.site/caminho?x=1' })).toBe(fallback);
