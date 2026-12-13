@@ -1,0 +1,12 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ✓ shared/correrPiso.test.ts (20 tests) 25ms
+ ✓ client/src/game/motorDefeitos.test.ts (51 tests) 3706ms
+   ✓ auditoria rodada 3: partidas inteiras com entradas repetidas e fora de hora > 500 partidas: cada mão termina uma vez, nenhum ponto depois de decidida, Envido e Flor uma vez, o jogo nunca para 3509ms
+
+ Test Files  2 passed (2)
+      Tests  71 passed (71)
+   Start at  04:58:35
+   Duration  4.04s (transform 154ms, setup 0ms, collect 236ms, tests 3.73s, environment 0ms, prepare 92ms)
+

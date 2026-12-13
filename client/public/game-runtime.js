@@ -5925,7 +5925,7 @@ const COACH_TIPS = {
   ai_envido: { title:'IA pediu Envido', body:'Compare com os teus pontos de envido antes de aceitar: com poucos pontos, recusar perde menos.' },
   hu_should_truco: { title:'Dica: Truco aqui!', body:'Você tem carta(s) forte(s). Considere pedir Truco para aumentar os pontos em jogo!' },
   hu_should_envido: { title:'Dica: Seu envido é forte', body:'Seus pontos de envido parecem bons. Considere pedir Envido antes de jogar!' },
-  ai_fold_truco: { title:'IA correu do Truco', body:'A IA recusou porque suas cartas eram fracas. Soube a hora de ceder 1 ponto para não perder mais.' },
+  ai_fold_truco: { title:'IA correu do Truco', body:'A IA recusou porque suas cartas eram fracas. Soube a hora de ceder: quem corre entrega o último Truco aceito (1 no Truco, 2 no Retruco, 3 no Vale Quatro) para não perder mais.' },
   round_draw: { title:'Empate! Regra da Mão', body:'Em empate, quem é a mão (👑) joga primeiro na próxima rodada e vence se tudo empatar.' },
   envido_calc: { title:'Como calcular Envido', body:`Seu envido: ${0}pts. Duas cartas do mesmo naipe = 20 + soma dos valores (figuras valem 0).` },
 };

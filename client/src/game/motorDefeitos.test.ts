@@ -443,6 +443,20 @@ describe("auditoria rodada 3: desistência única e Envido depois do fim", () =>
     expect(confirms[0]).toContain(`leva ${pts} ponto`);
   });
 
+  it("correr com o Retruco aceito perto da meta fecha a partida uma vez, na meta, sem nova mão nem segunda soma", () => {
+    deals.length = 0;
+    const ends: string[] = [];
+    const w = foldWorld({
+      TT_G: hand({ phase: "playing", turn: "hu", truLvl: 3, score: { hu: 4, ai: 10 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+      endGame: (who: string) => { ends.push(who); },
+    });
+    w.humanFold(); w.humanFold();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 12 });
+    expect(ends).toEqual(["ai"]);
+    expect(deals).toHaveLength(0);
+  });
+
   it("P2-23-11: clique repetido na desistência soma 1 ponto e agenda uma única distribuição", () => {
     deals.length = 0;
     const w = foldWorld();

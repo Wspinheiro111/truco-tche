@@ -105,3 +105,111 @@ describe("rótulo do Correr no online", () => {
     expect(runtime).not.toContain("setOnlineBtnLabel(foldBtn, 'Correr', 'perde 1');");
   });
 });
+
+// ── Rodada 2 (P3-49-01): negociações intermediárias pelas funções do motor, sem estado montado à mão ──
+import { callFlor, acceptFlor, callEnvido, makeDeckSeeded, GameRuleError } from "./gameEngine";
+
+/** Semente 286: os dois têm Flor (a Flor de um não resolve sozinha; fica a negociação). p1 começa. */
+function maoComFlorDosDois(): GameState {
+  const s = dealHand(createGameState(), makeDeckSeeded(286));
+  expect(s.hasFlor).toEqual({ p1: true, p2: true });
+  expect(s.turn).toBe("p1");
+  return s;
+}
+/** Semente 1: ninguém tem Flor. p1 começa. */
+function maoSemFlor(): GameState {
+  const s = dealHand(createGameState(), makeDeckSeeded(1));
+  expect(s.hasFlor).toEqual({ p1: false, p2: false });
+  expect(s.turn).toBe("p1");
+  return s;
+}
+
+describe("Flor de verdade suspendendo o Truco (callFlor em truco_neg)", () => {
+  it("Truco pedido, respondido com Flor: correr na negociação da Flor vale 1", () => {
+    const truco = callTruco(maoComFlorDosDois(), "p1");
+    const flor = callFlor(truco, "p2", "flor");
+    expect(flor).toMatchObject({ phase: "flor_neg", florResumeTurn: "p2", trucoLevel: 2, turn: "p1" });
+    expect(foldPoints(flor)).toBe(1);
+    expect(fold(flor, "p1").state.score).toEqual({ p1: 0, p2: 1 });
+  });
+
+  it("Retruco pedido, respondido com Flor: correr na negociação da Flor vale 2 (nos dois sentidos)", () => {
+    const retruco = raiseTruco(callTruco(maoComFlorDosDois(), "p1"), "p2");
+    const flor = callFlor(retruco, "p1", "flor");
+    expect(flor).toMatchObject({ phase: "flor_neg", florResumeTurn: "p1", trucoLevel: 3, turn: "p2" });
+    expect(fold(flor, "p2").state.score).toEqual({ p1: 2, p2: 0 });
+    expect(fold(flor, "p1").state.score).toEqual({ p1: 0, p2: 2 });
+  });
+
+  it("Vale Quatro pedido, respondido com Flor: correr vale 3; resolvida a Flor, a recusa do Vale Quatro também vale 3", () => {
+    const vale4 = raiseTruco(raiseTruco(callTruco(maoComFlorDosDois(), "p1"), "p2"), "p1");
+    const flor = callFlor(vale4, "p2", "flor");
+    expect(flor).toMatchObject({ phase: "flor_neg", florResumeTurn: "p2", trucoLevel: 4 });
+    expect(fold(flor, "p1").state.score.p2).toBe(3);
+    // Flor aceita: volta a pergunta do Vale Quatro para quem respondia; correr ou recusar ali dá 3 a quem pediu.
+    const back = acceptFlor(flor, "p1").state;
+    expect(back).toMatchObject({ phase: "truco_neg", trucoLevel: 4, turn: "p2" });
+    const florPts = back.score;
+    expect(fold(back, "p2").state.score.p1).toBe(florPts.p1 + 3);
+    expect(refuseTruco(back, "p2").state.score.p1).toBe(florPts.p1 + 3);
+  });
+});
+
+describe("Envido pendente", () => {
+  it("alcançável: Envido sem Truco, correr na negociação do Envido vale 1", () => {
+    const envido = callEnvido(maoSemFlor(), "p1", "envido");
+    expect(envido.phase).toBe("envido_neg");
+    expect(fold(envido, "p2").state.score.p1).toBe(1);
+  });
+
+  it("alcançável: Truco aceito antes da 1ª carta e depois Envido: correr na negociação do Envido vale 2", () => {
+    const aceito = acceptTruco(callTruco(maoSemFlor(), "p1"), "p2");
+    expect(aceito).toMatchObject({ phase: "playing", turn: "p1", trucoLevel: 2 });
+    const envido = callEnvido(aceito, "p1", "envido");
+    expect(envido).toMatchObject({ phase: "envido_neg", trucoPendingEnvido: false });
+    expect(fold(envido, "p2").state.score.p1).toBe(2);
+  });
+
+  it("a regra de disponibilidade do Envido não mudou: no online não se pede Envido com o Truco esperando resposta", () => {
+    const truco = callTruco(maoSemFlor(), "p1");
+    expect(() => callEnvido(truco, "p2", "envido")).toThrow(GameRuleError);
+  });
+
+  it("defensivo (inalcançável hoje no 1×1): estado com Envido pendurado num Retruco vale o nível anterior, 2", () => {
+    const retruco = raiseTruco(callTruco(maoSemFlor(), "p1"), "p2");
+    const defensivo: GameState = { ...retruco, phase: "envido_neg", trucoPendingEnvido: true };
+    expect(foldPoints(defensivo)).toBe(2);
+  });
+});
+
+describe("fim da partida ao correr", () => {
+  it("chegar à meta correndo encerra a partida uma vez; correr de novo é recusado e não soma", () => {
+    const s = hand();
+    const caller = s.turn;
+    const aceito = acceptTruco(raiseTruco(callTruco({ ...s, score: { p1: 10, p2: 10 } }, caller), other(caller)), caller);
+    const folder = aceito.turn;
+    const result = fold(aceito, folder);
+    expect(result.gameWinner).toBe(other(folder));
+    expect(result.state.phase).toBe("game_over");
+    expect(result.state.score[other(folder)]).toBe(13); // a última pontuação entra inteira, como nas outras jogadas
+    expect(() => fold(result.state, folder)).toThrow(GameRuleError);
+    expect(() => fold(result.state, other(folder))).toThrow(GameRuleError);
+  });
+
+  it("abaixo da meta, a mão acaba e ninguém ganha a partida", () => {
+    const { state } = trucoAceito();
+    const result = fold({ ...state, score: { p1: 9, p2: 9 } }, state.turn);
+    expect(result.gameWinner).toBeUndefined();
+    expect(result.state.score[other(state.turn)]).toBe(11);
+  });
+});
+
+describe("texto do treinador (P3-49-02)", () => {
+  it("a dica ai_fold_truco não diz mais que correr sempre custa 1 ponto", async () => {
+    const { readFileSync } = await import("node:fs");
+    const runtime = readFileSync("client/public/game-runtime.js", "utf8");
+    const line = runtime.split("\n").find(l => l.includes("ai_fold_truco:"))!;
+    expect(line).not.toContain("ceder 1 ponto");
+    expect(line).toContain("2 no Retruco, 3 no Vale Quatro");
+  });
+});
