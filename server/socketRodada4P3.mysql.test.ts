@@ -19,7 +19,7 @@ import { activeOnlineGames, users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import * as db from "./db";
 import { configureRoomLockForTests, roomLockStats, roomLockSummary } from "./roomLock";
-import { __rooms, __teamRooms, initSocketServer } from "./socketServer";
+import { __rooms, __teamRooms, DEFAULT_RECONNECT_GRACE_MS, initSocketServer } from "./socketServer";
 import { mysqlTestUrl } from "./authMysqlTestHarness";
 
 const TAG = `r4p3-${Date.now()}`.slice(0, 20);
@@ -164,7 +164,7 @@ describe.skipIf(!mysqlTestUrl)("rodada 4 do PR 23, P3 (MySQL real, sockets de ve
     expect(host.last().opponentAwayMs).toBeUndefined();
     expect(guest.last().opponentAwayMs).toBeUndefined();
 
-    // O convidado perde a conexão: o prazo de 30 s da instância começa.
+    // O convidado perde a conexão: o prazo de reconexão da instância começa (60 s desde o PR #53; eram 30 s).
     guest.client.close();
     await waitFor(() => __rooms.get(code)!.disconnectedPlayers.size === 1, 5000);
 
@@ -175,7 +175,7 @@ describe.skipIf(!mysqlTestUrl)("rodada 4 do PR 23, P3 (MySQL real, sockets de ve
     const synced = host.last();
     expect(typeof synced.opponentAwayMs).toBe("number");
     expect(synced.opponentAwayMs!).toBeGreaterThan(0);
-    expect(synced.opponentAwayMs!).toBeLessThanOrEqual(30_000);
+    expect(synced.opponentAwayMs!).toBeLessThanOrEqual(DEFAULT_RECONNECT_GRACE_MS);
     expect(synced.opponentName).toBe(guest.userName);
 
     // O anfitrião volta com uma conexão nova (página recarregada): a resposta da reconexão traz o mesmo dado.
@@ -183,7 +183,7 @@ describe.skipIf(!mysqlTestUrl)("rodada 4 do PR 23, P3 (MySQL real, sockets de ve
     expect((await reloaded.client.timeout(10000).emitWithAck("reconnect_game", {})).success).toBe(true);
     await waitFor(() => reloaded.states.length > 0, 5000);
     expect(typeof reloaded.last().opponentAwayMs).toBe("number");
-    expect(reloaded.last().opponentAwayMs!).toBeLessThanOrEqual(30_000);
+    expect(reloaded.last().opponentAwayMs!).toBeLessThanOrEqual(DEFAULT_RECONNECT_GRACE_MS);
 
     // Uma jogada do anfitrião passa o estado ao vivo: também leva o campo (a presença não some no estado periódico).
     const mover = reloaded.last().turn === reloaded.last().myRole ? reloaded : null;
