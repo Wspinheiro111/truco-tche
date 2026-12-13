@@ -298,7 +298,7 @@ async function prendaGame(page) {
     startGame(prenda); show('game');
   });
   // O Truco agora se responde na barra de baixo (Quero); Envido e Flor seguem em janela.
-  const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /^Quero/ }).first().click({ timeout: 300 }).catch(() => {});
+  const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /^(?:✅\s*)?Quero/ }).filter({ visible: true }).first().click({ timeout: 300 }).catch(() => {});
   const t0 = Date.now();
   while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 4) {
     await answer();
