@@ -160,12 +160,14 @@ const CARD_IMGS = window.__TRUCO_CARD_IMGS || { Ouros: {}, Bastos: {}, Espadas: 
 const CARD_BACK = '/cartas/verso.jpg';
 const { CHARS, SUITS, RANKS, TARGET_1v1, TT_TN, TT_TP, tv, ev, isMan, makeDeck, calcEnvido } = window.__TRUCO_OFFLINE_GAME;
 const TT_C = CARD_IMGS;
-// Baralho escolhido em Ajustes (CFG.deck: '1' = atual, '2' = novo). Só troca a imagem; regras e valores
-// das cartas não dependem disso. Se o valor guardado for desconhecido, cai no Baralho 1.
+// Baralho escolhido em Ajustes (CFG.deck: '1' = anterior, '2' = novo e padrão). Só troca a imagem; regras e
+// valores das cartas não dependem disso. Se o valor guardado for desconhecido, cai no padrão (Baralho 2).
 const CARD_DECKS = window.__TRUCO_CARD_DECKS || { '1': CARD_IMGS };
 const DECK_SUITS = ['Ouros','Bastos','Espadas','Copas'];
 const DECK_RANKS = [1,2,3,4,5,6,7,10,11,12];
-function cardDeckId(){ return (typeof CFG !== 'undefined' && CFG && CFG.deck === '2' && CARD_DECKS['2']) ? '2' : '1'; }
+// Padrão = Baralho 2. Só quem escolheu o 1 em Ajustes (CFG.deck === '1') fica no 1; valor ausente ou
+// desconhecido cai no padrão. Sem o manifesto do Baralho 2 carregado, usa o 1.
+function cardDeckId(){ return (typeof CFG !== 'undefined' && CFG && CFG.deck === '1') || !CARD_DECKS['2'] ? '1' : '2'; }
 function cimg(c){ return (CARD_DECKS[cardDeckId()] || CARD_IMGS)[c.suit]?.[c.rank] || ''; }
 // Marca a imagem como arte de uma carta do jogo (naipe e número que ela mostra). Só as marcadas entram
 // na troca de baralho; miniaturas do seletor, verso, patrocinadores e qualquer outra imagem ficam de fora.
@@ -2521,7 +2523,7 @@ function copyText(t){
 // ══════════════════════════════════════════════════════════════
 //  SETTINGS & CONFIG
 // ══════════════════════════════════════════════════════════════
-const DEFAULT_CFG={sfx:true,ambient:false,dark:false,timer:30,showVals:true,speed:2,kbd:true,deck:'1'};
+const DEFAULT_CFG={sfx:true,ambient:false,dark:false,timer:30,showVals:true,speed:2,kbd:true,deck:'2'};
 let CFG={...DEFAULT_CFG};
 function loadCfg(){try{const s=localStorage.getItem('truco_cfg');if(s)CFG={...DEFAULT_CFG,...JSON.parse(s)};}catch(e){}}
 function saveCfg(){

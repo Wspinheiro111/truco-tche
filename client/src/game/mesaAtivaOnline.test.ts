@@ -27,7 +27,7 @@ const awayBannerSource = slice("function showOpponentAwayBanner(", "function res
 
 type Handler = (data: Record<string, unknown>) => void;
 
-function world(active: string | null, spectating: string | null = null) {
+function world(active: string | null, spectating: string | null = null, overrides: Record<string, unknown> = {}) {
   const effects: string[] = [];
   const handlers = new Map<string, Handler>();
   const spy = (name: string) => () => { effects.push(name); };
@@ -86,6 +86,7 @@ function world(active: string | null, spectating: string | null = null) {
     dropRetiredSocket: () => {},
     playOnlineVoice: spy("voz"),
     onlineTableRoles: new Map(),
+    ...overrides,
   };
   vm.createContext(ctx);
   vm.runInContext(gateSource, ctx);
@@ -98,6 +99,7 @@ function world(active: string | null, spectating: string | null = null) {
     effects,
     refuse: (code: string, message: string) => { spectateRefusals.set(code, message); },
     spectate: (code: string) => (vm.runInContext("spectateRoom", ctx) as (code: string) => void)(code),
+    grace: () => vm.runInContext("sioOpponentGracePeriod", ctx) as number | null,
     watching: () => vm.runInContext("sioSpectating", ctx) as string | null,
     fire: (event: string, data: Record<string, unknown>) => {
       const handler = handlers.get(event);
@@ -193,5 +195,47 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     expect(w.effects).not.toContain("tela:og-score-me");
     w.fire("spectator_state", { roomCode: "VELHA9", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
     expect(w.effects).toContain("tela:og-score-me");
+  });
+});
+
+// P3-053-02 (PR #53): o prazo de reconexão passou a 60 s. O cliente só segue o que o servidor manda
+// (`gracePeriodMs`); aqui o relógio da faixa roda de verdade, tique a tique, sem esperar 60 s.
+describe("P3-053-02: contador de 60 s da faixa de ausência do adversário", () => {
+  function clockWorld() {
+    const shown: string[] = [];
+    let tick: (() => void) | null = null;
+    let cleared = 0;
+    const w = world("ATIVA1", null, {
+      showConnectionBanner: (_kind: string, text: string) => { shown.push(text); },
+      setInterval: (fn: () => void) => { tick = fn; return 9; },
+      clearInterval: () => { cleared += 1; },
+    });
+    return { w, shown, tick: (n = 1) => { for (let i = 0; i < n; i += 1) tick!(); }, cleared: () => cleared };
+  }
+
+  it("começa em 60 s, passa pelos 30 s sem encerrar e só termina aos 60 s", () => {
+    const { w, shown, tick, cleared } = clockWorld();
+    w.fire("opponent_disconnected_temp", { name: "Fulano", gracePeriodMs: 60_000, roomCode: "ATIVA1" });
+    expect(shown.at(-1)).toBe("⏳ Fulano desconectou. Aguardando reconexão... 60s");
+    tick(30);
+    expect(shown.at(-1)).toBe("⏳ Fulano desconectou. Aguardando reconexão... 30s");
+    expect(w.grace()).toBe(9); // aos 30 s a contagem continua
+    expect(cleared()).toBe(0);
+    tick(29);
+    expect(shown.at(-1)).toBe("⏳ Fulano desconectou. Aguardando reconexão... 1s");
+    expect(w.grace()).toBe(9);
+    tick();
+    expect(w.grace()).toBeNull(); // aos 60 s o relógio para (o servidor decide o fim)
+    expect(cleared()).toBe(1);
+  });
+
+  it("a reconexão aos 30 s cancela a contagem", () => {
+    const { w, shown, tick, cleared } = clockWorld();
+    w.fire("opponent_disconnected_temp", { name: "Fulano", gracePeriodMs: 60_000, roomCode: "ATIVA1" });
+    tick(30);
+    w.fire("opponent_reconnected", { name: "Fulano", roomCode: "ATIVA1" });
+    expect(w.grace()).toBeNull();
+    expect(cleared()).toBe(1);
+    expect(shown.at(-1)).toBe("✅ Fulano reconectou!");
   });
 });
