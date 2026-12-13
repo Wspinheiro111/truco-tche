@@ -502,3 +502,51 @@ describe("falta envido: vale o que falta ao placar mais alto (Will, 13/12)", () 
     }
   });
 });
+
+// P3-055-05 (GPT, rodada 2 do #55): depois do Envido resolvido, a vista mostra o valor que o aceite concedeu, não um
+// recálculo com o placar novo. Antes: 8x7 até 12, Falta 4, quem estava atrás ganha (8x11) e a vista dizia 1.
+describe("P3-055-05: depois da Falta aceita, a vista mostra o valor concedido", () => {
+  it("1x1: quem está atrás ganha; a vista dos dois mostra o valor aceito, não a meta menos o placar novo", () => {
+    let s = { ...hand1v1([8, 7]), envidoPoints: { p1: 20, p2: 31 } };
+    const falta = s.target - 8;
+    s = callEnvido(s, s.turn, "falta_envido");
+    const r = acceptEnvido(s, s.turn);
+    expect(r.state.score).toEqual({ p1: 8, p2: 7 + falta });
+    expect(r.state.phase).toBe("playing");
+    expect(r.state.envidoBet).toBe(falta);
+    expect([getPlayerView(r.state, "p1").envidoBet, getPlayerView(r.state, "p2").envidoBet]).toEqual([falta, falta]);
+  });
+
+  it("1x1: Falta pendente gravada pela versão anterior (com a meta inteira); depois do aceite a vista mostra o concedido", () => {
+    let s = { ...hand1v1([8, 7]), envidoPoints: { p1: 20, p2: 31 } };
+    const falta = s.target - 8;
+    s = { ...callEnvido(s, s.turn, "falta_envido"), envidoBet: s.target };
+    expect(getPlayerView(s, "p1").envidoBet).toBe(falta); // pendente: do placar atual (P2-055-01)
+    const r = acceptEnvido(s, s.turn);
+    expect(r.points).toBe(falta);
+    expect([r.state.envidoBet, getPlayerView(r.state, "p1").envidoBet, getPlayerView(r.state, "p2").envidoBet]).toEqual([falta, falta, falta]);
+  });
+
+  it("1x1: um Envido comum aceito continua com o valor de sempre na vista", () => {
+    let s = { ...hand1v1([8, 7]), envidoPoints: { p1: 20, p2: 31 } };
+    s = callEnvido(s, s.turn, "real_envido");
+    const r = acceptEnvido(s, s.turn);
+    expect([r.state.envidoBet, getPlayerView(r.state, "p1").envidoBet]).toEqual([3, 3]);
+  });
+
+  it("equipes: 5 a 10, a equipe de trás ganha; a vista de todos mostra o valor aceito, nos dois modos", () => {
+    for (const mode of ["2v2", "3v3"] as TeamMode[]) {
+      let s = dealTeamHand(createTeamGameState(mode, 1));
+      for (const p of s.playerOrder) s.hasFlor[p] = false;
+      s = { ...s, score: { A: 5, B: 10 } };
+      for (const p of s.playerOrder) s.envidoPoints[p] = s.teams[p] === "A" ? 31 : 20;
+      const falta = s.target - 10;
+      s = callTeamEnvido(s, s.turn, "falta_envido");
+      const r = acceptTeamEnvido(s, s.turn);
+      expect(r.state.score).toEqual({ A: 5 + falta, B: 10 });
+      expect(r.state.phase).toBe("playing");
+      expect(r.state.envidoBet).toBe(falta);
+      expect(s.playerOrder.map(p => getTeamPlayerView(r.state, p).envidoBet)).toEqual(s.playerOrder.map(() => falta));
+    }
+  });
+});

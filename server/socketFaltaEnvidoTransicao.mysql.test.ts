@@ -26,7 +26,7 @@ vi.setConfig({ testTimeout: 90_000 });
 const TAG = `fe55-${Date.now()}`.slice(0, 20);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-type View = { myRole: string; turn: string; myHand: { id: string }[]; phase: string; envidoBet?: number; envidoChain?: string[] };
+type View = { myRole: string; turn: string; myHand: { id: string }[]; phase: string; envidoBet?: number; envidoChain?: string[]; envidoResolved?: boolean };
 type Player = {
   client: ClientSocket; userId: number; states: View[]; last: () => View;
   resolved: Array<{ accepted: boolean; points: number }>;
@@ -118,6 +118,19 @@ describe.skipIf(!mysqlTestUrl)("Falta Envido pendente da versão anterior: tela 
     expect((await stored(code)).envidoBet).toBe(state.target);
   }
 
+  /** P3-055-05: depois do Envido resolvido, a vista de cada jogador traz o valor concedido (não um recálculo). */
+  async function resolvedBets(code: string, players: Player[]) {
+    const bets: number[] = [];
+    for (const player of players) {
+      player.states.length = 0;
+      const r = await player.client.timeout(10000).emitWithAck("sync_game_state", { roomCode: code });
+      expect(r?.ok, `sync: ${r?.error ?? ""}`).toBe(true);
+      await waitFor(() => player.states.some(s => s.envidoResolved === true), 8000, "o estado com o envido resolvido");
+      bets.push(player.states.filter(s => s.envidoResolved === true).at(-1)!.envidoBet!);
+    }
+    return bets;
+  }
+
   /** Cada jogador sincroniza e recebe a Falta pendente do banco: devolve o valor que o painel mostraria. */
   async function syncedBets(code: string, players: Player[]) {
     const bets: number[] = [];
@@ -164,6 +177,9 @@ describe.skipIf(!mysqlTestUrl)("Falta Envido pendente da versão anterior: tela 
     expect([gained.p1, gained.p2].sort()).toEqual([0, 4]);
     // 8 + 4 fecha a partida (meta 12); 7 + 4 = 11 segue jogando.
     expect(after.phase).toBe(gained.p1 === 4 ? "game_over" : "playing");
+    // P3-055-05: o valor concedido fica guardado e, com a partida seguindo, é o que a vista mostra.
+    expect(after.envidoBet).toBe(4);
+    if (after.phase === "playing") expect(await resolvedBets(code, [by.p1, by.p2])).toEqual([4, 4]);
   });
 
   type Mode = "2v2" | "3v3";
@@ -215,6 +231,9 @@ describe.skipIf(!mysqlTestUrl)("Falta Envido pendente da versão anterior: tela 
       expect([gained.A, gained.B].sort((a, b) => a - b)).toEqual([0, 14]);
       // 10 + 14 fecha a partida (meta 24); 5 + 14 = 19 segue jogando.
       expect(after.phase).toBe(gained.B === 14 ? "game_over" : "playing");
+      // P3-055-05: o valor concedido fica guardado e, com a partida seguindo, é o que a vista mostra.
+      expect(after.envidoBet).toBe(14);
+      if (after.phase === "playing") expect(await resolvedBets(code, players)).toEqual(Array(count).fill(14));
     });
   }
 });
