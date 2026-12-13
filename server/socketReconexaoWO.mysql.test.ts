@@ -16,7 +16,7 @@ import type { AddressInfo } from "node:net";
 import { io as connectClient, type Socket as ClientSocket } from "socket.io-client";
 import mysql from "mysql2/promise";
 import type { Server } from "socket.io";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { activeOnlineGames, users } from "../drizzle/schema";
 import { eq } from "drizzle-orm";
 import * as db from "./db";
@@ -25,7 +25,9 @@ import { mysqlTestUrl } from "./authMysqlTestHarness";
 import { configureRoomLockForTests, withRoomLock } from "./roomLock";
 
 const TAG = `wo-${Date.now()}`.slice(0, 20);
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+// Relógio real guardado: os testes com relógio simulado (P3-053-01) não podem parar a espera dos sockets e do MySQL.
+const realSetTimeout = globalThis.setTimeout;
+const sleep = (ms: number) => new Promise(resolve => realSetTimeout(resolve, ms));
 
 type View = { myRole: "p1" | "p2"; turn: "p1" | "p2"; myHand: { id: string }[]; roomCode: string };
 type Player = { client: ClientSocket; userId: number; userName: string; states: View[]; events: string[]; last: () => View };
@@ -52,7 +54,7 @@ describe.skipIf(!mysqlTestUrl)("reconexão e W.O. no 1×1 (MySQL real, sockets d
     url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   });
 
-  afterEach(() => { configureWalkoverForTests(null); });
+  afterEach(() => { vi.useRealTimers(); configureWalkoverForTests(null); });
 
   afterAll(async () => {
     for (const client of clients) client.close();
@@ -235,5 +237,70 @@ describe.skipIf(!mysqlTestUrl)("reconexão e W.O. no 1×1 (MySQL real, sockets d
     expect(guest.events.indexOf("game_over")).toBeGreaterThanOrEqual(0);
     expect(guest.events.indexOf("game_over")).toBeLessThan(guest.events.indexOf("opponent_disconnected"));
     expect(await status(code)).toBe("finished");
+  });
+  // P3-053-01 (PR #53): o prazo PADRÃO (60 s), sem encurtar por `configureWalkoverForTests`. O relógio do
+  // servidor (setTimeout e Date) é simulado só depois de a partida abrir; sockets e MySQL seguem reais.
+  describe("prazo padrão de 60 s (relógio simulado)", () => {
+    const fakeServerClock = () => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    async function waitFor(check: () => boolean | Promise<boolean>, what: string) {
+      for (let i = 0; i < 160; i += 1) { // até ~8 s reais (o Date pode estar simulado)
+        if (await check()) return;
+        await sleep(50);
+      }
+      throw new Error(`não aconteceu: ${what}`);
+    }
+
+    it("o servidor anuncia 60 000 ms ao adversário que cai", async () => {
+      const { host, guest } = await openMatch();
+      let temp: { gracePeriodMs?: number } | null = null;
+      guest.client.on("opponent_disconnected_temp", (data: { gracePeriodMs?: number }) => { temp = data; });
+      await dropConnection(host);
+      expect(temp).toMatchObject({ gracePeriodMs: 60_000 });
+    });
+
+    it("aos 30 s e aos 59,999 s ainda não há W.O.; aos 60 s o W.O. é gravado e anunciado", async () => {
+      const { code, host, guest } = await openMatch();
+      fakeServerClock();
+      await dropConnection(host);
+      await vi.advanceTimersByTimeAsync(30_000);
+      await sleep(150);
+      expect(await status(code)).toBe("active");
+      expect(guest.events).not.toContain("opponent_disconnected");
+      await vi.advanceTimersByTimeAsync(29_999); // 59,999 s
+      await sleep(150);
+      expect(await status(code)).toBe("active");
+      expect(guest.events).not.toContain("opponent_disconnected");
+      await vi.advanceTimersByTimeAsync(1); // 60,000 s
+      await waitFor(() => guest.events.includes("opponent_disconnected"), "o W.O. aos 60 s");
+      expect(await status(code)).toBe("finished");
+    });
+
+    it("reconexão aos 45 s em partida ativa: aceita, sem W.O., e o prazo cancelado não dispara aos 60 s", async () => {
+      const { code, host, guest } = await openMatch();
+      fakeServerClock();
+      await dropConnection(host);
+      await vi.advanceTimersByTimeAsync(45_000);
+      await sleep(150);
+      const back = await connectAs(host.userId, host.userName);
+      const again = await back.client.timeout(6000).emitWithAck("reconnect_game", {});
+      expect(again).toMatchObject({ success: true, role: host.last().myRole });
+      await vi.advanceTimersByTimeAsync(30_000); // passa dos 60 s da queda
+      await sleep(250);
+      expect(await status(code)).toBe("active");
+      expect(guest.events).not.toContain("opponent_disconnected");
+      expect(guest.events).not.toContain("game_over");
+    });
+
+    it("configureWalkoverForTests(null) devolve o prazo padrão de 60 s", async () => {
+      configureWalkoverForTests({ graceMs: 200, retryMs: 300 });
+      configureWalkoverForTests(null);
+      const { host, guest } = await openMatch();
+      let temp: { gracePeriodMs?: number } | null = null;
+      guest.client.on("opponent_disconnected_temp", (data: { gracePeriodMs?: number }) => { temp = data; });
+      await dropConnection(host);
+      expect(temp).toMatchObject({ gracePeriodMs: 60_000 });
+      await sleep(600); // passa do prazo encurtado de antes: nada acontece
+      expect(guest.events).not.toContain("opponent_disconnected");
+    });
   });
 });
