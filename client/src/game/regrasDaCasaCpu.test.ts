@@ -33,18 +33,29 @@ const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
 type Game = {
   TT_G: Record<string, any>; random: number; ended: string | null; html: Record<string, string>; hist: string[]; closed: string[];
-  run: (code: string) => unknown; flush: () => void; drop: () => void;
+  run: (code: string) => unknown; flush: () => void; drop: () => void; step: () => void;
+  /** O elemento está visível (sem a classe hidden). O painel dos pontos começa escondido, como na página. */
+  visible: (id: string) => boolean;
 };
 
 function game(over: Record<string, unknown> = {}): Game {
   const timers: Array<() => void> = [];
   const html: Record<string, string> = {};
+  // Classes e data-* de cada elemento guardadas por id (cada getElementById devolve o mesmo estado).
+  const classes: Record<string, Set<string>> = { "pts-reveal": new Set(["hidden"]) };
+  const data: Record<string, Record<string, string>> = {};
   const node = (id: string) => ({
-    style: {}, classList: { add() {}, remove() {} },
+    style: {}, dataset: (data[id] ??= {}),
+    classList: {
+      add(c: string) { (classes[id] ??= new Set()).add(c); },
+      remove(c: string) { (classes[id] ??= new Set()).delete(c); },
+      contains(c: string) { return Boolean(classes[id]?.has(c)); },
+    },
     set textContent(v: string) { html[id] = String(v); }, get textContent() { return html[id] ?? ""; },
     set innerHTML(v: string) { html[id] = String(v); }, get innerHTML() { return html[id] ?? ""; },
   });
-  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], closed: [], run: () => undefined, flush: () => {}, drop: () => {} };
+  const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], closed: [], run: () => undefined, flush: () => {}, drop: () => {}, step: () => {},
+    visible: id => !classes[id]?.has("hidden") };
   const noop = () => {};
   const ctx: Record<string, unknown> = {
     document: { getElementById: node },
@@ -71,6 +82,8 @@ function game(over: Record<string, unknown> = {}): Game {
     ...over,
   })}`) as Record<string, any>;
   g.flush = () => { while (timers.length) timers.shift()!(); };
+  // Só o próximo passo agendado (a resposta da IA, sem a revelação que ela agenda).
+  g.step = () => { timers.shift()?.(); };
   // Tira a resposta agendada da IA: o teste responde no lugar dela.
   g.drop = () => { timers.length = 0; };
   return g;
@@ -309,14 +322,16 @@ describe("P3-028-04: negociação completa contra o computador, alternando de ve
     // Você canta e a IA aceita; você ganha.
     const a = game({ envPts: { hu: 31, ai: 27 } });
     a.random = 0.99;
-    a.run("openEnvidoPick()"); press(a, "mep-btns", "humanEnvido('envido')"); a.flush();
+    a.run("openEnvidoPick()"); press(a, "mep-btns", "humanEnvido('envido')"); a.step(); // a IA responde (Quero)
     expect([a.html["pr-hu"], a.html["pr-ai"], a.html["pr-hu-w"], a.html["pr-ai-w"]]).toEqual(["31", "27", "✓ Vencedor!", ""]);
+    a.flush();
     expect(a.TT_G.score).toEqual({ hu: 2, ai: 0 });
     // A IA canta e você aceita; a IA ganha.
     const b = game({ envPts: { hu: 20, ai: 29 } });
     b.random = 0.99;
-    b.run("aiCallEnvido()"); press(b, "me-btns", "resolveEnvido(true)"); b.flush();
+    b.run("aiCallEnvido()"); press(b, "me-btns", "resolveEnvido(true)");
     expect([b.html["pr-hu"], b.html["pr-ai"], b.html["pr-hu-w"], b.html["pr-ai-w"]]).toEqual(["20", "29", "", "✓ Vencedor!"]);
+    b.flush();
     expect(b.TT_G.score).toEqual({ hu: 0, ai: 2 });
     expect(b.hist.some(h => /mostrou|Copas/.test(h))).toBe(false); // as cartas, só no fim da mão
   });
@@ -327,6 +342,68 @@ describe("P3-028-04: negociação completa contra o computador, alternando de ve
     g.run("aiCallEnvido()"); press(g, "me-btns", "resolveEnvido(false)"); g.flush();
     expect(g.html["pr-ai"]).toBeUndefined();
     expect(g.html["pr-hu"]).toBeUndefined();
+  });
+});
+
+describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Quero e não fica para trás", () => {
+  const points = (g: Game) => [g.html["pr-hu"] ?? "", g.html["pr-ai"] ?? "", g.html["pr-hu-w"] ?? "", g.html["pr-ai-w"] ?? ""];
+  // Você canta; a resposta agendada da IA é tirada e o teste responde no lugar dela.
+  const youCall = (g: Game, accept: boolean) => { g.run("humanEnvido('envido')"); g.drop(); g.run(`resolveEnvido(${accept})`); };
+  // A IA canta e você responde pelo painel.
+  const aiCalls = (g: Game, accept: boolean) => { g.run("aiCallEnvido()"); press(g, "me-btns", `resolveEnvido(${accept})`); };
+
+  for (const [who, call] of [["você canta", youCall], ["a IA canta", aiCalls]] as const) {
+    it(`Quero (${who}): o painel abre com os dois pontos, fecha depois da revelação e fica vazio`, () => {
+      const g = game({ envPts: { hu: 24, ai: 30 }, replay: [] });
+      expect(g.visible("pts-reveal")).toBe(false);
+      call(g, true);
+      expect(g.visible("pts-reveal")).toBe(true);
+      expect(points(g)).toEqual(["24", "30", "", "✓ Vencedor!"]);
+      g.flush();
+      expect(g.visible("pts-reveal")).toBe(false);
+      expect(points(g)).toEqual(["", "", "", ""]);
+      expect(g.TT_G.score).toEqual({ hu: 0, ai: g.TT_G.envBet }); // a IA ganha o que foi cantado
+      expect(g.TT_G.envBet).toBeGreaterThan(0);
+      // Nenhuma carta antes do fim da mão: nem no histórico, nem no replay (a prova fica guardada para o fim).
+      expect(g.hist.some(h => /mostrou|Copas|Espadas|Ouros|Bastos/.test(h))).toBe(false);
+      expect((g.TT_G.replay as Array<{ type: string }>).some(e => e.type === "showdown")).toBe(false);
+    });
+
+    it(`Não quero (${who}): o painel não abre e nenhum ponto é escrito`, () => {
+      const g = game({ envPts: { hu: 24, ai: 30 }, replay: [] });
+      call(g, false);
+      expect(g.visible("pts-reveal")).toBe(false);
+      g.flush();
+      expect(g.visible("pts-reveal")).toBe(false);
+      expect(points(g)).toEqual(["", "", "", ""]);
+      expect(g.TT_G.replay).toEqual([]);
+    });
+  }
+
+  it("Envido aceito numa mão e recusado na seguinte: na recusa, nem painel nem os pontos da mão anterior", () => {
+    const g = game({ envPts: { hu: 31, ai: 27 } });
+    aiCalls(g, true); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 2, ai: 0 });
+    // Mão seguinte (o que o deal() troca para o Envido): outra mão, outros pontos, Envido livre de novo.
+    g.run(`Object.assign(TT_G,{handNo:2,_gen:Symbol('mao'),phase:'playing',turn:'hu',handMano:'ai',envChain:[],envBet:0,
+      envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,envPts:{hu:6,ai:33},showdown:[]})`);
+    aiCalls(g, false); g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 2, ai: 1 });
+    expect(g.visible("pts-reveal")).toBe(false);
+    expect(points(g)).toEqual(["", "", "", ""]);
+  });
+
+  it("troca de partida durante a revelação: o painel da partida anterior fecha e esvazia sozinho", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    aiCalls(g, true);
+    expect(g.visible("pts-reveal")).toBe(true);
+    // Antes dos 2,9 s, outra partida começa (TT_G novo): o passo da revelação antiga não vale para ela.
+    g.run(`TT_G=${JSON.stringify({ phase: "playing", turn: "hu", handMano: "hu", target: 12, score: { hu: 0, ai: 0 },
+      envChain: [], envBet: 0, envRes: false, envPts: { hu: 5, ai: 5 }, handNo: 1, table: [], showdown: [] })}`);
+    g.flush();
+    expect(g.visible("pts-reveal")).toBe(false);
+    expect(points(g)).toEqual(["", "", "", ""]);
+    expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 }); // a partida nova não recebe os pontos da antiga
   });
 
   it("envido da IA, envido-envido seu, real da IA e você corre: 4 para a IA", () => {
@@ -547,10 +624,11 @@ describe("regra da casa de 06/12: cartas no fim da mão (só quem prova pontos, 
 
   it("durante a mão aparecem só os pontos dos dois (não as cartas); no fim da mão, as cartas, uma vez", () => {
     const g = game({ aiHand: AI_ENVIDO, pHand: HU_SEM, envPts: { hu: 5, ai: 33 } });
-    g.run("humanEnvido('envido')"); g.flush();
+    g.run("humanEnvido('envido')"); g.step(); // a IA aceita: o painel abre com os pontos
     // Pedido de 13/12: no Quero, os pontos de envido dos dois aparecem (antes a IA ficava com "?").
     expect(g.html["pr-ai"]).toBe("33");
     expect(g.html["pr-hu"]).toBe("5");
+    g.flush();
     expect(g.hist.some(h => /mostrou|Copas/.test(h))).toBe(false);
     // A mão acaba (você corre): agora a IA mostra o envido que ganhou.
     g.run("TT_G.phase='playing';TT_G.turn='hu';humanFold()");

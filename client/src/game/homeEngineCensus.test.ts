@@ -1072,7 +1072,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
-    expect(timerKinds).toEqual({ ArrowFunction: 60, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
+    // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
+    // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
+    expect(timerKinds).toEqual({ ArrowFunction: 61, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
     // sendBracketResult, prêmio da chave no saldo, decisão do Will de 07/12); recebe a função `r`, não texto, e não toca no jogo.
     // O 60º Arrow é a espera da tela de fim online pela mostra das cartas (`setTimeout(() => showOnlineGameOver(...), 200)`, rodada 2 do PR da Flor, P3-FLOR-06); não recebe texto nem toca no jogo.

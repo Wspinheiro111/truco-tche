@@ -369,9 +369,17 @@ function resolveEnvido(accept){
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
     document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
     document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Vencedor!':'';
-    document.getElementById('pts-reveal').classList.remove('hidden');
+    const panel=document.getElementById('pts-reveal');
+    panel.classList.remove('hidden');
+    // P3-51-02: o painel fecha e esvazia sozinho depois da revelação, mesmo que a partida tenha mudado nesse
+    // meio-tempo (o passo protegido abaixo não roda para outra partida). Só fecha o painel desta revelação.
+    const seq=String((Number(panel.dataset.seq)||0)+1);panel.dataset.seq=seq;
+    setTimeout(()=>{
+      if(panel.dataset.seq!==seq)return;
+      panel.classList.add('hidden');
+      for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w'])document.getElementById(id).textContent='';
+    },2900);
     guardedTimeout(()=>{
-      document.getElementById('pts-reveal').classList.add('hidden');
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
       // Falta Envido aceito ganha a partida: o vencedor leva o que falta para fechar.
@@ -1247,7 +1255,8 @@ function florRefusePts(){
 }
 
 // ──── Regra da casa de 06/12: cartas no fim da mão ────
-// Durante a mão nada do que é privado aparece (pontos e cartas da máquina). Quando a mão acaba com vencedor, e no
+// Durante a mão as cartas da máquina não aparecem. A única exceção são os números: no Envido aceito (Quero), o
+// painel mostra os pontos dos dois (pedido de 13/12), sem carta nenhuma; no Não quero, nenhum ponto. Quando a mão acaba com vencedor, e no
 // fim da partida, mostram as cartas que provam os pontos: do envido aceito, só quem ganhou (as que dão os pontos);
 // da flor aceita, ou que valeu direto, todos os que têm flor (as 3). Envido ou flor recusados: ninguém mostra.
 // Mesma regra do motor online (ShowdownEntry e envidoProofCards em shared/gameEngine.ts).
