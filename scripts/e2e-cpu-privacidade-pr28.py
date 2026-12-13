@@ -122,10 +122,20 @@ def scenario_hand_end(browser):
     check("mãos combinadas (máquina 33 de envido)", pts["ai"] == 33, pts)
     check("início da mão: nenhuma carta da máquina de frente", page.evaluate(AI_FACES_VISIBLE, ai) == [], page.evaluate(AI_FACES_VISIBLE, ai))
     # Você canta Envido pelo painel (botões de verdade); a máquina, com 33, quer.
+    # Com 33 a máquina às vezes sobe para Real Envido (Math.random < blefe): fixa o sorteio para ela só querer.
+    page.evaluate("() => { Math.random = () => 0.99; }")
     page.evaluate("() => openEnvidoPick()")
     page.locator("#mep-btns button", has_text="Envido").first.click()
+    # PR #51 (pedido de 13/12): no Quero, o painel mostra os pontos dos dois (só os números, nenhuma carta).
+    page.wait_for_function("() => !document.getElementById('pts-reveal').classList.contains('hidden')", timeout=12_000)
+    panel = page.evaluate("() => ['pr-hu','pr-ai','pr-hu-w','pr-ai-w'].map(id => document.getElementById(id).textContent)")
+    check("durante a revelação do envido aparecem os pontos dos dois", panel[:2] == [str(pts["hu"]), "33"] and panel[3] == "✓ Ganhou", panel)
+    check("durante a revelação do envido: nenhuma carta da máquina de frente", page.evaluate(AI_FACES_VISIBLE, ai) == [], page.evaluate(AI_FACES_VISIBLE, ai))
+    page.wait_for_timeout(700)  # a entrada dos quadros (animação reveal de 0,4 s)
+    shot(page, "envido-pontos-dos-dois")
     page.wait_for_function("() => TT_G.envRes === true && TT_G.phase === 'playing'", timeout=12_000)
-    check("durante a revelação do envido os pontos da máquina não aparecem", page.evaluate("() => document.getElementById('pr-ai').textContent") == "?")
+    check("depois da revelação o painel fecha e fica vazio", page.evaluate(
+        "() => document.getElementById('pts-reveal').classList.contains('hidden') && ['pr-hu','pr-ai'].every(id => document.getElementById(id).textContent === '')"))
     check("envido resolvido: 2 para a máquina", page.evaluate("() => TT_G.score") == {"hu": 0, "ai": 2}, page.evaluate("() => TT_G.score"))
     check("envido ganho, mas a mão não acabou: nada mostrado ainda", page.evaluate(
         "() => { const b = document.getElementById('g2-show'); return !b || b.classList.contains('hidden') || b.dataset.hand !== String(TT_G.handNo); }"))
@@ -201,7 +211,9 @@ def scenario_falta(browser):
     page.evaluate("() => openEnvidoPick()")
     page.locator("#mep-btns button", has_text="Falta").first.click()
     page.wait_for_function("() => TT_G._envResolving === true", timeout=12_000)
-    check("revelação da falta envido: pontos da máquina escondidos", page.evaluate("() => document.getElementById('pr-ai').textContent") == "?")
+    # PR #51 (pedido de 13/12): os pontos dos dois aparecem no Quero; as cartas, só na tela de fim.
+    check("revelação da falta envido: pontos dos dois (33 × 31)", page.evaluate(
+        "() => [document.getElementById('pr-hu').textContent, document.getElementById('pr-ai').textContent]") == ["33", "31"])
     check("antes do fim: nenhuma carta da máquina de frente", page.evaluate(AI_FACES_VISIBLE, ai) == [], page.evaluate(AI_FACES_VISIBLE, ai))
     finish_and_check_modal(page, [("Tu · Envido 33", ["7-Espadas", "6-Espadas"])], "b-falta-envido-fim")
     text = page.evaluate("() => document.getElementById('go-show').textContent")

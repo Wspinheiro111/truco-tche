@@ -28,7 +28,7 @@ const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 const NAMES = [
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
   "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge", "showFlorChallenge",
-  "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido", "aiCallFlor", "aiRespondFlor",
+  "clearPtsReveal", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido", "aiCallFlor", "aiRespondFlor",
   "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "cpuFullHand", "cpuProofCards", "cpuShowdownEntry",
   "cpuCardName", "cpuShowdownReveal", "humanFold", "aiPlay", "humanPlay", "checkRound", "handWinner", "pickCard",
   "cpuReplayPublic", "cpuReplayTable", "saveMatchHistory", "loadLocalHistory", "openReplayFromGO",

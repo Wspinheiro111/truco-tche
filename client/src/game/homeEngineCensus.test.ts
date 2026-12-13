@@ -996,7 +996,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // valem a partida e a tela diz "Vale a partida"). 16 leituras por colchete: as duas a mais são a Falta Envido e a Contra-Flor e o Resto aceitas, que leem o placar
     // do vencedor para fechar a partida (regras da casa).
     // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): uma cópia a mais (9), a do placar no evento "cartas mostradas" do replay.
-    expect(scoreUses).toEqual({ membro: 32, "membro[]": 16, SpreadAssignment: 9 });
+    // 13/12 (PR #51, visual da revelação do Envido): só leitura, para a tela dizer quantos pontos vão para quem e como
+    // fica o placar: duas leituras por campo (placar do Você e da máquina, na linha "Placar: ...") e uma por colchete
+    // (o placar do vencedor, para a Falta Envido mostrar o que falta para fechar). Quem aplica o placar segue sendo o
+    // passo protegido, que não mudou.
+    expect(scoreUses).toEqual({ membro: 34, "membro[]": 17, SpreadAssignment: 9 });
     expect(gameBrackets).toEqual([]);
 
     // O jogo é montado de uma vez, só com campos comuns (sem `get`, `set`, método nem `...`), e o placar nasce 0×0.
@@ -1072,7 +1076,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
     // 75a2c05, e35462a, 7350319 e 5adf813), a volta a `enterTournamentMatch` (`() => enterTournamentMatch(data)`) e o prazo de 4 s da entrada no confronto
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
-    expect(timerKinds).toEqual({ ArrowFunction: 60, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
+    // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
+    // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
+    expect(timerKinds).toEqual({ ArrowFunction: 61, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
     // sendBracketResult, prêmio da chave no saldo, decisão do Will de 07/12); recebe a função `r`, não texto, e não toca no jogo.
     // O 60º Arrow é a espera da tela de fim online pela mostra das cartas (`setTimeout(() => showOnlineGameOver(...), 200)`, rodada 2 do PR da Flor, P3-FLOR-06); não recebe texto nem toca no jogo.

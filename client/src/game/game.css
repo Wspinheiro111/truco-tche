@@ -565,6 +565,10 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .sh-sub{font-size:.7rem;color:var(--txt3);text-align:center;margin:.2rem 0 .7rem;letter-spacing:.03em}
 .sh-stakes{background:var(--surf2);border:1px solid var(--bdr);border-radius:var(--r);padding:.4rem .8rem;font-size:.68rem;color:var(--txt2);margin-bottom:.85rem;text-align:center;font-weight:500}
 .sh-stakes strong{color:var(--gold-d);font-size:.88rem}
+/* P2-51-04: no aviso do resultado do Envido online, os números dos dois (os <strong>) usavam o dourado de cima
+   (#8b6508: 4,46:1 no claro e 3,42:1 no escuro sobre o fundo --surf2). Só neste aviso passam a usar a cor de texto do
+   tema; as outras caixas .sh-stakes (pedido de Envido, Flor...) não mudam. */
+#m-online-envido-result .sh-stakes strong{color:var(--txt)}
 .sh-my-pts{background:var(--blue-bg);border:1px solid var(--blue-bdr);border-radius:var(--r);padding:.35rem .8rem;font-size:.68rem;color:var(--blue);margin-bottom:.75rem;text-align:center;font-weight:600}
 .mbtns{display:flex;flex-direction:column;gap:.42rem}
 .mb{width:100%;padding:.68rem;border-radius:var(--r);border:none;cursor:pointer;font-family:inherit;font-size:.83rem;font-weight:700;transition:all .14s;letter-spacing:.03em;position:relative}
@@ -590,13 +594,30 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 /* Points reveal */
 .pts-reveal{position:fixed;inset:0;background:rgba(26,18,8,.68);backdrop-filter:blur(12px);display:flex;align-items:center;justify-content:center;z-index:400;animation:fadeIn .2s}
 .pts-reveal.hidden{display:none}
-.pts-pair{display:flex;gap:.9rem}
-.pts-box{background:var(--surf);border-radius:var(--r2);padding:1rem 1.4rem;border:2px solid var(--bdr);text-align:center;box-shadow:var(--sh3);animation:reveal .4s cubic-bezier(.34,1.4,.64,1)}
-.pts-box.hu{border-color:var(--blue)}.pts-box.ai{border-color:var(--green)}
-.pts-lbl{font-size:.56rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.28rem}
-.pts-box.hu .pts-lbl{color:var(--blue)}.pts-box.ai .pts-lbl{color:var(--green)}
-.pts-val{font-size:3.2rem;font-weight:900;line-height:1;font-family:Georgia,serif}
-.pts-win{font-size:.65rem;font-weight:700;margin-top:.22rem;color:var(--gold-d)}
+/* Visual de 13/12 (usuários não entendiam quem ganhou ou perdeu o Envido): um cartão com a manchete do resultado
+   (verde "ganhou", vermelho "perdeu"), os pontos dos dois com Ganhou/Perdeu, quantos pontos vão para quem e o placar.
+   Todo texto usa a cor do tema (--txt) sobre fundos claros no tema claro e escuros no escuro (P2-51-03: contraste
+   ≥ 4,5:1 nos dois temas); o que separa quem ganhou de quem perdeu é o fundo, a borda, o tamanho e o sinal ✓/✗,
+   nunca só a cor do texto. */
+.pts-card{background:var(--surf);color:var(--txt);border:2px solid var(--bdr2);border-radius:var(--r3);padding:1rem 1.1rem 1.05rem;width:min(92vw,25rem);text-align:center;box-shadow:var(--sh3);animation:reveal .4s cubic-bezier(.34,1.4,.64,1)}
+.pts-head{display:inline-block;max-width:100%;font-family:Georgia,serif;font-style:italic;font-weight:900;font-size:1.3rem;line-height:1.2;color:var(--txt);background:var(--surf2);border:2px solid var(--bdr);border-radius:999px;padding:.35rem .95rem;margin-bottom:.85rem}
+.pts-head.win{background:var(--green-bg);border-color:var(--green-bdr)}
+.pts-head.lose{background:var(--red-bg);border-color:var(--red-bdr)}
+.pts-pair{display:flex;gap:.8rem;align-items:stretch}
+.pts-box{flex:1 1 0;min-width:0;background:var(--surf2);border-radius:var(--r2);padding:.85rem .5rem .75rem;border:2px solid var(--bdr);text-align:center;color:var(--txt)}
+.pts-box.win{background:var(--gold-bg);border-color:var(--gold);box-shadow:0 0 0 3px var(--gold-bdr);transform:scale(1.04)}
+.pts-box.lose{border-style:dashed}
+.pts-lbl{font-size:.56rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.28rem;color:var(--txt);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* P2-51-03: os números do painel herdavam o creme da mesa (#f5efe0 sobre o branco do quadro, 1,15:1). Agora usam a
+   cor de texto do tema, a mesma do fundo do quadro (--surf): escura no claro e creme no escuro. */
+.pts-val{font-size:3.2rem;font-weight:900;line-height:1;font-family:Georgia,serif;color:var(--txt)}
+.pts-win{display:inline-block;font-size:.68rem;font-weight:800;margin-top:.4rem;padding:.12rem .55rem;border-radius:999px;color:var(--txt);border:1.5px solid var(--bdr)}
+.pts-box.win .pts-win{background:var(--green-bg);border-color:var(--green-bdr)}
+.pts-box.lose .pts-win{background:var(--red-bg);border-color:var(--red-bdr)}
+.pts-sub{font-size:1rem;font-weight:800;color:var(--txt);margin-top:.85rem}
+.pts-tab{font-size:.78rem;font-weight:600;color:var(--txt);margin-top:.25rem}
+.pts-note{font-size:.7rem;font-weight:600;color:var(--txt);margin-top:.3rem}
+.pts-note:empty,.pts-sub:empty,.pts-tab:empty,.pts-head:empty,.pts-win:empty{display:none}
 
 /* Game over */
 @keyframes confettiFall{
