@@ -139,7 +139,8 @@ describe("Game Engine", () => {
     const winner = player === "p1" ? "p2" : "p1";
     const result = fold(dealt, player);
     expect(result.handWinner).toBe(winner);
-    expect(result.state.score[winner]).toBe(1);
+    // Antes da primeira carta a chance de Envido ainda está aberta: correr custa 2.
+    expect(result.state.score[winner]).toBe(2);
   });
 
   it("getPlayerView hides opponent cards", () => {

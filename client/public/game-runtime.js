@@ -1906,6 +1906,13 @@ function trucoAnswerOpen(){
 function hideTrucoCall(){
   const el=document.getElementById('g2-call');if(el){el.classList.add('hidden');el.innerHTML='';}
 }
+// Correr: o último Truco aceito é o piso; com a chance de Envido aberta (ninguém jogou carta, Envido não resolvido)
+// vale 2, e o maior dos dois manda (regra do Will, 2026-12-13). Espelha foldPoints do motor.
+function machineFoldPoints(){
+  const byTruco=TT_TP[TT_G.truLvl]||1;
+  const open=TT_G.phase==='playing'&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
+  return open?Math.max(byTruco,2):byTruco;
+}
 function renderSideBtns(){
   const sa=document.getElementById('sbtns');sa.innerHTML='';
   if(trucoAnswerOpen()){
@@ -1937,7 +1944,7 @@ function renderSideBtns(){
   // Flor: só aparece pra quem tem flor e enquanto não foi chamada
   if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
   // Correr na jogada entrega o que a mão já vale: 1, ou o último Truco aceito (Truco 2, Retruco 3, Vale Quatro 4).
-  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+(TT_TP[TT_G.truLvl]||1)));
+  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+machineFoldPoints()));
   sa.innerHTML=btns.join('');
 }
 function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderWonTricks();renderGameInfo();renderSideBtns();}
@@ -2025,7 +2032,7 @@ function humanFlor(action){
 function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
-  const pts=TT_TP[TT_G.truLvl]||1;
+  const pts=machineFoldPoints();
   if(!confirm('Correr da mão? '+aiName()+' leva '+pts+(pts>1?' pontos.':' ponto.')))return;
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
@@ -10286,7 +10293,7 @@ function renderOnlineGame(state) {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'sb sb-fold';
       // Correr na jogada entrega o que a mão já vale (foldPoints no motor): 1, ou o último Truco aceito.
-      setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (TT_TP[state.trucoLevel || 1] || 1));
+      setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (state.foldPoints || TT_TP[state.trucoLevel || 1] || 1));
       foldBtn.onclick = () => sio.emit('fold_hand', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();

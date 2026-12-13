@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
-  createGameState, dealHand, playCard, callTruco, acceptTruco, raiseTruco, refuseTruco, fold, foldPoints,
+  createGameState, dealHand, playCard, callTruco, acceptTruco, raiseTruco, refuseTruco, fold, foldPoints, envidoChanceOpen,
   type GameState, type Player,
 } from "./gameEngine";
 
@@ -19,14 +19,16 @@ function trucoAceito(): { state: GameState; caller: Player } {
 }
 
 describe("correr respeita o Truco já aceito", () => {
-  it("sem Truco, correr vale 1", () => {
-    const s = hand();
+  it("sem Truco e com a chance de Envido já fechada, correr vale 1", () => {
+    const s0 = hand();
+    const s = playCard(s0, s0.turn, s0.hands[s0.turn][0].id).state;
     expect(foldPoints(s)).toBe(1);
     expect(fold(s, s.turn).state.score[other(s.turn)]).toBe(1);
   });
 
-  it("Truco pedido e ainda sem resposta: correr vale 1 (igual a recusar)", () => {
-    const s = hand();
+  it("Truco pedido e ainda sem resposta, chance de Envido fechada: correr vale 1 (igual a recusar)", () => {
+    const s0 = hand();
+    const s = playCard(s0, s0.turn, s0.hands[s0.turn][0].id).state;
     const pedido = callTruco(s, s.turn);
     const folder = pedido.turn;
     expect(fold(pedido, folder).state.score[other(folder)]).toBe(1);
@@ -101,7 +103,7 @@ describe("rótulo do Correr no online", () => {
   it("o botão Correr da jogada mostra o que a mão já vale, não um 1 fixo", async () => {
     const { readFileSync } = await import("node:fs");
     const runtime = readFileSync("client/public/game-runtime.js", "utf8");
-    expect(runtime).toContain("setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (TT_TP[state.trucoLevel || 1] || 1));");
+    expect(runtime).toContain("setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (state.foldPoints || TT_TP[state.trucoLevel || 1] || 1));");
     expect(runtime).not.toContain("setOnlineBtnLabel(foldBtn, 'Correr', 'perde 1');");
   });
 });
@@ -211,5 +213,58 @@ describe("texto do treinador (P3-49-02)", () => {
     const line = runtime.split("\n").find(l => l.includes("ai_fold_truco:"))!;
     expect(line).not.toContain("ceder 1 ponto");
     expect(line).toContain("2 no Retruco, 3 no Vale Quatro");
+  });
+});
+
+// ── Chance de Envido (Will, 2026-12-13) ──
+// A é o mão e não jogou ainda e B corre: B perde 2. Se A joga sem pedir nada e B corre: 1.
+describe("correr com a chance de Envido aberta", () => {
+  it("o mão não jogou ainda: correr vale 2 (de quem corre, seja qual for)", () => {
+    const s = hand();
+    expect(envidoChanceOpen(s)).toBe(true);
+    expect(foldPoints(s)).toBe(2);
+    const b = other(s.turn);
+    expect(fold(s, b).state.score[s.turn]).toBe(2); // B (pé) corre antes de o mão jogar
+    expect(fold(s, s.turn).state.score[b]).toBe(2); // o mão corre antes de jogar (vice-versa)
+  });
+
+  it("o mão joga sem pedir nada e o outro corre: vale 1", () => {
+    const s0 = hand();
+    const a = s0.turn;
+    const s = playCard(s0, a, s0.hands[a][0].id).state;
+    expect(envidoChanceOpen(s)).toBe(false);
+    expect(fold(s, other(a)).state.score[a]).toBe(1);
+  });
+
+  it("Envido já resolvido: a chance passou, correr vale 1", () => {
+    const s = { ...hand(), envidoResolved: true };
+    expect(envidoChanceOpen(s)).toBe(false);
+    expect(foldPoints(s)).toBe(1);
+  });
+
+  it("não soma com o Truco: Truco aceito antes da primeira carta continua 2; Retruco aceito, 3", () => {
+    const { state } = trucoAceito();
+    expect(envidoChanceOpen(state)).toBe(true);
+    expect(foldPoints(state)).toBe(2);
+    const s = hand();
+    const caller = s.turn;
+    const aceito = acceptTruco(raiseTruco(callTruco(s, caller), other(caller)), caller);
+    expect(foldPoints(aceito)).toBe(3);
+  });
+
+  it("Truco pedido antes da primeira carta: correr vale 2, recusar continua 1", () => {
+    const s = hand();
+    const pedido = callTruco(s, s.turn);
+    const folder = pedido.turn;
+    expect(fold(pedido, folder).state.score[other(folder)]).toBe(2);
+    expect(refuseTruco(pedido, folder).state.score[other(folder)]).toBe(1);
+  });
+
+  it("a vista do jogador traz o que o Correr custa agora (foldPoints)", async () => {
+    const { getPlayerView } = await import("./gameEngine");
+    const s0 = hand();
+    expect((getPlayerView(s0, "p1") as { foldPoints?: number }).foldPoints).toBe(2);
+    const s = playCard(s0, s0.turn, s0.hands[s0.turn][0].id).state;
+    expect((getPlayerView(s, "p1") as { foldPoints?: number }).foldPoints).toBe(1);
   });
 });

@@ -302,7 +302,7 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
 });
 
 describe("defeito 3 (proteção): temporizadores de mãos e partidas anteriores", () => {
-  const TRUCO = ["refuseTruco", "humanFold", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen"];
+  const TRUCO = ["refuseTruco", "humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen"];
   const trucoWorld = () => {
     const dealt: number[] = [];
     const world = loadWorld(TRUCO, {
@@ -421,9 +421,9 @@ describe("auditoria rodada 2: Flor idempotente e temporizadores internos da IA",
 });
 
 describe("auditoria rodada 3: desistência única e Envido depois do fim", () => {
-  const FOLD_NAMES = ["humanFold", "guardedTimeout", "markAction", "stepPending"];
+  const FOLD_NAMES = ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending"];
   const foldWorld = (extra: Record<string, unknown> = {}) => loadWorld(FOLD_NAMES, {
-    TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+    TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, pfirst: { ai: true, hu: false }, _gen: Symbol("mao") }),
     TT_P: player(), TT_TP: TRUCO_POINTS, confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
     aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", endGame: () => {}, deal: () => { deals.push(1); },
     ...extra,
@@ -435,7 +435,7 @@ describe("auditoria rodada 3: desistência única e Envido depois do fim", () =>
     deals.length = 0;
     const confirms: string[] = [];
     const w = foldWorld({
-      TT_G: hand({ phase: "playing", turn: "hu", truLvl, score: { hu: 4, ai: 4 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+      TT_G: hand({ phase: "playing", turn: "hu", truLvl, score: { hu: 4, ai: 4 }, target: 12, handNo: 1, pfirst: { ai: true, hu: false }, _gen: Symbol("mao") }),
       confirm: (text: string) => { confirms.push(text); return true; },
     });
     w.humanFold();
@@ -447,7 +447,7 @@ describe("auditoria rodada 3: desistência única e Envido depois do fim", () =>
     deals.length = 0;
     const ends: string[] = [];
     const w = foldWorld({
-      TT_G: hand({ phase: "playing", turn: "hu", truLvl: 3, score: { hu: 4, ai: 10 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+      TT_G: hand({ phase: "playing", turn: "hu", truLvl: 3, score: { hu: 4, ai: 10 }, target: 12, handNo: 1, pfirst: { ai: true, hu: false }, _gen: Symbol("mao") }),
       endGame: (who: string) => { ends.push(who); },
     });
     w.humanFold(); w.humanFold();
@@ -489,7 +489,7 @@ const ENGINE = [
   "deal", "humanPlay", "aiPlay", "checkRound", "handWinner", "aiTurn", "pickCard", "aiAdaptiveAggression",
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
-  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold", "machineFoldPoints",
   "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor",
@@ -754,7 +754,7 @@ describe("auditoria rodada 3: partidas inteiras com entradas repetidas e fora de
 // ─────────────────────────────────────────────────────────────────────────────────────────────
 describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)", () => {
   const base = (extra: Record<string, unknown> = {}) => hand({ char: gauchao(), phase: "playing", turn: "hu", envChain: [], envBet: 0,
-    envChal: null, lastEnvChal: null, score: { hu: 4, ai: 4 }, handNo: 3, pHand: [card("h1", 5)], aiHand: [card("a1", 1)], _gen: Symbol("mao"), ...extra });
+    envChal: null, lastEnvChal: null, score: { hu: 4, ai: 4 }, handNo: 3, pfirst: { ai: true, hu: false }, pHand: [card("h1", 5)], aiHand: [card("a1", 1)], _gen: Symbol("mao"), ...extra });
   /** Tudo o que o jogador e a máquina poderiam disparar de novo depois de a mão estar decidida. */
   const everythingAgain = (w: any) => {
     w.humanFold(); w.refuseTruco(); w.acceptTruco(); w.resolveEnvido(false); w.resolveEnvido(true);
@@ -903,5 +903,35 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
     w.aiRespondFlor(); w.aiRespondFlor(); w.resolveFlor(false);
     expect(w.TT_G.score.hu).toBe(7);
     expect(w.TT_G.score.ai).toBe(4);
+  });
+});
+
+describe("correr contra a máquina e a chance de Envido (Will, 2026-12-13)", () => {
+  const world = (pfirst: { ai: boolean; hu: boolean }, extra: Record<string, unknown> = {}) => loadWorld(
+    ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending"], {
+      TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, envChain: [], pfirst, _gen: Symbol("mao"), ...extra }),
+      TT_P: player(), TT_TP: TRUCO_POINTS, confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
+      aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", endGame: () => {}, deal: () => {},
+    });
+
+  it("ninguém jogou ainda: correr custa 2", () => {
+    const w = world({ ai: false, hu: false });
+    expect(w.machineFoldPoints()).toBe(2);
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+  });
+  it("a máquina (mão) jogou sem pedir Envido: correr custa 1", () => {
+    const w = world({ ai: true, hu: false });
+    expect(w.machineFoldPoints()).toBe(1);
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
+  });
+  it("Envido já resolvido: a chance passou, correr custa 1", () => {
+    const w = world({ ai: false, hu: false }, { envRes: true, envChain: ["envido"] });
+    expect(w.machineFoldPoints()).toBe(1);
+  });
+  it("não soma com o Truco aceito: Truco aceito antes da primeira carta continua 2, Retruco aceito 3", () => {
+    expect(world({ ai: false, hu: false }, { truLvl: 2 }).machineFoldPoints()).toBe(2);
+    expect(world({ ai: false, hu: false }, { truLvl: 3 }).machineFoldPoints()).toBe(3);
   });
 });

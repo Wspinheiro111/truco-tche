@@ -118,7 +118,7 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
 
   const T: Step = ["p1", "call_truco"];
   const CASES: { name: string; steps: Step[]; folder: Role; winner: Role; pts: number }[] = [
-    { name: "Truco pedido", steps: [T], folder: "p2", winner: "p1", pts: 1 },
+    { name: "Truco pedido (chance de Envido aberta)", steps: [T], folder: "p2", winner: "p1", pts: 2 },
     { name: "Truco aceito", steps: [T, ["p2", "accept_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco pedido", steps: [T, ["p2", "raise_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco aceito", steps: [T, ["p2", "raise_truco"], ["p1", "accept_truco"]], folder: "p2", winner: "p1", pts: 3 },
@@ -144,7 +144,7 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
   // Tempo esgotado: a última ação do caso nasce com a vez quase vencida (o prazo real é de 30 s). O jogador da vez
   // é quem "corre" pelo tempo; o servidor usa o mesmo fold() do motor.
   const TIMEOUT_CASES: { name: string; steps: Step[]; timedOut: Role; winner: Role; pts: number }[] = [
-    { name: "Truco pedido", steps: [T], timedOut: "p2", winner: "p1", pts: 1 },
+    { name: "Truco pedido (chance de Envido aberta)", steps: [T], timedOut: "p2", winner: "p1", pts: 2 },
     { name: "Truco aceito", steps: [T, ["p2", "accept_truco"]], timedOut: "p1", winner: "p2", pts: 2 },
     { name: "Retruco pedido", steps: [T, ["p2", "raise_truco"]], timedOut: "p1", winner: "p2", pts: 2 },
     // Aceito o Retruco, a vez volta a quem jogava antes do Truco (p1).
