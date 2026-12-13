@@ -712,7 +712,7 @@ export function acceptEnvido(
 
   if (newScore[winner] >= state.target) {
     return {
-      state: { ...state, score: newScore, envidoResolved: true, envidoWinner: winner, showdown, phase: 'game_over', winner, turnStartedAt: Date.now() },
+      state: { ...state, score: newScore, envidoBet: actualBet, envidoResolved: true, envidoWinner: winner, showdown, phase: 'game_over', winner, turnStartedAt: Date.now() },
       envidoWinner: winner,
       points: actualBet,
       gameWinner: winner,
@@ -723,6 +723,8 @@ export function acceptEnvido(
     state: {
       ...state,
       score: newScore,
+      // P3-055-05: o valor aceito fica guardado; depois de resolvido, a vista mostra esse valor, não um recálculo.
+      envidoBet: actualBet,
       envidoResolved: true,
       envidoWinner: winner,
       showdown,
@@ -1022,8 +1024,9 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     trucoCaller: state.trucoCaller,
     lastTrucoCaller: state.lastTrucoCaller,
     envidoChain: state.envidoChain,
-    // O valor que o painel mostra é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01).
-    envidoBet: envidoStake(state.envidoChain, state.envidoBet, state.score.p1, state.score.p2, state.target),
+    // O valor que o painel mostra é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01). Só enquanto a
+    // negociação está pendente: depois de resolvido, vale o que ficou guardado no aceite (P3-055-05).
+    envidoBet: state.envidoResolved ? state.envidoBet : envidoStake(state.envidoChain, state.envidoBet, state.score.p1, state.score.p2, state.target),
     envidoCaller: state.envidoCaller,
     envidoResolved: state.envidoResolved,
     // Regra da casa (privacidade): os pontos de envido/flor só aparecem com a mão encerrada e vencedor

@@ -320,7 +320,8 @@ export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   const points = envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
   // Só quem ganhou mostra as cartas: o jogador da equipe vencedora com os pontos que valeram.
   const shown = bestPlayerOf(state, winner)!;
-  const result = scoreTeam(state, winner, points, { envidoResolved: true, showdown: [showdownOf(state, shown, "envido")], phase: "playing", turn: state.handMano });
+  // P3-055-05: o valor aceito fica guardado; depois de resolvido, a vista mostra esse valor, não um recálculo.
+  const result = scoreTeam(state, winner, points, { envidoBet: points, envidoResolved: true, showdown: [showdownOf(state, shown, "envido")], phase: "playing", turn: state.handMano });
   return { ...result, envidoWinner: winner, points };
 }
 
@@ -416,8 +417,9 @@ export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   const showdown = handIsOver(state) ? (state.showdown ?? []) : [];
   const shown = new Set(showdown.map(entry => entry.player));
   const envidoPoints = Object.fromEntries(state.playerOrder.map(slot => [slot, shown.has(slot) || slot === player ? state.envidoPoints[slot] : 0])) as Record<TeamPlayer, number>;
-  // O valor do envido na tela é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01).
-  const envidoBet = envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
+  // O valor do envido na tela é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01). Só enquanto a
+  // negociação está pendente: depois de resolvido, vale o que ficou guardado no aceite (P3-055-05).
+  const envidoBet = state.envidoResolved ? state.envidoBet : envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
   return { ...visible, envidoBet, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam, canFlorAnswer: canTeamFlorAnswer(state, player) };
 }
 
