@@ -39,8 +39,8 @@ describe("Baralho 2: arquivos e manifesto", () => {
     expect(bad).toEqual([]);
   });
 
-  it("o Baralho 1 continua apontando para /cartas e é o padrão", () => {
-    expect(DEFAULT_CARD_DECK).toBe("1");
+  it("o Baralho 1 continua apontando para /cartas; o padrão é o Baralho 2", () => {
+    expect(DEFAULT_CARD_DECK).toBe("2");
     expect(CARD_DECK_IDS).toEqual(["1", "2"]);
     expect(CARD_DECKS["1"]).toBe(CARD_URLS);
     expect(SUITS.every((s) => RANKS.every((r) => CARD_URLS[s][r] === `/cartas/${s.toLowerCase()}-${r}.jpg`))).toBe(true);
@@ -214,14 +214,14 @@ function load(cfg: Record<string, unknown> = {}, opts: { storageFails?: boolean 
 describe("Baralho 2: qual baralho vale", () => {
   const url = (h: Harness) => h.card("Espadas", 1).img.getAttribute("src");
 
-  it("sem escolha guardada usa o Baralho 1", () => {
-    expect(url(load({}))).toBe("/cartas/espadas-1.jpg");
+  it("sem escolha guardada usa o Baralho 2 (padrão)", () => {
+    expect(url(load({}))).toBe("/cartas2/espadas-1.jpg");
   });
 
-  it("com deck '2' usa o Baralho 2; qualquer outro valor cai no Baralho 1", () => {
-    expect(url(load({ deck: "2" }))).toBe("/cartas2/espadas-1.jpg");
-    for (const bad of ["1", "3", 2, null, undefined, "", "<img>", {}, ["2"]]) {
-      expect(url(load({ deck: bad })), JSON.stringify(bad)).toBe("/cartas/espadas-1.jpg");
+  it("só o deck '1' escolhido usa o Baralho 1; qualquer outro valor cai no padrão (Baralho 2)", () => {
+    expect(url(load({ deck: "1" }))).toBe("/cartas/espadas-1.jpg");
+    for (const bad of ["2", "3", 1, 2, null, undefined, "", "<img>", {}, ["1"]]) {
+      expect(url(load({ deck: bad })), JSON.stringify(bad)).toBe("/cartas2/espadas-1.jpg");
     }
   });
 });
@@ -302,10 +302,10 @@ describe("P2-050-02: a troca só mexe nas imagens que são cartas do jogo", () =
     h.run("renderReplayFrame(0)");
     const replay = () => h.doc.all().filter((e) => e.tag === "IMG" && e.parentElement?.className === "replay-mini-card");
     expect(replay().map((i) => [i.getAttribute("src"), i.hasAttribute("data-card-art")])).toEqual([
-      ["/cartas/copas-3.jpg", true], ["/cartas/bastos-1.jpg", true],
+      ["/cartas2/copas-3.jpg", true], ["/cartas2/bastos-1.jpg", true],
     ]);
-    h.run("setDeck('2')");
-    expect(replay().map((i) => i.getAttribute("src"))).toEqual(["/cartas2/copas-3.jpg", "/cartas2/bastos-1.jpg"]);
+    h.run("setDeck('1')");
+    expect(replay().map((i) => i.getAttribute("src"))).toEqual(["/cartas/copas-3.jpg", "/cartas/bastos-1.jpg"]);
   });
 
   it("toda carta desenhada com cimg passa pela marcação (mão, mesa, histórico, online e replay)", () => {
@@ -464,8 +464,8 @@ describe("Baralho 2: Ajustes", () => {
     expect(picker).not.toContain("data-card-art");
   });
 
-  it("a escolha é lida ao abrir os Ajustes e o padrão salvo é o Baralho 1", () => {
-    expect(runtime).toContain("deck:'1'}");
+  it("a escolha é lida ao abrir os Ajustes e o padrão salvo é o Baralho 2", () => {
+    expect(runtime).toContain("deck:'2'}");
     expect(runtime).toMatch(/set\('cfg-voice',CFG\.voice\|\|false\);\s*renderDeckPicker\(\);/);
   });
 });
