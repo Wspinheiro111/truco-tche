@@ -1,0 +1,84 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ❯ client/src/game/motorDefeitos.test.ts (50 tests | 3 failed | 46 skipped) 21ms
+   × auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 2 aceito entrega 2 ponto(s) 12ms
+     → expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 6 }
+   × auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 3 aceito entrega 3 ponto(s) 3ms
+     → expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 7 }
+   × auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 4 aceito entrega 4 ponto(s) 1ms
+     → expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 8 }
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 3 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/motorDefeitos.test.ts > auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 2 aceito entrega 2 ponto(s)
+AssertionError: expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 6 }
+
+- Expected
++ Received
+
+  Object {
+-   "ai": 6,
++   "ai": 5,
+    "hu": 4,
+  }
+
+ ❯ client/src/game/motorDefeitos.test.ts:442:26
+    440|     });
+    441|     w.humanFold();
+    442|     expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 + pts });
+       |                          ^
+    443|     expect(confirms[0]).toContain(`leva ${pts} ponto`);
+    444|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/3]⎯
+
+ FAIL  client/src/game/motorDefeitos.test.ts > auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 3 aceito entrega 3 ponto(s)
+AssertionError: expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 7 }
+
+- Expected
++ Received
+
+  Object {
+-   "ai": 7,
++   "ai": 5,
+    "hu": 4,
+  }
+
+ ❯ client/src/game/motorDefeitos.test.ts:442:26
+    440|     });
+    441|     w.humanFold();
+    442|     expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 + pts });
+       |                          ^
+    443|     expect(confirms[0]).toContain(`leva ${pts} ponto`);
+    444|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/3]⎯
+
+ FAIL  client/src/game/motorDefeitos.test.ts > auditoria rodada 3: desistência única e Envido depois do fim > correr na jogada com o nível 4 aceito entrega 4 ponto(s)
+AssertionError: expected { hu: 4, ai: 5 } to deeply equal { hu: 4, ai: 8 }
+
+- Expected
++ Received
+
+  Object {
+-   "ai": 8,
++   "ai": 5,
+    "hu": 4,
+  }
+
+ ❯ client/src/game/motorDefeitos.test.ts:442:26
+    440|     });
+    441|     w.humanFold();
+    442|     expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 + pts });
+       |                          ^
+    443|     expect(confirms[0]).toContain(`leva ${pts} ponto`);
+    444|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/3]⎯
+
+ Test Files  1 failed (1)
+      Tests  3 failed | 1 passed | 46 skipped (50)
+   Start at  03:27:48
+   Duration  346ms (transform 112ms, setup 0ms, collect 121ms, tests 21ms, environment 0ms, prepare 43ms)
+

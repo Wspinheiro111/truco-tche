@@ -1,0 +1,36 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ❯ client/src/game/motorDefeitos.test.ts (51 tests | 1 failed | 50 skipped) 15ms
+   × auditoria rodada 3: desistência única e Envido depois do fim > correr com o Retruco aceito perto da meta fecha a partida uma vez, na meta, sem nova mão nem segunda soma 14ms
+     → expected { hu: 4, ai: 11 } to deeply equal { hu: 4, ai: 12 }
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  client/src/game/motorDefeitos.test.ts > auditoria rodada 3: desistência única e Envido depois do fim > correr com o Retruco aceito perto da meta fecha a partida uma vez, na meta, sem nova mão nem segunda soma
+AssertionError: expected { hu: 4, ai: 11 } to deeply equal { hu: 4, ai: 12 }
+
+- Expected
++ Received
+
+  Object {
+-   "ai": 12,
++   "ai": 11,
+    "hu": 4,
+  }
+
+ ❯ client/src/game/motorDefeitos.test.ts:455:26
+    453|     w.humanFold(); w.humanFold();
+    454|     w.clock.advance(5_000);
+    455|     expect(w.TT_G.score).toEqual({ hu: 4, ai: 12 });
+       |                          ^
+    456|     expect(ends).toEqual(["ai"]);
+    457|     expect(deals).toHaveLength(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+ Test Files  1 failed (1)
+      Tests  1 failed | 50 skipped (51)
+   Start at  05:00:42
+   Duration  410ms (transform 148ms, setup 0ms, collect 159ms, tests 15ms, environment 0ms, prepare 51ms)
+

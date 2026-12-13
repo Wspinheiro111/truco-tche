@@ -58,3 +58,25 @@ export const CARD_URLS: Record<CardSuit, Record<number, string>> = Object.fromEn
 ) as Record<CardSuit, Record<number, string>>;
 
 export default CARD_URLS;
+
+// Baralho 2 (opcional, escolhido em Ajustes): só outra arte para as mesmas 40 cartas, servida de
+// client/public/cartas2. O Baralho 1 (acima) segue intacto e é o padrão. Naipes, números e regras
+// não mudam: a troca é só de imagem.
+export type CardDeckId = "1" | "2";
+export const DEFAULT_CARD_DECK: CardDeckId = "1";
+export const CARD_DECK_IDS: CardDeckId[] = ["1", "2"];
+
+const DECK2_RANKS = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];
+const DECK2_SUITS: Array<[CardSuit, string]> = [["Ouros", "ouros"], ["Bastos", "bastos"], ["Espadas", "espadas"], ["Copas", "copas"]];
+
+export const CARD_URLS_DECK2: Record<CardSuit, Record<number, string>> = Object.fromEntries(
+  DECK2_SUITS.map(([suit, slug]) => [suit, Object.fromEntries(DECK2_RANKS.map((rank) => {
+    const path = `/cartas2/${slug}-${rank}.jpg`;
+    return [rank, typeof window === "undefined" ? path : new URL(path, window.location.origin).href];
+  }))])
+) as Record<CardSuit, Record<number, string>>;
+
+export const CARD_DECKS: Record<CardDeckId, Record<CardSuit, Record<number, string>>> = {
+  "1": CARD_URLS,
+  "2": CARD_URLS_DECK2
+};

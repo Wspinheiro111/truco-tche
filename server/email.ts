@@ -17,7 +17,7 @@
 
 const RESEND_ENDPOINT = 'https://api.resend.com/emails';
 const SEND_TIMEOUT_MS = 10_000;
-export const DEFAULT_PUBLIC_APP_URL = 'https://novotrucotche.manus.space';
+export const DEFAULT_PUBLIC_APP_URL = 'https://www.trucomeugalo.com.br';
 
 export type EmailMessage = {
   to: string;

@@ -66,7 +66,7 @@ function game(over: Record<string, unknown> = {}): Game {
   const ctx: Record<string, unknown> = {
     document: { getElementById: node },
     SFX: new Proxy({}, { get: () => noop }),
-    TT_P: { advStats: null }, _coachMode: false, CFG: {},
+    TT_P: { advStats: null }, TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 }, _coachMode: false, CFG: {},
     trackStat: noop, addHist: (msg: string) => { g.hist.push(String(msg)); }, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },

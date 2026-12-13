@@ -700,7 +700,7 @@ describe("última partida", () => {
     }
     // O jogo só fecha quando alguém chega à meta e o recuo (correr da mão) nunca passa dela.
     expect(game).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
-    expect(game).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);");
+    expect(game).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);");
     expect(game).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
     expect(game).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
     expect(game).toContain("if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}");
@@ -726,7 +726,7 @@ describe("última partida", () => {
           "TT_G.score[winner]+=TT_G.envBet", // envido aceito
           "TT_G.score[winner]+=pts", // envido recusado
           "TT_G.score[hw]+=pts", // ganhou a mão
-          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1)", // correr da mão (nunca passa da meta)
+          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts)", // correr da mão: o último Truco aceito (nunca passa da meta)
           "TT_G.score[winner]+=pts", // truco recusado
           "TT_G.score[winner]+=TT_G.flBet", // flor aceita
           "TT_G.score[winner]+=pts", // flor recusada
@@ -973,7 +973,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
-    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 17 }); // uma desestruturação e dezessete leituras
+    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 20 }); // uma desestruturação e vinte leituras (3 do correr da mão, 2026-12-13)
     expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, ConditionalExpression: 1, PropertyAssignment: 1 });
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).
