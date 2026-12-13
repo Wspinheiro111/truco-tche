@@ -160,7 +160,50 @@ const CARD_IMGS = window.__TRUCO_CARD_IMGS || { Ouros: {}, Bastos: {}, Espadas: 
 const CARD_BACK = '/cartas/verso.jpg';
 const { CHARS, SUITS, RANKS, TARGET_1v1, TT_TN, TT_TP, tv, ev, isMan, makeDeck, calcEnvido } = window.__TRUCO_OFFLINE_GAME;
 const TT_C = CARD_IMGS;
-function cimg(c){ return CARD_IMGS[c.suit]?.[c.rank] || ''; }
+// Baralho escolhido em Ajustes (CFG.deck: '1' = atual, '2' = novo). Só troca a imagem; regras e valores
+// das cartas não dependem disso. Se o valor guardado for desconhecido, cai no Baralho 1.
+const CARD_DECKS = window.__TRUCO_CARD_DECKS || { '1': CARD_IMGS };
+function cardDeckId(){ return (typeof CFG !== 'undefined' && CFG && CFG.deck === '2' && CARD_DECKS['2']) ? '2' : '1'; }
+function cimg(c){ return (CARD_DECKS[cardDeckId()] || CARD_IMGS)[c.suit]?.[c.rank] || ''; }
+function cardDeckPrefix(){ return cardDeckId() === '2' ? '/cartas2/' : '/cartas/'; }
+// Troca a arte das cartas que já estão na tela (mão, mesa, histórico), sem refazer a partida.
+function swapCardImages(){
+  const prefix = cardDeckPrefix();
+  document.querySelectorAll('img').forEach(img => {
+    const m = (img.getAttribute('src') || '').match(/^(.*?)\/cartas2?\/((?:ouros|bastos|espadas|copas)-\d+\.jpg)(\?.*)?$/);
+    if (!m) return;
+    const next = m[1] + prefix + m[2];
+    if (img.getAttribute('src') !== next) { if (img.parentElement) img.parentElement.classList.remove('card-img-failed'); img.setAttribute('src', next); }
+  });
+}
+function renderDeckPicker(){
+  const id = cardDeckId();
+  document.querySelectorAll('#cfg-deck [data-deck]').forEach(btn => {
+    const on = btn.getAttribute('data-deck') === id;
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+    btn.classList.toggle('on', on);
+    btn.tabIndex = on ? 0 : -1;
+  });
+}
+function setDeck(id){
+  CFG.deck = id === '2' ? '2' : '1';
+  saveCfg(); // grava CFG (inclui o deck) em truco_cfg, o mesmo lugar dos outros ajustes
+  if (CFG.deck === '2') {
+    // Aquece o cache do navegador com o baralho novo para a troca não piscar.
+    ['Ouros','Bastos','Espadas','Copas'].forEach(s => [1,2,3,4,5,6,7,10,11,12].forEach(r => { const u = cimg({suit:s, rank:r}); if (u) document.createElement('img').src = u; }));
+  }
+  renderDeckPicker();
+  swapCardImages();
+}
+function onDeckKey(ev){
+  const keys = { ArrowLeft: '1', ArrowUp: '1', ArrowRight: '2', ArrowDown: '2' };
+  const id = keys[ev.key];
+  if (!id) return;
+  ev.preventDefault();
+  setDeck(id);
+  const target = document.querySelector('#cfg-deck [data-deck="' + id + '"]');
+  if (target) target.focus();
+}
 
 // ══════════════════════════════════════════════════════════════
 //  PROFILE & STATS
@@ -2411,7 +2454,7 @@ function copyText(t){
 // ══════════════════════════════════════════════════════════════
 //  SETTINGS & CONFIG
 // ══════════════════════════════════════════════════════════════
-const DEFAULT_CFG={sfx:true,ambient:false,dark:false,timer:30,showVals:true,speed:2,kbd:true};
+const DEFAULT_CFG={sfx:true,ambient:false,dark:false,timer:30,showVals:true,speed:2,kbd:true,deck:'1'};
 let CFG={...DEFAULT_CFG};
 function loadCfg(){try{const s=localStorage.getItem('truco_cfg');if(s)CFG={...DEFAULT_CFG,...JSON.parse(s)};}catch(e){}}
 function saveCfg(){
@@ -2439,6 +2482,7 @@ function applyCfg(){
   set('cfg-coach',CFG.coachMode||false);
   set('cfg-15',CFG.variant15||false);
   set('cfg-voice',CFG.voice||false);
+  renderDeckPicker();
   timerMax=CFG.timer;
 }
 function closeSettings(){document.getElementById('settings-overlay').classList.add('hidden');}
