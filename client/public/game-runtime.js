@@ -1822,7 +1822,8 @@ function renderSideBtns(){
   if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
   // Flor: só aparece pra quem tem flor e enquanto não foi chamada
   if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
-  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde 1'));
+  // Correr na jogada entrega o que a mão já vale: 1, ou o último Truco aceito (Truco 2, Retruco 3, Vale Quatro 4).
+  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+(TT_TP[TT_G.truLvl]||1)));
   sa.innerHTML=btns.join('');
 }
 function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderWonTricks();renderGameInfo();renderSideBtns();}
@@ -1910,13 +1911,14 @@ function humanFlor(action){
 function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
-  if(!confirm('Correr da mão? '+aiName()+' leva 1 ponto.'))return;
+  const pts=TT_TP[TT_G.truLvl]||1;
+  if(!confirm('Correr da mão? '+aiName()+' leva '+pts+(pts>1?' pontos.':' ponto.')))return;
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   TT_G._handEnding=true;markAction('correu');
   stopTimer();SFX.lose();
-  TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+1);
-  addHist('Você correu. '+aiNameHtml()+' +1pt.');toast('Você correu! '+aiName()+' +1 🏳','lose');
+  TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
+  addHist('Você correu. '+aiNameHtml()+' +'+pts+'pt.');toast('Você correu! '+aiName()+' +'+pts+' 🏳','lose');
   // A mostra das cartas acontece também na última mão: a tela de fim espera por ela (TT_G._revealWait).
   const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
   renderScores();cpuShowdownReveal();if(TT_G.score.ai>=TT_G.target){endGame('ai');return;}
@@ -10165,7 +10167,8 @@ function renderOnlineGame(state) {
     if (!state.isTeamGame) {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'sb sb-fold';
-      setOnlineBtnLabel(foldBtn, 'Correr', 'perde 1');
+      // Correr na jogada entrega o que a mão já vale (foldPoints no motor): 1, ou o último Truco aceito.
+      setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (TT_TP[state.trucoLevel || 1] || 1));
       foldBtn.onclick = () => sio.emit('fold_hand', {}, (r) => {
         if (r?.error) return toast(r.error, 'warn');
         syncOnlineStateNow();

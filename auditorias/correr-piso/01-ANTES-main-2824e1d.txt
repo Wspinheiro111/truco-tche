@@ -1,0 +1,166 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+ ❯ shared/correrPiso.test.ts (9 tests | 8 failed) 17ms
+   × correr respeita o Truco já aceito > sem Truco, correr vale 1 6ms
+     → foldPoints is not a function
+   × correr respeita o Truco já aceito > Truco aceito: correr na jogada vale 2 3ms
+     → expected 1 to be 2 // Object.is equality
+   × correr respeita o Truco já aceito > Truco aceito e Retruco pedido: correr vale 2, não 1 1ms
+     → expected 1 to be 2 // Object.is equality
+   × correr respeita o Truco já aceito > Retruco como resposta ao Truco (sem aceitar antes): correr vale 2 1ms
+     → expected 1 to be 2 // Object.is equality
+   × correr respeita o Truco já aceito > Retruco aceito: correr vale 3 1ms
+     → expected 1 to be 3 // Object.is equality
+   × correr respeita o Truco já aceito > Vale Quatro pedido: correr vale 3 1ms
+     → expected 1 to be 3 // Object.is equality
+   × correr respeita o Truco já aceito > Vale Quatro aceito: correr vale 4 1ms
+     → expected 1 to be 4 // Object.is equality
+   × correr respeita o Truco já aceito > Flor cantada em resposta ao Retruco: o piso continua 2 1ms
+     → foldPoints is not a function
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 8 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > sem Truco, correr vale 1
+TypeError: foldPoints is not a function
+ ❯ shared/correrPiso.test.ts:24:12
+     22|   it("sem Truco, correr vale 1", () => {
+     23|     const s = hand();
+     24|     expect(foldPoints(s)).toBe(1);
+       |            ^
+     25|     expect(fold(s, s.turn).state.score[other(s.turn)]).toBe(1);
+     26|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Truco aceito: correr na jogada vale 2
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ shared/correrPiso.test.ts:40:60
+     38|     const folder = state.turn;
+     39|     expect(state.phase).toBe("playing");
+     40|     expect(fold(state, folder).state.score[other(folder)]).toBe(2);
+       |                                                            ^
+     41|   });
+     42| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Truco aceito e Retruco pedido: correr vale 2, não 1
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ shared/correrPiso.test.ts:53:59
+     51|     const folder = retruco.turn;
+     52|     expect(folder).toBe(caller);
+     53|     expect(fold(retruco, folder).state.score[retrucador]).toBe(2);
+       |                                                           ^
+     54|     expect(refuseTruco(retruco, folder).state.score[retrucador]).toBe(…
+     55|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Retruco como resposta ao Truco (sem aceitar antes): correr vale 2
+AssertionError: expected 1 to be 2 // Object.is equality
+
+- Expected
++ Received
+
+- 2
++ 1
+
+ ❯ shared/correrPiso.test.ts:61:62
+     59|     const caller = s.turn;
+     60|     const retruco = raiseTruco(callTruco(s, caller), other(caller));
+     61|     expect(fold(retruco, caller).state.score[other(caller)]).toBe(2);
+       |                                                              ^
+     62|   });
+     63| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Retruco aceito: correr vale 3
+AssertionError: expected 1 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 1
+
+ ❯ shared/correrPiso.test.ts:69:71
+     67|     const aceito = acceptTruco(raiseTruco(callTruco(s, caller), other(…
+     68|     expect(aceito.phase).toBe("playing");
+     69|     expect(fold(aceito, aceito.turn).state.score[other(aceito.turn)]).…
+       |                                                                       ^
+     70|   });
+     71| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Vale Quatro pedido: correr vale 3
+AssertionError: expected 1 to be 3 // Object.is equality
+
+- Expected
++ Received
+
+- 3
++ 1
+
+ ❯ shared/correrPiso.test.ts:79:43
+     77|     expect(vale4.trucoLevel).toBe(4);
+     78|     expect(vale4.turn).toBe(b);
+     79|     expect(fold(vale4, b).state.score[a]).toBe(3);
+       |                                           ^
+     80|     expect(refuseTruco(vale4, b).state.score[a]).toBe(3);
+     81|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Vale Quatro aceito: correr vale 4
+AssertionError: expected 1 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 1
+
+ ❯ shared/correrPiso.test.ts:88:71
+     86|     const b = other(a);
+     87|     const aceito = acceptTruco(raiseTruco(raiseTruco(callTruco(s, a), …
+     88|     expect(fold(aceito, aceito.turn).state.score[other(aceito.turn)]).…
+       |                                                                       ^
+     89|   });
+     90| 
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/8]⎯
+
+ FAIL  shared/correrPiso.test.ts > correr respeita o Truco já aceito > Flor cantada em resposta ao Retruco: o piso continua 2
+TypeError: foldPoints is not a function
+ ❯ shared/correrPiso.test.ts:96:12
+     94|     const retruco = callTruco(played, other(caller));
+     95|     const comFlor: GameState = { ...retruco, phase: "flor_neg", florRe…
+     96|     expect(foldPoints(comFlor)).toBe(2);
+       |            ^
+     97|   });
+     98| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/8]⎯
+
+ Test Files  1 failed (1)
+      Tests  8 failed | 1 passed (9)
+   Start at  03:27:05
+   Duration  293ms (transform 83ms, setup 0ms, collect 80ms, tests 17ms, environment 0ms, prepare 51ms)
+
