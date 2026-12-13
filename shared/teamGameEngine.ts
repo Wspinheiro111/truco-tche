@@ -3,6 +3,7 @@ import {
   type ShowdownEntry,
   calcEnvido,
   envidoProofCards,
+  faltaEnvidoValue,
   getEnvidoBet,
   getEnvidoRefusalPoints,
   getFlorBet,
@@ -307,15 +308,15 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
   }
   const chain = [...state.envidoChain, action];
   const bet = getEnvidoBet(chain);
-  return { ...state, phase: "envido_neg", envidoChain: chain, envidoBet: bet === -1 ? state.target : bet, envidoCaller: caller, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
+  return { ...state, phase: "envido_neg", envidoChain: chain, envidoBet: bet === -1 ? faltaEnvidoValue(state.score.A, state.score.B, state.target) : bet, envidoCaller: caller, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
 }
 
 export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "envido_neg" || !state.envidoCaller || state.teams[responder] === state.teams[state.envidoCaller]) throw new GameRuleError("No opposing envido to accept");
   const aPoints = bestTeamPoint(state, "A"); const bPoints = bestTeamPoint(state, "B");
   const winner: Team = aPoints === bPoints ? teamOfHandMano(state) : aPoints > bPoints ? "A" : "B";
-  // Falta envido ganha a partida: a equipe vencedora leva só o que falta para a meta.
-  const points = getEnvidoBet(state.envidoChain) === -1 ? Math.max(0, state.target - state.score[winner]) : state.envidoBet;
+  // Falta envido: vale o que falta ao placar mais alto para a meta, não importa qual equipe ganhe.
+  const points = getEnvidoBet(state.envidoChain) === -1 ? faltaEnvidoValue(state.score.A, state.score.B, state.target) : state.envidoBet;
   // Só quem ganhou mostra as cartas: o jogador da equipe vencedora com os pontos que valeram.
   const shown = bestPlayerOf(state, winner)!;
   const result = scoreTeam(state, winner, points, { envidoResolved: true, showdown: [showdownOf(state, shown, "envido")], phase: "playing", turn: state.handMano });

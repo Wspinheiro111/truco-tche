@@ -103,14 +103,14 @@ const myState = (extra: Record<string, unknown> = {}) => ({
 describe("pedido de Envido na mesa online", () => {
   it("mostra os teus pontos de envido e deixa a mesa aparecer em volta", () => {
     const { call, nodes } = load(myState());
-    call("showOnlineEnvidoModal", { action: "falta_envido", bet: 12, callerName: "William" });
+    call("showOnlineEnvidoModal", { action: "falta_envido", bet: 7, callerName: "William" });
     const modal = nodes.get("m-online-envido");
     expect(modal).toBeTruthy();
     expect(modal!.html).toContain("Falta Envido");
     expect(modal!.html).toContain("Seus pontos de envido: <strong>33</strong>");
-    // Regras da casa: a falta envido vale a partida, então o painel não promete um número de pontos.
-    expect(modal!.html).toContain("<strong>Vale a partida</strong>");
-    expect(modal!.html).not.toContain("12 pontos");
+    // Falta envido (Will, 13/12): vale o que falta ao placar mais alto para a meta; o servidor manda esse valor.
+    expect(modal!.html).toContain("<strong>7 pontos</strong> em jogo");
+    expect(modal!.html).not.toContain("Vale a partida");
     // Fundo translúcido no lugar do couro opaco de .modal, e o painel no meio da tela.
     expect(modal!.html).toMatch(/class="modal" id="m-online-envido"[^>]*style="background:rgba\(10,6,2,\.38\)[^"]*align-items:center/);
   });
