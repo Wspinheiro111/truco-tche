@@ -183,6 +183,45 @@ describe("resultado do Envido na mesa online", () => {
     expect(html).not.toContain("og-show-cards");
   });
 
+  // Pedido de 13/12 (usuários não entendiam se ganharam ou perderam o Envido): o aviso diz "Você ganhou" ou
+  // "Você perdeu" do ponto de vista de quem joga, sem mudar o que já aparecia (pontos dos dois, vencedor e pontos ganhos).
+  it("o aviso diz se você ganhou ou perdeu o Envido (pelos pontos; no empate, pelo nome do vencedor)", () => {
+    const state = myState({ phase: "playing", myName: "Will" });
+    const result = (data: Record<string, unknown>, s: Record<string, unknown> = state) => {
+      const h = load(s);
+      h.call("showOnlineEnvidoResult", { accepted: true, points: 2, ...data });
+      return h.nodes.get("m-online-envido-result")!.html;
+    };
+    // Tu és p2 (33 contra 27): ganhas.
+    const won = result({ winnerName: "Will", envidoPoints: { p1: 27, p2: 33 } });
+    expect(won).toContain("🎯 Você ganhou o Envido!");
+    expect(won).toContain("pts-head win");
+    expect(won).toContain("Will ganhou 2 pontos");
+    expect(won).toContain("Tu: <strong>33</strong>");
+    // 27 contra 33: perdes.
+    const lost = result({ winnerName: "W9 <Distribuidora>", envidoPoints: { p1: 33, p2: 27 } });
+    expect(lost).toContain("😕 Você perdeu o Envido");
+    expect(lost).toContain("pts-head lose");
+    expect(lost).not.toContain("Você ganhou");
+    // Empate (ganha quem é mão): vale o nome que o servidor mandou.
+    expect(result({ winnerName: "Will", envidoPoints: { p1: 30, p2: 30 } })).toContain("Você ganhou o Envido!");
+    expect(result({ winnerName: "W9 <Distribuidora>", envidoPoints: { p1: 30, p2: 30 } })).toContain("Você perdeu o Envido");
+    // Servidor antigo (sem os pontos): vale o nome.
+    expect(result({ winnerName: "Will" })).toContain("Você ganhou o Envido!");
+    expect(result({ winnerName: "W9 <Distribuidora>" })).toContain("Você perdeu o Envido");
+  });
+
+  it("sem como saber quem ganhou (nomes iguais ou desconhecidos), o aviso fica como era, sem 'Você ganhou/perdeu'", () => {
+    for (const s of [myState({ phase: "playing" }), myState({ phase: "playing", myName: "W9 <Distribuidora>" }), myState({ phase: "playing", myName: "Will" })]) {
+      const h = load(s);
+      h.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Outro", points: 2 });
+      const html = h.nodes.get("m-online-envido-result")!.html;
+      expect(html).not.toContain("Você ganhou");
+      expect(html).not.toContain("Você perdeu");
+      expect(html).toContain("Outro ganhou 2 pontos");
+    }
+  });
+
   it("quem é p1 vê os próprios pontos primeiro; números inválidos não aparecem", () => {
     const p1 = load(myState({ phase: "playing", myRole: "p1" }));
     p1.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Fulano", points: 2, envidoPoints: { p1: 27, p2: 33 } });

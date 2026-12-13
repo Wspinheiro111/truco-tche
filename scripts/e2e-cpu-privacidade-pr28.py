@@ -129,7 +129,7 @@ def scenario_hand_end(browser):
     # PR #51 (pedido de 13/12): no Quero, o painel mostra os pontos dos dois (só os números, nenhuma carta).
     page.wait_for_function("() => !document.getElementById('pts-reveal').classList.contains('hidden')", timeout=12_000)
     panel = page.evaluate("() => ['pr-hu','pr-ai','pr-hu-w','pr-ai-w'].map(id => document.getElementById(id).textContent)")
-    check("durante a revelação do envido aparecem os pontos dos dois", panel[:2] == [str(pts["hu"]), "33"] and panel[3] == "✓ Vencedor!", panel)
+    check("durante a revelação do envido aparecem os pontos dos dois", panel[:2] == [str(pts["hu"]), "33"] and panel[3] == "✓ Ganhou", panel)
     check("durante a revelação do envido: nenhuma carta da máquina de frente", page.evaluate(AI_FACES_VISIBLE, ai) == [], page.evaluate(AI_FACES_VISIBLE, ai))
     page.wait_for_timeout(700)  # a entrada dos quadros (animação reveal de 0,4 s)
     shot(page, "envido-pontos-dos-dois")

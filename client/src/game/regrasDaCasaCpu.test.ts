@@ -38,6 +38,10 @@ type Game = {
   run: (code: string) => unknown; flush: () => void; drop: () => void; step: () => void;
   /** O elemento está visível (sem a classe hidden). O painel dos pontos começa escondido, como na página. */
   visible: (id: string) => boolean;
+  /** O elemento tem a classe. */
+  has: (id: string, cls: string) => boolean;
+  /** Os atrasos (ms) pedidos a cada setTimeout, na ordem em que foram agendados. */
+  delays: number[];
 };
 
 function game(over: Record<string, unknown> = {}): Game {
@@ -57,7 +61,7 @@ function game(over: Record<string, unknown> = {}): Game {
     set innerHTML(v: string) { html[id] = String(v); }, get innerHTML() { return html[id] ?? ""; },
   });
   const g: Game = { TT_G: {}, random: 0.99, ended: null, html, hist: [], closed: [], run: () => undefined, flush: () => {}, drop: () => {}, step: () => {},
-    visible: id => !classes[id]?.has("hidden") };
+    visible: id => !classes[id]?.has("hidden"), has: (id, cls) => Boolean(classes[id]?.has(cls)), delays: [] };
   const noop = () => {};
   const ctx: Record<string, unknown> = {
     document: { getElementById: node },
@@ -68,7 +72,7 @@ function game(over: Record<string, unknown> = {}): Game {
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
     endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200,
-    setTimeout: (f: () => void) => { timers.push(f); return 0; },
+    setTimeout: (f: () => void, ms?: number) => { timers.push(f); g.delays.push(Number(ms)); return 0; },
     // Para startGame (partida nova): conta local no aparelho, onboarding feito; a distribuição (deal) não roda.
     window: {}, TARGET_1v1: 12, clearGameSave: noop, laShowScreen: noop, show: noop, charAvatarHTML: () => "",
     localStorage: { getItem: (k: string) => (k === "truco_local_user" ? JSON.stringify({ id: 1, name: "Teste" }) : k === "truco_ob_done" ? "1" : null) },
@@ -328,14 +332,14 @@ describe("P3-028-04: negociação completa contra o computador, alternando de ve
     const a = game({ envPts: { hu: 31, ai: 27 } });
     a.random = 0.99;
     a.run("openEnvidoPick()"); press(a, "mep-btns", "humanEnvido('envido')"); a.step(); // a IA responde (Quero)
-    expect([a.html["pr-hu"], a.html["pr-ai"], a.html["pr-hu-w"], a.html["pr-ai-w"]]).toEqual(["31", "27", "✓ Vencedor!", ""]);
+    expect([a.html["pr-hu"], a.html["pr-ai"], a.html["pr-hu-w"], a.html["pr-ai-w"]]).toEqual(["31", "27", "✓ Ganhou", "✗ Perdeu"]);
     a.flush();
     expect(a.TT_G.score).toEqual({ hu: 2, ai: 0 });
     // A IA canta e você aceita; a IA ganha.
     const b = game({ envPts: { hu: 20, ai: 29 } });
     b.random = 0.99;
     b.run("aiCallEnvido()"); press(b, "me-btns", "resolveEnvido(true)");
-    expect([b.html["pr-hu"], b.html["pr-ai"], b.html["pr-hu-w"], b.html["pr-ai-w"]]).toEqual(["20", "29", "", "✓ Vencedor!"]);
+    expect([b.html["pr-hu"], b.html["pr-ai"], b.html["pr-hu-w"], b.html["pr-ai-w"]]).toEqual(["20", "29", "✗ Perdeu", "✓ Ganhou"]);
     b.flush();
     expect(b.TT_G.score).toEqual({ hu: 0, ai: 2 });
     expect(b.hist.some(h => /mostrou|Copas/.test(h))).toBe(false); // as cartas, só no fim da mão
@@ -363,7 +367,7 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
       expect(g.visible("pts-reveal")).toBe(false);
       call(g, true);
       expect(g.visible("pts-reveal")).toBe(true);
-      expect(points(g)).toEqual(["24", "30", "", "✓ Vencedor!"]);
+      expect(points(g)).toEqual(["24", "30", "✗ Perdeu", "✓ Ganhou"]);
       g.flush();
       expect(g.visible("pts-reveal")).toBe(false);
       expect(points(g)).toEqual(["", "", "", ""]);
@@ -402,8 +406,8 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
     const g = game({ envPts: { hu: 20, ai: 29 } });
     aiCalls(g, true);
     expect(g.visible("pts-reveal")).toBe(true);
-    expect(points(g)).toEqual(["20", "29", "", "✓ Vencedor!"]);
-    // Antes dos 2,9 s, outra partida começa pela função de verdade (startGame), contra outro adversário.
+    expect(points(g)).toEqual(["20", "29", "✗ Perdeu", "✓ Ganhou"]);
+    // Antes dos 4,9 s, outra partida começa pela função de verdade (startGame), contra outro adversário.
     g.run("var OLD = TT_G; var OLD_REPLAY = JSON.stringify(OLD.replay || []); var OLD_HIST = " + g.hist.length);
     g.run("startGame({ name: 'Tropeiro', style: 'calmo', bluff: 0.2, eThr: 25 })");
     // Na hora, sem rodar nenhum temporizador pendente: painel escondido e vazio (P3-51-02, rodada 3).
@@ -434,10 +438,10 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
     g.run(`Object.assign(TT_G,{handNo:1,_gen:Symbol('mao'),phase:'playing',turn:'hu',handMano:'hu',envPts:{hu:7,ai:31},
       table:[],rw:[],showdown:[]})`);
     aiCalls(g, true); // revelação 2, antes de o fechamento da 1 rodar
-    expect(points(g)).toEqual(["7", "31", "", "✓ Vencedor!"]);
+    expect(points(g)).toEqual(["7", "31", "✗ Perdeu", "✓ Ganhou"]);
     g.step(); // o fechamento da revelação 1
     expect(g.visible("pts-reveal")).toBe(true);
-    expect(points(g)).toEqual(["7", "31", "", "✓ Vencedor!"]);
+    expect(points(g)).toEqual(["7", "31", "✗ Perdeu", "✓ Ganhou"]);
     g.step(); // o passo protegido da revelação 1: é de outra partida, não faz nada
     expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 });
     expect(g.visible("pts-reveal")).toBe(true);
@@ -844,5 +848,102 @@ describe("atalho E e o relógio da jogada contra o computador", () => {
       press("E");
       expect(log()).toEqual([]);
     }
+  });
+});
+
+// Pedido de 13/12 (usuários não entendiam quem ganhou ou perdeu o Envido): a revelação mostra, do ponto de vista de
+// quem joga, o resultado (manchete), Ganhou/Perdeu em cada quadro, quantos pontos vão para quem e como fica o placar,
+// e fica mais uns 2 s na tela (4,9 s, eram 2,9 s). A pontuação em si não muda.
+describe("revelação do Envido contra a máquina: visual de 13/12 (quem ganhou, quem perdeu, quantos pontos)", () => {
+  const panel = (g: Game) => ({
+    head: g.html["pr-head"] ?? "", sub: g.html["pr-sub"] ?? "", tab: g.html["pr-tab"] ?? "", note: g.html["pr-note"] ?? "",
+    win: [g.html["pr-hu-w"] ?? "", g.html["pr-ai-w"] ?? ""],
+  });
+  const marks = (g: Game) => ({
+    head: g.has("pr-head", "win") ? "win" : g.has("pr-head", "lose") ? "lose" : "",
+    hu: g.has("pr-hu-box", "win") ? "win" : g.has("pr-hu-box", "lose") ? "lose" : "",
+    ai: g.has("pr-ai-box", "win") ? "win" : g.has("pr-ai-box", "lose") ? "lose" : "",
+  });
+  const aiCalls = (g: Game) => { g.run("aiCallEnvido()"); press(g, "me-btns", "resolveEnvido(true)"); };
+  const empty = { head: "", sub: "", tab: "", note: "", win: ["", ""] };
+
+  it("você ganha: manchete de vitória, Ganhou em você e Perdeu na máquina, +2 para você e o placar novo", () => {
+    const g = game({ score: { hu: 3, ai: 5 }, envPts: { hu: 31, ai: 27 } });
+    aiCalls(g);
+    expect(g.TT_G.envBet).toBe(2);
+    expect(panel(g)).toEqual({
+      head: "🎯 Você ganhou o Envido!", sub: "+2 pontos para você", tab: "Placar: Você 5 × 5 Bagual", note: "",
+      win: ["✓ Ganhou", "✗ Perdeu"],
+    });
+    expect(marks(g)).toEqual({ head: "win", hu: "win", ai: "lose" });
+    g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 5, ai: 5 }); // o que a tela anunciou é o que o placar recebeu
+  });
+
+  it("você perde: manchete de derrota, Perdeu em você e Ganhou na máquina, +2 para a máquina e o placar novo", () => {
+    const g = game({ score: { hu: 3, ai: 5 }, envPts: { hu: 20, ai: 29 } });
+    aiCalls(g);
+    expect(panel(g)).toEqual({
+      head: "😕 Você perdeu o Envido", sub: "+2 pontos para Bagual", tab: "Placar: Você 3 × 7 Bagual", note: "",
+      win: ["✗ Perdeu", "✓ Ganhou"],
+    });
+    expect(marks(g)).toEqual({ head: "lose", hu: "lose", ai: "win" });
+    g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 3, ai: 7 });
+  });
+
+  it("empate nos pontos: ganha quem é mão, e a tela diz isso", () => {
+    for (const [mano, head] of [["hu", "🎯 Você ganhou o Envido!"], ["ai", "😕 Você perdeu o Envido"]] as const) {
+      const g = game({ handMano: mano, envPts: { hu: 27, ai: 27 } });
+      aiCalls(g);
+      expect(panel(g).head).toBe(head);
+      expect(panel(g).note).toBe("Empate nos pontos: ganha quem é mão.");
+      g.flush();
+      expect(g.TT_G.envWinner).toBe(mano);
+    }
+  });
+
+  it("falta envido: a tela anuncia o que falta para fechar a partida, e o placar recebe exatamente isso", () => {
+    const g = game({ score: { hu: 9, ai: 2 }, envPts: { hu: 33, ai: 30 }, envChain: ["real_envido", "falta_envido"], envBet: 3, envChal: "ai", lastEnvChal: "ai", phase: "envido_neg", turn: "hu" });
+    g.run("resolveEnvido(true)");
+    expect(panel(g)).toMatchObject({ sub: "+3 pontos para você", tab: "Placar: Você 12 × 2 Bagual" });
+    g.flush();
+    expect(g.TT_G.score).toEqual({ hu: 12, ai: 2 });
+    expect(g.ended).toBe("hu");
+  });
+
+  it("1 ponto no singular", () => {
+    // Um Envido valendo 1 (o que sobra de uma cadeia já aceita): "ponto", não "pontos".
+    const h = game({ envPts: { hu: 20, ai: 29 }, envChain: ["envido"], envBet: 1, envChal: "ai", lastEnvChal: "ai", phase: "envido_neg", turn: "hu" });
+    h.run("resolveEnvido(true)");
+    expect(panel(h).sub).toBe("+1 ponto para Bagual");
+  });
+
+  it("fica 4,9 s na tela (eram 2,9 s): o fechamento do painel e a volta ao jogo esperam o mesmo tempo", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    aiCalls(g);
+    const reveal = g.delays.slice(-2);
+    expect(reveal).toEqual([4900, 4900]);
+  });
+
+  it("ao fechar (e na troca de partida) o painel volta ao começo: sem manchete, textos nem marcas de quem ganhou", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    aiCalls(g);
+    g.flush();
+    expect(panel(g)).toEqual(empty);
+    expect(marks(g)).toEqual({ head: "", hu: "", ai: "" });
+    const h = game({ envPts: { hu: 20, ai: 29 } });
+    aiCalls(h);
+    h.run("startGame({ name: 'Tropeiro', style: 'calmo', bluff: 0.2, eThr: 25 })");
+    expect(panel(h)).toEqual(empty);
+    expect(marks(h)).toEqual({ head: "", hu: "", ai: "" });
+  });
+
+  it("Não quero: nada disso aparece (a tela de pontos é só do Quero)", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    g.run("aiCallEnvido()"); press(g, "me-btns", "resolveEnvido(false)"); g.flush();
+    expect(g.visible("pts-reveal")).toBe(false);
+    expect(panel(g)).toEqual(empty);
+    expect(marks(g)).toEqual({ head: "", hu: "", ai: "" });
   });
 });

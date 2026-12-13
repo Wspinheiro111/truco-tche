@@ -349,13 +349,16 @@ function clearPtsReveal(){
   if(!panel)return '';
   const seq=String((Number(panel.dataset.seq)||0)+1);panel.dataset.seq=seq;
   panel.classList.add('hidden');
-  for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w']){const el=document.getElementById(id);if(el)el.textContent='';}
+  // Textos do quadro (pontos, Ganhou/Perdeu, manchete, +pontos, placar, nota do empate) e as marcas de quem ganhou
+  // e quem perdeu (13/12: visual novo da revelação).
+  for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w','pr-head','pr-sub','pr-tab','pr-note']){const el=document.getElementById(id);if(el)el.textContent='';}
+  for(const id of['pr-head','pr-hu-box','pr-ai-box']){const el=document.getElementById(id);if(el){el.classList.remove('win');el.classList.remove('lose');}}
   return seq;
 }
 
 function resolveEnvido(accept){
   // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
-  // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
+  // 4,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
   // Nada mexe no envido de uma partida encerrada, nem depois de resolvido, nem fora de uma
   // negociação de Envido: a validação vem antes de qualquer efeito (modal, estatística, pontos).
   if(TT_G._ended||TT_G.phase!=='envido_neg'||TT_G.envRes||TT_G._envResolving||stepPending())return;
@@ -381,14 +384,27 @@ function resolveEnvido(accept){
     document.getElementById('pr-ai').textContent=TT_G.envPts.ai;
     document.getElementById('pr-hu').textContent=TT_G.envPts.hu;
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
-    document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
-    document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Vencedor!':'';
+    // Pedido de 13/12 (usuários não entendiam quem ganhou ou perdeu o Envido): manchete com o resultado do ponto de
+    // vista de quem joga, "Ganhou"/"Perdeu" em cada quadro, quantos pontos vão para quem e como fica o placar. Só
+    // mostra o que a pessoa já veria no fim: os pontos dos dois, o vencedor e o que ele leva (a conta é a mesma do
+    // passo protegido abaixo, que segue sendo quem aplica o placar).
+    const gain=TT_G.envChain.includes('falta_envido')?Math.max(0,TT_G.target-TT_G.score[winner]):TT_G.envBet;
+    const huBox=document.getElementById('pr-hu-box'),aiBox=document.getElementById('pr-ai-box'),head=document.getElementById('pr-head');
+    document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Ganhou':'✗ Perdeu';
+    document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Ganhou':'✗ Perdeu';
+    (winner==='hu'?huBox:aiBox).classList.add('win');(winner==='hu'?aiBox:huBox).classList.add('lose');
+    head.classList.add(winner==='hu'?'win':'lose');
+    head.textContent=winner==='hu'?'🎯 Você ganhou o Envido!':'😕 Você perdeu o Envido';
+    document.getElementById('pr-sub').textContent='+'+gain+(gain===1?' ponto para ':' pontos para ')+(winner==='hu'?'você':aiName());
+    document.getElementById('pr-tab').textContent='Placar: Você '+(TT_G.score.hu+(winner==='hu'?gain:0))+' × '+(TT_G.score.ai+(winner==='ai'?gain:0))+' '+aiName();
+    document.getElementById('pr-note').textContent=TT_G.envPts.hu===TT_G.envPts.ai?'Empate nos pontos: ganha quem é mão.':'';
     const panel=document.getElementById('pts-reveal');
     panel.classList.remove('hidden');
     // O painel fecha e esvazia sozinho depois da revelação, mesmo que a partida tenha mudado nesse meio-tempo (o
     // passo protegido abaixo não roda para outra partida). Só fecha o painel desta revelação: uma revelação nova ou
     // uma partida nova (startGame) já limparam e mudaram a sequência.
-    setTimeout(()=>{if(panel.dataset.seq===seq)clearPtsReveal();},2900);
+    // 4,9 s: eram 2,9 s; o Will pediu mais uns 2 s com o placar dos pontos na tela (13/12).
+    setTimeout(()=>{if(panel.dataset.seq===seq)clearPtsReveal();},4900);
     guardedTimeout(()=>{
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
@@ -402,7 +418,7 @@ function resolveEnvido(accept){
       toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':aiName()+' ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
       renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
       afterEnvido(nextPhase,nextTurn);
-    },2900);
+    },4900);
   }else{
     const winner=TT_G.envChal,pts=envRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
@@ -10593,9 +10609,22 @@ function onlineEnvidoBoth(data, state) {
   return { mine: pair[0], other: pair[1], name: escapeRoomText(state.opponentName || 'Adversário') };
 }
 
+// Quem ganhou o Envido, do ponto de vista de quem joga (13/12: usuários não entendiam se ganharam ou perderam):
+// true = você, false = o adversário, null = não dá para saber (o aviso fica como era). Pelos pontos quando não
+// empatam; no empate (ganha quem é mão), pelo nome do vencedor que o servidor mandou, se os dois nomes diferem.
+function onlineEnvidoIWon(data, both, state) {
+  if (both && both.mine !== both.other) return both.mine > both.other;
+  const winner = data?.winnerName, mine = state?.myName, other = state?.opponentName;
+  if (typeof winner !== 'string' || !winner || !mine || !other || mine === other) return null;
+  if (winner === mine) return true;
+  if (winner === other) return false;
+  return null;
+}
+
 function showOnlineEnvidoResult(data) {
   const winner = escapeRoomText(data.winnerName || '');
   const both = onlineEnvidoBoth(data, sioGameState);
+  const iWon = onlineEnvidoIWon(data, both, sioGameState);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;
@@ -10622,9 +10651,10 @@ function showOnlineEnvidoResult(data) {
     <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
       <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:none">
         <div class="sh-ttl">Envido</div>
+        ${iWon === null ? '' : `<div style="text-align:center;margin:.5rem 0 .2rem"><div class="pts-head ${iWon ? 'win' : 'lose'}">${iWon ? '🎯 Você ganhou o Envido!' : '😕 Você perdeu o Envido'}</div></div>`}
         ${both ? `<div class="sh-stakes">Tu: <strong>${both.mine}</strong> · ${both.name}: <strong>${both.other}</strong></div>`
           : reveal ? `<div class="sh-stakes">${winner}: <strong>${shownPoints}</strong></div>` : ''}
-        <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
+        <div class="sh-sub" style="color:var(--txt);font-size:.82rem;font-weight:700">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
         <div class="mbtns"><button class="mb mb-yes" type="button" style="pointer-events:auto" onclick="closeOnlineModal('${id}')">Ok</button></div>
       </div>
     </div>`);
