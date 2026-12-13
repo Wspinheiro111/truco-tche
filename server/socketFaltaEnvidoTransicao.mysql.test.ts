@@ -161,8 +161,8 @@ describe.skipIf(!mysqlTestUrl)("Falta Envido pendente da versão anterior: tela 
     const by = host.last().myRole === "p1" ? { p1: host, p2: guest } : { p1: guest, p2: host };
 
     const base = await stored(code);
-    expect(base.target).toBe(12);
-    const falta = engine.callEnvido({ ...base, score: { p1: 8, p2: 7 } } as engine.GameState, base.turn, "falta_envido");
+    expect(base.target).toBe(18);
+    const falta = engine.callEnvido({ ...base, score: { p1: 14, p2: 13 } } as engine.GameState, base.turn, "falta_envido");
     await persistOldFalta(code, falta as unknown as Record<string, any>);
 
     expect(await syncedBets(code, [by.p1, by.p2])).toEqual([4, 4]);
@@ -173,9 +173,9 @@ describe.skipIf(!mysqlTestUrl)("Falta Envido pendente da versão anterior: tela 
     await waitFor(() => responder.resolved.length > 0, 8000, "o resultado do envido");
     expect(responder.resolved.at(-1)).toMatchObject({ accepted: true, points: 4 });
     const after = await stored(code);
-    const gained = { p1: after.score.p1 - 8, p2: after.score.p2 - 7 };
+    const gained = { p1: after.score.p1 - 14, p2: after.score.p2 - 13 };
     expect([gained.p1, gained.p2].sort()).toEqual([0, 4]);
-    // 8 + 4 fecha a partida (meta 12); 7 + 4 = 11 segue jogando.
+    // 14 + 4 fecha a partida (meta 18); 13 + 4 = 17 segue jogando.
     expect(after.phase).toBe(gained.p1 === 4 ? "game_over" : "playing");
     // P3-055-05: o valor concedido fica guardado e, com a partida seguindo, é o que a vista mostra.
     expect(after.envidoBet).toBe(4);
