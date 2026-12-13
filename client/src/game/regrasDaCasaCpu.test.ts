@@ -305,6 +305,30 @@ describe("P3-028-04: negociação completa contra o computador, alternando de ve
     expect(g.ended).toBe("hu");
   });
 
+  it("Quero no envido: os pontos dos dois aparecem, nos dois sentidos (pedido de 13/12)", () => {
+    // Você canta e a IA aceita; você ganha.
+    const a = game({ envPts: { hu: 31, ai: 27 } });
+    a.random = 0.99;
+    a.run("openEnvidoPick()"); press(a, "mep-btns", "humanEnvido('envido')"); a.flush();
+    expect([a.html["pr-hu"], a.html["pr-ai"], a.html["pr-hu-w"], a.html["pr-ai-w"]]).toEqual(["31", "27", "✓ Vencedor!", ""]);
+    expect(a.TT_G.score).toEqual({ hu: 2, ai: 0 });
+    // A IA canta e você aceita; a IA ganha.
+    const b = game({ envPts: { hu: 20, ai: 29 } });
+    b.random = 0.99;
+    b.run("aiCallEnvido()"); press(b, "me-btns", "resolveEnvido(true)"); b.flush();
+    expect([b.html["pr-hu"], b.html["pr-ai"], b.html["pr-hu-w"], b.html["pr-ai-w"]]).toEqual(["20", "29", "", "✓ Vencedor!"]);
+    expect(b.TT_G.score).toEqual({ hu: 0, ai: 2 });
+    expect(b.hist.some(h => /mostrou|Copas/.test(h))).toBe(false); // as cartas, só no fim da mão
+  });
+
+  it("Não quero no envido: nenhum ponto aparece", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    g.random = 0.99;
+    g.run("aiCallEnvido()"); press(g, "me-btns", "resolveEnvido(false)"); g.flush();
+    expect(g.html["pr-ai"]).toBeUndefined();
+    expect(g.html["pr-hu"]).toBeUndefined();
+  });
+
   it("envido da IA, envido-envido seu, real da IA e você corre: 4 para a IA", () => {
     const g = game({ envPts: { hu: 20, ai: 29 } });
     g.random = 0;
@@ -521,10 +545,12 @@ describe("regra da casa de 06/12: cartas no fim da mão (só quem prova pontos, 
     expect(g.TT_G.showdown ?? []).toEqual([]);
   });
 
-  it("durante a mão nada aparece: nem pontos da IA (?) nem cartas; no fim da mão, as cartas, uma vez", () => {
+  it("durante a mão aparecem só os pontos dos dois (não as cartas); no fim da mão, as cartas, uma vez", () => {
     const g = game({ aiHand: AI_ENVIDO, pHand: HU_SEM, envPts: { hu: 5, ai: 33 } });
     g.run("humanEnvido('envido')"); g.flush();
-    expect(g.html["pr-ai"]).toBe("?");
+    // Pedido de 13/12: no Quero, os pontos de envido dos dois aparecem (antes a IA ficava com "?").
+    expect(g.html["pr-ai"]).toBe("33");
+    expect(g.html["pr-hu"]).toBe("5");
     expect(g.hist.some(h => /mostrou|Copas/.test(h))).toBe(false);
     // A mão acaba (você corre): agora a IA mostra o envido que ganhou.
     g.run("TT_G.phase='playing';TT_G.turn='hu';humanFold()");

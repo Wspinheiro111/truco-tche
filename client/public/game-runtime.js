@@ -362,8 +362,9 @@ function resolveEnvido(accept){
   const nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
-    // Regra da casa (privacidade): só os teus pontos e o vencedor; os pontos da IA não aparecem.
-    document.getElementById('pr-ai').textContent='?';
+    // Pedido de 13/12: no Quero, os pontos de envido dos dois aparecem (só os números, como no online).
+    // As cartas seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
+    document.getElementById('pr-ai').textContent=TT_G.envPts.ai;
     document.getElementById('pr-hu').textContent=TT_G.envPts.hu;
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
     document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
