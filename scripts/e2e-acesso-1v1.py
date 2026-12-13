@@ -908,7 +908,7 @@ def _online_1v1(browser, contexts, errors, pages):
             expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
             other.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
             bar = other.evaluate(TRUCO_BAR)
-            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco: {bar}"
+            assert bar == ["Quero, vale 2", "Retruco, vale 3", "Não quero, perde 1"], f"1v1: barra do Truco: {bar}"
             # Quem responde recarrega a página no meio do pedido: a faixa e a resposta voltam.
             reload_page(other, "quem responde o Truco")
             other.wait_for_function("window.sioGameState?.phase === 'truco_neg' && window.sioAuthenticated", timeout=TIMEOUT * 2)
@@ -916,9 +916,9 @@ def _online_1v1(browser, contexts, errors, pages):
             expect(other.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
             other.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
             bar = other.evaluate(TRUCO_BAR)
-            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"1v1: barra do Truco depois de recarregar: {bar}"
+            assert bar == ["Quero, vale 2", "Retruco, vale 3", "Não quero, perde 1"], f"1v1: barra do Truco depois de recarregar: {bar}"
             print("1v1 — quem respondia o Truco recarregou e a faixa e a resposta voltaram", flush=True)
-            other.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
+            other.locator("#og-actions").get_by_role("button", name=re.compile(r"^Não quero")).click()
             host.wait_for_function("prior => { const s = window.sioGameState; return s && (s.score.p1 + s.score.p2) === prior; }",
                                    arg=before["p1"] + before["p2"] + 1)
             print(f"1v1 — correu do Truco na vaza {len(state['rounds']) + 1}: placar {host.evaluate(VIEW)['score']}", flush=True)

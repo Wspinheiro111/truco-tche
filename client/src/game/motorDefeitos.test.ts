@@ -558,10 +558,10 @@ describe("auditoria rodada 3: identidade de cada ação (P2-23-06)", () => {
     // O temporizador do primeiro Truco vence aqui (1,5 s). Ele não pode responder ao Vale Quatro.
     w.clock.advance(600);
     expect(w.TT_G.phase).toBe("truco_neg");
-    expect(w.hist.filter(h => /aceitou|correu/.test(h.msg))).toHaveLength(0);
+    expect(w.hist.filter(h => /disse (Quero|Não quero)/.test(h.msg))).toHaveLength(0);
     // A resposta do Vale Quatro vem do temporizador dele, uma vez.
     w.clock.advance(1_000);
-    expect(w.hist.filter(h => /aceitou|correu/.test(h.msg))).toHaveLength(1);
+    expect(w.hist.filter(h => /disse (Quero|Não quero)/.test(h.msg))).toHaveLength(1);
     expect(w.TT_G.phase).toBe("playing");
   });
 
@@ -839,7 +839,7 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
     w.clock.advance(5_000);
     expect(w.TT_G.handNo).toBe(4);
     expect(w.TT_G.score).toEqual({ hu: 5, ai: 4 });
-    expect(w.hist.filter(h => /correu/.test(h.msg))).toHaveLength(1);
+    expect(w.hist.filter(h => /disse Não quero/.test(h.msg))).toHaveLength(1);
   });
 
   it("Truco recusado pela máquina com o jogador a um ponto da meta: um fim de partida só", () => {

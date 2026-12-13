@@ -194,8 +194,8 @@ def run_table(browser, count, contexts, errors):
             expect(responder.locator("#m-online-truco")).to_contain_text("Truco!", timeout=TIMEOUT)
             responder.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
             bar = responder.evaluate(TRUCO_BAR)
-            assert bar == ["Aceitar, vale 2", "Retruco, vale 3", "Correr, perde 1"], f"{mode}: barra do Truco: {bar}"
-            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
+            assert bar == ["Quero, vale 2", "Retruco, vale 3", "Não quero, perde 1"], f"{mode}: barra do Truco: {bar}"
+            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Não quero")).click()
             seen = host.wait_for_function("""() => {
                 const s = window.sioGameState;
                 if (!s || !['between_hands', 'game_over'].includes(s.phase)) return null;
@@ -216,7 +216,7 @@ def run_table(browser, count, contexts, errors):
             host.wait_for_function("sioGameState.phase === 'truco_neg'")
             responder = pages[int(host.evaluate(VIEW)["turn"][1:]) - 1]
             responder.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
-            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Aceitar")).click()
+            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Quero")).click()
             host.wait_for_function("sioGameState.phase === 'playing' && sioGameState.trucoLevel === 2")
         playable = actor.locator("#og-my-hand .hc:not(.dis)")
         if not keyboard_checked and playable.count() >= 2:
