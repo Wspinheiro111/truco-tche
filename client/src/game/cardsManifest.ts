@@ -60,10 +60,10 @@ export const CARD_URLS: Record<CardSuit, Record<number, string>> = Object.fromEn
 export default CARD_URLS;
 
 // Baralho 2 (opcional, escolhido em Ajustes): só outra arte para as mesmas 40 cartas, servida de
-// client/public/cartas2. O Baralho 1 (acima) segue intacto e é o padrão. Naipes, números e regras
+// client/public/cartas2. O Baralho 1 (acima) segue intacto e continua escolhível em Ajustes; o padrão agora é o Baralho 2. Naipes, números e regras
 // não mudam: a troca é só de imagem.
 export type CardDeckId = "1" | "2";
-export const DEFAULT_CARD_DECK: CardDeckId = "1";
+export const DEFAULT_CARD_DECK: CardDeckId = "2";
 export const CARD_DECK_IDS: CardDeckId[] = ["1", "2"];
 
 const DECK2_RANKS = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12];

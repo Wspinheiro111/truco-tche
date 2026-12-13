@@ -494,11 +494,13 @@ export function canWatchRoom(
   return room.hostUserId === userId || room.guestUserId === userId || room.privateInviteeId === userId;
 }
 
-let RECONNECT_GRACE_MS = 30_000; // 30 seconds grace period
+/** Prazo para o jogador voltar antes do W.O. (60 s, pedido do Will em 2026-12-13). O cliente lê o valor pelo evento `opponent_disconnected_temp`. */
+export const DEFAULT_RECONNECT_GRACE_MS = 60_000;
+let RECONNECT_GRACE_MS = DEFAULT_RECONNECT_GRACE_MS;
 let WALKOVER_RETRY_MS = 5_000; // nova tentativa do W.O. quando o fim não pôde ser gravado
 /** Só para testes: encurta o prazo de reconexão e a nova tentativa do W.O. `null` volta ao normal. */
 export function configureWalkoverForTests(options: { graceMs: number; retryMs: number } | null) {
-  RECONNECT_GRACE_MS = options?.graceMs ?? 30_000;
+  RECONNECT_GRACE_MS = options?.graceMs ?? DEFAULT_RECONNECT_GRACE_MS;
   WALKOVER_RETRY_MS = options?.retryMs ?? 5_000;
 }
 const ROOM_WAIT_TIMEOUT_MS = 15 * 60 * 1000; // 15 minutes waiting for opponent
