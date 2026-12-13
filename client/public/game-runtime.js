@@ -412,9 +412,24 @@ function stepPending(){
     ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
 }
 
+// P3-51-02: o único lugar que fecha e esvazia o painel dos pontos do Envido contra a máquina (pts-reveal). Muda a
+// sequência do painel, o que invalida o fechamento agendado de qualquer revelação anterior; devolve a nova.
+// Chamado no começo de cada revelação, no fim dela e quando uma partida nova começa (startGame).
+function clearPtsReveal(){
+  const panel=document.getElementById('pts-reveal');
+  if(!panel)return '';
+  const seq=String((Number(panel.dataset.seq)||0)+1);panel.dataset.seq=seq;
+  panel.classList.add('hidden');
+  // Textos do quadro (pontos, Ganhou/Perdeu, manchete, +pontos, placar, nota do empate) e as marcas de quem ganhou
+  // e quem perdeu (13/12: visual novo da revelação).
+  for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w','pr-head','pr-sub','pr-tab','pr-note']){const el=document.getElementById(id);if(el)el.textContent='';}
+  for(const id of['pr-head','pr-hu-box','pr-ai-box']){const el=document.getElementById(id);if(el){el.classList.remove('win');el.classList.remove('lose');}}
+  return seq;
+}
+
 function resolveEnvido(accept){
   // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
-  // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
+  // 4,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
   // Nada mexe no envido de uma partida encerrada, nem depois de resolvido, nem fora de uma
   // negociação de Envido: a validação vem antes de qualquer efeito (modal, estatística, pontos).
   if(TT_G._ended||TT_G.phase!=='envido_neg'||TT_G.envRes||TT_G._envResolving||stepPending())return;
@@ -433,15 +448,36 @@ function resolveEnvido(accept){
   const nextTurn=TT_G.trucoPendEnv?(TT_G.truChal==='hu'?'ai':'hu'):TT_G.handMano;
   if(accept){
     SFX.reveal();
-    // Regra da casa (privacidade): só os teus pontos e o vencedor; os pontos da IA não aparecem.
-    document.getElementById('pr-ai').textContent='?';
+    // Pedido de 13/12: no Quero, os pontos de envido dos dois aparecem (só os números, como no online).
+    // As cartas seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
+    // P3-51-02: começa limpo (e invalida o fechamento agendado de uma revelação anterior).
+    const seq=clearPtsReveal();
+    document.getElementById('pr-ai').textContent=TT_G.envPts.ai;
     document.getElementById('pr-hu').textContent=TT_G.envPts.hu;
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
-    document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Vencedor!':'';
-    document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Vencedor!':'';
-    document.getElementById('pts-reveal').classList.remove('hidden');
+    // Pedido de 13/12 (usuários não entendiam quem ganhou ou perdeu o Envido): manchete com o resultado do ponto de
+    // vista de quem joga, "Ganhou"/"Perdeu" em cada quadro, quantos pontos vão para quem e como fica o placar. Só
+    // mostra o que a pessoa já veria no fim: os pontos dos dois, o vencedor e o que ele leva (a conta é a mesma do
+    // passo protegido abaixo, que segue sendo quem aplica o placar).
+    // Falta Envido (Will, 13/12): o mesmo cpuFaltaEnvidoValue() do passo protegido, não o que falta a quem ganhou.
+    const gain=TT_G.envChain.includes('falta_envido')?cpuFaltaEnvidoValue():TT_G.envBet;
+    const huBox=document.getElementById('pr-hu-box'),aiBox=document.getElementById('pr-ai-box'),head=document.getElementById('pr-head');
+    document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Ganhou':'✗ Perdeu';
+    document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Ganhou':'✗ Perdeu';
+    (winner==='hu'?huBox:aiBox).classList.add('win');(winner==='hu'?aiBox:huBox).classList.add('lose');
+    head.classList.add(winner==='hu'?'win':'lose');
+    head.textContent=winner==='hu'?'🎯 Você ganhou o Envido!':'😕 Você perdeu o Envido';
+    document.getElementById('pr-sub').textContent='+'+gain+(gain===1?' ponto para ':' pontos para ')+(winner==='hu'?'você':aiName());
+    document.getElementById('pr-tab').textContent='Placar: Você '+(TT_G.score.hu+(winner==='hu'?gain:0))+' × '+(TT_G.score.ai+(winner==='ai'?gain:0))+' '+aiName();
+    document.getElementById('pr-note').textContent=TT_G.envPts.hu===TT_G.envPts.ai?'Empate nos pontos: ganha quem é mão.':'';
+    const panel=document.getElementById('pts-reveal');
+    panel.classList.remove('hidden');
+    // O painel fecha e esvazia sozinho depois da revelação, mesmo que a partida tenha mudado nesse meio-tempo (o
+    // passo protegido abaixo não roda para outra partida). Só fecha o painel desta revelação: uma revelação nova ou
+    // uma partida nova (startGame) já limparam e mudaram a sequência.
+    // 4,9 s: eram 2,9 s; o Will pediu mais uns 2 s com o placar dos pontos na tela (13/12).
+    setTimeout(()=>{if(panel.dataset.seq===seq)clearPtsReveal();},4900);
     guardedTimeout(()=>{
-      document.getElementById('pts-reveal').classList.add('hidden');
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
       // Falta Envido aceito: vale o que falta ao placar mais alto para a meta, não importa quem ganhe.
@@ -454,7 +490,7 @@ function resolveEnvido(accept){
       toast(winner==='hu'?'Envido seu! +'+TT_G.envBet+' 🎯':aiName()+' ganhou +'+TT_G.envBet,winner==='hu'?'win':'lose');
       renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
       afterEnvido(nextPhase,nextTurn);
-    },2900);
+    },4900);
   }else{
     const winner=TT_G.envChal,pts=envRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
@@ -900,6 +936,8 @@ function startGame(ch){
   window._pendingGameChar = null;
   _gameStart=Date.now();
   clearGameSave();stopTimer();
+  // P3-51-02: os pontos do Envido de uma revelação da partida anterior não ficam na tela da nova.
+  clearPtsReveal();
   TT_G={
     char:ch,target:TARGET_1v1,
     score:{ai:0,hu:0},
@@ -1320,7 +1358,8 @@ function florRefusePts(){
 }
 
 // ──── Regra da casa de 06/12: cartas no fim da mão ────
-// Durante a mão nada do que é privado aparece (pontos e cartas da máquina). Quando a mão acaba com vencedor, e no
+// Durante a mão as cartas da máquina não aparecem. A única exceção são os números: no Envido aceito (Quero), o
+// painel mostra os pontos dos dois (pedido de 13/12), sem carta nenhuma; no Não quero, nenhum ponto. Quando a mão acaba com vencedor, e no
 // fim da partida, mostram as cartas que provam os pontos: do envido aceito, só quem ganhou (as que dão os pontos);
 // da flor aceita, ou que valeu direto, todos os que têm flor (as 3). Envido ou flor recusados: ninguém mostra.
 // Mesma regra do motor online (ShowdownEntry e envidoProofCards em shared/gameEngine.ts).
@@ -10653,9 +10692,27 @@ function onlineEnvidoBoth(data, state) {
   return { mine: pair[0], other: pair[1], name: escapeRoomText(state.opponentName || 'Adversário') };
 }
 
+// Quem ganhou o Envido, do ponto de vista de quem joga (13/12: usuários não entendiam se ganharam ou perderam):
+// true = você, false = o adversário, null = não dá para saber (o aviso fica como era). Pelos pontos quando não
+// empatam. No empate ganha quem é mão (é a regra do motor: acceptEnvido usa handMano): o estado que o servidor manda
+// já traz handMano e o papel de quem joga (myRole), então vale mesmo com dois jogadores de nomes iguais (P3-51-05).
+// Sem papéis válidos (estado antigo ou incompleto), ou sem os pontos dos dois, vale o nome do vencedor, se os nomes
+// diferem.
+function onlineEnvidoIWon(data, both, state) {
+  if (both && both.mine !== both.other) return both.mine > both.other;
+  const role = state?.myRole, mano = state?.handMano;
+  if (both && (role === 'p1' || role === 'p2') && (mano === 'p1' || mano === 'p2')) return mano === role;
+  const winner = data?.winnerName, mine = state?.myName, other = state?.opponentName;
+  if (typeof winner !== 'string' || !winner || !mine || !other || mine === other) return null;
+  if (winner === mine) return true;
+  if (winner === other) return false;
+  return null;
+}
+
 function showOnlineEnvidoResult(data) {
   const winner = escapeRoomText(data.winnerName || '');
   const both = onlineEnvidoBoth(data, sioGameState);
+  const iWon = onlineEnvidoIWon(data, both, sioGameState);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;
@@ -10682,9 +10739,10 @@ function showOnlineEnvidoResult(data) {
     <div class="modal" id="${id}" role="status" aria-live="polite" style="${ONLINE_ENVIDO_BACKDROP};background:transparent;pointer-events:none;animation:fadeIn .4s ease 6s reverse forwards">
       <div class="sheet" style="${ONLINE_ENVIDO_SHEET};pointer-events:none">
         <div class="sh-ttl">Envido</div>
+        ${iWon === null ? '' : `<div style="text-align:center;margin:.5rem 0 .2rem"><div class="pts-head ${iWon ? 'win' : 'lose'}">${iWon ? '🎯 Você ganhou o Envido!' : '😕 Você perdeu o Envido'}</div></div>`}
         ${both ? `<div class="sh-stakes">Tu: <strong>${both.mine}</strong> · ${both.name}: <strong>${both.other}</strong></div>`
           : reveal ? `<div class="sh-stakes">${winner}: <strong>${shownPoints}</strong></div>` : ''}
-        <div class="sh-sub">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
+        <div class="sh-sub" style="color:var(--txt);font-size:.82rem;font-weight:700">${winner} ganhou ${points} ${points === 1 ? 'ponto' : 'pontos'}</div>
         <div class="mbtns"><button class="mb mb-yes" type="button" style="pointer-events:auto" onclick="closeOnlineModal('${id}')">Ok</button></div>
       </div>
     </div>`);
