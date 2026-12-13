@@ -222,6 +222,71 @@ describe("resultado do Envido na mesa online", () => {
     }
   });
 
+  // P3-51-05 (rodada 5): no empate ganha quem é mão (o motor usa handMano). O estado que o servidor manda já traz
+  // handMano e myRole: vale mesmo com dois jogadores de nomes iguais. O nome fica como reserva.
+  describe("empate no Envido online: quem é mão ganha (P3-51-05)", () => {
+    const tie = { p1: 30, p2: 30 };
+    const verdict = (state: Record<string, unknown>, data: Record<string, unknown> = {}) => {
+      const h = load(state);
+      h.call("showOnlineEnvidoResult", { accepted: true, points: 2, winnerName: "Will", envidoPoints: tie, ...data });
+      const html = h.nodes.get("m-online-envido-result")!.html;
+      return html.includes("Você ganhou o Envido!") ? "ganhou" : html.includes("Você perdeu o Envido") ? "perdeu" : "nada";
+    };
+    const same = { myName: "Will", opponentName: "Will" };
+
+    it("nomes iguais: p2 e p1 ganham quando são mão e perdem quando não são", () => {
+      expect(verdict(myState({ ...same, myRole: "p2", handMano: "p2" }))).toBe("ganhou");
+      expect(verdict(myState({ ...same, myRole: "p2", handMano: "p1" }))).toBe("perdeu");
+      expect(verdict(myState({ ...same, myRole: "p1", handMano: "p1" }))).toBe("ganhou");
+      expect(verdict(myState({ ...same, myRole: "p1", handMano: "p2" }))).toBe("perdeu");
+    });
+
+    it("nomes diferentes: o papel de quem é mão decide (e o nome concorda)", () => {
+      const names = { myName: "Will", opponentName: "Fulano" };
+      expect(verdict(myState({ ...names, myRole: "p2", handMano: "p2" }), { winnerName: "Will" })).toBe("ganhou");
+      expect(verdict(myState({ ...names, myRole: "p2", handMano: "p1" }), { winnerName: "Fulano" })).toBe("perdeu");
+      expect(verdict(myState({ ...names, myRole: "p1", handMano: "p1" }), { winnerName: "Will" })).toBe("ganhou");
+      expect(verdict(myState({ ...names, myRole: "p1", handMano: "p2" }), { winnerName: "Fulano" })).toBe("perdeu");
+    });
+
+    it("com papéis válidos, o papel vale mais que o nome (o motor decide o empate pelo handMano)", () => {
+      expect(verdict(myState({ myName: "Will", opponentName: "Fulano", myRole: "p2", handMano: "p2" }), { winnerName: "Fulano" })).toBe("ganhou");
+    });
+
+    it("sem handMano, ou com handMano que não é p1 nem p2, vale o nome do vencedor (estado antigo ou incompleto)", () => {
+      const names = { myName: "Will", opponentName: "Fulano" };
+      for (const handMano of [undefined, null, "p3", "", 2, true]) {
+        expect(verdict(myState({ ...names, handMano }), { winnerName: "Will" })).toBe("ganhou");
+        expect(verdict(myState({ ...names, handMano }), { winnerName: "Fulano" })).toBe("perdeu");
+      }
+    });
+
+    it("estado incompleto e nomes iguais: nada de manchete (não adivinha)", () => {
+      expect(verdict(myState({ ...same }))).toBe("nada");
+      expect(verdict(myState({ ...same, handMano: "p3" }))).toBe("nada");
+      expect(verdict(myState({ myName: "Will", opponentName: undefined }))).toBe("nada"); // sem o nome do adversário
+    });
+
+    it("myRole que não é p1 nem p2: não há pontos do seu lado, e o aviso fica como era", () => {
+      const h = load(myState({ ...same, myRole: "p3", handMano: "p1" }));
+      h.call("showOnlineEnvidoResult", { accepted: true, points: 2, winnerName: "Will", envidoPoints: tie });
+      const html = h.nodes.get("m-online-envido-result")!.html;
+      expect(html).not.toContain("Você ganhou");
+      expect(html).not.toContain("Você perdeu");
+      expect(html).not.toContain("Tu:");
+    });
+
+    it("sem os pontos dos dois não dá para saber que foi empate: vale o nome", () => {
+      const names = { myName: "Will", opponentName: "Fulano" };
+      expect(verdict(myState({ ...names, myRole: "p2", handMano: "p1" }), { winnerName: "Will", envidoPoints: undefined })).toBe("ganhou");
+    });
+
+    it("sem empate, os pontos decidem, e o handMano não muda o resultado", () => {
+      expect(verdict(myState({ ...same, myRole: "p2", handMano: "p1" }), { envidoPoints: { p1: 27, p2: 33 } })).toBe("ganhou");
+      expect(verdict(myState({ ...same, myRole: "p2", handMano: "p2" }), { envidoPoints: { p1: 33, p2: 27 } })).toBe("perdeu");
+    });
+  });
+
   it("quem é p1 vê os próprios pontos primeiro; números inválidos não aparecem", () => {
     const p1 = load(myState({ phase: "playing", myRole: "p1" }));
     p1.call("showOnlineEnvidoResult", { accepted: true, winnerName: "Fulano", points: 2, envidoPoints: { p1: 27, p2: 33 } });

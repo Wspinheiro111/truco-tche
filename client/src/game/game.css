@@ -565,6 +565,10 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .sh-sub{font-size:.7rem;color:var(--txt3);text-align:center;margin:.2rem 0 .7rem;letter-spacing:.03em}
 .sh-stakes{background:var(--surf2);border:1px solid var(--bdr);border-radius:var(--r);padding:.4rem .8rem;font-size:.68rem;color:var(--txt2);margin-bottom:.85rem;text-align:center;font-weight:500}
 .sh-stakes strong{color:var(--gold-d);font-size:.88rem}
+/* P2-51-04: no aviso do resultado do Envido online, os números dos dois (os <strong>) usavam o dourado de cima
+   (#8b6508: 4,46:1 no claro e 3,42:1 no escuro sobre o fundo --surf2). Só neste aviso passam a usar a cor de texto do
+   tema; as outras caixas .sh-stakes (pedido de Envido, Flor...) não mudam. */
+#m-online-envido-result .sh-stakes strong{color:var(--txt)}
 .sh-my-pts{background:var(--blue-bg);border:1px solid var(--blue-bdr);border-radius:var(--r);padding:.35rem .8rem;font-size:.68rem;color:var(--blue);margin-bottom:.75rem;text-align:center;font-weight:600}
 .mbtns{display:flex;flex-direction:column;gap:.42rem}
 .mb{width:100%;padding:.68rem;border-radius:var(--r);border:none;cursor:pointer;font-family:inherit;font-size:.83rem;font-weight:700;transition:all .14s;letter-spacing:.03em;position:relative}

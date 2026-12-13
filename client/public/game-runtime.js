@@ -10685,9 +10685,14 @@ function onlineEnvidoBoth(data, state) {
 
 // Quem ganhou o Envido, do ponto de vista de quem joga (13/12: usuários não entendiam se ganharam ou perderam):
 // true = você, false = o adversário, null = não dá para saber (o aviso fica como era). Pelos pontos quando não
-// empatam; no empate (ganha quem é mão), pelo nome do vencedor que o servidor mandou, se os dois nomes diferem.
+// empatam. No empate ganha quem é mão (é a regra do motor: acceptEnvido usa handMano): o estado que o servidor manda
+// já traz handMano e o papel de quem joga (myRole), então vale mesmo com dois jogadores de nomes iguais (P3-51-05).
+// Sem papéis válidos (estado antigo ou incompleto), ou sem os pontos dos dois, vale o nome do vencedor, se os nomes
+// diferem.
 function onlineEnvidoIWon(data, both, state) {
   if (both && both.mine !== both.other) return both.mine > both.other;
+  const role = state?.myRole, mano = state?.handMano;
+  if (both && (role === 'p1' || role === 'p2') && (mano === 'p1' || mano === 'p2')) return mano === role;
   const winner = data?.winnerName, mine = state?.myName, other = state?.opponentName;
   if (typeof winner !== 'string' || !winner || !mine || !other || mine === other) return null;
   if (winner === mine) return true;
