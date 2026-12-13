@@ -170,6 +170,8 @@ function cardDeckPrefix(){ return cardDeckId() === '2' ? '/cartas2/' : '/cartas/
 function swapCardImages(){
   const prefix = cardDeckPrefix();
   document.querySelectorAll('img').forEach(img => {
+    // As miniaturas do seletor de baralho mostram cada baralho como ele é: não entram na troca.
+    if (img.closest && img.closest('#cfg-deck')) return;
     const m = (img.getAttribute('src') || '').match(/^(.*?)\/cartas2?\/((?:ouros|bastos|espadas|copas)-\d+\.jpg)(\?.*)?$/);
     if (!m) return;
     const next = m[1] + prefix + m[2];

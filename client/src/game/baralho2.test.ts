@@ -38,7 +38,7 @@ describe("Baralho 2: arquivos e manifesto", () => {
 });
 
 // Trecho do runtime que escolhe a imagem (cimg) e troca o baralho (setDeck, swapCardImages).
-function load(cfg: Record<string, unknown>, imgs: Array<{ src: string; parent?: { classList: { remove: (c: string) => void } } }> = []) {
+function load(cfg: Record<string, unknown>, imgs: Array<{ src: string; inPicker?: boolean; parent?: { classList: { remove: (c: string) => void } } }> = []) {
   const store: Record<string, string> = {};
   const picker = [
     { attrs: { "data-deck": "1", "aria-checked": "true" } as Record<string, string>, on: true, tabIndex: 0 },
@@ -54,6 +54,7 @@ function load(cfg: Record<string, unknown>, imgs: Array<{ src: string; parent?: 
     getAttribute(n: string) { return n === "src" ? this.src : null; },
     setAttribute(n: string, v: string) { if (n === "src") this.src = v; },
     parentElement: i.parent || null,
+    closest(sel: string) { return sel === "#cfg-deck" && i.inPicker ? {} : null; },
   }));
   const context: Record<string, unknown> = {
     window: {
@@ -104,6 +105,8 @@ describe("Baralho 2: escolha no runtime", () => {
       { src: "/cartas/ouros-7.jpg" },
       { src: "/cartas/verso.jpg" },
       { src: "/icons/outra.png" },
+      { src: "/cartas/ouros-12.jpg", inPicker: true },
+      { src: "/cartas2/ouros-12.jpg", inPicker: true },
     ]);
     h.run("setDeck('2')");
     expect(JSON.parse(h.store.truco_cfg)).toEqual({ sfx: true, timer: 30, deck: "2" });
@@ -112,12 +115,14 @@ describe("Baralho 2: escolha no runtime", () => {
       "/cartas2/ouros-7.jpg",
       "/cartas/verso.jpg", // o verso é o mesmo nos dois baralhos
       "/icons/outra.png",
+      "/cartas/ouros-12.jpg", // miniaturas do seletor: cada uma segue com o próprio baralho
+      "/cartas2/ouros-12.jpg",
     ]);
     expect(removed).toEqual(["card-img-failed"]);
     expect(h.picker.map((b) => b.attrs["aria-checked"])).toEqual(["false", "true"]);
     expect(h.picker.map((b) => b.tabIndex)).toEqual([-1, 0]);
     h.run("setDeck('1')");
-    expect(h.images.map((i) => i.src).slice(0, 2)).toEqual(["https://x.test/cartas/espadas-1.jpg", "/cartas/ouros-7.jpg"]);
+    expect(h.images.map((i) => i.src)).toEqual(["https://x.test/cartas/espadas-1.jpg", "/cartas/ouros-7.jpg", "/cartas/verso.jpg", "/icons/outra.png", "/cartas/ouros-12.jpg", "/cartas2/ouros-12.jpg"]);
     expect(JSON.parse(h.store.truco_cfg).deck).toBe("1");
   });
 
