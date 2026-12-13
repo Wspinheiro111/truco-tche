@@ -1268,7 +1268,8 @@ let _tt=null;
   Não quero: quem recusa perde o que já estava aceito antes do último aumento (1 se não havia nada).
   Ordem: envido → envido-envido → real envido → falta envido; flor → contra flor → contra flor e o resto.
 */
-// Valor aceito de uma cadeia (falta envido: -1, ganha a partida). Mesmas regras do jogo online.
+// Valor aceito de uma cadeia. Falta Envido: o que falta ao placar mais alto para a meta (cpuFaltaEnvidoValue),
+// não "ganha a partida". Mesmas regras do jogo online.
 function cpuEnvidoBet(chain){
   if(chain.includes('falta_envido'))return cpuFaltaEnvidoValue();
   const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;
@@ -1298,7 +1299,7 @@ function cpuNextFlor(chain){
   if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];
   return[];
 }
-// O valor em jogo como texto: a falta envido e a contra flor e o resto valem a partida.
+// O valor em jogo como texto. Só a Contra-Flor e o Resto (-1) vale a partida; a Falta Envido chega aqui em pontos.
 // Falta envido: o que falta para o placar mais alto chegar à meta (8 a 7 até 15 = 7; 10 a 5 = 5).
 function cpuFaltaEnvidoValue(){return Math.max(1,TT_G.target-Math.max(TT_G.score.hu,TT_G.score.ai));}
 function cpuBetText(bet){return bet<0?'Vale a partida':bet+'pts';}
@@ -2699,6 +2700,9 @@ function checkSavedGame(){
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
       TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._gen=Symbol('restaurada');
+      // Falta Envido pendente salva por uma versão anterior (que guardava -1, "vale a partida"): o valor passa a
+      // ser o do placar salvo, o mesmo que o aceite concede (P2-055-01).
+      if(Array.isArray(TT_G.envChain)&&TT_G.envChain.includes('falta_envido')&&!TT_G.envRes)TT_G.envBet=cpuFaltaEnvidoValue();
       // Reload char from CHARS array
       const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;
       TT_G.char=ch;
@@ -10823,7 +10827,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAn
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
         ${mine}
-        <div class="sh-stakes">${data.action === 'contra_flor_resto' ?'<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
+        <div class="sh-stakes">${data.action === 'contra_flor_resto' ? '<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}

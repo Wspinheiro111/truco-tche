@@ -3,6 +3,7 @@ import {
   type ShowdownEntry,
   calcEnvido,
   envidoProofCards,
+  envidoStake,
   faltaEnvidoValue,
   getEnvidoBet,
   getEnvidoRefusalPoints,
@@ -316,7 +317,7 @@ export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   const aPoints = bestTeamPoint(state, "A"); const bPoints = bestTeamPoint(state, "B");
   const winner: Team = aPoints === bPoints ? teamOfHandMano(state) : aPoints > bPoints ? "A" : "B";
   // Falta envido: vale o que falta ao placar mais alto para a meta, não importa qual equipe ganhe.
-  const points = getEnvidoBet(state.envidoChain) === -1 ? faltaEnvidoValue(state.score.A, state.score.B, state.target) : state.envidoBet;
+  const points = envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
   // Só quem ganhou mostra as cartas: o jogador da equipe vencedora com os pontos que valeram.
   const shown = bestPlayerOf(state, winner)!;
   const result = scoreTeam(state, winner, points, { envidoResolved: true, showdown: [showdownOf(state, shown, "envido")], phase: "playing", turn: state.handMano });
@@ -415,7 +416,9 @@ export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   const showdown = handIsOver(state) ? (state.showdown ?? []) : [];
   const shown = new Set(showdown.map(entry => entry.player));
   const envidoPoints = Object.fromEntries(state.playerOrder.map(slot => [slot, shown.has(slot) || slot === player ? state.envidoPoints[slot] : 0])) as Record<TeamPlayer, number>;
-  return { ...visible, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam, canFlorAnswer: canTeamFlorAnswer(state, player) };
+  // O valor do envido na tela é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01).
+  const envidoBet = envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
+  return { ...visible, envidoBet, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam, canFlorAnswer: canTeamFlorAnswer(state, player) };
 }
 
 export function canTeamPlayerAct(state: TeamGameState, player: TeamPlayer) {

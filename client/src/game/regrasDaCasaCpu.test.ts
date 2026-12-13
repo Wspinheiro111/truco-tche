@@ -76,12 +76,15 @@ function game(over: Record<string, unknown> = {}): Game {
   return g;
 }
 
+// Marcadores (P3-055-04): "FALTA" = Falta Envido aceita (meta − maior placar; só fecha a partida se o vencedor
+// chegar à meta). "WIN" = Contra-Flor e o Resto aceita (quem vence fecha a partida exatamente na meta).
 const WIN = "WIN" as const;
-const ENVIDO: Array<[string[], number | typeof WIN, number]> = [
+const FALTA = "FALTA" as const;
+const ENVIDO: Array<[string[], number | typeof FALTA, number]> = [
   [["envido"], 2, 1], [["envido", "envido2"], 4, 2], [["real_envido"], 3, 1], [["envido", "real_envido"], 5, 2],
-  [["envido", "envido2", "real_envido"], 5, 4], [["falta_envido"], WIN, 1], [["envido", "falta_envido"], WIN, 2],
-  [["envido", "envido2", "falta_envido"], WIN, 4], [["real_envido", "falta_envido"], WIN, 3],
-  [["envido", "real_envido", "falta_envido"], WIN, 5], [["envido", "envido2", "real_envido", "falta_envido"], WIN, 5],
+  [["envido", "envido2", "real_envido"], 5, 4], [["falta_envido"], FALTA, 1], [["envido", "falta_envido"], FALTA, 2],
+  [["envido", "envido2", "falta_envido"], FALTA, 4], [["real_envido", "falta_envido"], FALTA, 3],
+  [["envido", "real_envido", "falta_envido"], FALTA, 5], [["envido", "envido2", "real_envido", "falta_envido"], FALTA, 5],
 ];
 // Regra da casa de 06/12 (flor do jogo real): a flor sozinha não se recusa (null); a Contra-Flor recusada vale 3 e o
 // Resto depois da Contra-Flor recusado vale 6 (o valor de antes do último aumento).
@@ -104,8 +107,8 @@ describe("regras da casa contra o computador: cantos de verdade, do canto à res
           const before = start[winner === "hu" ? 0 : 1];
           // Falta envido: o que falta ao placar mais alto para a meta (12), não importa quem ganhe.
           const falta = 12 - Math.max(start[0], start[1]);
-          expect(g.TT_G.score[winner]).toBe(accepted === WIN ? before + falta : before + accepted);
-          if (accepted === WIN) expect(g.ended).toBe(before + falta >= 12 ? winner : null);
+          expect(g.TT_G.score[winner]).toBe(accepted === FALTA ? before + falta : before + accepted);
+          if (accepted === FALTA) expect(g.ended).toBe(before + falta >= 12 ? winner : null);
         });
       }
       it(`envido ${chain.join("+")} recusado; placar ${start.join("x")}`, () => {
@@ -706,20 +709,85 @@ describe("atalho E e o relógio da jogada contra o computador", () => {
 });
 
 describe("falta envido contra o computador: vale o que falta ao placar mais alto (Will, 13/12)", () => {
-  // Meta 12. 8 a 7: vale 4 (o que falta ao 8). 10 a 5: vale 2 (o que falta ao 10). Quem ganha leva esse valor.
-  for (const [hu, ai, value] of [[8, 7, 4], [7, 8, 4], [10, 5, 2], [5, 10, 2]] as const) {
-    for (const winner of ["hu", "ai"] as const) {
-      it(`placar ${hu}x${ai}, ${winner} ganha: vale ${value}`, () => {
-        const g = game({ score: { hu, ai }, envPts: { hu: winner === "hu" ? 31 : 20, ai: winner === "ai" ? 31 : 20 } });
-        g.run("humanEnvido('falta_envido')");
-        expect(g.TT_G.envBet).toBe(value);
-        g.drop();
-        g.run("resolveEnvido(true)"); g.flush();
-        const before = winner === "hu" ? hu : ai;
-        expect(g.TT_G.score[winner]).toBe(before + value);
-        expect(g.TT_G.score[winner === "hu" ? "ai" : "hu"]).toBe(winner === "hu" ? ai : hu);
-        expect(g.ended).toBe(before + value >= 12 ? winner : null);
-      });
+  // P3-055-03: metas 12 e 15 (a variante de 15 pontos é a dos exemplos do Will). Quem lidera ganha, quem está atrás
+  // ganha, empate, placar inicial e o limite de 1 ponto. O valor anunciado no painel é o mesmo que entra no placar.
+  type Case = [label: string, hu: number, ai: number];
+  const cases = (target: number): Case[] => [
+    ["exemplo do Will, você lidera", 8, 7], ["exemplo do Will, a IA lidera", 7, 8],
+    ["exemplo do Will, você lidera por 5", 10, 5], ["exemplo do Will, a IA lidera por 5", 5, 10],
+    ["empate", 6, 6], ["placar inicial", 0, 0],
+    ["limite de 1 ponto, você lidera", target - 1, target - 2], ["limite de 1 ponto, a IA lidera", target - 2, target - 1],
+    ["limite de 1 ponto, empate", target - 1, target - 1],
+  ];
+  for (const target of [12, 15]) {
+    for (const [label, hu, ai] of cases(target)) {
+      const value = target - Math.max(hu, ai);
+      for (const winner of ["hu", "ai"] as const) {
+        it(`meta ${target}, ${label} (${hu}x${ai}): vale ${value}; ${winner} ganha`, () => {
+          const g = game({ target, score: { hu, ai }, envPts: { hu: winner === "hu" ? 31 : 20, ai: winner === "ai" ? 31 : 20 } });
+          g.run("humanEnvido('falta_envido')");
+          expect(g.TT_G.envBet).toBe(value);
+          expect(g.html["me-stakes"]).toContain(`<strong>${value}pts</strong> em jogo`);
+          g.drop();
+          g.run("resolveEnvido(true)"); g.flush();
+          const before = winner === "hu" ? hu : ai;
+          const loser = winner === "hu" ? "ai" : "hu";
+          expect(g.TT_G.score[winner]).toBe(before + value);
+          expect(g.TT_G.score[loser]).toBe(winner === "hu" ? ai : hu);
+          if (before + value >= target) {
+            expect(g.ended).toBe(winner);
+          } else {
+            // Quem estava atrás ganhou e a partida segue: sem fim, de volta ao jogo, envido resolvido.
+            expect(g.ended).toBeNull();
+            expect(g.TT_G.phase).toBe("playing");
+            expect(g.TT_G.envRes).toBe(true);
+          }
+        });
+      }
     }
+
+    it(`meta ${target}: a Falta da IA (Real Envido seu, Falta dela) mostra ${target - 9} com 9x2 e o aceite concede o mesmo`, () => {
+      const g = game({ target, score: { hu: 9, ai: 2 }, envPts: { hu: 33, ai: 30 }, envChain: ["real_envido"], envBet: 3, envChal: "hu", lastEnvChal: "hu", phase: "envido_neg", turn: "ai" });
+      g.random = 0;
+      g.run("aiRespondEnvido()");
+      expect(g.TT_G.envChain).toEqual(["real_envido", "falta_envido"]);
+      expect(g.html["me-stakes"]).toContain(`<strong>${target - 9}pts</strong> em jogo`);
+      g.run("resolveEnvido(true)"); g.flush();
+      expect(g.TT_G.score).toEqual({ hu: target, ai: 2 });
+      expect(g.ended).toBe("hu");
+    });
   }
+});
+
+describe("P2-055-01: Falta Envido pendente salva no aparelho pela versão anterior", () => {
+  // A versão anterior guardava envBet = -1 ("vale a partida") na Falta pendente. Ao retomar a partida salva
+  // (checkSavedGame), o valor passa a ser o do placar salvo, o mesmo que o aceite concede.
+  function restore(saved: Record<string, unknown>) {
+    const store: Record<string, string> = { truco_save: JSON.stringify({ G: saved, ts: Date.now() }) };
+    const noop = () => {};
+    const node = () => ({ textContent: "", innerHTML: "", style: {}, classList: { add() {}, remove() {} } });
+    const ctx: Record<string, unknown> = {
+      localStorage: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } },
+      confirm: () => true, CHARS: [], charAvatarHTML: () => "", document: { getElementById: node },
+      show: noop, renderAll: noop, updateManoIndicator: noop, setPh: noop, startTimer: noop, checkRound: noop, guardedTimeout: noop,
+      aiTurn: noop, aiDelay: (n: number) => n, aiName: () => "Bagual",
+    };
+    vm.createContext(ctx);
+    vm.runInContext(`${fn("cpuFaltaEnvidoValue")}\n${fn("clearGameSave")}\n${fn("checkSavedGame")}\nvar TT_G={};`, ctx);
+    expect(vm.runInContext("checkSavedGame()", ctx)).toBe(true);
+    return vm.runInContext("TT_G", ctx) as Record<string, any>;
+  }
+  const base = { char: { id: "x", name: "Bagual", loc: "", style: "" }, phase: "envido_neg", turn: "hu", table: [], envRes: false };
+
+  for (const [target, hu, ai, value] of [[12, 8, 7, 4], [15, 8, 7, 7], [15, 10, 5, 5], [15, 5, 10, 5]] as const) {
+    it(`meta ${target}, ${hu}x${ai}: a Falta salva com -1 volta valendo ${value}`, () => {
+      const g = restore({ ...base, target, score: { hu, ai }, envChain: ["envido", "falta_envido"], envBet: -1 });
+      expect(g.envBet).toBe(value);
+    });
+  }
+
+  it("sem Falta na cadeia, ou com o envido já resolvido, o valor salvo fica como está", () => {
+    expect(restore({ ...base, target: 15, score: { hu: 8, ai: 7 }, envChain: ["envido", "real_envido"], envBet: 5 }).envBet).toBe(5);
+    expect(restore({ ...base, target: 15, score: { hu: 8, ai: 7 }, envChain: ["falta_envido"], envBet: 7, envRes: true }).envBet).toBe(7);
+  });
 });
