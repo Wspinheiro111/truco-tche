@@ -904,6 +904,20 @@ export function refuseFlor(
 }
 
 // ── Fold (correr) ──
+/**
+ * Quanto vale correr da mão: o último Truco aceito é o piso (regra confirmada pelo Will em 2026-12-13).
+ * Sem Truco, 1. Com o Truco aceito, 2; com o Retruco aceito, 3; com o Vale Quatro aceito, 4. Com um pedido
+ * ainda sem resposta (o Truco esperando resposta, ou a Flor cantada em resposta a ele), o pedido não conta:
+ * vale o nível anterior, como em refuseTruco (Truco pedido: 1; Retruco pedido: 2; Vale Quatro pedido: 3).
+ */
+export function foldPoints(state: GameState): number {
+  const trucoPending = state.phase === 'truco_neg'
+    || (state.phase === 'flor_neg' && state.florResumeTurn != null)
+    || (state.phase === 'envido_neg' && state.trucoPendingEnvido);
+  const accepted = trucoPending ? state.trucoLevel - 1 : state.trucoLevel;
+  return TRUCO_POINTS[Math.max(1, accepted)];
+}
+
 export function fold(
   state: GameState,
   player: Player
@@ -913,7 +927,7 @@ export function fold(
   }
   const winner: Player = player === 'p1' ? 'p2' : 'p1';
   const newScore = { ...state.score };
-  newScore[winner] += 1;
+  newScore[winner] += foldPoints(state);
 
   if (newScore[winner] >= state.target) {
     return {

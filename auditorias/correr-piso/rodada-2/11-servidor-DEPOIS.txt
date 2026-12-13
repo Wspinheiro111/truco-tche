@@ -1,0 +1,425 @@
+
+ RUN  v2.1.9 /home/claude/truco-tche
+
+stdout | server/socketCorrerPiso.mysql.test.ts
+[OAuth] Initialized with baseURL: 
+
+stderr | server/socketCorrerPiso.mysql.test.ts
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real)
+[Socket.io] Multiplayer server initialized
+
+(node:3088) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Database] Pool conectado com sucesso
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Connected: WSVquyE0FpSoC_42AAAB
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Loopback development auth for socket WSVquyE0FpSoC_42AAAB, userId: 79
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Connected: uaow8eNuWZTip4euAAAD
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Loopback development auth for socket uaow8eNuWZTip4euAAAD, userId: 80
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Room RBVW created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Jogador convidado joined room RBVW
+[Socket] Room RBVW now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[startGame] code=RBVW, room exists=true, guestSocket=uaow8eNuWZTip4euAAAD
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[startGame] Starting game in room RBVW
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Connected: flGRepUvK3bK1EA5AAAF
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Loopback development auth for socket flGRepUvK3bK1EA5AAAF, userId: 81
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Connected: KhAEG0IAFZbZB3pvAAAH
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Loopback development auth for socket KhAEG0IAFZbZB3pvAAAH, userId: 82
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Room EAJU created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Jogador convidado joined room EAJU
+[Socket] Room EAJU now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[startGame] code=EAJU, room exists=true, guestSocket=KhAEG0IAFZbZB3pvAAAH
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[startGame] Starting game in room EAJU
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Connected: mXx_wZojUN5NXVXYAAAJ
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Loopback development auth for socket mXx_wZojUN5NXVXYAAAJ, userId: 83
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Connected: FAVF0pIFFTT4Ey_IAAAL
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Loopback development auth for socket FAVF0pIFFTT4Ey_IAAAL, userId: 84
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Room RY6K created by Jogador anfitrião
+[Socket] Jogador convidado joined room RY6K
+[Socket] Room RY6K now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[startGame] code=RY6K, room exists=true, guestSocket=FAVF0pIFFTT4Ey_IAAAL
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[startGame] Starting game in room RY6K
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Connected: qFrwpbew0sokXDzpAAAN
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Loopback development auth for socket qFrwpbew0sokXDzpAAAN, userId: 85
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Connected: F8CAwAC2mQCN9fpEAAAP
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Loopback development auth for socket F8CAwAC2mQCN9fpEAAAP, userId: 86
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Room LSE3 created by Jogador anfitrião
+[Socket] Jogador convidado joined room LSE3
+[Socket] Room LSE3 now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[startGame] code=LSE3, room exists=true, guestSocket=F8CAwAC2mQCN9fpEAAAP
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[startGame] Starting game in room LSE3
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Connected: y_uY0O0G1lwQkBZ2AAAR
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Loopback development auth for socket y_uY0O0G1lwQkBZ2AAAR, userId: 87
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Connected: 3aXyYD6kkhnPtDSGAAAT
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Loopback development auth for socket 3aXyYD6kkhnPtDSGAAAT, userId: 88
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Room V2ES created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Jogador convidado joined room V2ES
+[Socket] Room V2ES now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[startGame] code=V2ES, room exists=true, guestSocket=3aXyYD6kkhnPtDSGAAAT
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[startGame] Starting game in room V2ES
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Connected: OpAeQwX7luSKSUjUAAAV
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Loopback development auth for socket OpAeQwX7luSKSUjUAAAV, userId: 89
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Connected: zngahLfwYayIfkNZAAAX
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Loopback development auth for socket zngahLfwYayIfkNZAAAX, userId: 90
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Room WRKF created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Jogador convidado joined room WRKF
+[Socket] Room WRKF now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[startGame] code=WRKF, room exists=true, guestSocket=zngahLfwYayIfkNZAAAX
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[startGame] Starting game in room WRKF
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Connected: Yr-TV3gFxz31nukVAAAZ
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Loopback development auth for socket Yr-TV3gFxz31nukVAAAZ, userId: 91
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Connected: kuS7817_1GyAZJHlAAAb
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Loopback development auth for socket kuS7817_1GyAZJHlAAAb, userId: 92
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Room SLZX created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[Socket] Jogador convidado joined room SLZX
+[Socket] Room SLZX now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[startGame] code=SLZX, room exists=true, guestSocket=kuS7817_1GyAZJHlAAAb
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[startGame] Starting game in room SLZX
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1
+[TurnTimeout] Player p2 (Jogador convidado) timed out in room SLZX
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Connected: Qmk3DEipXgkeG1xlAAAd
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Loopback development auth for socket Qmk3DEipXgkeG1xlAAAd, userId: 93
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Connected: aixP7NU59CSN_jVVAAAf
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Loopback development auth for socket aixP7NU59CSN_jVVAAAf, userId: 94
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Room 69JG created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[Socket] Jogador convidado joined room 69JG
+[Socket] Room 69JG now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[startGame] code=69JG, room exists=true, guestSocket=aixP7NU59CSN_jVVAAAf
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[startGame] Starting game in room 69JG
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2
+[TurnTimeout] Player p1 (Jogador anfitrião) timed out in room 69JG
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Connected: 6t5jrU9JHb8HpefaAAAh
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Loopback development auth for socket 6t5jrU9JHb8HpefaAAAh, userId: 95
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Connected: MXlzbKyIe3Ig-2y6AAAj
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Loopback development auth for socket MXlzbKyIe3Ig-2y6AAAj, userId: 96
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Room PTRK created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[Socket] Jogador convidado joined room PTRK
+[Socket] Room PTRK now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[startGame] code=PTRK, room exists=true, guestSocket=MXlzbKyIe3Ig-2y6AAAj
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[startGame] Starting game in room PTRK
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2
+[TurnTimeout] Player p1 (Jogador anfitrião) timed out in room PTRK
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Connected: woOh-GC6qcTif_z5AAAl
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Loopback development auth for socket woOh-GC6qcTif_z5AAAl, userId: 97
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Connected: pBAEmEViPfs8GdL8AAAn
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Loopback development auth for socket pBAEmEViPfs8GdL8AAAn, userId: 98
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Room VS4P created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[Socket] Jogador convidado joined room VS4P
+[Socket] Room VS4P now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[startGame] code=VS4P, room exists=true, guestSocket=pBAEmEViPfs8GdL8AAAn
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[startGame] Starting game in room VS4P
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3
+[TurnTimeout] Player p1 (Jogador anfitrião) timed out in room VS4P
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Connected: XNH7-ryEM2ypOoraAAAp
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Loopback development auth for socket XNH7-ryEM2ypOoraAAAp, userId: 99
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Connected: jD94NfstqQjjF00VAAAr
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Loopback development auth for socket jD94NfstqQjjF00VAAAr, userId: 100
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Room TWNT created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[Socket] Jogador convidado joined room TWNT
+[Socket] Room TWNT now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[startGame] code=TWNT, room exists=true, guestSocket=jD94NfstqQjjF00VAAAr
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[startGame] Starting game in room TWNT
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3
+[TurnTimeout] Player p2 (Jogador convidado) timed out in room TWNT
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Connected: AVL2N4aGI8_qVEIDAAAt
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Loopback development auth for socket AVL2N4aGI8_qVEIDAAAt, userId: 101
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Connected: h8rcrNqOv4lOcqXJAAAv
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Loopback development auth for socket h8rcrNqOv4lOcqXJAAAv, userId: 102
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Room JUZF created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[Socket] Jogador convidado joined room JUZF
+[Socket] Room JUZF now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[startGame] code=JUZF, room exists=true, guestSocket=h8rcrNqOv4lOcqXJAAAv
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[startGame] Starting game in room JUZF
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4
+[TurnTimeout] Player p1 (Jogador anfitrião) timed out in room JUZF
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Connected: IdnFu3XPXfAj9ri6AAAx
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Loopback development auth for socket IdnFu3XPXfAj9ri6AAAx, userId: 103
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Connected: ZapTxsCHsipwkHHLAAAz
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Loopback development auth for socket ZapTxsCHsipwkHHLAAAz, userId: 104
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Room M62E created by Jogador anfitrião
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Jogador convidado joined room M62E
+[Socket] Room M62E now has 2 players - starting game...
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[startGame] code=M62E, room exists=true, guestSocket=ZapTxsCHsipwkHHLAAAz
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[startGame] Starting game in room M62E
+
+stderr | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez
+[Socket] Requisição inválida em fold_hand: Cannot fold outside an active hand
+
+stdout | server/socketCorrerPiso.mysql.test.ts > correr pelo servidor respeita o último Truco aceito (sockets, MySQL real)
+[Socket] Disconnected: WSVquyE0FpSoC_42AAAB from room RBVW
+[Socket] Disconnected: uaow8eNuWZTip4euAAAD from room RBVW
+[Socket] Disconnected: flGRepUvK3bK1EA5AAAF from room EAJU
+[Socket] Disconnected: KhAEG0IAFZbZB3pvAAAH from room EAJU
+[Socket] Disconnected: mXx_wZojUN5NXVXYAAAJ from room RY6K
+[Socket] Disconnected: FAVF0pIFFTT4Ey_IAAAL from room RY6K
+[Socket] Disconnected: qFrwpbew0sokXDzpAAAN from room LSE3
+[Socket] Disconnected: F8CAwAC2mQCN9fpEAAAP from room LSE3
+[Socket] Disconnected: y_uY0O0G1lwQkBZ2AAAR from room V2ES
+[Socket] Disconnected: 3aXyYD6kkhnPtDSGAAAT from room V2ES
+[Socket] Disconnected: OpAeQwX7luSKSUjUAAAV from room WRKF
+[Socket] Disconnected: zngahLfwYayIfkNZAAAX from room WRKF
+[Socket] Disconnected: Yr-TV3gFxz31nukVAAAZ from room SLZX
+[Socket] Disconnected: kuS7817_1GyAZJHlAAAb from room SLZX
+[Socket] Disconnected: Qmk3DEipXgkeG1xlAAAd from room 69JG
+[Socket] Disconnected: aixP7NU59CSN_jVVAAAf from room 69JG
+[Socket] Disconnected: 6t5jrU9JHb8HpefaAAAh from room PTRK
+[Socket] Disconnected: MXlzbKyIe3Ig-2y6AAAj from room PTRK
+[Socket] Disconnected: woOh-GC6qcTif_z5AAAl from room VS4P
+[Socket] Disconnected: pBAEmEViPfs8GdL8AAAn from room VS4P
+[Socket] Disconnected: XNH7-ryEM2ypOoraAAAp from room TWNT
+[Socket] Disconnected: jD94NfstqQjjF00VAAAr from room TWNT
+[Socket] Disconnected: AVL2N4aGI8_qVEIDAAAt from room JUZF
+[Socket] Disconnected: h8rcrNqOv4lOcqXJAAAv from room JUZF
+[Socket] Disconnected: IdnFu3XPXfAj9ri6AAAx from room M62E
+[Socket] Disconnected: ZapTxsCHsipwkHHLAAAz from room M62E
+
+ ✓ server/socketCorrerPiso.mysql.test.ts (13 tests) 21510ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco pedido: p1 ganha 1 1090ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Truco aceito: p2 ganha 2 1039ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco pedido: p2 ganha 2 1038ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Retruco aceito: p1 ganha 3 1043ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro pedido: p1 ganha 3 1046ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand com Vale Quatro aceito: p2 ganha 4 1039ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco pedido: p1 ganha 1 2339ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Truco aceito: p2 ganha 2 2351ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco pedido: p2 ganha 2 2355ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Retruco aceito: p2 ganha 3 2348ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro pedido: p1 ganha 3 2354ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > turn_timeout com Vale Quatro aceito: p2 ganha 4 2353ms
+   ✓ correr pelo servidor respeita o último Truco aceito (sockets, MySQL real) > fold_hand que alcança a meta encerra a partida uma vez 1042ms
+
+ Test Files  1 passed (1)
+      Tests  13 passed (13)
+   Start at  04:57:45
+   Duration  22.68s (transform 417ms, setup 0ms, collect 1.00s, tests 21.51s, environment 0ms, prepare 44ms)
+

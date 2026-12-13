@@ -424,11 +424,38 @@ describe("auditoria rodada 3: desistência única e Envido depois do fim", () =>
   const FOLD_NAMES = ["humanFold", "guardedTimeout", "markAction", "stepPending"];
   const foldWorld = (extra: Record<string, unknown> = {}) => loadWorld(FOLD_NAMES, {
     TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
-    TT_P: player(), confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
+    TT_P: player(), TT_TP: TRUCO_POINTS, confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
     aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", endGame: () => {}, deal: () => { deals.push(1); },
     ...extra,
   });
   const deals: number[] = [];
+
+  // Correr da mão contra a máquina: o último Truco aceito é o piso (Will, 2026-12-13).
+  it.each([[1, 1], [2, 2], [3, 3], [4, 4]])("correr na jogada com o nível %i aceito entrega %i ponto(s)", (truLvl, pts) => {
+    deals.length = 0;
+    const confirms: string[] = [];
+    const w = foldWorld({
+      TT_G: hand({ phase: "playing", turn: "hu", truLvl, score: { hu: 4, ai: 4 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+      confirm: (text: string) => { confirms.push(text); return true; },
+    });
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 + pts });
+    expect(confirms[0]).toContain(`leva ${pts} ponto`);
+  });
+
+  it("correr com o Retruco aceito perto da meta fecha a partida uma vez, na meta, sem nova mão nem segunda soma", () => {
+    deals.length = 0;
+    const ends: string[] = [];
+    const w = foldWorld({
+      TT_G: hand({ phase: "playing", turn: "hu", truLvl: 3, score: { hu: 4, ai: 10 }, target: 12, handNo: 1, _gen: Symbol("mao") }),
+      endGame: (who: string) => { ends.push(who); },
+    });
+    w.humanFold(); w.humanFold();
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 12 });
+    expect(ends).toEqual(["ai"]);
+    expect(deals).toHaveLength(0);
+  });
 
   it("P2-23-11: clique repetido na desistência soma 1 ponto e agenda uma única distribuição", () => {
     deals.length = 0;
