@@ -28,6 +28,8 @@ const NAMES = [
   "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
   "cpuFullHand", "cpuProofCards", "cpuShowdownEntry", "cpuCardName", "cpuShowdownReveal", "humanFold",
+  // P3-51-02: a limpeza do painel dos pontos do Envido e a partida nova (startGame), que a chama.
+  "clearPtsReveal", "startGame",
 ];
 const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
@@ -45,7 +47,7 @@ function game(over: Record<string, unknown> = {}): Game {
   const classes: Record<string, Set<string>> = { "pts-reveal": new Set(["hidden"]) };
   const data: Record<string, Record<string, string>> = {};
   const node = (id: string) => ({
-    style: {}, dataset: (data[id] ??= {}),
+    style: {}, dataset: (data[id] ??= {}), remove() {},
     classList: {
       add(c: string) { (classes[id] ??= new Set()).add(c); },
       remove(c: string) { (classes[id] ??= new Set()).delete(c); },
@@ -67,6 +69,9 @@ function game(over: Record<string, unknown> = {}): Game {
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
     endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200,
     setTimeout: (f: () => void) => { timers.push(f); return 0; },
+    // Para startGame (partida nova): conta local no aparelho, onboarding feito; a distribuição (deal) não roda.
+    window: {}, TARGET_1v1: 12, clearGameSave: noop, laShowScreen: noop, show: noop, charAvatarHTML: () => "",
+    localStorage: { getItem: (k: string) => (k === "truco_local_user" ? JSON.stringify({ id: 1, name: "Teste" }) : k === "truco_ob_done" ? "1" : null) },
   };
   ctx.Math = Object.create(Math, { random: { value: () => g.random } });
   vm.createContext(ctx);
@@ -393,17 +398,46 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
     expect(points(g)).toEqual(["", "", "", ""]);
   });
 
-  it("troca de partida durante a revelação: o painel da partida anterior fecha e esvazia sozinho", () => {
+  it("troca de partida durante a revelação: o painel fecha e esvazia na hora, antes dos temporizadores", () => {
     const g = game({ envPts: { hu: 20, ai: 29 } });
     aiCalls(g, true);
     expect(g.visible("pts-reveal")).toBe(true);
-    // Antes dos 2,9 s, outra partida começa (TT_G novo): o passo da revelação antiga não vale para ela.
-    g.run(`TT_G=${JSON.stringify({ phase: "playing", turn: "hu", handMano: "hu", target: 12, score: { hu: 0, ai: 0 },
-      envChain: [], envBet: 0, envRes: false, envPts: { hu: 5, ai: 5 }, handNo: 1, table: [], showdown: [] })}`);
+    expect(points(g)).toEqual(["20", "29", "", "✓ Vencedor!"]);
+    // Antes dos 2,9 s, outra partida começa pela função de verdade (startGame), contra outro adversário.
+    g.run("startGame({ name: 'Tropeiro', style: 'calmo', bluff: 0.2, eThr: 25 })");
+    // Na hora, sem rodar nenhum temporizador pendente: painel escondido e vazio (P3-51-02, rodada 3).
+    expect(g.visible("pts-reveal")).toBe(false);
+    expect(points(g)).toEqual(["", "", "", ""]);
+    expect(g.html["pr-ai-lbl"]).toBe("Tropeiro");
+    // Os passos pendentes da revelação antiga não mexem na partida nova nem reabrem o painel.
     g.flush();
     expect(g.visible("pts-reveal")).toBe(false);
     expect(points(g)).toEqual(["", "", "", ""]);
-    expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 }); // a partida nova não recebe os pontos da antiga
+    expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 });
+    expect(g.run("TT_G.envRes")).toBe(false);
+    expect(g.run("TT_G.replay")).toEqual([]);
+  });
+
+  it("o fechamento agendado de uma revelação antiga não apaga uma revelação nova", () => {
+    const g = game({ envPts: { hu: 20, ai: 29 } });
+    aiCalls(g, true); // revelação 1: fechamento e passo protegido agendados (ainda não rodaram)
+    g.run("startGame({ name: 'Tropeiro', style: 'calmo', bluff: 0.2, eThr: 25 })");
+    // Na partida nova, a primeira mão (o deal de verdade não roda aqui; a mão é posta direto).
+    g.run(`Object.assign(TT_G,{handNo:1,_gen:Symbol('mao'),phase:'playing',turn:'hu',handMano:'hu',envPts:{hu:7,ai:31},
+      table:[],rw:[],showdown:[]})`);
+    aiCalls(g, true); // revelação 2, antes de o fechamento da 1 rodar
+    expect(points(g)).toEqual(["7", "31", "", "✓ Vencedor!"]);
+    g.step(); // o fechamento da revelação 1
+    expect(g.visible("pts-reveal")).toBe(true);
+    expect(points(g)).toEqual(["7", "31", "", "✓ Vencedor!"]);
+    g.step(); // o passo protegido da revelação 1: é de outra partida, não faz nada
+    expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 });
+    expect(g.visible("pts-reveal")).toBe(true);
+    g.flush(); // a revelação 2 termina: painel fechado e vazio; a máquina leva o que cantou, na partida nova
+    expect(g.visible("pts-reveal")).toBe(false);
+    expect(points(g)).toEqual(["", "", "", ""]);
+    expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: g.run("TT_G.envBet") });
+    expect(g.run("TT_G.envBet")).toBeGreaterThan(0);
   });
 
   it("envido da IA, envido-envido seu, real da IA e você corre: 4 para a IA", () => {

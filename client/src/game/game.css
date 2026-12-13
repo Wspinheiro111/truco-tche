@@ -595,7 +595,9 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .pts-box.hu{border-color:var(--blue)}.pts-box.ai{border-color:var(--green)}
 .pts-lbl{font-size:.56rem;font-weight:700;letter-spacing:.16em;text-transform:uppercase;margin-bottom:.28rem}
 .pts-box.hu .pts-lbl{color:var(--blue)}.pts-box.ai .pts-lbl{color:var(--green)}
-.pts-val{font-size:3.2rem;font-weight:900;line-height:1;font-family:Georgia,serif}
+/* P2-51-03: os números do painel herdavam o creme da mesa (#f5efe0 sobre o branco do quadro, 1,15:1). Agora usam a
+   cor de texto do tema, a mesma do fundo do quadro (--surf): escura no claro e creme no escuro. */
+.pts-val{font-size:3.2rem;font-weight:900;line-height:1;font-family:Georgia,serif;color:var(--txt)}
 .pts-win{font-size:.65rem;font-weight:700;margin-top:.22rem;color:var(--gold-d)}
 
 /* Game over */

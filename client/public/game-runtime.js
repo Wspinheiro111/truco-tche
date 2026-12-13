@@ -341,6 +341,18 @@ function stepPending(){
     ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
 }
 
+// P3-51-02: o único lugar que fecha e esvazia o painel dos pontos do Envido contra a máquina (pts-reveal). Muda a
+// sequência do painel, o que invalida o fechamento agendado de qualquer revelação anterior; devolve a nova.
+// Chamado no começo de cada revelação, no fim dela e quando uma partida nova começa (startGame).
+function clearPtsReveal(){
+  const panel=document.getElementById('pts-reveal');
+  if(!panel)return '';
+  const seq=String((Number(panel.dataset.seq)||0)+1);panel.dataset.seq=seq;
+  panel.classList.add('hidden');
+  for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w']){const el=document.getElementById(id);if(el)el.textContent='';}
+  return seq;
+}
+
 function resolveEnvido(accept){
   // Um envido vale uma vez: o Enter repetido (ou um clique repetido) durante a revelação de
   // 2,9 s, e qualquer resposta depois de o envido já ter sido resolvido, não somam de novo.
@@ -364,6 +376,8 @@ function resolveEnvido(accept){
     SFX.reveal();
     // Pedido de 13/12: no Quero, os pontos de envido dos dois aparecem (só os números, como no online).
     // As cartas seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
+    // P3-51-02: começa limpo (e invalida o fechamento agendado de uma revelação anterior).
+    const seq=clearPtsReveal();
     document.getElementById('pr-ai').textContent=TT_G.envPts.ai;
     document.getElementById('pr-hu').textContent=TT_G.envPts.hu;
     const winner=TT_G.envPts.hu>TT_G.envPts.ai?'hu':TT_G.envPts.ai>TT_G.envPts.hu?'ai':TT_G.handMano;
@@ -371,14 +385,10 @@ function resolveEnvido(accept){
     document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Vencedor!':'';
     const panel=document.getElementById('pts-reveal');
     panel.classList.remove('hidden');
-    // P3-51-02: o painel fecha e esvazia sozinho depois da revelação, mesmo que a partida tenha mudado nesse
-    // meio-tempo (o passo protegido abaixo não roda para outra partida). Só fecha o painel desta revelação.
-    const seq=String((Number(panel.dataset.seq)||0)+1);panel.dataset.seq=seq;
-    setTimeout(()=>{
-      if(panel.dataset.seq!==seq)return;
-      panel.classList.add('hidden');
-      for(const id of['pr-ai','pr-hu','pr-hu-w','pr-ai-w'])document.getElementById(id).textContent='';
-    },2900);
+    // O painel fecha e esvazia sozinho depois da revelação, mesmo que a partida tenha mudado nesse meio-tempo (o
+    // passo protegido abaixo não roda para outra partida). Só fecha o painel desta revelação: uma revelação nova ou
+    // uma partida nova (startGame) já limparam e mudaram a sequência.
+    setTimeout(()=>{if(panel.dataset.seq===seq)clearPtsReveal();},2900);
     guardedTimeout(()=>{
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
@@ -838,6 +848,8 @@ function startGame(ch){
   window._pendingGameChar = null;
   _gameStart=Date.now();
   clearGameSave();stopTimer();
+  // P3-51-02: os pontos do Envido de uma revelação da partida anterior não ficam na tela da nova.
+  clearPtsReveal();
   TT_G={
     char:ch,target:TARGET_1v1,
     score:{ai:0,hu:0},
