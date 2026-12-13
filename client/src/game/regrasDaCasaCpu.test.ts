@@ -404,6 +404,7 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
     expect(g.visible("pts-reveal")).toBe(true);
     expect(points(g)).toEqual(["20", "29", "", "✓ Vencedor!"]);
     // Antes dos 2,9 s, outra partida começa pela função de verdade (startGame), contra outro adversário.
+    g.run("var OLD = TT_G; var OLD_REPLAY = JSON.stringify(OLD.replay || []); var OLD_HIST = " + g.hist.length);
     g.run("startGame({ name: 'Tropeiro', style: 'calmo', bluff: 0.2, eThr: 25 })");
     // Na hora, sem rodar nenhum temporizador pendente: painel escondido e vazio (P3-51-02, rodada 3).
     expect(g.visible("pts-reveal")).toBe(false);
@@ -415,7 +416,14 @@ describe("P3-51-02: o painel dos pontos do Envido (pts-reveal) aparece só no Qu
     expect(points(g)).toEqual(["", "", "", ""]);
     expect(g.run("TT_G.score")).toEqual({ hu: 0, ai: 0 });
     expect(g.run("TT_G.envRes")).toBe(false);
-    expect(g.run("TT_G.replay")).toEqual([]);
+    // A partida antiga também fica como estava na troca: sem pontos do envido, sem cartas de prova, replay igual.
+    expect(g.run("OLD.score")).toEqual({ hu: 0, ai: 0 });
+    expect(g.run("OLD.envRes")).toBe(false);
+    expect(g.run("(OLD.showdown || []).length")).toBe(0);
+    expect(g.run("JSON.stringify(OLD.replay || [])")).toBe(g.run("OLD_REPLAY"));
+    // Nenhuma carta aparece: nada novo no histórico depois da troca, e a partida nova não tem cartas de prova.
+    expect(g.hist.length).toBe(g.run("OLD_HIST"));
+    expect(g.run("(TT_G.showdown || []).length")).toBe(0);
   });
 
   it("o fechamento agendado de uma revelação antiga não apaga uma revelação nova", () => {
