@@ -299,8 +299,8 @@ async function negociacaoMudaNaMesmaMao(browser) {
   await page.waitForTimeout(5000);
   const after = await G(page);
   check('Negociação na mesma mão: a máquina sobe para Retruco uma vez', raised.lvl === 3 && raised.chal === 'ai', JSON.stringify(raised));
-  check('Negociação na mesma mão: o Vale Quatro recebe uma resposta só, e vale 4', after.truLvl === 4 && count(after.histText, 'disse (Quero|Não quero)|correu') === 1,
-    `nível ${after.truLvl}, respostas ${count(after.histText, 'disse (Quero|Não quero)|correu')}, fase ${after.phase}`);
+  check('Negociação na mesma mão: o Vale Quatro recebe uma resposta só, e vale 4', after.truLvl === 4 && count(after.histText, 'disse (Quero|Não quero)') === 1,
+    `nível ${after.truLvl}, respostas ${count(after.histText, 'disse (Quero|Não quero)')}, fase ${after.phase}`);
   await context.close();
 }
 

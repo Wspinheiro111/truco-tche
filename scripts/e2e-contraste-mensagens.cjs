@@ -132,7 +132,7 @@ async function toastClear(page, id, modalSelector) {
 }
 
 // Respostas esperadas na barra quando o adversário canta: Quero, a subida (se houver)
-// e Correr, com o valor de cada uma. Correr do Truco dá 1; do Retruco e do Vale Quatro,
+// e Não quero, com o valor de cada uma. O Não quero do Truco dá 1; do Retruco e do Vale Quatro,
 // o nível anterior.
 const TRUCO_BAR = {
   2: ['Quero vale 2', 'Retruco vale 3', 'Não quero perde 1'],
@@ -298,7 +298,7 @@ async function prendaGame(page) {
     startGame(prenda); show('game');
   });
   // O Truco agora se responde na barra de baixo (Quero); Envido e Flor seguem em janela.
-  const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
+  const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /^Quero/ }).first().click({ timeout: 300 }).catch(() => {});
   const t0 = Date.now();
   while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 4) {
     await answer();

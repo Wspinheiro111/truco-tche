@@ -319,7 +319,7 @@ function applyNetMove(data){
   }else if(data.action==='refuse_truco'){
     closeModal('m-truco');
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
-    renderScores();toast(`Adversário correu! Você +${pts} 🏆`,'win');
+    renderScores();toast(`Adversário disse Não quero! Você +${pts} 🏆`,'win');
     if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
     guardedTimeout(deal,1200);
   }else if(data.action==='accept_envido'){
@@ -456,8 +456,8 @@ function resolveEnvido(accept){
   }else{
     const winner=TT_G.envChal,pts=envRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
-    addHist('Envido não-querido. '+(winner==='hu'?'Você':aiNameHtml())+' +'+pts+'pt'+(pts>1?'s':''));
-    toast(winner==='hu'?'Envido seu! +'+pts+' 🎯':aiName()+' leva +'+pts,winner==='hu'?'win':'info');
+    addHist('Não quero ao Envido. '+(winner==='hu'?'Você':aiNameHtml())+' +'+pts+'pt'+(pts>1?'s':''));
+    toast(winner==='hu'?'Não quero ao Envido! Você +'+pts+' 🎯':'Não quero ao Envido! '+aiName()+' leva +'+pts,winner==='hu'?'win':'info');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
     afterEnvido(nextPhase,nextTurn);
   }
@@ -2199,8 +2199,8 @@ function resolveFlor(accept){
   }else{
     const winner=TT_G.florChal,pts=florRefusePts();
     TT_G.score[winner]+=pts;TT_G.envRes=true;
-    addHist(`Flor não-querida. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pts`);
-    toast(winner==='hu'?`Flor sua! +${pts} 🌸`:`${aiName()} leva Flor +${pts}`,winner==='hu'?'win':'lose');
+    addHist(`Não quero à Flor. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pts`);
+    toast(winner==='hu'?`Não quero à Flor! Você +${pts} 🌸`:`Não quero à Flor! ${aiName()} leva +${pts}`,winner==='hu'?'win':'lose');
     SFX.click();renderScores();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
   }
   // Flor cantada em resposta a um Truco: volta para a resposta do Truco, como o Envido
@@ -4098,7 +4098,7 @@ function renderAdvStats() {
     <div class="stat-chart">
       <div class="stat-chart-title">Desempenho Geral</div>
       <div class="bar-chart">
-        ${[['% Vitória',wr,'var(--green)'],['Truco Aceito',trucoAcc,'var(--red)'],['Envido Ganho',envAcc,'var(--gold-l)'],['Vitória como Mano',manoWR,'var(--blue)']].map(([l,v,c])=>`
+        ${[['% Vitória',wr,'var(--green)'],['Truco Ganho',trucoAcc,'var(--red)'],['Envido Ganho',envAcc,'var(--gold-l)'],['Vitória como Mano',manoWR,'var(--blue)']].map(([l,v,c])=>`
           <div class="bar-row">
             <span class="bar-lbl">${l}</span>
             <div class="bar-track"><div class="bar-fill" style="width:${v}%;background:${c}"></div></div>

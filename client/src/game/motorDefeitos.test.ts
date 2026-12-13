@@ -558,10 +558,10 @@ describe("auditoria rodada 3: identidade de cada ação (P2-23-06)", () => {
     // O temporizador do primeiro Truco vence aqui (1,5 s). Ele não pode responder ao Vale Quatro.
     w.clock.advance(600);
     expect(w.TT_G.phase).toBe("truco_neg");
-    expect(w.hist.filter(h => /disse (Quero|Não quero)|correu/.test(h.msg))).toHaveLength(0);
+    expect(w.hist.filter(h => /disse (Quero|Não quero)/.test(h.msg))).toHaveLength(0);
     // A resposta do Vale Quatro vem do temporizador dele, uma vez.
     w.clock.advance(1_000);
-    expect(w.hist.filter(h => /disse (Quero|Não quero)|correu/.test(h.msg))).toHaveLength(1);
+    expect(w.hist.filter(h => /disse (Quero|Não quero)/.test(h.msg))).toHaveLength(1);
     expect(w.TT_G.phase).toBe("playing");
   });
 

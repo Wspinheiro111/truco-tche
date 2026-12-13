@@ -195,7 +195,7 @@ def run_table(browser, count, contexts, errors):
             responder.wait_for_function("() => document.querySelectorAll('#og-actions .sb-yes').length === 1")
             bar = responder.evaluate(TRUCO_BAR)
             assert bar == ["Quero, vale 2", "Retruco, vale 3", "Não quero, perde 1"], f"{mode}: barra do Truco: {bar}"
-            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Correr")).click()
+            responder.locator("#og-actions").get_by_role("button", name=re.compile(r"^Não quero")).click()
             seen = host.wait_for_function("""() => {
                 const s = window.sioGameState;
                 if (!s || !['between_hands', 'game_over'].includes(s.phase)) return null;
