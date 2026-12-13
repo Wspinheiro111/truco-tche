@@ -163,19 +163,33 @@ const TT_C = CARD_IMGS;
 // Baralho escolhido em Ajustes (CFG.deck: '1' = atual, '2' = novo). Só troca a imagem; regras e valores
 // das cartas não dependem disso. Se o valor guardado for desconhecido, cai no Baralho 1.
 const CARD_DECKS = window.__TRUCO_CARD_DECKS || { '1': CARD_IMGS };
+const DECK_SUITS = ['Ouros','Bastos','Espadas','Copas'];
+const DECK_RANKS = [1,2,3,4,5,6,7,10,11,12];
 function cardDeckId(){ return (typeof CFG !== 'undefined' && CFG && CFG.deck === '2' && CARD_DECKS['2']) ? '2' : '1'; }
 function cimg(c){ return (CARD_DECKS[cardDeckId()] || CARD_IMGS)[c.suit]?.[c.rank] || ''; }
-function cardDeckPrefix(){ return cardDeckId() === '2' ? '/cartas2/' : '/cartas/'; }
-// Troca a arte das cartas que já estão na tela (mão, mesa, histórico), sem refazer a partida.
+// Marca a imagem como arte de uma carta do jogo (naipe e número que ela mostra). Só as marcadas entram
+// na troca de baralho; miniaturas do seletor, verso, patrocinadores e qualquer outra imagem ficam de fora.
+// Com holder (a carta legível), a falha da imagem mostra o valor e o naipe em texto a cada vez que
+// acontecer, e a carga bem-sucedida devolve a arte: os ouvintes ficam no elemento, sem { once }.
+function attachCardArt(img, card, holder){
+  img.setAttribute('data-card-art', '');
+  img.setAttribute('data-card-suit', String(card.suit));
+  img.setAttribute('data-card-rank', String(card.rank));
+  if (holder) {
+    img.addEventListener('error', () => holder.classList.add('card-img-failed'));
+    img.addEventListener('load', () => holder.classList.remove('card-img-failed'));
+  }
+}
+// Troca a arte das cartas que já estão na tela (mão, mesa, histórico, online, replay), sem refazer a
+// partida. O endereço novo vem do manifesto, para naipe e número válidos; o resto não é tocado.
 function swapCardImages(){
-  const prefix = cardDeckPrefix();
-  document.querySelectorAll('img').forEach(img => {
-    // As miniaturas do seletor de baralho mostram cada baralho como ele é: não entram na troca.
-    if (img.closest && img.closest('#cfg-deck')) return;
-    const m = (img.getAttribute('src') || '').match(/^(.*?)\/cartas2?\/((?:ouros|bastos|espadas|copas)-\d+\.jpg)(\?.*)?$/);
-    if (!m) return;
-    const next = m[1] + prefix + m[2];
-    if (img.getAttribute('src') !== next) { if (img.parentElement) img.parentElement.classList.remove('card-img-failed'); img.setAttribute('src', next); }
+  document.querySelectorAll('img[data-card-art]').forEach(img => {
+    const suit = img.getAttribute('data-card-suit');
+    const rank = Number(img.getAttribute('data-card-rank'));
+    if (!DECK_SUITS.includes(suit) || !DECK_RANKS.includes(rank)) return;
+    const next = cimg({ suit, rank });
+    // A marca de falha só sai quando a nova imagem carregar (ouvinte de load); até lá o texto fica.
+    if (typeof next === 'string' && next && img.getAttribute('src') !== next) img.setAttribute('src', next);
   });
 }
 function renderDeckPicker(){
@@ -189,19 +203,29 @@ function renderDeckPicker(){
 }
 function setDeck(id){
   CFG.deck = id === '2' ? '2' : '1';
-  saveCfg(); // grava CFG (inclui o deck) em truco_cfg, o mesmo lugar dos outros ajustes
-  if (CFG.deck === '2') {
-    // Aquece o cache do navegador com o baralho novo para a troca não piscar.
-    ['Ouros','Bastos','Espadas','Copas'].forEach(s => [1,2,3,4,5,6,7,10,11,12].forEach(r => { const u = cimg({suit:s, rank:r}); if (u) document.createElement('img').src = u; }));
-  }
+  // Primeiro o que o jogador vê: seletor e cartas na tela mudam mesmo que gravar falhe depois.
   renderDeckPicker();
   swapCardImages();
+  if (CFG.deck === '2') {
+    // Aquece o cache do navegador com o baralho novo para a troca não piscar.
+    DECK_SUITS.forEach(s => DECK_RANKS.forEach(r => { const u = cimg({suit:s, rank:r}); if (u) document.createElement('img').src = u; }));
+  }
+  // Grava CFG (inclui o deck) em truco_cfg, o mesmo lugar dos outros ajustes. Sem armazenamento
+  // (modo privado, cota cheia), a escolha vale só para esta visita e nada quebra.
+  try { saveCfg(); } catch (e) {}
 }
+const DECK_IDS = ['1','2'];
 function onDeckKey(ev){
-  const keys = { ArrowLeft: '1', ArrowUp: '1', ArrowRight: '2', ArrowDown: '2' };
-  const id = keys[ev.key];
-  if (!id) return;
+  // Dentro do seletor, nenhuma tecla chega aos atalhos da partida no document (1/2/3, T, E, F, Enter,
+  // Esc...). Sem preventDefault aqui: Tab segue movendo o foco e Enter e Espaço seguem ativando o botão.
+  ev.stopPropagation();
+  const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[ev.key];
+  if (!step) return;
   ev.preventDefault();
+  // Setas em círculo (padrão de radiogroup): a partir do botão com foco, as quatro andam para o outro.
+  const from = (ev.target && ev.target.getAttribute && ev.target.getAttribute('data-deck')) || cardDeckId();
+  const at = DECK_IDS.indexOf(from);
+  const id = DECK_IDS[((at < 0 ? 0 : at) + step + DECK_IDS.length) % DECK_IDS.length];
   setDeck(id);
   const target = document.querySelector('#cfg-deck [data-deck="' + id + '"]');
   if (target) target.focus();
@@ -1725,8 +1749,9 @@ function renderReadableCard(element, card, compact = false) {
   const src = cimg(card);
   if (src) {
     const art = document.createElement('img');
-    // Se a imagem não carregar, a carta volta a mostrar o valor e o naipe em texto.
-    art.addEventListener('error', () => element.classList.add('card-img-failed'), { once: true });
+    // Se a imagem não carregar, a carta volta a mostrar o valor e o naipe em texto, a cada falha;
+    // quando uma imagem carregar (por exemplo depois de trocar o baralho), a arte volta.
+    attachCardArt(art, card, element);
     art.src = src;
     art.alt = '';
     element.appendChild(art);
@@ -5234,7 +5259,7 @@ function renderReplayFrame(idx) {
     row.innerHTML = '';
     mesa[p].forEach(c => {
       const d = document.createElement('div'); d.className = 'replay-mini-card';
-      const img = document.createElement('img'); img.src = cimg(c); img.alt = `${c.rank} ${c.suit}`;
+      const img = document.createElement('img'); attachCardArt(img, c); img.src = cimg(c); img.alt = `${c.rank} ${c.suit}`;
       d.appendChild(img); row.appendChild(d);
     });
   });

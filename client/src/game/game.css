@@ -709,7 +709,8 @@ html,body{height:100%;font-family:'Segoe UI',system-ui,sans-serif;background:var
 .deck-opt .deck-sub{font-size:.65rem;color:var(--txt2)}
 .deck-opt.on{border-color:var(--gold);background:var(--surf3)}
 .deck-opt.on .deck-name::after{content:" ✓"}
-.deck-opt:focus-visible{outline:3px solid var(--gold-l);outline-offset:2px}
+.deck-opt:focus-visible{outline:3px solid var(--gold-d);outline-offset:2px}
+.dark .deck-opt:focus-visible{outline-color:var(--gold-l)}
 .toggle-wrap{position:relative;width:44px;height:24px;cursor:pointer;flex-shrink:0}
 .toggle-wrap input{opacity:0;width:0;height:0;position:absolute}
 .toggle-track{position:absolute;inset:0;background:var(--bdr2);border-radius:12px;transition:background .2s}

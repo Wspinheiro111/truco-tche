@@ -294,7 +294,11 @@ describe("cartas, assentos, faixa e script das cartas", () => {
     expect(css).not.toMatch(/^\.readable-card:has\(img\) \.card-caption\{display:none\}/m);
     expect(css).toContain(":is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed) .card-caption{display:none}");
     const fn = runtime.slice(runtime.indexOf("function renderReadableCard"), runtime.indexOf("function renderTable"));
-    expect(fn).toContain("art.addEventListener('error', () => element.classList.add('card-img-failed'), { once: true });");
+    // PR #50 (P2-050-01): o ouvinte de erro passou para attachCardArt e vale a cada falha (sem { once: true }).
+    expect(fn).toContain("attachCardArt(art, card, element);");
+    const attach = runtime.slice(runtime.indexOf("function attachCardArt"), runtime.indexOf("function swapCardImages"));
+    expect(attach).toContain("img.addEventListener('error', () => holder.classList.add('card-img-failed'));");
+    expect(attach).not.toContain("{ once: true }");
     // O nome acessível da carta continua no elemento.
     expect(fn).toContain("element.setAttribute('aria-label'");
   });
