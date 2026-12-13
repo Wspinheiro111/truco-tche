@@ -33,6 +33,8 @@ const NAMES = [
   "cpuCardName", "cpuShowdownReveal", "humanFold", "aiPlay", "humanPlay", "checkRound", "handWinner", "pickCard",
   "cpuReplayPublic", "cpuReplayTable", "saveMatchHistory", "loadLocalHistory", "openReplayFromGO",
   "openReplayFromHistory", "renderReplayFrame", "cpuShowdownGameOver",
+  // PR #50: o replay marca cada miniatura como arte de carta (para a troca de baralho).
+  "attachCardArt",
 ];
 
 // Uma tela mínima: elementos criados na hora, com filhos, classes, atributos e texto.

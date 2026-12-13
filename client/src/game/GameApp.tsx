@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { exposeLegacyAuthState } from "./auth";
-import { CARD_IMGS } from "./cards";
+import { CARD_DECKS, CARD_IMGS } from "./cards";
 import { CHARS } from "./characters";
 import {
   calcEnvido, envidoValue, isManilha, makeDeck, RANKS, shuffleDeck,
@@ -42,6 +42,7 @@ export default function GameApp() {
     if (!hostRef.current) return;
     exposeLegacyAuthState();
     window.__TRUCO_CARD_IMGS = CARD_IMGS;
+    window.__TRUCO_CARD_DECKS = CARD_DECKS;
     window.__TRUCO_OFFLINE_GAME = offlineGame;
     mountLegacyScreens(hostRef.current);
     const stopHomeLive = installHomeLive(hostRef.current);

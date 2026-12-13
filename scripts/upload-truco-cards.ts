@@ -19,5 +19,12 @@ for (const suit of suits) for (const rank of ranks) {
   if (!existsSync(join(cardsDir, `${suit}-${rank}.jpg`))) missing.push(`${suit}-${rank}.jpg`);
 }
 if (missing.length) throw new Error(`Faltam cartas em client/public/cartas: ${missing.join(", ")}`);
+// Baralho 2 (opcional, escolhido em Ajustes): as mesmas 40 cartas, com a mesma nomenclatura, em client/public/cartas2.
+const cards2Dir = join(root, "client/public/cartas2");
+const missing2: string[] = [];
+for (const suit of suits) for (const rank of ranks) {
+  if (!existsSync(join(cards2Dir, `${suit}-${rank}.jpg`))) missing2.push(`${suit}-${rank}.jpg`);
+}
+if (missing2.length) throw new Error(`Faltam cartas em client/public/cartas2: ${missing2.join(", ")}`);
 if (/cloudfront|https?:\/\//i.test(manifest)) throw new Error("O manifesto das cartas aponta para fora do site; ele deve usar /cartas/...");
 console.log(JSON.stringify({ cardCount: suits.length * ranks.length, cardsDir, manifest: "ok" }));

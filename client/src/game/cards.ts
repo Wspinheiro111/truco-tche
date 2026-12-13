@@ -1,8 +1,9 @@
-import CARD_URLS, { type CardSuit } from "./cardsManifest";
+import CARD_URLS, { CARD_DECKS, type CardSuit } from "./cardsManifest";
 
 const CACHE_PREFIX = "truco-meu-galo:card-url:";
 
 export const CARD_IMGS = CARD_URLS;
+export { CARD_DECKS };
 
 export function cimg(card: { suit: CardSuit; rank: number }): string {
   const url = CARD_URLS[card.suit]?.[card.rank] || "";
@@ -24,5 +25,5 @@ export function preloadCards(cards: Array<{ suit: CardSuit; rank: number }>): vo
 }
 
 declare global {
-  interface Window { __TRUCO_CARD_IMGS?: typeof CARD_IMGS; }
+  interface Window { __TRUCO_CARD_IMGS?: typeof CARD_IMGS; __TRUCO_CARD_DECKS?: typeof CARD_DECKS; }
 }
