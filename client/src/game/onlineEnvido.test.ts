@@ -742,6 +742,6 @@ describe("resultado do Envido em duplas e trios", () => {
 
   it("sem os pontos (servidor antigo) ou recusado, fica como antes", () => {
     expect(run({ accepted: true, teamGame: true, winnerName: "Equipe A", points: 2 })).toEqual(["Envido resolvido! Equipe A ganhou 2 pts"]);
-    expect(run({ accepted: false, teamGame: true, points: 1 })).toEqual(["Envido recusado. +1 pts"]);
+    expect(run({ accepted: false, teamGame: true, points: 1 })).toEqual(["Não quero ao Envido. +1 pts"]);
   });
 });

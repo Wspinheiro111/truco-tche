@@ -1869,10 +1869,10 @@ function renderSideBtns(){
     const fuga=lvl===2?1:TT_TP[lvl-1];
     // Só a própria flor tira o Envido (privacidade: a flor da máquina não aparece pelo botão).
     const canEnv=canHumanEnvido();
-    const btns=[sideBtn('sb-yes','acceptTruco()','Aceitar','vale '+TT_TP[lvl])];
+    const btns=[sideBtn('sb-yes','acceptTruco()','Quero','vale '+TT_TP[lvl])];
     if(lvl<4)btns.push(sideBtn('sb-truco','humanRaiseTruco('+(lvl+1)+')',TT_TN[lvl+1],'vale '+TT_TP[lvl+1]));
     if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
-    btns.push(sideBtn('sb-fold','refuseTruco()','Correr','perde '+fuga));
+    btns.push(sideBtn('sb-fold','refuseTruco()','Não quero','perde '+fuga));
     sa.innerHTML=btns.join('');
     return;
   }
@@ -1909,7 +1909,7 @@ function openEnvidoPick(){
   const chain=TT_G.envChain,rpts=Math.max(1,cpuEnvidoBet(chain));
   const btn=action=>
     `<button class="mb mb-raise" onclick="humanEnvido('${action}')">
-      ${CPU_CANTO[action]}<span class="mb-note">Aceito: ${cpuBetText(cpuEnvidoBet([...chain,action]))} · Recusado: ${rpts}pt${rpts>1?'s':''} para você</span>
+      ${CPU_CANTO[action]}<span class="mb-note">Quero: ${cpuBetText(cpuEnvidoBet([...chain,action]))} · Não quero: ${rpts}pt${rpts>1?'s':''} para você</span>
     </button>`;
   let html=cpuNextEnvido(chain).map(btn).join('');
   html+=`<button class="mb mb-sec" onclick="cancelEnvidoPick()">Cancelar</button>`;
@@ -2016,7 +2016,7 @@ function showTrucoModal(){
 function acceptTruco(){
   if(!trucoAnswerOpen()||stepPending())return;TT_G._trucoAnswered=true;markAction('truco-aceito');hideTrucoCall();
   closeModal('m-truco');SFX.click();
-  addHist(`Você aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_TN[TT_G.truLvl]} aceito! 🔥`,'info');
+  addHist(`Você disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`Quero! ${TT_TN[TT_G.truLvl]} 🔥`,'info');
   let nt=TT_G.truChal;
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
   if(nt==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nt='hu';
@@ -2030,7 +2030,7 @@ function refuseTruco(){
   closeModal('m-truco');SFX.lose();
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
-  addHist(`Você correu do ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
+  addHist(`Você disse Não quero ao ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
   toast(winner==='hu'?`Truco seu! +${pts} 🏆`:`${aiName()} leva ${pts}pt 🏳`,winner==='hu'?'win':'lose');
   const revealWait=playMachineFoldReveal('hu');TT_G._revealWait=revealWait;
   renderScores();cpuShowdownReveal();if(TT_G.score[winner]>=TT_G.target){endGame(winner);return;}
@@ -2079,12 +2079,12 @@ function showEnvidoChallenge(action,bet){
   myPtsEl.innerHTML=`Seus pontos de envido: <strong>${TT_G.envPts.hu}</strong>`;
 
   // Stakes
-  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · Recusar = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
+  document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · Não quero = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
 
-  // Botões: aceitar / recusar sempre disponíveis
+  // Botões: Quero / Não quero sempre disponíveis
   let html=`<div class="mb-row">
     <button class="mb mb-yes" onclick="resolveEnvido(true);closeModal('m-envido')">✅ Quero!</button>
-    <button class="mb mb-no" onclick="resolveEnvido(false);closeModal('m-envido')">Correr (-${refPts}pt${refPts>1?'s':''})</button>
+    <button class="mb mb-no" onclick="resolveEnvido(false);closeModal('m-envido')">Não quero (-${refPts}pt${refPts>1?'s':''})</button>
   </div>`;
 
   // Opções de aumento (só quando é a IA que cantou / subiu), na mesma ordem do jogo online:
@@ -2095,7 +2095,7 @@ function showEnvidoChallenge(action,bet){
     html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>`+raises.map(a=>
       `<button class="mb mb-raise" onclick="humanCounter('${a}');closeModal('m-envido')">
           ${CPU_CANTO[a]}!
-          <span class="mb-note">${cpuBetText(cpuEnvidoBet([...chain,a]))} em jogo · se recusado = ${mine}pt${mine>1?'s':''} para você</span>
+          <span class="mb-note">${cpuBetText(cpuEnvidoBet([...chain,a]))} em jogo · se disserem Não quero = ${mine}pt${mine>1?'s':''} para você</span>
         </button>`).join('');
   }
 
@@ -2154,7 +2154,7 @@ function showFlorChallenge(){
   // Contra-Flor e o Resto podem ser recusados.
   const canRefuse=chain.length>1;
   document.getElementById('mf-stakes').innerHTML=`<strong>${cpuBetText(TT_G.flBet)}</strong> em jogo`+
-    (canRefuse?` · Recusar = ${florRefusePts()}pts para ${aiNameHtml()}`:' · À flor não se diz Não quero');
+    (canRefuse?` · Não quero = ${florRefusePts()}pts para ${aiNameHtml()}`:' · À flor não se diz Não quero');
   let html=`<div class="mb-row">
     <button class="mb mb-yes" onclick="resolveFlor(true);closeModal('m-flor')">Quero!</button>`+
     (canRefuse?`
@@ -2164,7 +2164,7 @@ function showFlorChallenge(){
   const raises=TT_G.hFlor.hu?cpuNextFlor(chain):[];
   if(raises.length){
     html+=`<hr class="divider"><div class="sec-mini">Você também tem Flor!</div>`+raises.map(a=>
-      `<button class="mb mb-raise" onclick="humanFlor('${a}');closeModal('m-flor')">${CPU_CANTO[a]}!<span class="mb-note">${cpuBetText(cpuFlorBet([...chain,a]))} em jogo · recusado = ${cpuFlorBet(chain)}pts para você</span></button>`).join('');
+      `<button class="mb mb-raise" onclick="humanFlor('${a}');closeModal('m-flor')">${CPU_CANTO[a]}!<span class="mb-note">${cpuBetText(cpuFlorBet([...chain,a]))} em jogo · Não quero = ${cpuFlorBet(chain)}pts para você</span></button>`).join('');
   }
   document.getElementById('mf-btns').innerHTML=html;
   openModal('m-flor');
@@ -2387,14 +2387,14 @@ function aiRespondTruco(){
   }
   closeModal('m-truco');
   if(accept){
-    addHist(`${escapeRoomText(TT_G.char.name)} aceitou o ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} aceitou! 🔥`,'info');SFX.click();
+    addHist(`${escapeRoomText(TT_G.char.name)} disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} disse Quero! 🔥`,'info');SFX.click();
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }else{
     TT_G._handEnding=true;
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
-    addHist(`${escapeRoomText(TT_G.char.name)} correu. Você +${pts}pt`);toast(`${TT_G.char.name} correu! Você +${pts} 🏆`,'win');SFX.win();
+    addHist(`${escapeRoomText(TT_G.char.name)} disse Não quero. Você +${pts}pt`);toast(`${TT_G.char.name} disse Não quero! Você +${pts} 🏆`,'win');SFX.win();
     const revealWait=playMachineFoldReveal('ai');TT_G._revealWait=revealWait;
     renderScores();cpuShowdownReveal();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
     guardedTimeout(deal,revealWait);
@@ -5991,12 +5991,12 @@ const COACH_TIPS = {
   welcome: { title:'Modo Treino ativado!', body:'Vou explicar cada decisão da IA e sugerir jogadas. Aprenda enquanto joga!' },
   ai_play_strong: { title:'IA jogou forte', body:'A IA jogou a carta mais forte porque precisa vencer esta rodada para garantir a mão.' },
   ai_play_weak: { title:'IA preservou manilha', body:'A IA jogou uma carta fraca porque já está ganhando. Guardou as manilhas para quando precisar.' },
-  ai_truco: { title:'A IA pediu Truco', body:'Ela pode ter cartas fortes ou estar blefando. Pense nas tuas cartas e no placar antes de aceitar.' },
-  ai_truco_bluff: { title:'A IA pode estar blefando!', body:'Este personagem tem alta chance de blefe. Analise o placar antes de aceitar.' },
-  ai_envido: { title:'IA pediu Envido', body:'Compare com os teus pontos de envido antes de aceitar: com poucos pontos, recusar perde menos.' },
+  ai_truco: { title:'A IA pediu Truco', body:'Ela pode ter cartas fortes ou estar blefando. Pense nas tuas cartas e no placar antes de dizer Quero.' },
+  ai_truco_bluff: { title:'A IA pode estar blefando!', body:'Este personagem tem alta chance de blefe. Analise o placar antes de dizer Quero.' },
+  ai_envido: { title:'IA pediu Envido', body:'Compare com os teus pontos de envido antes de dizer Quero: com poucos pontos, o Não quero perde menos.' },
   hu_should_truco: { title:'Dica: Truco aqui!', body:'Você tem carta(s) forte(s). Considere pedir Truco para aumentar os pontos em jogo!' },
   hu_should_envido: { title:'Dica: Seu envido é forte', body:'Seus pontos de envido parecem bons. Considere pedir Envido antes de jogar!' },
-  ai_fold_truco: { title:'IA correu do Truco', body:'A IA recusou porque suas cartas eram fracas. Soube a hora de ceder: quem corre entrega o último Truco aceito (1 no Truco, 2 no Retruco, 3 no Vale Quatro) para não perder mais.' },
+  ai_fold_truco: { title:'IA disse Não quero ao Truco', body:'A IA disse Não quero porque suas cartas eram fracas. Soube a hora de ceder: quem diz Não quero entrega o valor anterior (1 no Truco, 2 no Retruco, 3 no Vale Quatro) para não perder mais.' },
   round_draw: { title:'Empate! Regra da Mão', body:'Em empate, quem é a mão (👑) joga primeiro na próxima rodada e vence se tudo empatar.' },
   envido_calc: { title:'Como calcular Envido', body:`Seu envido: ${0}pts. Duas cartas do mesmo naipe = 20 + soma dos valores (figuras valem 0).` },
 };
@@ -7618,13 +7618,13 @@ function ensureSocket() {
   sio.on('truco_accepted', (data) => {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
-    toast(`${TT_TN[data.level]} aceito. Vale ${TT_TP[data.level]} pontos.`, 'info');
+    toast(`Quero! ${TT_TN[data.level]} vale ${TT_TP[data.level]} pontos.`, 'info');
   });
 
   sio.on('truco_refused', (data) => {
     if (fromOtherOnlineTable(data)) return;
     closeOnlineModal('m-online-truco');
-    toast(`${data.winnerName} ganhou a mão (adversário correu)`, 'info');
+    toast(`${data.winnerName} ganhou a mão (adversário disse Não quero)`, 'info');
     showOnlineFoldReveal(data);
   });
 
@@ -7646,7 +7646,7 @@ function ensureSocket() {
       const both = pair ? `Envido: Equipe A ${pair[0]} × Equipe B ${pair[1]}. ` : 'Envido resolvido! ';
       toast(`${both}${data.winnerName} ganhou ${data.points} pts`, 'info');
     } else {
-      toast(`Envido recusado. +${data.points} pts`, 'info');
+      toast(`Não quero ao Envido. +${data.points} pts`, 'info');
     }
   });
 
@@ -7663,7 +7663,7 @@ function ensureSocket() {
     // Flor contra quem não tem flor vale na hora (no lugar do envido, se foi o caso).
     if (data.direct || data.auto) closeOnlineModal('m-online-envido');
     if (data.direct) toast(`${data.winnerName || 'Flor'}: flor! +${data.points}${data.envidoCancelled ? ' (o envido caiu)' : ''}`, 'info');
-    else toast(data.accepted ? `Flor resolvida! +${data.points}` : `Flor recusada. +${data.points}`, 'info');
+    else toast(data.accepted ? `Quero! Flor resolvida. +${data.points}` : `Não quero à Flor. +${data.points}`, 'info');
   });
 
   sio.on('player_folded', (data) => {
@@ -10349,7 +10349,7 @@ function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
     button.onclick = () => respondToOnlineBid('m-online-truco', action);
     return button;
   };
-  actionsEl.append(make('sb-yes', 'Aceitar', 'vale ' + TT_TP[level], 'accept_truco'));
+  actionsEl.append(make('sb-yes', 'Quero', 'vale ' + TT_TP[level], 'accept_truco'));
   if (nextName) actionsEl.append(make('sb-truco', nextName, 'vale ' + TT_TP[level + 1], 'raise_truco'));
   // A Flor vale como resposta ao Truco: resolvida a Flor, volta a pergunta do Truco.
   if (florPoints !== null) {
@@ -10360,7 +10360,7 @@ function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
     flor.onclick = () => answerOnlineWithFlor('m-online-truco');
     actionsEl.append(flor);
   }
-  actionsEl.append(make('sb-fold', 'Correr', 'perde ' + refusePoints, 'refuse_truco'));
+  actionsEl.append(make('sb-fold', 'Não quero', 'perde ' + refusePoints, 'refuse_truco'));
 }
 
 // ── Flor como resposta e cartas ao correr (regras do Will, 2026-12-05) ──

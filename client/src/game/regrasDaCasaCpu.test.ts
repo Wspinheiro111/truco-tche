@@ -409,9 +409,9 @@ describe("regra da casa de 06/12: flor dos dois lados (Quero, Contra-Flor ou Res
     expect(btns).toContain("humanFlor('contra_flor')");
     expect(btns).toContain("humanFlor('contra_flor_resto')");
     expect(btns).not.toContain("resolveFlor(false)");
-    expect(g.html["mf-stakes"]).not.toContain("Recusar");
+    expect(g.html["mf-stakes"]).not.toContain("Não quero =");
     // Recusado = o valor de antes do aumento: a flor, 3, para a Contra-Flor e para o Resto direto.
-    expect(btns.match(/recusado = (\d+)pts/g)).toEqual(["recusado = 3pts", "recusado = 3pts"]);
+    expect(btns.match(/Não quero = (\d+)pts/g)).toEqual(["Não quero = 3pts", "Não quero = 3pts"]);
     g.run("resolveFlor(false)"); // nem por fora da tela
     expect(g.TT_G).toMatchObject({ phase: "flor_neg", envRes: false, score: { hu: 0, ai: 0 } });
   });
@@ -453,9 +453,9 @@ describe("regra da casa de 06/12: flor dos dois lados (Quero, Contra-Flor ou Res
     g.random = 0;
     g.run("humanFlor('flor')"); g.flush();
     expect(g.TT_G).toMatchObject({ florChain: ["flor", "contra_flor"], florChal: "ai", turn: "hu", flBet: 6 });
-    expect(g.html["mf-stakes"]).toContain("Recusar = 3pts");
+    expect(g.html["mf-stakes"]).toContain("Não quero = 3pts");
     // Só resta o Resto para subir, e recusá-lo custaria 6 (a Contra-Flor de antes).
-    expect(g.html["mf-btns"]).toContain("recusado = 6pts");
+    expect(g.html["mf-btns"]).toContain("Não quero = 6pts");
     press(g, "mf-btns", "resolveFlor(false)"); g.flush();
     expect(g.TT_G.score).toEqual({ hu: 0, ai: 3 });
   });

@@ -131,13 +131,13 @@ async function toastClear(page, id, modalSelector) {
     `${r.buttons.length} botões (${r.buttons.join(', ')}); aviso termina em ${Math.round(r.toastBottom)}px, folha começa em ${Math.round(r.sheetTop)}px${r.hits.length ? '; cobre: ' + r.hits.join(', ') : ''}`);
 }
 
-// Respostas esperadas na barra quando o adversário canta: Aceitar, a subida (se houver)
+// Respostas esperadas na barra quando o adversário canta: Quero, a subida (se houver)
 // e Correr, com o valor de cada uma. Correr do Truco dá 1; do Retruco e do Vale Quatro,
 // o nível anterior.
 const TRUCO_BAR = {
-  2: ['Aceitar vale 2', 'Retruco vale 3', 'Correr perde 1'],
-  3: ['Aceitar vale 3', 'Vale Quatro vale 4', 'Correr perde 2'],
-  4: ['Aceitar vale 4', 'Correr perde 3'],
+  2: ['Quero vale 2', 'Retruco vale 3', 'Não quero perde 1'],
+  3: ['Quero vale 3', 'Vale Quatro vale 4', 'Não quero perde 2'],
+  4: ['Quero vale 4', 'Não quero perde 3'],
 };
 const barLabels = (page, sel) => page.evaluate(sel => [...document.querySelectorAll(sel)].filter(b => b.offsetParent)
   .map(b => [b.querySelector('.sb-t'), b.querySelector('.sb-s')].map(x => (x ? x.textContent : '').trim()).filter(Boolean).join(' ')), sel);
@@ -297,7 +297,7 @@ async function prendaGame(page) {
     const prenda = window.__TRUCO_OFFLINE_GAME.CHARS.find(c => c.id === 'prenda');
     startGame(prenda); show('game');
   });
-  // O Truco agora se responde na barra de baixo (Aceitar); Envido e Flor seguem em janela.
+  // O Truco agora se responde na barra de baixo (Quero); Envido e Flor seguem em janela.
   const answer = () => page.locator('#sbtns .sb-yes, #m-envido .mb, #m-flor .mb').filter({ hasText: /Quero|Aceit/ }).first().click({ timeout: 300 }).catch(() => {});
   const t0 = Date.now();
   while (Date.now() - t0 < 45000 && said.filter(s => /Prenda/.test(s)).length < 4) {

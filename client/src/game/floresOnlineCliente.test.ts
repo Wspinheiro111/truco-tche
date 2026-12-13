@@ -104,10 +104,10 @@ describe("botão Flor na resposta ao Truco e ao Envido", () => {
     const { call, dom } = loadHelpers({ TT_TN: { 2: "Truco", 3: "Retruco", 4: "Vale Quatro" }, TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 }, setOnlineBtnLabel: (b: El, title: string, sub: string) => { b.textContent = `${title}|${sub}`; } });
     const bar = dom.make("div");
     call("renderOnlineTrucoAnswer", bar, 2, 33);
-    expect(bar.children.map(b => b.textContent)).toEqual(["Aceitar|vale 2", "Retruco|vale 3", "Flor|tens 33", "Correr|perde 1"]);
+    expect(bar.children.map(b => b.textContent)).toEqual(["Quero|vale 2", "Retruco|vale 3", "Flor|tens 33", "Não quero|perde 1"]);
     const noFlor = dom.make("div");
     call("renderOnlineTrucoAnswer", noFlor, 2);
-    expect(noFlor.children.map(b => b.textContent)).toEqual(["Aceitar|vale 2", "Retruco|vale 3", "Correr|perde 1"]);
+    expect(noFlor.children.map(b => b.textContent)).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1"]);
   });
 
   it("o botão Flor canta a Flor (call_flor) e não fecha a faixa do Truco: a pergunta volta depois", () => {

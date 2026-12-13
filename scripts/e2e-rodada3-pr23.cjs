@@ -140,7 +140,7 @@ async function florTresCaminhos(browser) {
   for (let i = 0; i < 4; i++) await page.keyboard.press('Escape');
   await page.waitForTimeout(800);
   after = await G(page);
-  check('Flor recusada (Esc repetido): +3 uma vez para a máquina', after.score.ai === before.score.ai + 3 && after.score.hu === before.score.hu,
+  check('Não quero à Flor (Esc repetido): +3 uma vez para a máquina', after.score.ai === before.score.ai + 3 && after.score.hu === before.score.hu,
     `${JSON.stringify(before.score)} → ${JSON.stringify(after.score)}`);
   // Aumentada: Contra-Flor do jogador; a máquina responde uma vez.
   await setHand(page, { patch: { score: { hu: 2, ai: 2 }, envPts: { ai: 25, hu: 33 }, hFlor: { ai: true, hu: true } } });
@@ -299,8 +299,8 @@ async function negociacaoMudaNaMesmaMao(browser) {
   await page.waitForTimeout(5000);
   const after = await G(page);
   check('Negociação na mesma mão: a máquina sobe para Retruco uma vez', raised.lvl === 3 && raised.chal === 'ai', JSON.stringify(raised));
-  check('Negociação na mesma mão: o Vale Quatro recebe uma resposta só, e vale 4', after.truLvl === 4 && count(after.histText, 'aceitou|correu') === 1,
-    `nível ${after.truLvl}, respostas ${count(after.histText, 'aceitou|correu')}, fase ${after.phase}`);
+  check('Negociação na mesma mão: o Vale Quatro recebe uma resposta só, e vale 4', after.truLvl === 4 && count(after.histText, 'disse (Quero|Não quero)|correu') === 1,
+    `nível ${after.truLvl}, respostas ${count(after.histText, 'disse (Quero|Não quero)|correu')}, fase ${after.phase}`);
   await context.close();
 }
 
