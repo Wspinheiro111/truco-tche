@@ -1,7 +1,7 @@
 /**
  * Reconexão e W.O. no 1×1 (rodada 3 do PR #23, achados da revisão interna): o servidor real
  * (initSocketServer), sockets de verdade e um MySQL local, com o prazo de reconexão encurtado
- * por `configureWalkoverForTests` (nada espera 30 s).
+ * por `configureWalkoverForTests` (nada espera o prazo real de 60 s).
  *
  *   1. quem volta por sincronização não perde por W.O. (a sincronização não cancelava o prazo);
  *   2. uma reconexão recusada (fila da mesa cheia) não faz o jogador perder: a tentativa dentro do
