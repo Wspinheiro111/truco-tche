@@ -459,7 +459,8 @@ function resolveEnvido(accept){
     // vista de quem joga, "Ganhou"/"Perdeu" em cada quadro, quantos pontos vão para quem e como fica o placar. Só
     // mostra o que a pessoa já veria no fim: os pontos dos dois, o vencedor e o que ele leva (a conta é a mesma do
     // passo protegido abaixo, que segue sendo quem aplica o placar).
-    const gain=TT_G.envChain.includes('falta_envido')?Math.max(0,TT_G.target-TT_G.score[winner]):TT_G.envBet;
+    // Falta Envido (Will, 13/12): o mesmo cpuFaltaEnvidoValue() do passo protegido, não o que falta a quem ganhou.
+    const gain=TT_G.envChain.includes('falta_envido')?cpuFaltaEnvidoValue():TT_G.envBet;
     const huBox=document.getElementById('pr-hu-box'),aiBox=document.getElementById('pr-ai-box'),head=document.getElementById('pr-head');
     document.getElementById('pr-hu-w').textContent=winner==='hu'?'✓ Ganhou':'✗ Perdeu';
     document.getElementById('pr-ai-w').textContent=winner==='ai'?'✓ Ganhou':'✗ Perdeu';
@@ -479,8 +480,8 @@ function resolveEnvido(accept){
     guardedTimeout(()=>{
       if(TT_G.phase==='game_over'||TT_G._ended)return;
       markAction('envido-revelado');
-      // Falta Envido aceito ganha a partida: o vencedor leva o que falta para fechar.
-      if(TT_G.envChain.includes('falta_envido'))TT_G.envBet=Math.max(0,TT_G.target-TT_G.score[winner]);
+      // Falta Envido aceito: vale o que falta ao placar mais alto para a meta, não importa quem ganhe.
+      if(TT_G.envChain.includes('falta_envido'))TT_G.envBet=cpuFaltaEnvidoValue();
       TT_G.score[winner]+=TT_G.envBet;TT_G.envRes=true;TT_G.envWinner=winner;
       // Regra da casa de 06/12 (cartas no fim da mão): só quem ganhou o envido aceito mostra, e só no fim da mão.
       TT_G.showdown=(TT_G.showdown||[]).concat([cpuShowdownEntry(winner,'envido')]);
@@ -1301,13 +1302,14 @@ let _tt=null;
 
 /* ──── REGRAS DA CASA (envido e flor) ────
   Aceito: envido 2 · envido-envido 4 · real envido direto 3 · real envido depois de envido 5 (valor final)
-          · falta envido ganha a partida. Flor 3 · contra flor 6 · contra flor e o resto ganha a partida.
+          · falta envido vale o que falta ao placar mais alto para a meta. Flor 3 · contra flor 6 · contra flor e o resto ganha a partida.
   Não quero: quem recusa perde o que já estava aceito antes do último aumento (1 se não havia nada).
   Ordem: envido → envido-envido → real envido → falta envido; flor → contra flor → contra flor e o resto.
 */
-// Valor aceito de uma cadeia (falta envido: -1, ganha a partida). Mesmas regras do jogo online.
+// Valor aceito de uma cadeia. Falta Envido: o que falta ao placar mais alto para a meta (cpuFaltaEnvidoValue),
+// não "ganha a partida". Mesmas regras do jogo online.
 function cpuEnvidoBet(chain){
-  if(chain.includes('falta_envido'))return -1;
+  if(chain.includes('falta_envido'))return cpuFaltaEnvidoValue();
   const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;
   if(chain.includes('real_envido'))return envidos>0?5:3;
   return envidos*2;
@@ -1335,7 +1337,9 @@ function cpuNextFlor(chain){
   if(chain.length===2&&chain[1]==='contra_flor')return['contra_flor_resto'];
   return[];
 }
-// O valor em jogo como texto: a falta envido e a contra flor e o resto valem a partida.
+// O valor em jogo como texto. Só a Contra-Flor e o Resto (-1) vale a partida; a Falta Envido chega aqui em pontos.
+// Falta envido: o que falta para o placar mais alto chegar à meta (8 a 7 até 15 = 7; 10 a 5 = 5).
+function cpuFaltaEnvidoValue(){return Math.max(1,TT_G.target-Math.max(TT_G.score.hu,TT_G.score.ai));}
 function cpuBetText(bet){return bet<0?'Vale a partida':bet+'pts';}
 const CPU_CANTO={envido:'Envido',envido2:'Envido-Envido',real_envido:'Real Envido',falta_envido:'Falta Envido',flor:'Flor',contra_flor:'Contra-Flor',contra_flor_resto:'Contra-Flor e o Resto'};
 // Não quero: quem recusa perde o que já estava aceito antes do último aumento.
@@ -2465,7 +2469,7 @@ function aiRespondEnvido(){
   if(TT_G.lastEnvChal==='hu'&&last==='real_envido'&&pts>=30&&Math.random()<(ch.bluff||0.25)){
     TT_G.envChain.push('falta_envido');TT_G.envBet=cpuEnvidoBet(TT_G.envChain);
     TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (Vale a partida)`);
+    addHist(`${escapeRoomText(TT_G.char.name)} jogou Falta Envido! (${TT_G.envBet}pts)`);
     bubbleSay(slang());
     showEnvidoChallenge('falta_envido',TT_G.envBet);
     return;
@@ -2735,6 +2739,9 @@ function checkSavedGame(){
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
       TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._gen=Symbol('restaurada');
+      // Falta Envido pendente salva por uma versão anterior (que guardava -1, "vale a partida"): o valor passa a
+      // ser o do placar salvo, o mesmo que o aceite concede (P2-055-01).
+      if(Array.isArray(TT_G.envChain)&&TT_G.envChain.includes('falta_envido')&&!TT_G.envRes)TT_G.envBet=cpuFaltaEnvidoValue();
       // Reload char from CHARS array
       const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;
       TT_G.char=ch;
@@ -10878,7 +10885,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAn
         <div class="sh-ttl" id="${id}-title">${title}</div>
         <div class="sh-sub">${escapeRoomText(data.callerName || 'Adversário')} fez o pedido</div>
         ${mine}
-        <div class="sh-stakes">${data.action === 'falta_envido' || data.action === 'contra_flor_resto' ? '<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
+        <div class="sh-stakes">${data.action === 'contra_flor_resto' ? '<strong>Vale a partida</strong>' : `<strong>${Number(data.bet)} pontos</strong> em jogo`}</div>
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}

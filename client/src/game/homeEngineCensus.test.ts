@@ -753,8 +753,9 @@ describe("última partida", () => {
 
       // 3) Envido aceito: o que se soma é TT_G.envBet, e só estes lugares o escrevem.
       expect(rightSides(code, writeTo(".envBet"))).toEqual(
-        sorted(["bet", "bet", "newBet", "newBet", "newBet", "cpuEnvidoBet(TT_G.envChain)", "Math.max(0,TT_G.target-TT_G.score[winner])"]),
-      ); // a última: Falta Envido aceito ganha a partida (o vencedor fecha exatamente na meta)
+        sorted(["bet", "bet", "newBet", "newBet", "newBet", "cpuEnvidoBet(TT_G.envChain)", "cpuFaltaEnvidoValue()", "cpuFaltaEnvidoValue()"]),
+      ); // as duas últimas: Falta Envido aceito vale o que falta ao placar mais alto para a meta (Will, 13/12), e a
+      // Falta pendente de um jogo salvo pela versão anterior volta com esse mesmo valor (P2-055-01)
       expect(code).toContain("const{action:act,bet}=data;TT_G.envChain.push(act);TT_G.envBet=bet;"); // rede antiga: valor de fora
       // `let bet` aparece numa conta só: a abertura do envido pela IA (2 ou 3). A flor sai de cpuFlorBet.
       expect(rightSides(code, writeTo("let bet"))).toEqual(["action==='real_envido'?3:2"]);
@@ -790,7 +791,8 @@ describe("última partida", () => {
           "if(last==='envido')return['envido2','real_envido','falta_envido'];if(last==='envido2')return['real_envido','falta_envido'];" +
           "if(last==='real_envido')return['falta_envido'];return[];}",
       );
-      // A falta e o resto não têm mais conta "meta menos o maior placar": valem a partida, e a tela diz "Vale a partida".
+      // Falta Envido (Will, 13/12): vale "meta menos o maior placar", numa função só (cpuFaltaEnvidoValue), nunca
+      // menos de 1 nem mais que a meta. O Resto da Contra-Flor segue valendo a partida.
       expect(code).not.toMatch(/\bmaxSc\b/);
       expect(code).not.toMatch(/(?<![\w$.])(?:falta|resto)=/);
       // O que a meta é: o deal() a lê da opção, a abertura a fixa em 12, e ninguém mais a escreve.
@@ -800,8 +802,11 @@ describe("última partida", () => {
       expect(rightSides(code, writeTo("TT_G.target"))).toEqual([]);
       // Recusas do envido (1 a 5) e da flor (3 a 6): o texto inteiro das contas. No envido, quem recusa perde o que
       // já estava aceito antes do último aumento (regras da casa).
+      expect(functionBody(code, "cpuFaltaEnvidoValue")).toBe(
+        "function cpuFaltaEnvidoValue(){return Math.max(1,TT_G.target-Math.max(TT_G.score.hu,TT_G.score.ai));}",
+      );
       expect(functionBody(code, "cpuEnvidoBet")).toBe(
-        "function cpuEnvidoBet(chain){if(chain.includes('falta_envido'))return-1;" +
+        "function cpuEnvidoBet(chain){if(chain.includes('falta_envido'))return cpuFaltaEnvidoValue();" +
           "const envidos=chain.filter(a=>a==='envido'||a==='envido2'||a==='envido_envido').length;" +
           "if(chain.includes('real_envido'))return envidos>0?5:3;return envidos*2;}",
       );
@@ -997,10 +1002,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // do vencedor para fechar a partida (regras da casa).
     // regra da casa 06/12 (rodada 6, P2-028-R5-02/03): uma cópia a mais (9), a do placar no evento "cartas mostradas" do replay.
     // 13/12 (PR #51, visual da revelação do Envido): só leitura, para a tela dizer quantos pontos vão para quem e como
-    // fica o placar: duas leituras por campo (placar do Você e da máquina, na linha "Placar: ...") e uma por colchete
-    // (o placar do vencedor, para a Falta Envido mostrar o que falta para fechar). Quem aplica o placar segue sendo o
-    // passo protegido, que não mudou.
-    expect(scoreUses).toEqual({ membro: 34, "membro[]": 17, SpreadAssignment: 9 });
+    // fica o placar: duas leituras por campo (placar do Você e da máquina, na linha "Placar: ..."). Quem aplica o
+    // placar segue sendo o passo protegido, que não mudou. Com isso: 34 por campo e 17 por colchete.
+    // Falta Envido (Will, 13/12): cpuFaltaEnvidoValue lê os dois placares (+2 por campo, 36); a Falta aceita e a tela
+    // do #51 não leem mais o placar de quem ganhou, e sim o maior dos dois (−2 por colchete, 15).
+    expect(scoreUses).toEqual({ membro: 36, "membro[]": 15, SpreadAssignment: 9 });
     expect(gameBrackets).toEqual([]);
 
     // O jogo é montado de uma vez, só com campos comuns (sem `get`, `set`, método nem `...`), e o placar nasce 0×0.

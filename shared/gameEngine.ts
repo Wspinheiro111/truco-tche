@@ -294,12 +294,25 @@ export function resolveRound(table: TableEntry[]): RoundResult {
 
 // ── Envido Bet Calculation ──
 // Regras da casa: envido 2; envido-envido 4; real envido direto 3; real envido depois
-// de envido (ou de envido-envido) vale 5, valor final; falta envido ganha a partida.
+// de envido (ou de envido-envido) vale 5, valor final; falta envido vale o que falta ao placar mais alto.
 export function getEnvidoBet(chain: string[]): number {
-  if (chain.includes('falta_envido')) return -1; // special: wins the match
+  if (chain.includes('falta_envido')) return -1; // marcador da Falta: o valor sai de faltaEnvidoValue (depende do placar)
   const envidos = chain.filter(a => a === 'envido' || a === 'envido2').length;
   if (chain.includes('real_envido')) return envidos > 0 ? 5 : 3;
   return envidos * 2;
+}
+
+// Falta envido: vale o que falta para a meta ao placar mais alto (8 a 7 até 15 = 7; 10 a 5 = 5),
+// quem quer que ganhe o envido. O valor é o mesmo para os dois lados.
+export function faltaEnvidoValue(scoreA: number, scoreB: number, target: number): number {
+  return Math.max(1, target - Math.max(scoreA, scoreB));
+}
+
+// Valor em jogo de uma negociação de envido, o mesmo na tela e no aceite. A Falta é sempre calculada do
+// placar atual e nunca lida do envidoBet gravado: uma Falta pendente gravada por uma versão anterior (que
+// guardava a meta inteira) mostra, depois da atualização, o mesmo valor que o aceite concede (P2-055-01).
+export function envidoStake(chain: string[], storedBet: number, scoreA: number, scoreB: number, target: number): number {
+  return getEnvidoBet(chain) === -1 ? faltaEnvidoValue(scoreA, scoreB, target) : storedBet;
 }
 
 // Cantos que ainda podem vir depois da cadeia atual (o primeiro canto e os aumentos).
@@ -667,7 +680,7 @@ export function callEnvido(
     ...state,
     phase: 'envido_neg',
     envidoChain: newChain,
-    envidoBet: bet === -1 ? state.target : bet,
+    envidoBet: bet === -1 ? faltaEnvidoValue(state.score.p1, state.score.p2, state.target) : bet,
     envidoCaller: caller,
     turn: caller === 'p1' ? 'p2' : 'p1',
     turnStartedAt: Date.now(),
@@ -690,10 +703,8 @@ export function acceptEnvido(
     : state.envidoPoints.p2 > state.envidoPoints.p1
       ? 'p2'
       : state.handMano;
-  // Falta envido ganha a partida: o vencedor leva só o que falta para a meta.
-  const actualBet = getEnvidoBet(state.envidoChain) === -1
-    ? Math.max(0, state.target - state.score[winner])
-    : bet;
+  // Falta envido: vale o que falta para o placar mais alto chegar à meta, não importa quem ganhe.
+  const actualBet = envidoStake(state.envidoChain, bet, state.score.p1, state.score.p2, state.target);
   const newScore = { ...state.score };
   newScore[winner] += actualBet;
   // Só quem ganhou mostra as cartas do envido, e só no fim da mão.
@@ -1011,7 +1022,8 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     trucoCaller: state.trucoCaller,
     lastTrucoCaller: state.lastTrucoCaller,
     envidoChain: state.envidoChain,
-    envidoBet: state.envidoBet,
+    // O valor que o painel mostra é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01).
+    envidoBet: envidoStake(state.envidoChain, state.envidoBet, state.score.p1, state.score.p2, state.target),
     envidoCaller: state.envidoCaller,
     envidoResolved: state.envidoResolved,
     // Regra da casa (privacidade): os pontos de envido/flor só aparecem com a mão encerrada e vencedor

@@ -1,37 +1,41 @@
 import { describe, expect, it } from "vitest";
 import {
   acceptEnvido, acceptFlor, callEnvido, callFlor, createGameState, dealHand, makeDeck,
-  getEnvidoBet, getEnvidoRefusalPoints, getFlorBet, getFlorRefusalPoints, nextEnvidoActions, nextFlorActions,
-  refuseEnvido, refuseFlor, type GameState, type Player,
+  faltaEnvidoValue, getEnvidoBet, getEnvidoRefusalPoints, getFlorBet, getFlorRefusalPoints, nextEnvidoActions, nextFlorActions,
+  getPlayerView, playCard, refuseEnvido, refuseFlor, type GameState, type Player,
 } from "./gameEngine";
 import {
   acceptTeamEnvido, acceptTeamFlor, callTeamEnvido, callTeamFlor, canTeamPlayerAct, createTeamGameState, dealTeamHand,
-  getTeamPlayerView, teamFlorResponders, type TeamPlayer,
+  getTeamPlayerView, playTeamCard, teamFlorResponders, type TeamPlayer,
   refuseTeamEnvido, refuseTeamFlor, type Team, type TeamGameState, type TeamMode,
 } from "./teamGameEngine";
 
 // Regras da casa (W9): envido 2; envido-envido 4; real envido direto 3; real envido depois de um ou dois
-// envidos 5 (valor final); falta envido ganha a partida. Flor 3; contra flor 6; contra flor e o resto ganha
-// a partida; flor de um lado só vale 3 na hora (sem Quero nem Não quero); com flor dos dois lados, a flor
-// não se recusa: Quero, Contra-Flor ou Contra-Flor e o Resto direto (W9, 06/12). Não quero: quem recusa perde
-// o que valia antes do último aumento. "WIN" = quem vence a aposta fecha a partida exatamente na meta.
-// Recusada "null": não se pode recusar.
+// envidos 5 (valor final); falta envido vale o que falta ao placar mais alto para a meta, quem quer que ganhe
+// (Will, 13/12: 8 a 7 até 15 = 7; 10 a 5 = 5). Flor 3; contra flor 6; contra flor e o resto ganha a partida;
+// flor de um lado só vale 3 na hora (sem Quero nem Não quero); com flor dos dois lados, a flor não se recusa:
+// Quero, Contra-Flor ou Contra-Flor e o Resto direto (W9, 06/12). Não quero: quem recusa perde o que valia
+// antes do último aumento.
+// Marcadores das tabelas (P3-055-04): "FALTA" = a Falta Envido aceita, que vale meta − maior placar e só fecha a
+// partida se o vencedor chegar à meta; "WIN" = a Contra-Flor e o Resto aceita, em que quem vence fecha a partida
+// exatamente na meta. Recusada "null": não se pode recusar.
 
 const WIN = "WIN" as const;
+const FALTA = "FALTA" as const;
 type Value = number | typeof WIN;
 
-const ENVIDO: Array<[string[], Value, number]> = [
+const ENVIDO: Array<[string[], number | typeof FALTA, number]> = [
   [["envido"], 2, 1],
   [["envido", "envido2"], 4, 2],
   [["real_envido"], 3, 1],
   [["envido", "real_envido"], 5, 2],
   [["envido", "envido2", "real_envido"], 5, 4],
-  [["falta_envido"], WIN, 1],
-  [["envido", "falta_envido"], WIN, 2],
-  [["envido", "envido2", "falta_envido"], WIN, 4],
-  [["real_envido", "falta_envido"], WIN, 3],
-  [["envido", "real_envido", "falta_envido"], WIN, 5],
-  [["envido", "envido2", "real_envido", "falta_envido"], WIN, 5],
+  [["falta_envido"], FALTA, 1],
+  [["envido", "falta_envido"], FALTA, 2],
+  [["envido", "envido2", "falta_envido"], FALTA, 4],
+  [["real_envido", "falta_envido"], FALTA, 3],
+  [["envido", "real_envido", "falta_envido"], FALTA, 5],
+  [["envido", "envido2", "real_envido", "falta_envido"], FALTA, 5],
 ];
 
 const FLOR: Array<[string[], Value, number | null]> = [
@@ -45,7 +49,7 @@ const STARTS: Array<[number, number]> = [[0, 0], [8, 5], [3, 10]];
 
 describe("regras da casa: tabelas", () => {
   it.each(ENVIDO)("envido %j: aceito %s, recusado %i", (chain, accepted, refused) => {
-    expect(getEnvidoBet(chain)).toBe(accepted === WIN ? -1 : accepted);
+    expect(getEnvidoBet(chain)).toBe(accepted === FALTA ? -1 : accepted);
     expect(getEnvidoRefusalPoints(chain)).toBe(refused);
   });
 
@@ -77,6 +81,38 @@ function hand1v1(score: [number, number], flor = { p1: false, p2: false }): Game
 
 const other = (p: Player): Player => (p === "p1" ? "p2" : "p1");
 
+// Depois de um envido aceito (P3-055-02): ou a partida acabou com o vencedor na meta, ou ela segue com fase,
+// vencedor, vez e próxima carta explícitos (nada de comparar a fase com ela mesma).
+function expectEnvidoOutcome1v1(result: ReturnType<typeof acceptEnvido>, winner: Player, ends: boolean) {
+  if (ends) {
+    expect(result.state.phase).toBe("game_over");
+    expect(result.gameWinner).toBe(winner);
+    expect(result.state.winner).toBe(winner);
+    return;
+  }
+  expect(result.state.phase).toBe("playing");
+  expect(result.gameWinner).toBeUndefined();
+  expect(result.state.winner).toBeNull();
+  expect(result.state.turn).toBe(result.state.handMano);
+  const next = playCard(result.state, result.state.turn, result.state.hands[result.state.turn][0].id);
+  expect(next.state.table).toHaveLength(1);
+}
+
+function expectEnvidoOutcomeTeam(result: ReturnType<typeof acceptTeamEnvido>, winner: Team, ends: boolean) {
+  if (ends) {
+    expect(result.state.phase).toBe("game_over");
+    expect(result.gameWinner).toBe(winner);
+    expect(result.state.winner).toBe(winner);
+    return;
+  }
+  expect(result.state.phase).toBe("playing");
+  expect(result.gameWinner).toBeUndefined();
+  expect(result.state.winner).toBeNull();
+  expect(result.state.turn).toBe(result.state.handMano);
+  const next = playTeamCard(result.state, result.state.turn, result.state.hands[result.state.turn][0].id);
+  expect(next.state.table).toHaveLength(1);
+}
+
 describe("regras da casa: 1x1 online", () => {
   for (const [chain, accepted, refused] of ENVIDO) {
     for (const start of STARTS) {
@@ -87,15 +123,12 @@ describe("regras da casa: 1x1 online", () => {
           const result = acceptEnvido(s, s.turn);
           const before = s.score[winner];
           expect(result.envidoWinner).toBe(winner);
-          if (accepted === WIN) {
-            expect(result.state.score[winner]).toBe(s.target);
-            expect(result.state.phase).toBe("game_over");
-            expect(result.points).toBe(s.target - before);
-          } else {
-            expect(result.points).toBe(accepted);
-            expect(result.state.score[winner]).toBe(before + accepted);
-            expect(result.state.score[other(winner)]).toBe(s.score[other(winner)]);
-          }
+          // Falta: meta − maior placar, para quem ganhar (Will, 13/12).
+          const value = accepted === FALTA ? s.target - Math.max(start[0], start[1]) : accepted;
+          expect(result.points).toBe(value);
+          expect(result.state.score[winner]).toBe(before + value);
+          expect(result.state.score[other(winner)]).toBe(s.score[other(winner)]);
+          expectEnvidoOutcome1v1(result, winner, before + value >= s.target);
           expect(() => callEnvido(result.state, result.state.turn, "envido")).toThrow();
         });
       }
@@ -206,13 +239,12 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
           const before = s.score[winner];
           const result = acceptTeamEnvido(s, s.turn);
           expect(result.envidoWinner).toBe(winner);
-          if (accepted === WIN) {
-            expect(result.state.score[winner]).toBe(s.target);
-            expect(result.state.phase).toBe("game_over");
-          } else {
-            expect(result.state.score[winner]).toBe(before + accepted);
-            expect(result.state.score[otherTeam(winner)]).toBe(s.score[otherTeam(winner)]);
-          }
+          // Falta: meta − maior placar, para a equipe que ganhar (Will, 13/12).
+          const value = accepted === FALTA ? s.target - Math.max(start[0], start[1]) : accepted;
+          expect(result.points).toBe(value);
+          expect(result.state.score[winner]).toBe(before + value);
+          expect(result.state.score[otherTeam(winner)]).toBe(s.score[otherTeam(winner)]);
+          expectEnvidoOutcomeTeam(result, winner, before + value >= s.target);
           expect(() => callTeamEnvido(result.state, result.state.turn, "envido")).toThrow();
         });
       }
@@ -410,5 +442,63 @@ describe.each(["2v2", "3v3"] as TeamMode[])("regras da casa: %s", mode => {
     expect(() => callTeamEnvido(real, real.turn, "envido2")).toThrow();
     const falta = callTeamEnvido(real, real.turn, "falta_envido");
     expect(() => callTeamEnvido(falta, falta.turn, "falta_envido")).toThrow();
+  });
+});
+
+describe("falta envido: vale o que falta ao placar mais alto (Will, 13/12)", () => {
+  it.each([
+    [8, 7, 15, 7], [7, 8, 15, 7], [10, 5, 15, 5], [5, 10, 15, 5], [0, 0, 15, 15], [14, 14, 15, 1], [3, 10, 12, 2],
+  ])("placar %i a %i até %i vale %i", (a, b, target, value) => {
+    expect(faltaEnvidoValue(a, b, target)).toBe(value);
+  });
+
+  it("1x1: com quem lidera ou quem está atrás ganhando, o valor é o mesmo (meta do jogo - maior placar)", () => {
+    for (const winner of ["p1", "p2"] as Player[]) {
+      let s = { ...hand1v1([8, 7]), envidoPoints: { p1: winner === "p1" ? 31 : 20, p2: winner === "p2" ? 31 : 20 } };
+      const falta = s.target - 8;
+      s = callEnvido(s, s.turn, "falta_envido");
+      expect(s.envidoBet).toBe(falta);
+      const r = acceptEnvido(s, s.turn);
+      expect(r.points).toBe(falta);
+      expect(r.state.score[winner]).toBe(s.score[winner] + falta);
+    }
+  });
+
+  it("1x1: quem está atrás ganha e leva o que falta ao líder, sem fechar a partida por conta própria", () => {
+    let s = { ...hand1v1([10, 5]), envidoPoints: { p1: 20, p2: 31 } };
+    const falta = s.target - 10;
+    s = callEnvido(s, s.turn, "falta_envido");
+    const r = acceptEnvido(s, s.turn);
+    expect(r.points).toBe(falta);
+    expect(r.state.score).toEqual({ p1: 10, p2: 5 + falta });
+    expect(r.state.phase).not.toBe("game_over");
+  });
+
+  it("1x1: quem lidera ganha a falta e fecha a partida", () => {
+    let s = { ...hand1v1([10, 5]), envidoPoints: { p1: 31, p2: 20 } };
+    s = callEnvido(s, s.turn, "falta_envido");
+    const r = acceptEnvido(s, s.turn);
+    expect(r.state.score.p1).toBe(s.target);
+    expect(r.state.phase).toBe("game_over");
+  });
+
+  it("falta recusada continua valendo o que estava aceito antes (1 ponto direta)", () => {
+    const s = callEnvido(hand1v1([10, 5]), "p1", "falta_envido");
+    expect(refuseEnvido(s, s.turn).points).toBe(1);
+  });
+
+  it("equipes: 5 a 10, vale a meta menos 10 para quem ganhar, nos dois modos", () => {
+    for (const [mode, winner] of [["2v2", "A"], ["2v2", "B"], ["3v3", "A"], ["3v3", "B"]] as Array<[TeamMode, Team]>) {
+      let s = dealTeamHand(createTeamGameState(mode, 1));
+      for (const p of s.playerOrder) s.hasFlor[p] = false;
+      s = { ...s, score: { A: 5, B: 10 } };
+      for (const p of s.playerOrder) s.envidoPoints[p] = s.teams[p] === winner ? 31 : 20;
+      const falta = s.target - 10;
+      s = callTeamEnvido(s, s.turn, "falta_envido");
+      expect(s.envidoBet).toBe(falta);
+      const r = acceptTeamEnvido(s, s.turn);
+      expect(r.points).toBe(falta);
+      expect(r.state.score[winner]).toBe(s.score[winner] + falta);
+    }
   });
 });
