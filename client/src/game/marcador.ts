@@ -43,9 +43,21 @@ export function palitos(pontos: number): string {
   return [...Array(grupos).fill("𝍸"), resto ? "|".repeat(resto) : ""].filter(Boolean).join(" ");
 }
 
+/** O marcador é só para quem tem conta: sem conta, abre o mesmo pedido de entrada do Jogar Online. */
+export function abreMarcador(): void {
+  const w = window as unknown as Record<string, unknown>;
+  const auth = w.AUTH as { user?: unknown } | undefined;
+  if (!w.localUser && !auth?.user) {
+    if (typeof w.showLoginRequiredModal === "function") (w.showLoginRequiredModal as () => void)();
+    return;
+  }
+  if (typeof w.show === "function") (w.show as (id: string) => void)("marcador-scr");
+}
+
 export function installMarcador(root: HTMLElement): () => void {
   const el = root.querySelector<HTMLElement>("#marcador-scr");
   if (!el) return () => undefined;
+  (window as unknown as Record<string, unknown>).openMarcador = abreMarcador;
   const por = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel);
   let estado = leEstado(safeGet());
 
@@ -98,5 +110,5 @@ export function installMarcador(root: HTMLElement): () => void {
   el.addEventListener("click", onClick);
   el.addEventListener("change", onMeta);
   pinta();
-  return () => { el.removeEventListener("click", onClick); el.removeEventListener("change", onMeta); };
+  return () => { delete (window as unknown as Record<string, unknown>).openMarcador; el.removeEventListener("click", onClick); el.removeEventListener("change", onMeta); };
 }

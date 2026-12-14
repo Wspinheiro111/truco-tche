@@ -62,7 +62,7 @@ const CLICKS = [
   "show('tournament-scr');renderTournament()",
   "show('history-scr');renderHistory()",
   "show('profile-scr')",
-  "show('marcador-scr')",
+  "openMarcador()",
   PILAS_CLICK,
   "openModal('m-auth');laShowScreen('la-register')",
   "openModal('m-auth');laShowScreen('la-login')",

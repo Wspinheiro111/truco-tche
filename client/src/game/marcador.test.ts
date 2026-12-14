@@ -22,7 +22,7 @@ describe("marcador de pontos (cartas reais)", () => {
     expect(palitos(7)).toBe("𝍸 ||");
   });
   it("a Home tem o atalho para o marcador", () => {
-    expect(legacyMarkup).toContain("show('marcador-scr')");
+    expect(legacyMarkup).toContain("openMarcador()");
     expect(legacyMarkup).toContain('id="marcador-scr"');
   });
 });
