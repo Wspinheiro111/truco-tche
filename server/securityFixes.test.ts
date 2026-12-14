@@ -60,7 +60,10 @@ describe("nomes exibidos para outros jogadores", () => {
     for (const snippet of [
       "${escapeRoomText(r.name || 'Anônimo')}",
       "${escapeRoomText(data.opponentName)}",
-      "${escapeRoomText(r.hostName)} vs ${escapeRoomText(r.guestName)}",
+      // Partidas ao vivo (PR #63): um nome de cada lado da mesa, os dois escapados.
+      "aria-label=\"Assistir ${escapeRoomText(r.hostName)} contra ${escapeRoomText(r.guestName)}\"",
+      "<div style=\"${nm}\">${escapeRoomText(r.hostName)}</div>",
+      "<div style=\"${nm}\">${escapeRoomText(r.guestName)}</div>",
       "${escapeRoomText(match.p1Name)}",
       "${escapeRoomText(t.name)}",
       "${escapeRoomText(u.name || 'Sem nome')}",

@@ -2761,3 +2761,6 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   .deck-pile{animation:none}
   #game *,#online-game *,.modal *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* Lobby: mesas abertas e partidas ao vivo usam all:unset; o foco do teclado precisa aparecer (P3-063). */
+.open-table:focus-visible,.live-table:focus-visible,.sp-back:focus-visible{outline:2px solid #f5d77c!important;outline-offset:2px!important}

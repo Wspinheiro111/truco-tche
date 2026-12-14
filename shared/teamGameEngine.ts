@@ -221,7 +221,12 @@ export function determineTeamHandWinner(roundWins: TeamRoundResult[], manoTeam: 
   const bWins = roundWins.filter(result => result === "B").length;
   if (aWins >= 2) return "A";
   if (bWins >= 2) return "B";
-  if (roundWins.length >= 3) return aWins === bWins ? manoTeam : aWins > bWins ? "A" : "B";
+  if (roundWins.length >= 3) {
+    if (aWins !== bWins) return aWins > bWins ? "A" : "B";
+    // 1 a 1 com a 3ª empatada: vence quem ganhou a 1ª; tudo empatado: mano
+    const first = roundWins[0];
+    return first === "A" || first === "B" ? first : manoTeam;
+  }
   if (roundWins.length === 2 && roundWins.includes("draw")) {
     if (roundWins.includes("A")) return "A";
     if (roundWins.includes("B")) return "B";
