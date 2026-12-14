@@ -406,12 +406,13 @@ describe("última partida", () => {
     expect(parseLastMatch(JSON.stringify([{ ...ok, charName: "  Dona Bernardina  " }]))?.charName).toBe("Dona Bernardina");
   });
 
-  it("devolve o placar inteiro e o lado certo para cada um dos 126 finais, nas duas orientações", () => {
-    // Feito à parte da regra do módulo: a meta 12 (vencedor 12 a 17, perdedor 0 a 11) e a meta 15 (vencedor 15 a 20, perdedor 0 a 14).
+  it("devolve o placar inteiro e o lado certo para cada um dos 189 finais, nas duas orientações", () => {
+    // Feito à parte da regra do módulo: a meta 12 (vencedor 12 a 17, perdedor 0 a 11) e a meta 15 (vencedor 15 a 20, perdedor 0 a 14), as duas de partidas antigas, e a meta 18 de hoje (vencedor 18 a 23, perdedor 0 a 17).
     const finals = new Set<string>();
     for (let w = 12; w <= 17; w++) for (let l = 0; l <= 11; l++) finals.add(`${w}:${l}`);
     for (let w = 15; w <= 20; w++) for (let l = 0; l <= 14; l++) finals.add(`${w}:${l}`);
-    expect(finals.size).toBe(126);
+    for (let w = 18; w <= 23; w++) for (let l = 0; l <= 17; l++) finals.add(`${w}:${l}`);
+    expect(finals.size).toBe(189);
     const entry = (score: string, result: string) => JSON.stringify([{ ts: NOON, charName: "Gauchão", charAv: "🤠", score, result }]);
     const base = { ts: NOON, charName: "Gauchão", charAv: "🤠" };
     for (const key of finals) {
@@ -449,7 +450,7 @@ describe("última partida", () => {
         [16, 15], // o perdedor teria chegado à meta de 15 antes do fim
         [99, 98],
         [17, 15],
-        [20, 15],
+        [17, 16],
       ] as const) {
         expect(shown(winner, loser, true), `${winner}×${loser} vitória`).toBeNull();
         expect(shown(winner, loser, false), `${loser}×${winner} derrota`).toBeNull();
@@ -472,6 +473,10 @@ describe("última partida", () => {
         [20, 14, "14 + Contra-Flor (6) na meta 15, o maior placar possível"],
         [18, 0, "meta 15, vencedor acima de 17 com o perdedor longe"],
         [20, 0, "meta 15, o maior vencedor com o menor perdedor"],
+        [18, 0, "meta 18, a menor vitória"],
+        [18, 17, "meta 18, perdedor no teto"],
+        [19, 16, "meta 18, 16 + 3"],
+        [23, 17, "17 + Contra-Flor (6) na meta 18, o maior placar possível"],
       ] as const) {
         expect(shown(winner, loser, true), `${winner}×${loser} vitória (${why})`).not.toBeNull();
         expect(shown(winner, loser, false), `${loser}×${winner} derrota (${why})`).not.toBeNull();
@@ -491,9 +496,11 @@ describe("última partida", () => {
         [14, 13, "idem"],
         [14, 14, "empate"],
         [15, 15, "o perdedor teria chegado a 15"],
-        [18, 15, "o perdedor teria chegado a 15"],
-        [21, 0, "acima de 14 + 6"],
-        [21, 14, "acima de 14 + 6"],
+        [17, 17, "empate"],
+        [18, 18, "empate"],
+        [23, 18, "o perdedor teria chegado a 18"],
+        [24, 0, "acima de 17 + 6"],
+        [24, 17, "acima de 17 + 6"],
         [0, 0, "ninguém chegou à meta"],
         [-1, 0, "negativo"],
         [12, -1, "negativo"],
@@ -627,18 +634,19 @@ describe("última partida", () => {
       return finals;
     }
 
-    it("confere com o modelo de todas as partidas possíveis (meta fixa de 12 ou de 15), placar por placar", () => {
+    it("confere com o modelo de todas as partidas possíveis (meta fixa de 12, de 15 ou de 18), placar por placar", () => {
       const withTwelve = finalScoresWithTarget(12);
       const withFifteen = finalScoresWithTarget(15);
-      const finals = new Set([...withTwelve, ...withFifteen]);
+      const withEighteen = finalScoresWithTarget(18);
+      const finals = new Set([...withTwelve, ...withFifteen, ...withEighteen]);
       const pairs = new Set<string>();
       for (const key of finals) {
         const [, a, b] = /^(?:hu|ai):(\d+)×(\d+)$/.exec(key) as RegExpExecArray & string[];
         pairs.add(`${Math.max(Number(a), Number(b))}×${Math.min(Number(a), Number(b))}`);
       }
       // Meta 12: vencedor de 12 a 17 e perdedor de 0 a 11 (72). Meta 15: vencedor de 15 a 20 e perdedor de
-      // 0 a 14 (90). Os dois têm em comum vencedor de 15 a 17 com perdedor de 0 a 11 (36): 72 + 90 − 36.
-      expect(pairs.size).toBe(126);
+      // 0 a 14 (90). Meta 18: vencedor de 18 a 23 e perdedor de 0 a 17 (108). Uniao das tres: 189 placares.
+      expect(pairs.size).toBe(189);
       let accepted = 0;
       // Todo placar que o formato do jogo deixa escrever (dois algarismos): a regra não pode ceder em lugar nenhum dele.
       for (let mine = 0; mine <= 99; mine++) {
@@ -650,7 +658,7 @@ describe("última partida", () => {
           if (canWin) accepted++;
         }
       }
-      expect(accepted).toBe(126);
+      expect(accepted).toBe(189);
       // Direto na regra, além do que cabe no texto: placares grandes, negativos e extremos nunca valem.
       let direct = 0;
       for (let winner = -5; winner <= 300; winner++) {
@@ -658,7 +666,7 @@ describe("última partida", () => {
           if (isPossibleFinalScore(winner, loser)) direct++;
         }
       }
-      expect(direct).toBe(126);
+      expect(direct).toBe(189);
       for (const huge of [1e9, Number.MAX_SAFE_INTEGER, Number.MAX_VALUE, -1e9]) {
         expect(isPossibleFinalScore(huge, 0), String(huge)).toBe(false);
         expect(isPossibleFinalScore(12, huge), String(huge)).toBe(false);
@@ -1053,7 +1061,7 @@ describe("o que a Home pode mostrar", () => {
       ["0×12", "win"],
       ["12×0", "lose"],
       ["12×12", "win"],
-      ["21×0", "win"],
+      ["24×0", "win"],
     ] as const) {
       const model = withMatch(score, result);
       expect(model.last, `${score} ${result}`).toBeNull();

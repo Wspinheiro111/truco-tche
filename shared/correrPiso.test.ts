@@ -188,21 +188,21 @@ describe("fim da partida ao correr", () => {
   it("chegar à meta correndo encerra a partida uma vez; correr de novo é recusado e não soma", () => {
     const s = hand();
     const caller = s.turn;
-    const aceito = acceptTruco(raiseTruco(callTruco({ ...s, score: { p1: 10, p2: 10 } }, caller), other(caller)), caller);
+    const aceito = acceptTruco(raiseTruco(callTruco({ ...s, score: { p1: 16, p2: 16 } }, caller), other(caller)), caller);
     const folder = aceito.turn;
     const result = fold(aceito, folder);
     expect(result.gameWinner).toBe(other(folder));
     expect(result.state.phase).toBe("game_over");
-    expect(result.state.score[other(folder)]).toBe(13); // a última pontuação entra inteira, como nas outras jogadas
+    expect(result.state.score[other(folder)]).toBe(19); // a última pontuação entra inteira, como nas outras jogadas
     expect(() => fold(result.state, folder)).toThrow(GameRuleError);
     expect(() => fold(result.state, other(folder))).toThrow(GameRuleError);
   });
 
   it("abaixo da meta, a mão acaba e ninguém ganha a partida", () => {
     const { state } = trucoAceito();
-    const result = fold({ ...state, score: { p1: 9, p2: 9 } }, state.turn);
+    const result = fold({ ...state, score: { p1: 15, p2: 15 } }, state.turn);
     expect(result.gameWinner).toBeUndefined();
-    expect(result.state.score[other(state.turn)]).toBe(11);
+    expect(result.state.score[other(state.turn)]).toBe(17);
   });
 });
 

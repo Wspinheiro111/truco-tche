@@ -12,7 +12,7 @@ describe("Game Engine", () => {
     expect(state.phase).toBe("waiting");
     expect(state.score.p1).toBe(0);
     expect(state.score.p2).toBe(0);
-    expect(state.target).toBe(12);
+    expect(state.target).toBe(18);
     expect(state.trucoLevel).toBe(1);
   });
 

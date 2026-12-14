@@ -62,7 +62,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
       ids.push(row.insertId);
       userIds.push(row.insertId);
     }
-    const state: GameState = { ...dealHand(createGameState()), score: { p1: 11, p2: 0 }, turn: "p1", turnStartedAt: Date.now() };
+    const state: GameState = { ...dealHand(createGameState()), score: { p1: 17, p2: 0 }, turn: "p1", turnStartedAt: Date.now() };
     await d.insert(onlineRooms).values({ code, hostId: ids[0], hostName: "Jogador a", guestId: ids[1], guestName: "Jogador b", status: "playing" });
     await d.insert(activeOnlineGames).values({
       roomCode: code, player1Id: ids[0], player1Name: "Jogador a", player2Id: ids[1], player2Name: "Jogador b",
@@ -98,7 +98,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 8: entrega do fim gravado (MySQL real)", 
     const delivered = emitted.filter(e => e.event === "game_over");
     expect(delivered).toHaveLength(1);
     expect(delivered[0].room).toBe(code);
-    expect(delivered[0].data).toMatchObject({ roomCode: code, winner: "p1", score: { p1: 12, p2: 0 } });
+    expect(delivered[0].data).toMatchObject({ roomCode: code, winner: "p1", score: { p1: 18, p2: 0 } });
     expect(y.finishDelivered).toBe(true);
   });
 

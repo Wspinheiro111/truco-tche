@@ -519,7 +519,7 @@ function engineWorld(state: Record<string, unknown>, opts: { random?: () => numb
   const fakeMath = Object.create(Math, { random: { value: random } });
   const store: Record<string, any> = {};
   const w = loadWorld(ENGINE, {
-    TT_G: state, TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS, TARGET_1v1: 12, CFG: { speed: 2 },
+    TT_G: state, TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS, TARGET_1v1: 18, CFG: { speed: 2 },
     Math: fakeMath, makeDeck: () => makeDeckSeeded(deckSeed++), calcEnvido, confirm: () => true, _coachMode: false,
     addHist: (msg: unknown) => hist.push({ hand: Number(store.w?.TT_G?.handNo), msg: String(msg) }),
     closeModal: (id: string) => closed.push(id), trackStat: (name: string) => stats.push(name),
@@ -698,7 +698,8 @@ describe("auditoria rodada 3: partidas inteiras com entradas repetidas e fora de
     let finished = 0;
     for (let game = 1; game <= games; game++) {
       const pick = seeded(game * 7919);
-      const w = engineWorld({ char: gauchao(), score: { hu: 0, ai: 0 }, mano: game % 2 ? "hu" : "ai", handNo: 0, replay: [], hist: [] },
+      // A meta é fixada pelo startGame (P2-057-01); deal() não a define mais.
+      const w = engineWorld({ char: gauchao(), target: 18, score: { hu: 0, ai: 0 }, mano: game % 2 ? "hu" : "ai", handNo: 0, replay: [], hist: [] },
         { random: seeded(game * 104729), deckSeed: game * 1000 });
       w.deal();
       let last = { ...w.TT_G.score };
@@ -743,6 +744,28 @@ describe("auditoria rodada 3: partidas inteiras com entradas repetidas e fora de
     expect(problems.slice(0, 15)).toEqual([]);
     expect(finished).toBe(500);
   }, 60_000);
+});
+
+describe("PR #57 rodada 2, P2-057-01: a meta é da partida inteira", () => {
+  it("uma partida de 12 restaurada segue de 12 depois de uma nova mão; deal() não reatribui a meta", () => {
+    const w = engineWorld(
+      { char: gauchao(), target: 12, score: { hu: 4, ai: 3 }, mano: "hu", handMano: "ai", handNo: 3, replay: [], hist: [] },
+      { random: seeded(57), deckSeed: 57 },
+    );
+    w.deal();
+    expect(w.TT_G.handNo).toBe(4);
+    expect(w.TT_G.target).toBe(12);
+  });
+
+  it("uma partida nova (startGame fixa 18) segue de 18 nas mãos seguintes", () => {
+    const w = engineWorld(
+      { char: gauchao(), target: 18, score: { hu: 0, ai: 0 }, mano: "hu", handNo: 0, replay: [], hist: [] },
+      { random: seeded(58), deckSeed: 58 },
+    );
+    w.deal();
+    w.deal();
+    expect(w.TT_G.target).toBe(18);
+  });
 });
 
 // ─────────────────────────────────────────────────────────────────────────────────────────────
