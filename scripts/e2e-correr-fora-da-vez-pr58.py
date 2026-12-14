@@ -4,13 +4,14 @@ Online 1x1 (dois navegadores, Mesa Presencial, mãos combinadas sem Flor):
   A1) mão p1, antes da primeira carta: o pé (p2) vê só "Correr · perde 2" na vez do mão; o mão vê Truco, Envido e
       Correr (perde 2). O pé corre fora da vez: o mão leva 2, nos dois navegadores.
   A2) mão p2 (a mão seguinte): agora p1 é o pé e corre fora da vez: p2 leva 2 (o outro sentido).
-  A3) mão p1 joga a primeira carta: o pé, na vez dele, vê "perde 1" e não vê mais o Envido; o mão, fora da vez, também
-      vê "Correr · perde 1" e corre: p2 leva 1.
+  A3) mão p1 joga a primeira carta: o pé, na vez dele, vê "perde 1" e ainda vê o Envido (regra do Will de 14/12, PR #64:
+      o pé pede Envido até a própria primeira carta); o mão, fora da vez, também vê "Correr · perde 1" e corre: p2 leva 1.
   A4) reconexão antes da primeira carta: o pé recarrega a página e volta a ver "Correr · perde 2" fora da vez.
 Contra a máquina (cliques de verdade na barra lateral):
   B1) a máquina é mão e ainda pensa: a barra oferece só "Correr · perde 2"; o jogador corre (confirma o aviso): a
       máquina leva 2 e a jogada que ela tinha agendada não acontece; a mão seguinte sai com o jogador de mão.
-  B2) a máquina é mão e joga a primeira carta: na vez do jogador não há Envido (P2-058-03) e Correr vale 1.
+  B2) a máquina é mão e joga a primeira carta: na vez do jogador Correr vale 1 e o Envido continua oferecido (regra do
+      Will de 14/12, PR #64, que substitui a expectativa da P2-058-03).
   B3) o jogador é mão, joga a primeira carta e corre na vez da máquina: a máquina leva 1.
 
 Como rodar (banco descartável, servidor com mãos combinadas):
@@ -131,8 +132,8 @@ def online(browser):
         page.wait_for_function("window.sioGameState?.turn === 'p2' && (window.sioGameState.table || []).length === 1", timeout=TIMEOUT)
         page.wait_for_timeout(400)
     pe_bar, mao_bar = bar(p2), bar(p1)
-    check("A3: depois da carta do mão, o pé não vê Envido e Correr vale 1",
-          not any(b.startswith("Envido") for b in pe_bar) and "Correr perde 1" in pe_bar, pe_bar)
+    check("A3: depois da carta do mão, o pé ainda vê Envido (PR #64) e Correr vale 1",
+          any(b.startswith("Envido") for b in pe_bar) and "Correr perde 1" in pe_bar, pe_bar)
     check("A3: o mão, agora fora da vez, vê só 'Correr perde 1'", mao_bar == ["Correr perde 1"], mao_bar)
     before = p1.evaluate(STATE)["score"]
     p1.locator("#og-actions .sb-fold").click()
@@ -203,14 +204,14 @@ def machine(browser):
           after["handNo"] == start["handNo"] + 1 and after["mano"] == "hu" and after["table"] == 0 and after["rw"] == 0
           and after["score"] == {"hu": start["score"]["hu"], "ai": start["score"]["ai"] + 2}, after)
 
-    # B2: a máquina é mão e joga a primeira carta; na vez do jogador não há Envido e Correr vale 1.
+    # B2: a máquina é mão e joga a primeira carta; na vez do jogador Correr vale 1 e o Envido segue (PR #64).
     start = page.evaluate(DEAL, "ai")
     page.wait_for_function("() => TT_G.pfirst.ai && TT_G.turn === 'hu' && TT_G.phase === 'playing'", timeout=TIMEOUT)
     page.wait_for_timeout(400)
     bar_now = side()
-    check("B2: depois da carta da máquina, o jogador não vê Envido (P2-058-03) e Correr vale 1",
-          not any(b.startswith("Envido") for b in bar_now) and "Correr perde 1" in bar_now, bar_now)
-    check("B2: canHumanEnvido() é falso", page.evaluate("() => canHumanEnvido()") is False)
+    check("B2: depois da carta da máquina, o jogador ainda vê Envido (PR #64) e Correr vale 1",
+          any(b.startswith("Envido") for b in bar_now) and "Correr perde 1" in bar_now, bar_now)
+    check("B2: canHumanEnvido() é verdadeiro (PR #64)", page.evaluate("() => canHumanEnvido()") is True)
     page.locator("#sbtns .sb-fold").click()
     page.wait_for_function(f"() => TT_G.score.ai === {start['score']['ai'] + 1}", timeout=TIMEOUT)
     check("B2: correu depois da carta da máquina: ela levou 1", True)

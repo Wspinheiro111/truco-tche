@@ -3,6 +3,7 @@ import {
   type ShowdownEntry,
   calcEnvido,
   envidoProofCards,
+  originalHandForProof,
   envidoStake,
   faltaEnvidoValue,
   type FoldReveal,
@@ -124,18 +125,18 @@ function bestPlayerOf(state: TeamGameState, team: Team): TeamPlayer | null {
 }
 
 function showdownOf(state: TeamGameState, player: TeamPlayer, kind: "envido" | "flor"): ShowdownEntry<TeamPlayer> {
-  return { player, kind, points: state.envidoPoints[player], cards: envidoProofCards(state.hands[player]) };
+  // P2-064-01/02: a comprovação usa a mão original (as cartas que restam e a que o jogador já pôs na 1ª vaza).
+  return { player, kind, points: state.envidoPoints[player], cards: envidoProofCards(originalHandForProof(state.hands[player], state.table, player)) };
 }
 
 function teamHasFlor(state: TeamGameState, team: Team): boolean {
   return state.playerOrder.some(player => state.teams[player] === team && state.hasFlor[player]);
 }
 
-function florHolderAfter(state: TeamGameState, caller: TeamPlayer, notPlayedYet = false): TeamPlayer | null {
+function florHolderAfter(state: TeamGameState, caller: TeamPlayer): TeamPlayer | null {
   let candidate = nextPlayer(state, caller);
   while (candidate !== caller) {
-    // Com notPlayedYet, quem já jogou a primeira carta não canta mais a flor (a Flor vale até a própria carta).
-    if (state.hasFlor[candidate] && (!notPlayedYet || !state.playedFirst[candidate])) return candidate;
+    if (state.hasFlor[candidate]) return candidate;
     candidate = nextPlayer(state, candidate);
   }
   return null;
@@ -329,8 +330,9 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
   // primeiro com flor na ordem da mesa, a partir de quem pediu, canta a flor na hora; o envido cai. A flor vale
   // 3 direto ou abre a negociação, conforme a outra equipe tenha flor.
   if (!raising) {
-    const holder = florHolderAfter(state, caller, true);
-    if (holder) return callTeamFlor({ ...state, turn: holder }, holder, "flor");
+    // Flor obrigatória vale mesmo para quem já jogou a primeira carta (o Envido pode vir depois dela, 2026-12-14).
+    const holder = florHolderAfter(state, caller);
+    if (holder) return singTeamFlor({ ...state, turn: holder }, holder, "flor", true);
   }
   const chain = [...state.envidoChain, action];
   const bet = getEnvidoBet(chain);
@@ -379,13 +381,18 @@ export function canTeamFlorAnswer(state: TeamGameState, player: TeamPlayer): boo
  * uma equipe SEM Flor os pontos vão sozinhos para quem cantou.
  */
 export function callTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string): TeamGameState {
+  return singTeamFlor(state, caller, action, false);
+}
+
+/** `obligatory`: a flor obrigatória de quem recebe um Envido; só ela vale depois da própria primeira carta. */
+function singTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string, obligatory: boolean): TeamGameState {
   const initial = state.phase === "playing"; const counter = state.phase === "flor_neg";
   const trucoAnswer = state.phase === "truco_neg"; const envidoAnswer = state.phase === "envido_neg";
   if (!initial && !counter && !trucoAnswer && !envidoAnswer) throw new GameRuleError("Flor unavailable");
   if (initial && state.turn !== caller) throw new GameRuleError("Flor unavailable");
   if ((trucoAnswer || envidoAnswer) && !canTeamFlorAnswer(state, caller)) throw new GameRuleError("Flor unavailable");
   // Flor já resolvida nesta mão não volta a ser cantada.
-  if (!state.hasFlor[caller] || (counter ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.envidoResolved) throw new GameRuleError("Flor unavailable");
+  if (!state.hasFlor[caller] || (counter || obligatory ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.envidoResolved) throw new GameRuleError("Flor unavailable");
   if (counter && (!state.florCaller || state.teams[state.florCaller] === state.teams[caller])) throw new GameRuleError("Invalid flor action");
   // Mesma ordem do 1x1: flor, contra flor, contra flor e o resto, e nada depois.
   if (!nextFlorActions(counter ? state.florChain : []).includes(action) || (!counter && state.florChain.length > 0)) throw new GameRuleError("Invalid flor action");

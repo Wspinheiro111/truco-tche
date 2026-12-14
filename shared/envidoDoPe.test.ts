@@ -68,12 +68,37 @@ describe("1x1: Envido do pé depois da carta do mão", () => {
     expect(sung.turn).toBe(pe);
   });
 
-  it("flor obrigatória: se o mão tem flor mas já jogou, não canta mais; o Envido segue normal", () => {
+  // Flor obrigatória (W9): quem recebe o Envido e tem flor canta a flor na hora, mesmo que já tenha jogado a carta.
+  // A flor encobre o Envido; os pontos de flor nunca decidem um Envido.
+  it("flor obrigatória: o mão tem flor e já jogou; recebe o Envido do pé, a flor dele é cantada e vale 3", () => {
     const { state, mano, pe } = afterManoCard();
     const manoFlor: GameState = { ...state, hasFlor: { ...state.hasFlor, [mano]: true } };
+    const before = manoFlor.score[mano];
     const called = callEnvido(manoFlor, pe, "envido");
-    expect(called.phase).toBe("envido_neg");
-    expect(called.florChain).toEqual([]);
+    expect(called.phase).toBe("playing");
+    expect(called.envidoResolved).toBe(true);
+    expect(called.envidoChain).toEqual([]);
+    expect(called.score[mano]).toBe(before + 3);
+    expect(called.turn).toBe(pe);
+  });
+
+  it("flor dos dois: a flor obrigatória do mão abre a negociação com o pé (Contra-Flor), e a vez volta para o pé", () => {
+    const { state, mano, pe } = afterManoCard();
+    const bothFlor: GameState = { ...state, hasFlor: { p1: true, p2: true } };
+    // O pé tem flor: não pede Envido, canta a Flor (vale antes da própria carta).
+    expect(() => callEnvido(bothFlor, pe, "envido")).toThrow("Flor has priority");
+    const sung = callFlor(bothFlor, pe, "flor");
+    expect(sung.phase).toBe("flor_neg");
+    expect(sung.turn).toBe(mano);
+    // O mão (já jogou) responde com a Contra-Flor: a resposta segue aberta.
+    const counter = callFlor(sung, mano, "contra_flor");
+    expect(counter.florChain).toEqual(["flor", "contra_flor"]);
+  });
+
+  it("quem já jogou não abre a Flor por conta própria", () => {
+    const { state, mano } = afterManoCard();
+    const manoFlor: GameState = { ...state, hasFlor: { ...state.hasFlor, [mano]: true }, turn: mano };
+    expect(() => callFlor(manoFlor, mano, "flor")).toThrow("after the first card");
   });
 
   it("correr não muda: o mão jogou sem Envido, correr vale 1", () => {
@@ -116,16 +141,34 @@ describe("equipes: Envido até a própria primeira carta", () => {
     if (s.phase === "playing") expect(() => callTeamEnvido(s, s.turn, "envido")).toThrow("Envido unavailable");
   });
 
-  it("Flor como resposta ao Envido: só quem ainda não jogou", () => {
+  it("flor obrigatória nas equipes: quem já jogou e tem flor canta ao receber o Envido; a vez volta para quem pediu", () => {
     const s0 = start("2v2");
     const first = s0.turn;
     const s1 = playTeamCard(s0, first, s0.hands[first][0].id).state;
     const second = s1.turn;
     const firstHasFlor: TeamGameState = { ...s1, hasFlor: { ...s1.hasFlor, [first]: true } };
-    // O primeiro (adversário de quem pede) tem flor mas já jogou: não canta, o Envido segue.
+    const team = firstHasFlor.teams[first];
+    const before = firstHasFlor.score[team];
     const called = callTeamEnvido(firstHasFlor, second, "envido");
+    expect(called.envidoResolved).toBe(true);
+    expect(called.envidoChain).toEqual([]);
+    expect(called.score[team]).toBe(before + 3);
+    expect(called.phase).toBe("playing");
+    expect(called.turn).toBe(second);
+  });
+
+  it("flor por conta própria nas equipes: só quem ainda não jogou (abrir ou responder ao Envido)", () => {
+    const s0 = start("2v2");
+    const first = s0.turn;
+    const s1 = playTeamCard(s0, first, s0.hands[first][0].id).state;
+    const second = s1.turn;
+    const third = playTeamCard(s1, second, s1.hands[second][0].id).state.turn;
+    // O segundo pede Envido; o primeiro (adversário, já jogou) não tem flor, o terceiro (parceiro do primeiro) também
+    // não: o Envido abre. Com a flor só no assento de quem já jogou, ele não responde com Flor por conta própria.
+    const called = callTeamEnvido(s1, second, "envido");
     expect(called.phase).toBe("envido_neg");
-    expect(canTeamFlorAnswer(called, first)).toBe(false);
+    expect(canTeamFlorAnswer({ ...called, hasFlor: { ...called.hasFlor, [first]: true } }, first)).toBe(false);
+    expect(canTeamFlorAnswer({ ...called, hasFlor: { ...called.hasFlor, [third]: true } }, third)).toBe(true);
   });
 
   it("correr nas equipes não muda: alguém jogou sem Envido, vale 1", () => {
