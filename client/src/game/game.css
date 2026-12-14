@@ -2856,23 +2856,42 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #game.g2 .g2-felt{background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),radial-gradient(ellipse at 50% 42%,var(--g2-felt-in) 0%,#1d5536 55%,var(--g2-felt-out) 100%)}
 #online-game:not(.team-mode) .og-mesa{background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),radial-gradient(ellipse at 50% 42%,#2a7049 0%,#1d5536 55%,#123c25 100%)}
 
-/* vazas já jogadas em coluna: só quando a mesa tem largura e altura de sobra. O espaço da coluna é
-   reservado de verdade (ela fica no fluxo, ao lado das cartas da vez) e as miniaturas encolhem com a
-   altura da mesa para caberem 3 vazas. Sem espaço, valem o tamanho e a disposição de antes.
-   Os rótulos saem só da vista (continuam para leitor de tela). */
-@container (min-width:300px) and (min-height:150px){
+/* vazas já jogadas em pilhas grandes na mesa: uma pilha por vaza, do tamanho das cartas da vez, com a
+   carta que ganhou por cima e a que perdeu aparecendo atrás; embaixo, a etiqueta de quem levou.
+   Só quando a mesa tem largura e altura de sobra: tudo fica no fluxo (espaço reservado) e o tamanho
+   sai da largura e da altura da mesa, para caberem duas pilhas e as duas cartas da vez lado a lado.
+   Sem espaço, valem o tamanho e a disposição de antes. O nome embaixo de cada carta sai só da vista
+   (continua para leitor de tela). */
+@container (min-width:320px) and (min-height:170px){
+  #game.g2 .g2-won,#game.g2 .g2-play .fz{--pw:min(clamp(60px,26vw,140px),calc((100cqh - 1.6rem) * .5),calc((100cqw - 3.6rem) / 3.7))}
+  #online-game:not(.team-mode) .g2-won,#online-game:not(.team-mode) .og-mesa-inner .fz{--pw:min(clamp(60px,24vw,130px),calc((100cqh - 1.6rem) * .5),calc((100cqw - 3.6rem) / 3.7))}
   #game.g2 .g2-won:not(:empty),
-#online-game:not(.team-mode) .g2-won:not(:empty){flex-direction:column;align-items:flex-start;gap:.35rem;flex:none}
+  #online-game:not(.team-mode) .g2-won:not(:empty){flex:none;align-items:flex-end;gap:.3rem}
   #game.g2 .g2-won .g2-trick,
-#online-game:not(.team-mode) .g2-won .g2-trick{flex-direction:row;align-items:center;gap:.25rem}
+  #online-game:not(.team-mode) .g2-won .g2-trick{gap:.15rem}
+  #game.g2 .g2-won .g2-trick+.g2-trick,
+  #online-game:not(.team-mode) .g2-won .g2-trick+.g2-trick{margin-left:calc(var(--pw) * -.3)}
   #game.g2 .g2-won .g2-pair,
-#online-game:not(.team-mode) .g2-won .g2-pair{gap:0}
-  #game.g2 .g2-won .g2-pair .g2-mini+.g2-mini,
-#online-game:not(.team-mode) .g2-won .g2-pair .g2-mini+.g2-mini{margin-left:-12px}
+  #online-game:not(.team-mode) .g2-won .g2-pair{display:grid;gap:0;padding-top:calc(var(--pw) * .4)}
+  #game.g2 .g2-won .g2-mini,
+  #online-game:not(.team-mode) .g2-won .g2-mini{grid-area:1/1;display:block}
   #game.g2 .g2-won .g2-mini .tc,
-#online-game:not(.team-mode) .g2-won .g2-mini .tc{width:min(clamp(26px,7vw,36px),calc((100cqh - .75rem) * .2222))}
-  #game.g2 .g2-won .g2-mini-lbl,
+  #online-game:not(.team-mode) .g2-won .g2-mini .tc{width:var(--pw);border-radius:8px}
+  #game.g2 .g2-won .g2-mini.win,
+  #online-game:not(.team-mode) .g2-won .g2-mini.win{z-index:1}
+  #game.g2 .g2-won .g2-pair:has(.win) .g2-mini:not(.win),
+  #game.g2 .g2-won .g2-pair:not(:has(.win)) .g2-mini:first-child,
+  #online-game:not(.team-mode) .g2-won .g2-pair:has(.win) .g2-mini:not(.win),
+  #online-game:not(.team-mode) .g2-won .g2-pair:not(:has(.win)) .g2-mini:first-child{transform:translateY(calc(var(--pw) * -.4))}
+  #game.g2 .g2-won .g2-mini:not(.win) .tc,
+  #online-game:not(.team-mode) .g2-won .g2-mini:not(.win) .tc{opacity:1}
   #game.g2 .g2-won .g2-trick-tag,
-#online-game:not(.team-mode) .g2-won .g2-mini-lbl,
-  #online-game:not(.team-mode) .g2-won .g2-trick-tag{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  #online-game:not(.team-mode) .g2-won .g2-trick-tag{font-size:.6rem;line-height:1.2;padding:.1rem .4rem;max-width:var(--pw)}
+  #game.g2 .g2-won .g2-mini-lbl,
+  #online-game:not(.team-mode) .g2-won .g2-mini-lbl{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+  #online-game:not(.team-mode) .og-mesa-inner:has(.g2-won .g2-trick){gap:.6rem}
+  /* com vaza já jogada na mesa, as cartas da vez ficam do mesmo tamanho das pilhas */
+  #game.g2 .g2-play:has(.g2-won .g2-trick) .fz .tc,
+  #game.g2 .g2-play:has(.g2-won .g2-trick) .fz .g2-slot,
+  #online-game:not(.team-mode) .og-mesa-inner:has(.g2-won .g2-trick) .fz .tc{width:var(--pw)}
 }
