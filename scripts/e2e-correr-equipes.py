@@ -176,34 +176,6 @@ def table(browser, count):
           by_role["p1"].evaluate(VIEW)["score"] == {winner: before[winner] + 1, responder_team: before[responder_team]},
           by_role["p1"].evaluate(VIEW))
 
-    # T5: com Envido (ou Flor) esperando resposta, ninguém vê Correr e o servidor recusa correr.
-    wait_hand(pages)
-    turn = by_role["p1"].evaluate(VIEW)["turn"]
-    turn_bar = by_role[turn].evaluate(BAR)
-    if any(b.startswith("Envido") for b in turn_bar):
-        by_role[turn].locator("#og-actions .sb-envido").click()
-        by_role[turn].locator("#m-online-envido-pick .mb-yes").first.click()
-        by_role["p1"].wait_for_function("['envido_neg', 'flor_neg'].includes(window.sioGameState?.phase)"
-                                        " || window.sioGameState?.envidoResolved === true", timeout=TIMEOUT)
-        phase = by_role["p1"].evaluate(VIEW)["phase"]
-        if phase in ("envido_neg", "flor_neg"):
-            for page in pages:
-                page.wait_for_function(f"window.sioGameState?.phase === '{phase}'", timeout=TIMEOUT)
-                page.wait_for_timeout(400)
-            bars = {r: by_role[r].evaluate(BAR) for r in by_role}
-            check(f"{mode} T5: com {phase} esperando resposta, ninguém vê Correr",
-                  not any(x.startswith("Correr") for b in bars.values() for x in b), bars)
-            before = by_role["p1"].evaluate(VIEW)["score"]
-            ack = by_role[turn].evaluate("() => new Promise(res => sio.emit('team_action', { type: 'fold' }, res))")
-            by_role["p1"].wait_for_timeout(500)
-            check(f"{mode} T5: o servidor recusa correr com {phase} pendente e o placar não muda",
-                  bool(ack and ack.get("error")) and "Answer the pending envido or flor" in str(ack.get("error"))
-                  and by_role["p1"].evaluate(VIEW)["score"] == before, [ack, by_role["p1"].evaluate(VIEW)])
-        else:
-            print(f"AVISO {mode} T5: a Flor da mesa encerrou o Envido na hora; sem pendência para conferir", flush=True)
-    else:
-        print(f"AVISO {mode} T5: quem tem a vez está de Flor (sem Envido); sem pendência para conferir", flush=True)
-
     # T6 (P2-059-03): o primeiro Truco ANTES da primeira carta, com a chance de Envido aberta. "Não quero" perde 1
     # (recusa do Truco, regra histórica) e "Correr" perde 2 (foldPoints). A tela mostra os dois valores; cada ação dá
     # exatamente o que a tela mostra. Duas mãos: na primeira, quem responde recusa; na segunda, o parceiro corre.
@@ -245,6 +217,35 @@ def table(browser, count):
     after = by_role["p1"].evaluate(VIEW)["score"]
     check(f"{mode} T6: Correr do parceiro {partner} (mesma situação) deu 2 à equipe {asker_team}, como a tela mostrava",
           after == {asker_team: before[asker_team] + 2, responder_team: before[responder_team]}, after)
+
+    # T5: com Envido (ou Flor) esperando resposta, ninguém vê Correr e o servidor recusa correr. Fica por último porque
+    # deixa a mão parada na pergunta.
+    wait_hand(pages)
+    turn = by_role["p1"].evaluate(VIEW)["turn"]
+    turn_bar = by_role[turn].evaluate(BAR)
+    if any(b.startswith("Envido") for b in turn_bar):
+        by_role[turn].locator("#og-actions .sb-envido").click()
+        by_role[turn].locator("#m-online-envido-pick .mb-yes").first.click()
+        by_role["p1"].wait_for_function("['envido_neg', 'flor_neg'].includes(window.sioGameState?.phase)"
+                                        " || window.sioGameState?.envidoResolved === true", timeout=TIMEOUT)
+        phase = by_role["p1"].evaluate(VIEW)["phase"]
+        if phase in ("envido_neg", "flor_neg"):
+            for page in pages:
+                page.wait_for_function(f"window.sioGameState?.phase === '{phase}'", timeout=TIMEOUT)
+                page.wait_for_timeout(400)
+            bars = {r: by_role[r].evaluate(BAR) for r in by_role}
+            check(f"{mode} T5: com {phase} esperando resposta, ninguém vê Correr",
+                  not any(x.startswith("Correr") for b in bars.values() for x in b), bars)
+            before = by_role["p1"].evaluate(VIEW)["score"]
+            ack = by_role[turn].evaluate("() => new Promise(res => sio.emit('team_action', { type: 'fold' }, res))")
+            by_role["p1"].wait_for_timeout(500)
+            check(f"{mode} T5: o servidor recusa correr com {phase} pendente e o placar não muda",
+                  bool(ack and ack.get("error")) and "Answer the pending envido or flor" in str(ack.get("error"))
+                  and by_role["p1"].evaluate(VIEW)["score"] == before, [ack, by_role["p1"].evaluate(VIEW)])
+        else:
+            print(f"AVISO {mode} T5: a Flor da mesa encerrou o Envido na hora; sem pendência para conferir", flush=True)
+    else:
+        print(f"AVISO {mode} T5: quem tem a vez está de Flor (sem Envido); sem pendência para conferir", flush=True)
 
     relevant = [e for e in errors if "ResizeObserver" not in e]
     check(f"{mode}: sem erros nas páginas", not relevant, relevant)
