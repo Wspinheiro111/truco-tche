@@ -2743,3 +2743,21 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #home.hm .hm-last-av[data-ico="serrana"]{background-image:url('/icones/serrana.svg')}
 #home.hm .hm-last-av[data-ico="pampeano"]{background-image:url('/icones/pampeano.svg')}
 #home.hm .hm-last-av[data-ico="pescador"]{background-image:url('/icones/pescador.svg')}
+
+/* Efeitos: aviso de quem cantou (Truco, Envido, Flor, Correr) e versos da Flor. Liga e desliga com "Efeitos sonoros". */
+.fx-notice{position:fixed;left:50%;top:14%;transform:translateX(-50%);z-index:9998;max-width:min(92vw,28rem);padding:.55rem 1.1rem;border-radius:2rem;font-weight:800;font-size:.9rem;text-align:center;color:#fff3d6;background:linear-gradient(135deg,#6b3600,#8f5b00);box-shadow:0 6px 24px rgba(0,0,0,.5);pointer-events:none;animation:fxNoticeIn .35s cubic-bezier(.34,1.4,.64,1) both}
+.fx-notice.fx-flor{background:linear-gradient(135deg,#831843,#be185d)}
+.fx-notice.fx-flor-rival{background:linear-gradient(135deg,#312e81,#4338ca)}
+.fx-notice.fx-fold{background:linear-gradient(135deg,#1f2937,#4b5563)}
+/* Distribuição lenta: enquanto as cartas chegam, a mão e as jogadas não respondem ao toque. */
+#game.fx-dealing #p-hand,#game.fx-dealing #sbtns,#online-game.fx-dealing #og-my-hand{pointer-events:none}
+#game.fx-dealing #sbtns{opacity:.6}
+/* Online: só as jogadas e os cantos esperam; responder a um canto (a distribuição se cancela) e o Correr (1×1, duplas e trios) não. */
+#online-game.fx-dealing #og-actions .sb-truco,#online-game.fx-dealing #og-actions .sb-envido,#online-game.fx-dealing #og-actions .sb-flor:not(#og-flor-only){pointer-events:none;opacity:.6}
+@keyframes fxNoticeIn{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
+/* Reduzir movimento: sem voo de cartas, sem entradas deslizantes e sem pulsos nas telas do jogo. */
+@media (prefers-reduced-motion:reduce){
+  .fx-notice{animation:none}
+  .deck-pile{animation:none}
+  #game *,#online-game *,.modal *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+}
