@@ -266,7 +266,9 @@ export function determineHandWinner(roundWins: RoundResult[]): Player | null {
   if (len >= 3) {
     if (p1w > p2w) return 'p1';
     if (p2w > p1w) return 'p2';
-    // All draws or tied: mano wins
+    // 1 a 1 com a 3ª empatada: vence quem ganhou a 1ª (preferência)
+    if (roundWins[0] === 'p1' || roundWins[0] === 'p2') return roundWins[0];
+    // Tudo empatado: mano ganha
     return null; // caller should use handMano
   }
 

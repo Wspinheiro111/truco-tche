@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GameRuleError, makeDeck } from "./gameEngine";
-import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamTruco, teamEnvidoChanceOpen, teamFold, teamFoldPoints, teamFoldReveal, teamForSeat } from "./teamGameEngine";
+import { determineTeamHandWinner, acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamTruco, teamEnvidoChanceOpen, teamFold, teamFoldPoints, teamFoldReveal, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
   it("creates alternating team seats and deals three unique cards to each player", () => {
@@ -356,5 +356,17 @@ describe("team game engine", () => {
       expect(teamFoldReveal(withShow, "p3")).toEqual({ kind: "flor", points: 31, cards: state.hands.p3 });
       expect(teamFoldReveal(withShow, "p1")).toEqual({ kind: "deck", count: 3 });
     });
+  });
+});
+
+describe("desempate da mão por preferência (duplas e trios)", () => {
+  it("1 a 1 com a 3ª empatada: vence o time que ganhou a 1ª, mesmo não sendo mão", () => {
+    expect(determineTeamHandWinner(["A", "B", "draw"], "B")).toBe("A");
+    expect(determineTeamHandWinner(["B", "A", "draw"], "A")).toBe("B");
+  });
+  it("tudo empatado vai para o mão; regras antigas intactas", () => {
+    expect(determineTeamHandWinner(["draw", "draw", "draw"], "B")).toBe("B");
+    expect(determineTeamHandWinner(["A", "B", "B"], "A")).toBe("B");
+    expect(determineTeamHandWinner(["draw", "B"], "A")).toBe("B");
   });
 });
