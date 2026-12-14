@@ -1,0 +1,131 @@
+// P2-058-01 (lado online, 1×1): o botão Correr fica disponível na vez do adversário, enquanto a mão está na fase de
+// jogada (o pé pode correr antes de a mão jogar). Truco, Envido e Flor continuam só na vez de quem joga, e equipes
+// ficam como estavam. Roda a função real renderOnlineGame do runtime; só a barra de ações tem DOM de verdade.
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { describe, expect, it } from "vitest";
+import { calcEnvido } from "@shared/gameEngine";
+
+const runtime = readFileSync(resolve(process.cwd(), "client/public/game-runtime.js"), "utf8");
+
+/** O texto de uma função de nível superior (do `function nome(` até a chave na coluna 0). */
+function topLevelFunction(name: string): string {
+  const match = new RegExp(`^(?:async )?function ${name}\\(`, "m").exec(runtime);
+  if (!match) throw new Error(`função ${name} não encontrada`);
+  const end = runtime.indexOf("\n}\n", match.index);
+  return runtime.slice(match.index, end + 2);
+}
+
+/** Qualquer leitura, chamada ou atribuição devolve outro objeto desses (o DOM e as telas que não importam aqui). */
+function mute(): any {
+  const target = function () {};
+  return new Proxy(target, {
+    get: (_t, key) => (key === Symbol.toPrimitive ? () => "" : key === "then" ? undefined : mute()),
+    apply: () => mute(),
+    construct: () => mute(),
+    set: () => true,
+  });
+}
+
+type Button = { textContent: string; className: string; onclick: unknown; type: string };
+
+/** Elemento novo: guarda o que a tela escreve (texto, classe, clique) e aceita qualquer outra chamada. */
+function element(): any {
+  const own: Record<string, unknown> = { textContent: "", className: "", onclick: null, type: "" };
+  return new Proxy(own, {
+    get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" ? undefined : mute()),
+    set: (target, key, value) => { target[key as string] = value; return true; },
+  });
+}
+
+function loadBar(extra: Record<string, unknown> = {}) {
+  const actions = {
+    dataset: {} as Record<string, string>,
+    children: [] as Button[],
+    replaceChildren() { this.children = []; },
+    append(...nodes: Button[]) { this.children.push(...nodes); },
+    appendChild(node: Button) { this.children.push(node); },
+  };
+  const store: Record<string, any> = {
+    Math, Date, JSON, Object, Array, String, Number, Boolean,
+    setInterval: () => 0, clearInterval: () => undefined, setTimeout: () => 0, clearTimeout: () => undefined,
+    document: {
+      // As telas de resposta (m-online-truco, m-online-envido) não existem nesta mesa: null, como no navegador.
+      getElementById: (id: string) => (id === "og-actions" ? actions : id.startsWith("m-online-") ? null : mute()),
+      createElement: () => element(),
+      querySelector: () => mute(),
+    },
+    window: { _ogResolvedTrick: null },
+    calcEnvido,
+    TT_TN: { 2: "Truco", 3: "Retruco", 4: "Vale Quatro" },
+    TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 },
+    onlineCanAnswerFlor: () => false,
+    // Equipes: a mesa normalizada é a própria (o teste só confere a barra).
+    normalizeTeamStateForTable: (s: unknown) => s,
+    // Rótulo do botão: "título|subtítulo", para a asserção ler o que a tela mostra.
+    setOnlineBtnLabel: (btn: Button, title: string, sub: string) => { btn.textContent = `${title}|${sub}`; },
+    ...extra,
+  };
+  const local = new Set(["renderOnlineGame"]);
+  const world = new Proxy(store, {
+    has: (_t, key) => typeof key === "string" && !local.has(key),
+    get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" ? undefined : mute()),
+    set: (target, key, value) => { target[key as string] = value; return true; },
+  });
+  const factory = new Function("__world", `with (__world) { ${topLevelFunction("renderOnlineGame")}\nreturn { renderOnlineGame }; }`);
+  const { renderOnlineGame } = factory(world) as { renderOnlineGame: (state: unknown) => void };
+  const labels = () => actions.children.map(btn => btn.textContent);
+  return { render: renderOnlineGame, labels, actions, store };
+}
+
+const cards = [{ id: "c1", rank: 4, suit: "Copas", tv: 1, ev: 4 }, { id: "c2", rank: 10, suit: "Bastos", tv: 5, ev: 0 }, { id: "c3", rank: 7, suit: "Espadas", tv: 12, ev: 7 }];
+
+// Mesa 1×1 em que eu sou o pé (p2). `turn` diz de quem é a vez; `currentPlayer` é o que a tela lê.
+const state = (extra: Record<string, unknown> = {}) => ({
+  phase: "playing", turn: "p1", currentPlayer: "p1", myRole: "p2", myName: "Você", opponentName: "Gaudério",
+  myHand: cards, opponentCardCount: 3, table: [], roundWins: [], score: { p1: 4, p2: 4 }, target: 18,
+  mano: "p1", handMano: "p1", trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
+  envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false, envidoPoints: { p1: 0, p2: 0 },
+  hasFlor: { p1: false, p2: false }, florChain: [], florBet: 0, florCaller: null,
+  canTruco: false, canEnvido: false, canFlor: false, foldPoints: 2, isTeamGame: false,
+  ...extra,
+});
+
+describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
+  it("o pé vê só Correr enquanto o mão ainda não jogou (a chance de Envido vale 2)", () => {
+    const bar = loadBar();
+    bar.render(state({ currentPlayer: "p1", foldPoints: 2 }));
+    expect(bar.labels()).toEqual(["Correr|perde 2"]);
+  });
+
+  it("depois da primeira carta do mão, o pé continua podendo correr, com o valor que a mão tem", () => {
+    const bar = loadBar();
+    bar.render(state({ currentPlayer: "p1", foldPoints: 1, trucoLevel: 1 }));
+    expect(bar.labels()).toEqual(["Correr|perde 1"]);
+  });
+
+  it("na minha vez, Truco, Envido e Correr continuam aparecendo como antes", () => {
+    const bar = loadBar();
+    bar.render(state({ currentPlayer: "p2", canTruco: true, canEnvido: true, foldPoints: 2 }));
+    expect(bar.labels()).toEqual(["Truco|vale 2", "Envido|tens 7", "Correr|perde 2"]);
+  });
+
+  it("o valor atualizado redesenha a barra mesmo com a mesma vez (foldPoints entra na chave)", () => {
+    const bar = loadBar();
+    bar.render(state({ currentPlayer: "p1", foldPoints: 2 }));
+    bar.render(state({ currentPlayer: "p1", foldPoints: 1 }));
+    expect(bar.labels()).toEqual(["Correr|perde 1"]);
+  });
+
+  it("em equipes (2×2/3×3) o adversário não ganha o botão Correr (fica com a regra de hoje)", () => {
+    const bar = loadBar();
+    bar.render(state({ currentPlayer: "p1", isTeamGame: true, participants: [] }));
+    expect(bar.labels()).toEqual([]);
+  });
+
+  it("fora da fase de jogada não aparece Correr na vez do adversário", () => {
+    const bar = loadBar();
+    bar.render(state({ phase: "truco_neg", currentPlayer: "p1", truChal: "p1", trucoLevel: 2 }));
+    expect(bar.labels().some(label => label.startsWith("Correr"))).toBe(false);
+  });
+});

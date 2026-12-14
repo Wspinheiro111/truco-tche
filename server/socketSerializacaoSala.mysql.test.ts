@@ -342,7 +342,7 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(afterFold.version).toBe(2);
     expect(afterFold.lastEventId).toBe("fold_hand");
     const score = (afterFold.state as unknown as { score: Record<string, number> }).score;
-    expect(score.p1 + score.p2).toBe(1);
+    expect(score.p1 + score.p2).toBe(2); // chance de Envido aberta (ninguém jogou carta): correr vale 2
     // A mão seguinte é distribuída uma vez (1,5 s depois) e nada mais grava.
     const deadline = Date.now() + 6000;
     while (Date.now() < deadline && (await snapshot(code)).version < 3) await sleep(100);

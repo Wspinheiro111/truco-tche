@@ -731,7 +731,7 @@ describe("última partida", () => {
           "TT_G.score[winner]+=TT_G.envBet", // envido aceito
           "TT_G.score[winner]+=pts", // envido recusado
           "TT_G.score[hw]+=pts", // ganhou a mão
-          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts)", // correr da mão: o último Truco aceito (nunca passa da meta)
+          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts)", // correr da mão: o maior entre o último Truco aceito e a chance de Envido (nunca passa da meta)
           "TT_G.score[winner]+=pts", // truco recusado
           "TT_G.score[winner]+=TT_G.flBet", // flor aceita
           "TT_G.score[winner]+=pts", // flor recusada
@@ -785,7 +785,7 @@ describe("última partida", () => {
       // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
       expect(functionBody(code, "canHumanEnvido")).toBe(
         "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
-          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu" +
           "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
       );
       expect(code).toContain(
@@ -983,7 +983,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
-    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 20 }); // uma desestruturação e vinte leituras (3 do correr da mão, 2026-12-13)
+    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 19 }); // uma desestruturação e dezenove leituras (o correr da mão usa machineFoldPoints)
     expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, PropertyAssignment: 2 }); // startGame e o preview; deal() não a lê mais
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).

@@ -918,17 +918,28 @@ export function refuseFlor(
 
 // ── Fold (correr) ──
 /**
- * Quanto vale correr da mão: o último Truco aceito é o piso (regra confirmada pelo Will em 2026-12-13).
- * Sem Truco, 1. Com o Truco aceito, 2; com o Retruco aceito, 3; com o Vale Quatro aceito, 4. Com um pedido
+ * Quanto vale correr da mão: o maior entre (a) o último Truco aceito e (b) 2 enquanto a chance de Envido estiver
+ * aberta (regra confirmada pelo Will em 2026-12-13); nunca a soma. Sem Truco aceito, (a) é 1. Com o Truco aceito, 2;
+ * com o Retruco aceito, 3; com o Vale Quatro aceito, 4. Com um pedido
  * ainda sem resposta (o Truco esperando resposta, ou a Flor cantada em resposta a ele), o pedido não conta:
  * vale o nível anterior, como em refuseTruco (Truco pedido: 1; Retruco pedido: 2; Vale Quatro pedido: 3).
  */
+export function envidoChanceOpen(state: GameState): boolean {
+  return (state.phase === 'playing' || state.phase === 'truco_neg')
+    && !state.envidoResolved
+    && isBeforeFirstCard(state);
+}
+
 export function foldPoints(state: GameState): number {
   const trucoPending = state.phase === 'truco_neg'
     || (state.phase === 'flor_neg' && state.florResumeTurn != null)
     || (state.phase === 'envido_neg' && state.trucoPendingEnvido);
   const accepted = trucoPending ? state.trucoLevel - 1 : state.trucoLevel;
-  return TRUCO_POINTS[Math.max(1, accepted)];
+  const byTruco = TRUCO_POINTS[Math.max(1, accepted)];
+  // Chance de Envido (regra do Will, 2026-12-13): enquanto ninguém jogou carta e o Envido não foi resolvido, o
+  // adversário ainda podia pedi-lo, então correr custa 2. Depois da primeira carta sem Envido a chance passou: 1.
+  // Não soma com o Truco: vale o maior dos dois.
+  return envidoChanceOpen(state) ? Math.max(byTruco, 2) : byTruco;
 }
 
 export function fold(
@@ -1007,7 +1018,7 @@ export function handIsOver(state: { phase: string }): boolean {
 }
 
 // ── Utility: get player view (hide opponent's cards) ──
-export function getPlayerView(state: GameState, player: Player): Partial<GameState> & { myHand: Card[]; opponentCardCount: number } {
+export function getPlayerView(state: GameState, player: Player): Partial<GameState> & { myHand: Card[]; opponentCardCount: number; foldPoints: number } {
   const other: Player = player === 'p1' ? 'p2' : 'p1';
   return {
     phase: state.phase,
@@ -1021,6 +1032,7 @@ export function getPlayerView(state: GameState, player: Player): Partial<GameSta
     table: state.table,
     roundWins: state.roundWins,
     trucoLevel: state.trucoLevel,
+    foldPoints: foldPoints(state),
     trucoCaller: state.trucoCaller,
     lastTrucoCaller: state.lastTrucoCaller,
     envidoChain: state.envidoChain,
