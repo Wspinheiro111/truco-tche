@@ -2136,6 +2136,7 @@ function humanFold(){
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
   if(TT_G.phase!=='playing'||foldBlocked())return;
   TT_G._handEnding=true;markAction('correu');
+  fxDealCancel(); // distribuição em curso para na hora, antes da mostra das cartas de quem corre
   stopTimer();SFX.fold();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
   addHist('Você correu. '+aiNameHtml()+' +'+pts+'pt.');toast('Você correu! '+aiName()+' +'+pts+' 🏳','lose');

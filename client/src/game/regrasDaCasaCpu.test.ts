@@ -71,7 +71,7 @@ function game(over: Record<string, unknown> = {}): Game {
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
-    endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200,
+    endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200, fxDealCancel: noop,
     setTimeout: (f: () => void, ms?: number) => { timers.push(f); g.delays.push(Number(ms)); return 0; },
     // Para startGame (partida nova): conta local no aparelho, onboarding feito; a distribuição (deal) não roda.
     window: {}, TARGET_1v1: 12, clearGameSave: noop, laShowScreen: noop, show: noop, charAvatarHTML: () => "",
