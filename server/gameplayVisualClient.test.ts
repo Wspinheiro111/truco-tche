@@ -32,8 +32,9 @@ describe("gameplay visual contract", () => {
     expect(html).toContain("el.tabIndex=0;");
     expect(html).toContain("el.tabIndex=-1;");
     expect(html).toContain("if(e.key!=='Enter'&&e.key!==' '&&e.key!=='Spacebar')return;");
-    expect(html).toContain("bindPlayableCard(d, can, ()=>humanPlay(idx));");
-    expect(html).toContain("bindPlayableCard(d, isMyTurn, () => {");
+    // PR #67: a ordem mostrada é só visual; a jogada acha o índice real pelo id da carta mostrada.
+    expect(html).toContain("bindPlayableCard(d, can, ()=>humanPlay(TT_G.pHand.findIndex(c=>c.id===card.id)));");
+    expect(html).toContain("bindPlayableCard(d, playable, () => {");
     expect(html).toContain("allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });");
   });
 
