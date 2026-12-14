@@ -71,6 +71,8 @@ function game(over: Record<string, unknown> = {}): Game {
     TT_P: { advStats: null }, TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 }, _coachMode: false, CFG: {},
     // A partida salva (markAction apaga e agenda a gravação) tem testes próprios em salvarPartida.test.ts.
     cpuSaveDrop: noop, cpuSaveSchedule: noop,
+    // Rodada 3: a partida nova pede a trava da conta (cpuSaveClaim); aqui não há gravação.
+    cpuSaveClaim: noop, cpuSaveRelease: noop,
     trackStat: noop, addHist: (msg: string) => { g.hist.push(String(msg)); }, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
@@ -918,30 +920,41 @@ describe("P2-055-01 (revisto no PR #62): Falta Envido pendente salva no aparelho
   // PR #62 (decisão do Will, 14/12: retomada restrita e validada) a gravação antiga ({G, ts}) é descartada, e nenhuma
   // gravação no meio de um pedido de Envido é retomada: o -1 nunca volta ao jogo. A retomada inteira está em
   // salvarPartida.test.ts; aqui, a gravação da Falta pendente, no formato antigo e no novo, com o bloco de verdade.
-  function abrir(rec: unknown) {
-    const store: Record<string, string> = { truco_save: JSON.stringify(rec), truco_local_user: JSON.stringify({ id: 1 }) };
+  // Rodada 3 do #62: a gravação é por conta (truco_save:<conta>); a chave única antiga (truco_save) é apagada sem ser
+  // lida. A retomada é assíncrona, com a sessão conferida e a trava da conta (Web Locks).
+  async function abrir(rec: unknown, chave = "truco_save:1") {
+    const store: Record<string, string> = { [chave]: JSON.stringify(rec), truco_local_user: JSON.stringify({ id: 1 }) };
     let perguntou = false;
     const noop = () => {};
     const ctx: Record<string, unknown> = {
       localStorage: { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } },
       confirm: () => { perguntou = true; return true; }, CHARS: [{ id: "x", name: "Bagual" }], TARGET_1v1: 12, makeDeck: () => [], calcEnvido: () => ({ pts: 0, hasFlor: false }),
       window: { addEventListener: noop }, console, toast: noop, show: noop, cpuReplayPublic: () => [], BRACKET: { currentMatch: null },
+      navigator: { locks: { request: (_n: string, _o: unknown, cb: (l: unknown) => unknown) => Promise.resolve().then(() => cb({})) } },
     };
     vm.createContext(ctx);
     vm.runInContext(`var TT_G={};var _gameStart=0;\n${runtime.slice(runtime.indexOf("const CPU_SAVE_TTL="), runtime.indexOf("\n// ══", runtime.indexOf("const CPU_SAVE_TTL=")))}`, ctx);
-    const retomou = vm.runInContext("checkSavedGame()", ctx);
-    return { retomou, perguntou, sobrou: "truco_save" in store, TT_G: vm.runInContext("TT_G", ctx) as Record<string, any> };
+    // A validação usa as regras do jogo (quem leva a vaza, se a mão acabou, ordem e valor dos cantos).
+    vm.runInContext(["cpuRoundWinner", "handWinner", "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuFaltaEnvidoValue"].map(fn).join("\n"), ctx);
+    vm.runInContext("cpuSaveSessionChecked('1')", ctx);
+    const retomou = await vm.runInContext("checkSavedGame()", ctx);
+    return { retomou, perguntou, sobrou: chave in store, TT_G: vm.runInContext("TT_G", ctx) as Record<string, any> };
   }
   const G = { char: { id: "x", name: "Bagual" }, phase: "envido_neg", turn: "hu", table: [], target: 12, score: { hu: 8, ai: 7 }, envChain: ["envido", "falta_envido"], envBet: -1, envRes: false };
 
-  it("a gravação antiga ({G, ts}) com a Falta valendo -1 é descartada sem perguntar", () => {
-    const r = abrir({ G, ts: Date.now() });
+  it("a gravação antiga ({G, ts}) com a Falta valendo -1 é descartada sem perguntar (na chave antiga e na da conta)", async () => {
+    for (const chave of ["truco_save", "truco_save:1"]) {
+      const r = await abrir({ G, ts: Date.now() }, chave);
+      expect(r).toMatchObject({ retomou: false, perguntou: false, sobrou: false });
+      expect(r.TT_G.envBet).toBeUndefined();
+    }
+    const r = await abrir({ G, ts: Date.now() });
     expect(r).toMatchObject({ retomou: false, perguntou: false, sobrou: false });
     expect(r.TT_G.envBet).toBeUndefined();
   });
 
-  it("no formato novo, uma gravação no meio do Envido também é descartada (só se retoma momento estável)", () => {
-    const r = abrir({ v: 2, owner: "1", gid: "g", tab: "t", ts: Date.now(), elapsed: 0, G });
+  it("no formato novo, uma gravação no meio do Envido também é descartada (só se retoma momento estável)", async () => {
+    const r = await abrir({ v: 2, owner: "1", gid: "g", tab: "t", ts: Date.now(), elapsed: 0, G });
     expect(r).toMatchObject({ retomou: false, perguntou: false, sobrou: false });
     expect(r.TT_G.envBet).toBeUndefined();
   });

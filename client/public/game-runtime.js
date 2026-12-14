@@ -1009,7 +1009,7 @@ function startGame(ch){
   }
   window._pendingGameChar = null;
   _gameStart=Date.now();
-  clearGameSave();stopTimer();
+  stopTimer();
   // P3-51-02: os pontos do Envido de uma revelação da partida anterior não ficam na tela da nova.
   clearPtsReveal();
   TT_G={
@@ -1027,6 +1027,8 @@ function startGame(ch){
     // Partida salva (PR #62): a conta que começou a partida e a identidade dela.
     _owner:cpuSaveUser(),_gid:cpuSaveNewId(),
   };
+  // Pede a trava da conta para esta partida (sem ela nada é gravado; com ela, a gravação velha da conta dá lugar a esta).
+  cpuSaveClaim(TT_G);
   document.getElementById('g-ai-lbl').textContent=ch.name;
   document.getElementById('pr-ai-lbl').textContent=ch.name;
   document.getElementById('fz-ai-lbl').textContent=ch.name;
@@ -1113,6 +1115,8 @@ function humanPlay(idx){
   setTimeout(analyzeAndCoach,1200);
 }
 
+// Quem leva a vaza: a carta de maior valor (tv); valores iguais empatam. A mesma regra serve a validação da partida salva.
+function cpuRoundWinner(aiCard,huCard){return aiCard.tv>huCard.tv?'ai':huCard.tv>aiCard.tv?'hu':'draw';}
 function checkRound(){
   const aiC=TT_G.table.find(t=>t.player==='ai'),huC=TT_G.table.find(t=>t.player==='hu');
   if(!aiC||!huC)return;
@@ -1126,10 +1130,7 @@ function checkRound(){
   guardedTimeout(()=>{
     if(TT_G.phase==='game_over'||TT_G._ended)return;
     markAction('vaza');
-    let winner;
-    if(aiC.card.tv>huC.card.tv)winner='ai';
-    else if(huC.card.tv>aiC.card.tv)winner='hu';
-    else winner='draw';
+    const winner=cpuRoundWinner(aiC.card,huC.card);
     TT_G.rw.push(winner);
     TT_G.done=(TT_G.done||[]).concat([{ai:aiC.card,hu:huC.card,w:winner}]);
     const roundMessage=winner==='draw'?'Empate na rodada.':(winner==='hu'?'Você ganhou a rodada!':aiNameHtml()+' ganhou a rodada.');
@@ -1287,7 +1288,7 @@ function endGame(winner){
       replay:TT_G.replay?{events:TT_G.replay.slice(-100),char:TT_G.char,finalScore:{...TT_G.score},hist:[...(TT_G.hist||[])].slice(0,20)}:null
     });
   }catch(e){ console.error('endGame stats error',e); }
-  cpuSaveDrop();
+  cpuSaveDrop();cpuSaveRelease();
   saveP();
   // Sounds
   try{ if(winner==='hu')SFX.win();else SFX.lose(); }catch(e){}
@@ -1518,7 +1519,7 @@ function cpuShowdownGameOver(){
 
 // ──── Privacidade no jogo contra o computador (P2-028-R5-02) ────
 // Limitação de nascença: contra o computador o jogo inteiro roda no navegador, então a mão da máquina, os pontos
-// e a flor dela estão na memória da página (e na gravação da partida inacabada, truco_save, que precisa deles para
+// e a flor dela estão na memória da página (e na gravação da partida inacabada, truco_save:<conta>, que precisa deles para
 // retomar). A garantia aqui é que o jogo nunca MOSTRA nada disso antes de a regra permitir: na mesa a máquina só
 // tem as costas das cartas; o replay e o histórico (truco_hist) guardam só o público (cartas jogadas, placar,
 // cantos) e as cartas mostradas no fim de cada mão; o replay só abre com a partida terminada. Não é segredo contra
@@ -2346,10 +2347,11 @@ function resolveFlor(accept){
 // ══════════════════════════════════════════════════════════════
 //  ROUND / HAND
 // ══════════════════════════════════════════════════════════════
-function handWinner(){
+// As vazas e o mano vêm da partida em jogo; a validação da partida salva (cpuSaveValidate) passa os da gravação,
+// para usar a mesma regra em vez de uma segunda leitura dela.
+function handWinner(rw=TT_G.rw,m=TT_G.handMano){
   // Regras de desempate do Truco Gaúcho
   // Ganha quem vencer 2 rodadas. Em caso de empate, mano vence.
-  const rw=TT_G.rw,m=TT_G.handMano;
   const w={hu:0,ai:0,draw:0};rw.forEach(r=>w[r]++);const n=rw.length;
   if(w.hu>=2&&w.hu>w.ai)return'hu';
   if(w.ai>=2&&w.ai>w.hu)return'ai';
@@ -3101,9 +3103,20 @@ let _gameStart=0;
 // máquina, da mesma conta que a jogava, num momento estável da mão: fase de jogo, a vez de alguém que ainda não
 // jogou nesta vaza, sem pedido de Truco, Envido ou Flor esperando resposta, sem vaza sendo apurada e sem mão
 // encerrando. Torneio, chave, online e quem assiste não são salvos.
-// Formato (truco_save): {v:2, owner, gid, tab, ts, elapsed, G}. owner = id da conta (truco_local_user) que começou
-// a partida; gid = identidade da partida; tab = a aba que gravou; elapsed = tempo de jogo até ali (duração no
-// histórico). Gravação em outro formato (o antigo {G, ts}, que nunca chegou a ser gravado) é descartada.
+// Rodada 3 (parecer do GPT, rodada 2):
+// - Uma gravação por conta, na chave truco_save:<id da conta> (P2-062-R2-02): a partida de uma conta nunca apaga,
+//   troca nem lê a de outra. Formato: {v:2, owner, gid, tab, ts, elapsed, G}. A chave única das rodadas 1 e 2
+//   (truco_save, nunca publicada com partida dentro) é apagada ao abrir.
+// - Uma aba por partida (P2-062-R2-01): a aba que joga a partida salva de uma conta segura a trava do navegador
+//   (Web Locks, 'truco-cpu-save:<id>') do começo ao fim. Sem a trava, a aba não grava, não apaga e não retoma;
+//   a retomada só começa depois de a aba obter a trava e gravar a partida em seu nome. Outra aba da mesma conta
+//   que tente retomar, ao mesmo tempo ou depois, não obtém a trava e não retoma. O navegador solta a trava quando a
+//   aba fecha ou recarrega. Navegador sem Web Locks: a partida não é salva (nunca há duas abas com a mesma partida).
+// - Sessão confirmada (P2-062-R2-03): só grava e só oferece a retomada quando a conta da partida é a que o servidor
+//   confirmou (saveLocalUser chama cpuSaveSessionChecked: sessão conferida ao abrir, login, saída).
+// - Validação com as regras do próprio jogo (P2-062-R2-04): cpuRoundWinner, handWinner, cpuNextEnvido, cpuNextFlor,
+//   cpuEnvidoBet, cpuFlorBet e calcEnvido; nada de uma segunda leitura das regras.
+// - Replay reconstruído evento a evento, com tipos e limites (P2-062-R2-05).
 // Sem voltar atrás numa jogada: toda decisão aceita (markAction) apaga a gravação desta partida ANTES de qualquer
 // efeito (estatística, pontos, cartas), e a nova só é gravada depois, quando o estado volta a ser estável. Se a
 // gravação nova falhar (armazenamento cheio), não sobra a velha. Recarregar no meio de um pedido ou da apuração de
@@ -3111,26 +3124,98 @@ let _gameStart=0;
 // Integridade, não segredo: como o perfil (truco_P5), a gravação fica no aparelho de quem joga. A validação existe
 // para que uma gravação corrompida, de outra versão ou de outra conta nunca entre no jogo.
 const CPU_SAVE_TTL=3600000;
-// Identidade desta aba (a mesma partida retomada em outra aba passa a ser daquela aba; ver cpuSaveSuperseded).
+const CPU_SAVE_KEY='truco_save:';
+const CPU_SAVE_MAX_CHARS=200000;            // texto maior que isto não é lido (P3-062-R2-02)
+const CPU_SAVE_ELAPSED_MAX=7*24*3600000;    // tempo de jogo acima disto é gravação adulterada
+const CPU_SAVE_REPLAY_MAX=300;
+const CPU_SAVE_UNREADABLE={unreadable:true}; // o aparelho não deixou ler (P3-062-R2-01); comparado só por identidade
+let CPU_SAVE_BROKEN=false;   // o aparelho não deixou apagar nem invalidar uma gravação: esta página não grava mais
+let CPU_SAVE_SESSION;        // undefined: sessão ainda não conferida; null: sem sessão; texto: conta confirmada
+let CPU_SAVE_LOADED=false,CPU_SAVE_OFFERED=false;
+const CPU_SAVE_LOCK={owner:null,gid:null,release:null,done:null}; // a trava que esta aba segura
+// Identidade desta aba (fica na gravação: quem gravou).
 function cpuSaveTab(){return cpuSaveTab.id||(cpuSaveTab.id=cpuSaveNewId());}
 function cpuSaveNewId(){
   try{if(typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function')return crypto.randomUUID();}catch(e){}
   return Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10)+Math.random().toString(36).slice(2,10);
 }
+// Id de conta aceito no nome da chave e da trava.
+function cpuSaveOwnerOk(id){return typeof id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(id);}
 // A conta deste aparelho agora (id como texto), ou null sem conta.
 function cpuSaveUser(){
-  try{const u=JSON.parse(localStorage.getItem('truco_local_user')||'null');return u&&typeof u==='object'&&u.id!=null&&u.id!==''?String(u.id):null;}
-  catch(e){return null;}
+  try{
+    const u=JSON.parse(localStorage.getItem('truco_local_user')||'null');
+    const id=u&&typeof u==='object'&&u.id!=null&&u.id!==''?String(u.id):null;
+    return cpuSaveOwnerOk(id)?id:null;
+  }catch(e){return null;}
 }
-// A gravação como está no aparelho: null se não há; {} se não é um objeto JSON (para ser descartada).
-function cpuSaveRead(){
-  let s=null;try{s=localStorage.getItem('truco_save');}catch(e){return null;}
-  if(!s)return null;
+function cpuSaveKey(owner){return CPU_SAVE_KEY+owner;}
+// A gravação da conta como está no aparelho: null se não há; {} se não é um objeto JSON (para ser descartada);
+// CPU_SAVE_UNREADABLE se o aparelho não deixou ler (nem "não há" nem "há": quem chama não grava nem oferece).
+function cpuSaveRead(owner){
+  let s=null;try{s=localStorage.getItem(cpuSaveKey(owner));}catch(e){return CPU_SAVE_UNREADABLE;}
+  if(s===null||s===undefined)return null;
+  if(typeof s!=='string'||s.length>CPU_SAVE_MAX_CHARS)return {};
   try{const o=JSON.parse(s);return o&&typeof o==='object'&&!Array.isArray(o)?o:{};}catch(e){return {};}
 }
-// Só a partida avulsa contra a máquina, começada por esta conta e ainda em andamento.
+// Apaga a gravação da conta. Confere que sumiu; se o aparelho não deixou, grava por cima uma gravação morta (que a
+// validação descarta); se nem isso, esta página para de gravar (P3-062-R2-01). Devolve se a gravação deixou de valer.
+function cpuSaveRemove(owner){
+  const k=cpuSaveKey(owner);
+  try{localStorage.removeItem(k);if(localStorage.getItem(k)===null)return true;}catch(e){}
+  try{const dead='{"v":2,"dead":true}';localStorage.setItem(k,dead);if(localStorage.getItem(k)===dead)return true;}catch(e){}
+  CPU_SAVE_BROKEN=true;
+  console.error('[Partida salva] o aparelho não deixou apagar a gravação; esta página não grava mais partidas');
+  return false;
+}
+// ── A trava da conta (Web Locks): uma aba por partida salva ──
+function cpuSaveLocks(){
+  try{const l=typeof navigator!=='undefined'&&navigator&&navigator.locks;return l&&typeof l.request==='function'?l:null;}
+  catch(e){return null;}
+}
+// Esta aba segura a trava da conta para esta partida.
+function cpuSaveHolds(G){return !!(G&&CPU_SAVE_LOCK.release&&CPU_SAVE_LOCK.gid===G._gid&&CPU_SAVE_LOCK.owner===G._owner);}
+function cpuSaveRelease(){
+  const r=CPU_SAVE_LOCK.release;
+  CPU_SAVE_LOCK.release=null;CPU_SAVE_LOCK.gid=null;CPU_SAVE_LOCK.owner=null;
+  if(r)r();
+}
+// Pede a trava da conta para a partida gid, sem esperar na fila (ifAvailable): se outra aba a tem, devolve false.
+// Antes, solta a que esta aba tiver e espera o navegador liberá-la. wanted() diz, quando a trava chega, se ainda é
+// para ficar com ela. Devolve Promise<boolean>.
+function cpuSaveAcquire(owner,gid,wanted){
+  const prev=CPU_SAVE_LOCK.done;
+  cpuSaveRelease();
+  const locks=cpuSaveLocks();
+  if(!locks||!cpuSaveOwnerOk(owner)||typeof gid!=='string')return Promise.resolve(false);
+  return Promise.resolve(prev).catch(()=>{}).then(()=>new Promise(res=>{
+    let done;
+    try{
+      done=locks.request('truco-cpu-save:'+owner,{ifAvailable:true},lock=>{
+        if(!lock||CPU_SAVE_LOCK.release||!wanted()){res(false);return;}
+        return new Promise(release=>{CPU_SAVE_LOCK.owner=owner;CPU_SAVE_LOCK.gid=gid;CPU_SAVE_LOCK.release=release;res(true);});
+      });
+    }catch(e){res(false);return;}
+    CPU_SAVE_LOCK.done=Promise.resolve(done).catch(()=>{});
+    CPU_SAVE_LOCK.done.then(()=>res(false));
+  }));
+}
+// Partida nova (startGame): pede a trava da conta. Com ela, a gravação velha da conta (partida abandonada) dá lugar
+// a esta: uma partida salva por conta. Sem ela (a conta joga uma partida salva em outra aba), esta não é gravada.
+function cpuSaveClaim(G){
+  if(!G||!cpuSaveOwnerOk(G._owner))return;
+  cpuSaveAcquire(G._owner,G._gid,()=>TT_G===G&&!G._ended&&G.phase!=='game_over').then(ok=>{
+    if(!ok||TT_G!==G)return;
+    const cur=cpuSaveRead(G._owner);
+    if(cur!==null&&!(cur&&cur.gid===G._gid))cpuSaveRemove(G._owner);
+    saveGameState();
+  });
+}
+// Só a partida avulsa contra a máquina, começada por esta conta, com a sessão dela confirmada, com a trava da conta
+// nesta aba e ainda em andamento.
 function cpuSaveEligible(G){
-  return !!(G&&G.char&&typeof G._gid==='string'&&typeof G._owner==='string'&&G._owner===cpuSaveUser()
+  return !!(G&&G.char&&typeof G._gid==='string'&&cpuSaveOwnerOk(G._owner)&&G._owner===cpuSaveUser()
+    &&G._owner===CPU_SAVE_SESSION&&cpuSaveHolds(G)&&!CPU_SAVE_BROKEN
     &&!G.isOnline&&!G.spectating&&!G.tourney&&!G._ended&&G.phase!=='game_over'
     &&!(typeof BRACKET!=='undefined'&&BRACKET&&BRACKET.currentMatch));
 }
@@ -3141,6 +3226,33 @@ function cpuSaveStable(G){
   const t=Array.isArray(G.table)?G.table:[];
   if(t.length>1||t.some(x=>!x||x.player===G.turn))return false;
   return Array.isArray(G.rw)&&G.rw.length<=2;
+}
+// Replay da partida salva, evento a evento, com tipos e limites (P2-062-R2-05). Só os 4 tipos que a partida contra a
+// máquina grava; cartas só do baralho do jogo (card(c) devolve a carta canônica ou null); placar inteiro até a meta.
+// Usado ao gravar (com as cartas do jogo) e ao retomar (com as do baralho): nada fora disto chega ao replay.
+function cpuSaveReplay(events,card,target){
+  if(!Array.isArray(events))return[];
+  const P=p=>p==='hu'||p==='ai',W=w=>w==='hu'||w==='ai'||w==='draw';
+  const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+  const out=[];
+  for(const ev of events.slice(-CPU_SAVE_REPLAY_MAX)){
+    if(!ev||typeof ev!=='object'||!ev.data||typeof ev.data!=='object')continue;
+    const d=ev.data,sc=ev.score;
+    if(!sc||typeof sc!=='object'||!int(sc.hu,0,target)||!int(sc.ai,0,target))continue;
+    if(!Number.isFinite(ev.ts)||!int(d.hand,1,100000))continue;
+    const rw=Array.isArray(ev.rw)&&ev.rw.length<=3&&ev.rw.every(W)?[...ev.rw]:null;
+    if(!rw)continue;
+    let data=null;
+    if(ev.type==='card_played'){const c=card(d.card);if(P(d.player)&&c)data={player:d.player,card:c,hand:d.hand};}
+    else if(ev.type==='round_end'){if(W(d.winner)&&Array.isArray(d.rw)&&d.rw.length<=3&&d.rw.every(W))data={winner:d.winner,rw:[...d.rw],hand:d.hand};}
+    else if(ev.type==='hand_end'){if(P(d.winner)&&int(d.pts,0,99))data={winner:d.winner,pts:d.pts,hand:d.hand};}
+    else if(ev.type==='showdown'){
+      const cs=Array.isArray(d.cards)&&d.cards.length<=3?d.cards.map(card):null;
+      if(P(d.who)&&(d.kind==='envido'||d.kind==='flor')&&int(d.points,0,40)&&cs&&cs.every(Boolean))data={who:d.who,kind:d.kind,points:d.points,cards:cs,hand:d.hand};
+    }
+    if(data)out.push({type:ev.type,data,ts:ev.ts,score:{hu:sc.hu,ai:sc.ai},rw});
+  }
+  return out;
 }
 // O que vai para o aparelho: só os campos do jogo (lista fechada). O histórico de textos (HTML) não vai.
 function cpuSaveSnapshot(G){
@@ -3158,42 +3270,43 @@ function cpuSaveSnapshot(G){
     florChain:[...(G.florChain||[])],flBet:G.flBet,florChal:G.florChal,florSung:{hu:!!(G.florSung&&G.florSung.hu),ai:!!(G.florSung&&G.florSung.ai)},
     trucoPendEnv:!!G.trucoPendEnv,pfirst:{hu:!!(G.pfirst&&G.pfirst.hu),ai:!!(G.pfirst&&G.pfirst.ai)},bluffing:!!G.bluffing,
     showdown:(G.showdown||[]).map(e=>({who:e.who,kind:e.kind,shown:!!e.shown,cards:cards(e.cards)})),
-    replay:cpuReplayPublic(G.replay).slice(-300),
+    replay:cpuSaveReplay(G.replay,c=>c&&typeof c==='object'&&typeof c.id==='string'?{id:c.id}:null,G.target),
   };
 }
 // Grava a partida agora, se ela pode ser retomada e está num momento estável. Devolve se gravou.
 function saveGameState(){
   const G=TT_G;
   if(!cpuSaveEligible(G)||!cpuSaveStable(G))return false;
-  // A mesma partida foi retomada em outra aba: ela é de lá agora; esta aba não grava nem joga mais.
-  const cur=cpuSaveRead();
+  const cur=cpuSaveRead(G._owner);
+  if(cur===CPU_SAVE_UNREADABLE)return false;
+  // Defesa além da trava: se a gravação desta partida for de outra aba, esta para (não grava nem joga mais).
   if(cur&&cur.gid===G._gid&&cur.tab!==cpuSaveTab()){cpuSaveSuperseded();return false;}
-  return cpuSaveWrite(G);
+  return cpuSaveWrite(G,_gameStart);
 }
-// Escreve a gravação (sem as conferências de saveGameState; a retomada usa para tomar a partida para esta aba).
-function cpuSaveWrite(G){
+// Escreve a gravação em nome desta aba (a retomada usa direto, antes de pôr a partida em jogo). Falhou: não sobra a velha.
+function cpuSaveWrite(G,startedAt){
   const now=Date.now();
-  const rec={v:2,owner:G._owner,gid:G._gid,tab:cpuSaveTab(),ts:now,elapsed:Math.max(0,now-(_gameStart||now)),G:cpuSaveSnapshot(G)};
-  try{localStorage.setItem('truco_save',JSON.stringify(rec));return true;}
-  catch(e){cpuSaveDrop();return false;}
+  const rec={v:2,owner:G._owner,gid:G._gid,tab:cpuSaveTab(),ts:now,elapsed:Math.max(0,now-(startedAt||now)),G:cpuSaveSnapshot(G)};
+  try{localStorage.setItem(cpuSaveKey(G._owner),JSON.stringify(rec));return true;}
+  catch(e){cpuSaveRemove(G._owner);return false;}
 }
-// Gravação adiada para depois da decisão em curso, presa à partida e à decisão (P3: um agendamento de uma decisão
+// Gravação adiada para depois da decisão em curso, presa à partida e à decisão (um agendamento de uma decisão
 // anterior não grava o estado de outra).
 function cpuSaveSchedule(){
   const G=TT_G,gen=G&&G._gen;
   if(!G||typeof G._gid!=='string')return;
   setTimeout(()=>{if(TT_G===G&&TT_G._gen===gen)saveGameState();},0);
 }
-// Apaga a gravação DESTA partida (ou uma gravação ilegível); a de outra partida fica.
+// Apaga a gravação DESTA partida, só se esta aba segura a trava dela (P2-062-R2-01): nunca a de outra partida, outra
+// aba ou outra conta. Uma gravação ilegível da conta também sai (com a trava, ela só pode ser desta conta).
 function cpuSaveDrop(){
   const G=TT_G;
-  if(!G||typeof G._gid!=='string')return;
-  const cur=cpuSaveRead();
-  if(cur&&(cur.gid===G._gid||typeof cur.gid!=='string'))clearGameSave();
+  if(!G||typeof G._gid!=='string'||!cpuSaveHolds(G))return;
+  const cur=cpuSaveRead(G._owner);
+  if(cur===null)return;
+  if(cur===CPU_SAVE_UNREADABLE||typeof cur.gid!=='string'||(cur.gid===G._gid&&cur.tab===cpuSaveTab()))cpuSaveRemove(G._owner);
 }
-function clearGameSave(){try{localStorage.removeItem('truco_save');}catch(e){}}
-// A partida desta aba foi retomada em outra aba: esta para sem pontuar (o fim da partida, com XP, moedas,
-// histórico e ELO, só acontece na aba que ficou com ela).
+// A gravação desta partida aparece em nome de outra aba (não deveria, com a trava): esta para sem pontuar.
 function cpuSaveSuperseded(){
   if(!TT_G||TT_G._ended||TT_G.phase==='game_over')return;
   TT_G._ended=true;TT_G._gen=Symbol('outra-aba');
@@ -3202,23 +3315,23 @@ function cpuSaveSuperseded(){
   try{toast('Esta partida continuou em outra aba.','info',4000);}catch(e){}
   try{show('home');}catch(e){}
 }
-window.addEventListener('storage',e=>{
-  if(e.key!=='truco_save'||!e.newValue||!TT_G||typeof TT_G._gid!=='string')return;
-  let o=null;try{o=JSON.parse(e.newValue);}catch(_){return;}
-  if(o&&o.gid===TT_G._gid&&o.tab!==cpuSaveTab())cpuSaveSuperseded();
-});
 // Valida a gravação e monta um estado NOVO só com campos conferidos (nunca Object.assign do que veio do aparelho).
-// Devolve {G, elapsed} ou null. As cartas vêm do baralho do jogo pelo id; as mãos, a mesa e as vazas têm de fechar
-// com as 3 cartas distribuídas a cada um; os pontos de Envido e a Flor são recalculados das cartas.
-function cpuSaveValidate(rec,now){
-  if(!rec||typeof rec!=='object'||rec.v!==2)return null;
-  if(typeof rec.gid!=='string'||!rec.gid||typeof rec.owner!=='string'||!rec.owner)return null;
+// Devolve {G, elapsed} ou null. As regras são as do jogo (P2-062-R2-04): quem leva cada vaza (cpuRoundWinner), se a
+// mão já acabou (handWinner), a ordem dos cantos (cpuNextEnvido, cpuNextFlor), o que vale cada canto (cpuEnvidoBet,
+// cpuFlorBet) e os pontos (calcEnvido). Cartas do baralho do jogo, pelo id.
+function cpuSaveValidate(rec,now,owner){
+  if(!rec||typeof rec!=='object'||rec.v!==2||rec.dead)return null;
+  if(typeof rec.gid!=='string'||rec.gid.length<1||rec.gid.length>64)return null;
+  if(!cpuSaveOwnerOk(rec.owner)||rec.owner!==owner)return null;
+  if(typeof rec.tab!=='string'||rec.tab.length<1||rec.tab.length>64)return null;
+  if(!Number.isInteger(rec.elapsed)||rec.elapsed<0||rec.elapsed>CPU_SAVE_ELAPSED_MAX)return null;
   const ts=rec.ts;
   if(!Number.isFinite(ts)||ts>now+60000||now-ts>CPU_SAVE_TTL)return null;
   const S=rec.G;
-  if(!S||typeof S!=='object')return null;
+  if(!S||typeof S!=='object'||Array.isArray(S))return null;
   const P=p=>p==='hu'||p==='ai',optP=p=>p===null||P(p),bool=v=>typeof v==='boolean';
   const int=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+  const arr=(a,max)=>Array.isArray(a)&&a.length<=max;
   const ch=S.char&&typeof S.char==='object'?CHARS.find(c=>c.id===S.char.id):null;
   if(!ch||S.target!==TARGET_1v1)return null;
   const target=S.target;
@@ -3227,28 +3340,41 @@ function cpuSaveValidate(rec,now){
   if(!int(S.handNo,1,100000)||!int(S.truLvl,1,4))return null;
   if(![S.truChal,S.lastTruChal,S.envChal,S.lastEnvChal,S.florChal,S.envWinner].every(optP))return null;
   if(![S.envRes,S._trucoAnswered,S._envResolving,S._florResolving,S.trucoPendEnv,S.bluffing].every(bool))return null;
+  for(const k of['florSung','pfirst'])if(!S[k]||typeof S[k]!=='object'||!bool(S[k].hu)||!bool(S[k].ai))return null;
+  // Truco: quem canta fica como truChal e lastTruChal ao mesmo tempo; nível 1 é sem Truco. Em jogo, o Truco da
+  // máquina já foi respondido (enquanto espera resposta, a fase é truco_neg).
+  if(S.truChal!==S.lastTruChal||(S.truLvl===1)!==(S.truChal===null)||!S._trucoAnswered)return null;
+  // Envido e Flor: só cantos na ordem das regras da casa (a mesma de cada aumento no jogo), com o valor que o jogo
+  // dá a eles; em jogo, um canto feito já foi resolvido.
+  if(!arr(S.envChain,4)||!arr(S.florChain,3))return null;
+  const ordem=(chain,next)=>chain.every((a,i)=>next(chain.slice(0,i)).includes(a));
+  if(!ordem(S.envChain,cpuNextEnvido)||!ordem(S.florChain,cpuNextFlor))return null;
+  if(S.envChal!==S.lastEnvChal||(S.envChain.length>0)!==(S.envChal!==null))return null;
+  if(S.envChain.includes('falta_envido')?!int(S.envBet,1,target):S.envBet!==cpuEnvidoBet(S.envChain))return null;
+  // Contra-Flor e o Resto: recusada fica -1 (cpuFlorBet); aceita, o jogo grava o que faltava a quem ganhou (0 a meta).
+  const comResto=S.florChain.includes('contra_flor_resto');
+  if(!(S.flBet===cpuFlorBet(S.florChain)||(comResto&&int(S.flBet,0,target))))return null;
+  if((S.envChain.length>0||S.florChain.length>0||S.florChal!==null)&&!S.envRes)return null;
   if((S._envResolving||S._florResolving)&&!S.envRes)return null;
-  const ENV=['envido','envido2','real_envido','falta_envido'],FLOR=['flor','contra_flor','contra_flor_resto'];
-  if(!Array.isArray(S.envChain)||S.envChain.length>6||!S.envChain.every(a=>ENV.includes(a)))return null;
-  if(!Array.isArray(S.florChain)||S.florChain.length>3||!S.florChain.every(a=>FLOR.includes(a)))return null;
-  if(!int(S.envBet,0,99)||!int(S.flBet,0,99))return null;
-  for(const k of['florSung','pfirst'])if(!S[k]||!bool(S[k].hu)||!bool(S[k].ai))return null;
   // Cartas: do baralho do jogo, pelo id; cada carta uma vez só.
   const deck=new Map(makeDeck().map(c=>[c.id,c]));
   const canon=c=>c&&typeof c==='object'&&typeof c.id==='string'&&deck.has(c.id)?{...deck.get(c.id)}:null;
-  const list=a=>{if(!Array.isArray(a))return null;const out=a.map(canon);return out.every(Boolean)?out:null;};
-  const dealt={hu:list(S.dealt&&S.dealt.hu),ai:list(S.dealt&&S.dealt.ai)};
+  const list=(a,max)=>{if(!arr(a,max))return null;const out=a.map(canon);return out.every(Boolean)?out:null;};
+  const dealt={hu:list(S.dealt&&S.dealt.hu,3),ai:list(S.dealt&&S.dealt.ai,3)};
   if(!dealt.hu||!dealt.ai||dealt.hu.length!==3||dealt.ai.length!==3)return null;
   if(new Set([...dealt.hu,...dealt.ai].map(c=>c.id)).size!==6)return null;
-  if(!Array.isArray(S.rw)||S.rw.length>2||!S.rw.every(w=>w==='hu'||w==='ai'||w==='draw'))return null;
-  if(S.rw.filter(w=>w==='hu').length>=2||S.rw.filter(w=>w==='ai').length>=2)return null; // mão já decidida
-  if(!Array.isArray(S.done)||S.done.length!==S.rw.length)return null;
-  const done=S.done.map((d,i)=>d&&typeof d==='object'&&d.w===S.rw[i]?{hu:canon(d.hu),ai:canon(d.ai),w:d.w}:null);
-  if(!done.every(d=>d&&d.hu&&d.ai))return null;
-  if(!Array.isArray(S.table)||S.table.length>1)return null;
+  // Vazas: cada uma com as duas cartas, o vencedor que as cartas dão, e a mão ainda sem vencedor.
+  if(!arr(S.rw,2)||!arr(S.done,2)||S.done.length!==S.rw.length)return null;
+  const done=S.done.map((d,i)=>{
+    if(!d||typeof d!=='object')return null;
+    const hu=canon(d.hu),ai=canon(d.ai);
+    return hu&&ai&&d.w===S.rw[i]&&cpuRoundWinner(ai,hu)===d.w?{hu,ai,w:d.w}:null;
+  });
+  if(!done.every(Boolean)||handWinner(S.rw,S.handMano)!==null)return null;
+  if(!arr(S.table,1))return null;
   const table=S.table.map(t=>t&&typeof t==='object'&&P(t.player)&&t.player!==S.turn?{player:t.player,card:canon(t.card)}:null);
   if(!table.every(t=>t&&t.card))return null;
-  const pHand=list(S.pHand),aiHand=list(S.aiHand);
+  const pHand=list(S.pHand,3),aiHand=list(S.aiHand,3);
   if(!pHand||!aiHand)return null;
   // As cartas de cada um (na mão, na mesa e nas vazas) são exatamente as 3 que recebeu.
   const same=(a,b)=>a.length===b.length&&a.map(c=>c.id).sort().join()===b.map(c=>c.id).sort().join();
@@ -3256,23 +3382,22 @@ function cpuSaveValidate(rec,now){
     const used=[...hand,...done.map(d=>d[who]),...table.filter(t=>t.player===who).map(t=>t.card)];
     if(!same(used,dealt[who]))return null;
   }
+  // Quem já jogou nesta mão (pfirst) é quem tem carta nas vazas ou na mesa.
+  for(const who of['hu','ai'])if(S.pfirst[who]!==(done.length>0||table.some(t=>t.player===who)))return null;
   const pc=calcEnvido(dealt.hu),ac=calcEnvido(dealt.ai);
   const envPts={hu:pc.pts,ai:ac.pts},hFlor={hu:pc.hasFlor,ai:ac.hasFlor};
+  if(!arr(S.showdown,4))return null;
   const showdown=[];
-  for(const e of Array.isArray(S.showdown)?S.showdown:[null]){
+  for(const e of S.showdown){
     if(!e||typeof e!=='object'||!P(e.who)||(e.kind!=='envido'&&e.kind!=='flor')||!bool(e.shown))return null;
-    const cs=list(e.cards);
+    const cs=list(e.cards,3);
     if(!cs||!cs.every(c=>dealt[e.who].some(d=>d.id===c.id)))return null;
     showdown.push({who:e.who,kind:e.kind,points:envPts[e.who],cards:cs,shown:e.shown});
   }
-  // Replay: só o público (cpuReplayPublic), e cartas só do baralho do jogo.
-  const replay=cpuReplayPublic(S.replay).filter(ev=>['card_played','round_end','hand_end','showdown'].includes(ev.type)).map(ev=>{
-    if(ev.type==='card_played')return ev.data.card&&canon(ev.data.card)?{...ev,data:{...ev.data,card:canon(ev.data.card)}}:null;
-    if(ev.type==='showdown'){const cs=ev.data.cards.map(canon);return cs.every(Boolean)?{...ev,data:{...ev.data,cards:cs}}:null;}
-    return ev;
-  }).filter(Boolean).slice(-300);
-  const elapsed=Number.isInteger(rec.elapsed)&&rec.elapsed>=0?Math.min(rec.elapsed,7*24*3600000):0;
-  return{elapsed,G:{
+  // Replay: reconstruído evento a evento (cpuSaveReplay); acima do limite, a gravação não é desta versão.
+  if(!arr(S.replay,CPU_SAVE_REPLAY_MAX))return null;
+  const replay=cpuSaveReplay(S.replay,canon,target);
+  return{elapsed:rec.elapsed,G:{
     char:ch,target,score:{hu:S.score.hu,ai:S.score.ai},
     phase:'playing',turn:S.turn,mano:S.mano,handMano:S.handMano,handNo:S.handNo,
     pHand,aiHand,dealt,table,rw:[...S.rw],done,
@@ -3285,29 +3410,62 @@ function cpuSaveValidate(rec,now){
     _owner:rec.owner,_gid:rec.gid,_ended:false,_handEnding:false,_dealUntil:0,_revealWait:0,_gen:Symbol('restaurada'),
   }};
 }
-// Na abertura da página: oferece a partida inacabada desta conta. Sem conta, ou gravação de outra conta, não oferece
-// nem apaga (a gravação espera a dona). Gravação inválida, vencida ou recusada é apagada.
-function checkSavedGame(){
+// Há uma partida em andamento nesta aba.
+function cpuSaveBusy(){return !!(TT_G&&TT_G.char&&!TT_G._ended&&TT_G.phase!=='game_over');}
+// A conta confirmada pelo servidor (saveLocalUser). Com a página aberta e a conta confirmada, oferece a retomada.
+function cpuSaveSessionChecked(id){
+  CPU_SAVE_SESSION=id!=null&&cpuSaveOwnerOk(String(id))?String(id):null;
+  cpuSaveMaybeOffer();
+}
+// Oferece a retomada uma vez por página: depois de abrir, com a conta confirmada e sem partida em andamento.
+function cpuSaveMaybeOffer(){
+  if(!CPU_SAVE_LOADED||CPU_SAVE_OFFERED||typeof CPU_SAVE_SESSION!=='string')return;
+  CPU_SAVE_OFFERED=true;
+  if(!cpuSaveBusy())checkSavedGame();
+}
+// Oferece a partida inacabada da conta confirmada. Sem conta, ou com outra conta, não oferece nem apaga (a gravação
+// espera a dona). Gravação inválida, vencida ou recusada é apagada. Só retoma com a trava da conta nesta aba e com a
+// gravação feita em nome desta aba (P2-062-R2-01); senão, a partida não começa. Devolve Promise<boolean>.
+async function checkSavedGame(){
+  let user=null;
   try{
-    const rec=cpuSaveRead();
-    if(rec===null)return false;
-    if(rec.v!==2||typeof rec.owner!=='string'){clearGameSave();return false;}
-    const user=cpuSaveUser();
-    if(!user||rec.owner!==user)return false;
-    const st=cpuSaveValidate(rec,Date.now());
-    if(!st){clearGameSave();return false;}
-    if(!confirm(`Partida inacabada encontrada contra ${st.G.char.name}. Continuar?`)){
-      // Só apaga se ainda for a mesma partida (outra aba pode ter gravado outra enquanto a pergunta estava aberta).
-      const cur=cpuSaveRead();if(cur&&cur.gid===rec.gid)clearGameSave();
+    // A chave única das rodadas 1 e 2 (truco_save) não é de conta nenhuma: sai sem ser lida.
+    try{if(localStorage.getItem('truco_save')!==null)localStorage.removeItem('truco_save');}catch(e){}
+    user=cpuSaveUser();
+    if(!user||user!==CPU_SAVE_SESSION||CPU_SAVE_BROKEN||cpuSaveBusy())return false;
+    const rec=cpuSaveRead(user);
+    if(rec===null||rec===CPU_SAVE_UNREADABLE)return false;
+    const st=cpuSaveValidate(rec,Date.now(),user);
+    if(!st){
+      // Inválida: sai, a não ser que outra aba esteja com a trava (ela pode estar gravando agora).
+      if(await cpuSaveAcquire(user,'descarte',()=>true)){
+        const cur=cpuSaveRead(user);
+        if(cur!==null&&cur!==CPU_SAVE_UNREADABLE&&!cpuSaveValidate(cur,Date.now(),user))cpuSaveRemove(user);
+        cpuSaveRelease();
+      }
       return false;
     }
-    // Lida de novo depois da pergunta: outra aba pode ter jogado (a gravação muda) ou terminado (a gravação some).
-    const again=cpuSaveRead();
-    const st2=again&&again.gid===rec.gid&&again.owner===cpuSaveUser()?cpuSaveValidate(again,Date.now()):null;
-    if(!st2){toast('A partida mudou em outra aba e não pôde ser retomada aqui.','info',4000);return false;}
+    if(!(await cpuSaveAcquire(user,rec.gid,()=>!cpuSaveBusy()&&cpuSaveUser()===user&&CPU_SAVE_SESSION===user))){
+      toast('Sua partida inacabada está aberta em outra aba.','info',4000);
+      return false;
+    }
+    if(!confirm(`Partida inacabada encontrada contra ${st.G.char.name}. Continuar?`)){
+      const cur=cpuSaveRead(user);if(cur&&cur!==CPU_SAVE_UNREADABLE&&cur.gid===rec.gid)cpuSaveRemove(user);
+      cpuSaveRelease();
+      return false;
+    }
+    // Lida de novo depois da pergunta (a conta pode ter mudado; a gravação, sumido ou vencido).
+    const again=cpuSaveUser()===user&&CPU_SAVE_SESSION===user&&!cpuSaveBusy()?cpuSaveRead(user):null;
+    const st2=again&&again!==CPU_SAVE_UNREADABLE&&again.gid===rec.gid?cpuSaveValidate(again,Date.now(),user):null;
+    if(!st2){cpuSaveRelease();toast('A partida mudou e não pôde ser retomada.','info',4000);return false;}
+    // A partida passa a ser desta aba: grava em nome dela ANTES de entrar em jogo; se não gravar, não começa.
+    const startedAt=Date.now()-st2.elapsed;
+    if(!cpuSaveHolds(st2.G)||!cpuSaveWrite(st2.G,startedAt)){
+      cpuSaveRelease();toast('Não foi possível retomar a partida neste aparelho.','info',4000);return false;
+    }
     stopTimer();clearPtsReveal();
     TT_G=st2.G;
-    _gameStart=Date.now()-st2.elapsed; // P3: a duração no histórico conta o tempo jogado antes de recarregar
+    _gameStart=startedAt; // P3: a duração no histórico conta o tempo jogado antes de recarregar
     const ch=TT_G.char;
     document.getElementById('g-ai-lbl').textContent=ch.name;
     document.getElementById('pr-ai-lbl').textContent=ch.name;
@@ -3319,12 +3477,13 @@ function checkSavedGame(){
     show('game');
     renderAll();updateManoIndicator();
     setPh(TT_G.turn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',TT_G.turn==='hu'?'ph-play':'ph-wait');
-    // A partida passa a ser desta aba: grava agora com a identidade dela (outra aba com a mesma partida para).
-    if(cpuSaveEligible(TT_G)&&cpuSaveStable(TT_G))cpuSaveWrite(TT_G);
     // Só vez de alguém num momento estável: o jogador joga, ou a máquina decide de novo.
     if(TT_G.turn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(1100));
     return true;
-  }catch(e){console.error('[Partida salva]',e);clearGameSave();}
+  }catch(e){
+    console.error('[Partida salva]',e);
+    if(user&&CPU_SAVE_LOCK.owner===user&&!cpuSaveBusy()){cpuSaveRemove(user);cpuSaveRelease();}
+  }
   return false;
 }
 
@@ -4463,9 +4622,8 @@ loadP();loadCfg();applyTheme();applyCfg();renderHome();registerSW();
 // Check for saved game
 window.addEventListener('load',()=>{
   applyA11y();
-  if(!checkSavedGame()){
-    // Normal init
-  }
+  // Partida salva: oferecida só depois de a sessão ser confirmada pelo servidor (cpuSaveSessionChecked).
+  CPU_SAVE_LOADED=true;cpuSaveMaybeOffer();
 });
 
 
@@ -5792,14 +5950,17 @@ function renderReplay() {
   if (!_replayData) return;
   const events = _replayData.events || [];
   const info = document.getElementById('replay-info');
-  info.innerHTML = `<strong>${_replayData.char?.name || 'Adversário'}</strong> ${_replayData.char ? charAvatarHTML(_replayData.char) : ''} · Placar final: ${_replayData.finalScore?.hu||0} × ${_replayData.finalScore?.ai||0}`;
+  // P2-062-R2-05: o que vem do replay gravado (nome, placar, tipo e dados do evento) entra como texto, nunca como HTML.
+  info.innerHTML = `<strong>${replayEsc(_replayData.char?.name || 'Adversário')}</strong> ${_replayData.char ? charAvatarHTML(_replayData.char) : ''} · Placar final: ${replayNum(_replayData.finalScore?.hu)} × ${replayNum(_replayData.finalScore?.ai)}`;
 
   // Timeline
   const tl = document.getElementById('replay-timeline');
   tl.innerHTML = events.map((ev, i) => {
     const icons = { card_played:'🃏', truco:'🔥', envido:'🎯', flor:'🌸', round_end:'⚡', hand_end:'🏆' };
-    return `<div class="replay-event ${i===_replayCursor?'active':''} ${ev.type==='round_end'||ev.type==='hand_end'?'round-end':''}" 
-      onclick="jumpReplay(${i})" title="${ev.type}: ${JSON.stringify(ev.data).substring(0,40)}">${icons[ev.type]||'•'}</div>`;
+    let dados = '';
+    try { dados = JSON.stringify(ev.data) || ''; } catch (e) {}
+    return `<div class="replay-event ${i===_replayCursor?'active':''} ${ev.type==='round_end'||ev.type==='hand_end'?'round-end':''}"
+      onclick="jumpReplay(${i})" title="${replayEsc(String(ev.type) + ': ' + dados.substring(0,40))}">${typeof icons[ev.type] === 'string' ? icons[ev.type] : '•'}</div>`;
   }).join('');
   tl.children[_replayCursor]?.scrollIntoView({ behavior:'smooth', block:'nearest', inline:'center' });
 
@@ -5824,10 +5985,15 @@ function renderReplayFrame(idx) {
     });
   });
 
-  const typeLabels = { card_played:`${ev.data.player==='hu'?'Você':String(_replayData?.char?.name||'Adversário').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada', showdown:'Cartas mostradas' };
+  const typeLabels = { card_played:`${ev.data&&ev.data.player==='hu'?'Você':replayEsc(_replayData?.char?.name||'Adversário')} jogou`, truco:'Truco cantado', envido:'Envido cantado', flor:'Flor!', round_end:'Rodada encerrada', hand_end:'Mão encerrada', showdown:'Cartas mostradas' };
+  // Só os rótulos da tabela (texto); um tipo herdado do objeto (constructor, toString) não é texto e cai no escapado.
+  const label = typeof typeLabels[ev.type] === 'string' ? typeLabels[ev.type] : replayEsc(ev.type);
   document.querySelector('.replay-info').innerHTML =
-    `Evento ${idx+1}/${events.length}: <strong>${typeLabels[ev.type]||ev.type}</strong> · Placar: ${ev.score?.hu||0}×${ev.score?.ai||0}`;
+    `Evento ${idx+1}/${events.length}: <strong>${label}</strong> · Placar: ${replayNum(ev.score?.hu)}×${replayNum(ev.score?.ai)}`;
 }
+// Texto do replay dentro de HTML (P2-062-R2-05): escapado; placar só como número inteiro.
+function replayEsc(v){return String(v).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function replayNum(v){return Number.isInteger(v)&&v>=0&&v<=999?v:0;}
 
 function replayStep(n) {
   const events = _replayData?.events || [];
@@ -7001,6 +7167,8 @@ async function renderOnlineHistory() {
     window.localUser = u;
     if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
     else localStorage.removeItem('truco_local_user');
+    // Partida salva (PR #62): a conta confirmada pelo servidor (sessão conferida, login, saída).
+    try { cpuSaveSessionChecked(u && u.id != null ? String(u.id) : null); } catch (e) { console.error('[Partida salva]', e); }
     updateHomeCTA();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
@@ -7652,6 +7820,7 @@ async function renderOnlineHistory() {
     window.localUser = u;
     if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
     else localStorage.removeItem('truco_local_user');
+    try { cpuSaveSessionChecked(u && u.id != null ? String(u.id) : null); } catch (e) { console.error('[Partida salva]', e); }
     updateHomeCTA();
     if (u) updateLoggedScreen();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();

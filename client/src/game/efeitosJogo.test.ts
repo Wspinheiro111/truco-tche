@@ -453,9 +453,11 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     expect(canceladas).toBe(1);
   });
 
-  it("restaurar uma partida salva no meio da distribuição solta a trava e agenda a vez da máquina", () => {
+  it("restaurar uma partida salva no meio da distribuição solta a trava e agenda a vez da máquina", async () => {
     // PR #62 (rodada 2): a gravação não guarda o instante da distribuição (_dealUntil); a retomada monta o estado
     // novo com a trava solta e, com a vez da máquina, agenda a jogada dela. Usa o bloco da partida salva de verdade.
+    // Rodada 3: gravação por conta (truco_save:<conta>), retomada assíncrona, só com a sessão conferida e a trava da
+    // conta (Web Locks) nesta aba.
     const agendados: string[] = [];
     const w = world({ sfx: true });
     const baralho = makeDeck();
@@ -470,8 +472,9 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     };
     const store: Record<string, string> = {
       truco_local_user: JSON.stringify({ id: 5 }),
-      truco_save: JSON.stringify({ v: 2, owner: "5", gid: "g1", tab: "outra", ts: 1_000_000, elapsed: 0, G }),
+      "truco_save:5": JSON.stringify({ v: 2, owner: "5", gid: "g1", tab: "outra", ts: 1_000_000, elapsed: 0, G }),
     };
+    w.ctx.navigator = { locks: { request: (_n: string, _o: unknown, cb: (l: unknown) => unknown) => Promise.resolve().then(() => cb({})) } };
     w.ctx.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } };
     (w.ctx.window as any).addEventListener = () => {};
     Object.assign(w.ctx, {
@@ -486,7 +489,13 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     w.run(slice("function stepPending(){", "// P3-51-02"));
     w.run(slice("function cpuReplayPublic(", "// A mesa de um momento do replay"));
     w.run(slice("const CPU_SAVE_TTL=", "\n// ══"));
-    expect(w.run("checkSavedGame()")).toBe(true);
+    // A validação usa as regras do jogo (rodada 3): quem leva a vaza, se a mão acabou, a ordem e o valor dos cantos.
+    w.run(slice("function handWinner(", "\nfunction ").replace(/\n$/, ""));
+    w.run(slice("function cpuRoundWinner(", "\nfunction "));
+    w.run(slice("function cpuEnvidoBet(", "// O valor em jogo como texto."));
+    w.run(slice("function cpuFaltaEnvidoValue(", "\nfunction cpuBetText"));
+    w.run("cpuSaveSessionChecked('5')");
+    expect(await w.run("checkSavedGame()")).toBe(true);
     expect(w.run("TT_G._dealUntil")).toBe(0);
     expect(w.run("stepPending()")).toBe(false);
     expect(agendados).toEqual(["aiTurn"]);

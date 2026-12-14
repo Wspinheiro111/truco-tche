@@ -35,6 +35,8 @@ const NAMES = [
   "openReplayFromHistory", "renderReplayFrame", "cpuShowdownGameOver",
   // PR #50: o replay marca cada miniatura como arte de carta (para a troca de baralho).
   "attachCardArt",
+  // PR #62 (rodada 3): vencedor da vaza (cpuRoundWinner) e o replay com texto escapado e placar só numérico.
+  "cpuRoundWinner", "replayEsc", "replayNum",
 ];
 
 // Uma tela mínima: elementos criados na hora, com filhos, classes, atributos e texto.

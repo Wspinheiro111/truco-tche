@@ -1,4 +1,4 @@
-"""PR #62, rodada 2: salvar e retomar a partida avulsa contra a máquina, num navegador de verdade.
+"""PR #62, rodadas 2 e 3: salvar e retomar a partida avulsa contra a máquina, num navegador de verdade.
 
 Serve o runtime de dist/public/game-runtime.js (ou E2E_RUNTIME) por cima do servidor em BASE_URL e roda:
   S1  vez da máquina: joga, recarrega, aceita, a partida volta igual e a máquina age
@@ -6,14 +6,18 @@ Serve o runtime de dist/public/game-runtime.js (ou E2E_RUNTIME) por cima do serv
   S3  pedido de Truco pendente: a gravação some ao pedir; recarregar não oferece nada
   S4  vaza sendo apurada (duas cartas na mesa): sem gravação; recarregar não oferece nada
   S5  conta: outra conta e sem conta não veem nem apagam; a dona retoma; troca de conta no meio para de gravar
-  S6  duas abas: a aba que retoma fica com a partida; a outra para e não grava por cima
-  S7  recusar apaga; S8 mais de 1 hora apaga; S9 gravação adulterada apaga sem perguntar
-  S10 torneio e chave não gravam; S11 fim de partida apaga; S12 partida nova troca a gravação
+  S6  duas abas (rodada 3, trava da conta): com a partida aberta na aba A, a aba B não retoma; A segue; A fecha e B retoma
+  S7  recusar apaga; S8 mais de 1 hora apaga; S9 gravação adulterada (inclusive regras do jogo) apaga sem perguntar
+  S10 torneio e chave não gravam; S11 fim de partida apaga e solta a trava; S12 partida nova troca a gravação
+  S13 (rodada 3) duas abas pedem a retomada ao mesmo tempo: só uma retoma
+  S14 (rodada 3) a conta B começa e termina uma partida no mesmo aparelho: a gravação da conta A fica; A retoma
+  S15 (rodada 3) sessão: sem a confirmação do servidor não oferece; confirmada, oferece; expirada, não oferece nem apaga
+  S16 (rodada 3) replay na tela: nome, tipo e placar do replay entram como texto (nada executa)
 
 Uso:
   python3 scripts/e2e-salvar-partida-pr62.py                 # corrigido: tudo tem de passar
   python3 scripts/e2e-salvar-partida-pr62.py --neg pedido    # controle negativo: S3 e S4 têm de falhar
-  (--neg dono | abas | validacao | torneio)
+  (--neg conta | abas | sessao | validacao | regras | replay | torneio | fim)
 Variáveis: BASE_URL (padrão http://127.0.0.1:3100), E2E_RUNTIME, E2E_BROWSER (chromium|firefox|webkit),
 CHROMIUM_PATH (Chromium já instalado; vazio usa o do Playwright).
 """
@@ -29,17 +33,35 @@ RUNTIME = os.environ.get("E2E_RUNTIME", os.path.join(os.path.dirname(__file__), 
 BROWSER = os.environ.get("E2E_BROWSER", "chromium")
 CHROMIUM = os.environ.get("CHROMIUM_PATH", "/opt/pw-browsers/chromium-1243/chrome-linux64/chrome")
 
-# Controle negativo: cada mutação desfaz uma correção da rodada 2 e diz quais cenários têm de falhar.
+# Controle negativo: cada mutação desfaz uma correção (rodadas 2 e 3) e diz quais cenários têm de falhar.
 MUTACOES = {
-    "pedido": ("function markAction(kind){TT_G._gen=Symbol(kind);cpuSaveDrop();cpuSaveSchedule();}",
-               "function markAction(kind){TT_G._gen=Symbol(kind);cpuSaveSchedule();}", {"S3", "S4"}),
-    "dono": ("if(!user||rec.owner!==user)return false;", "if(!user)return false;", {"S5"}),
-    "abas": ("if(o&&o.gid===TT_G._gid&&o.tab!==cpuSaveTab())cpuSaveSuperseded();", "void o;", {"S6"}),
-    "validacao": ("if(!S.score||!int(S.score.hu,0,target-1)||!int(S.score.ai,0,target-1))return null;",
-                  "if(!S.score)return null;", {"S9"}),
-    "torneio": ("&&!G.isOnline&&!G.spectating&&!G.tourney&&!G._ended&&G.phase!=='game_over'\n"
-                "    &&!(typeof BRACKET!=='undefined'&&BRACKET&&BRACKET.currentMatch));",
-                "&&!G.isOnline&&!G.spectating&&!G._ended&&G.phase!=='game_over');", {"S10"}),
+    "pedido": ([("function markAction(kind){TT_G._gen=Symbol(kind);cpuSaveDrop();cpuSaveSchedule();}",
+                 "function markAction(kind){TT_G._gen=Symbol(kind);cpuSaveSchedule();}")], {"S3", "S4"}),
+    # P2-062-R2-02: todas as contas na mesma gravação, sem conferir o dono.
+    "conta": ([("function cpuSaveKey(owner){return CPU_SAVE_KEY+owner;}", "function cpuSaveKey(owner){return CPU_SAVE_KEY+'1';}"),
+               ("if(!cpuSaveOwnerOk(rec.owner)||rec.owner!==owner)return null;", "if(!cpuSaveOwnerOk(rec.owner))return null;")],
+              {"S5", "S14"}),
+    # P2-062-R2-01: a trava da conta ignorada (a aba pega a partida mesmo com ela em outra aba).
+    "abas": ([("if(!lock||CPU_SAVE_LOCK.release||!wanted()){res(false);return;}", "if(CPU_SAVE_LOCK.release||!wanted()){res(false);return;}")],
+             {"S6", "S13"}),
+    # P2-062-R2-03: oferece sem esperar a sessão confirmada.
+    "sessao": ([("if(!CPU_SAVE_LOADED||CPU_SAVE_OFFERED||typeof CPU_SAVE_SESSION!=='string')return;", "if(!CPU_SAVE_LOADED||CPU_SAVE_OFFERED)return;"),
+                ("    if(!user||user!==CPU_SAVE_SESSION||CPU_SAVE_BROKEN||cpuSaveBusy())return false;", "    if(!user||CPU_SAVE_BROKEN||cpuSaveBusy())return false;")],
+               {"S15"}),
+    "validacao": ([("if(!S.score||!int(S.score.hu,0,target-1)||!int(S.score.ai,0,target-1))return null;", "if(!S.score)return null;")], {"S9"}),
+    # P2-062-R2-04: regras do jogo fora da validação (Truco sem resposta, quem já jogou).
+    "regras": ([("||(S.truLvl===1)!==(S.truChal===null)||!S._trucoAnswered)return null;", "||(S.truLvl===1)!==(S.truChal===null))return null;"),
+                ("  for(const who of['hu','ai'])if(S.pfirst[who]!==(done.length>0||table.some(t=>t.player===who)))return null;\n", "")],
+               {"S9"}),
+    # P2-062-R2-05: o texto do replay entra como HTML.
+    "replay": ([("function replayEsc(v){return String(v).replace(", "function replayEsc(v){return String(v);String(v).replace("),
+                ("function replayNum(v){return Number.isInteger(v)&&v>=0&&v<=999?v:0;}", "function replayNum(v){return v;}")],
+               {"S16"}),
+    "torneio": ([("&&!G.isOnline&&!G.spectating&&!G.tourney&&!G._ended&&G.phase!=='game_over'\n"
+                  "    &&!(typeof BRACKET!=='undefined'&&BRACKET&&BRACKET.currentMatch));",
+                  "&&!G.isOnline&&!G.spectating&&!G._ended&&G.phase!=='game_over');")], {"S10"}),
+    # P3-062-R2-03: o fim da partida não solta a trava (a próxima partida da conta, em outra aba, não é salva).
+    "fim": ([("  cpuSaveDrop();cpuSaveRelease();\n  saveP();", "  cpuSaveDrop();\n  saveP();")], {"S11"}),
 }
 NEG = sys.argv[sys.argv.index("--neg") + 1] if "--neg" in sys.argv else None
 if NEG and NEG not in MUTACOES:
@@ -59,13 +81,29 @@ def corpo_runtime():
     with open(RUNTIME, encoding="utf-8") as f:
         s = f.read()
     if NEG:
-        antes, depois, _ = MUTACOES[NEG]
-        assert s.count(antes) == 1, (NEG, s.count(antes))
-        s = s.replace(antes, depois)
+        for antes, depois in MUTACOES[NEG][0]:
+            assert s.count(antes) == 1, (NEG, s.count(antes), antes[:60])
+            s = s.replace(antes, depois)
     return s
 
 
 CORPO = corpo_runtime()
+
+
+ABERTAS = []  # abas abertas (a pausa usa uma delas para o Playwright entregar os eventos, como as perguntas)
+
+
+def pausa(seg):
+    """Espera deixando o Playwright entregar eventos (no modo síncrono, time.sleep não entrega: uma pergunta
+    aberta na página só chegaria ao tratador na próxima chamada)."""
+    for pg in reversed(ABERTAS):
+        try:
+            if not pg.is_closed():
+                pg.wait_for_timeout(int(seg * 1000))
+                return
+        except Exception:
+            pass
+    time.sleep(seg)
 
 
 class Mesa:
@@ -89,17 +127,39 @@ class Mesa:
           localStorage.setItem('truco_ob_done','1');localStorage.setItem('truco_tips_done','1');
         """)
         self.abas = []
+        # Sessão (rodada 3): "ok" responde a conta; "segura" prende a resposta do servidor até solta_sessao();
+        # "401" responde sessão expirada.
+        self.sessao = "ok"
+        self.retidas = []
 
-    def _trpc(self, r):
+    def _responde(self, r):
         url = r.request.url
         path = url.split("/api/trpc/")[1].split("?")[0]
         procs = path.split(",")
+        if self.sessao == "401" and "batch=1" not in url and procs[0].endswith("localAuth.profile"):
+            erro = {"error": {"json": {"message": "Sessão expirada", "code": -32001,
+                                       "data": {"code": "UNAUTHORIZED", "httpStatus": 401, "path": "localAuth.profile"}}}}
+            return r.fulfill(status=401, content_type="application/json", body=json.dumps(erro))
+
         def um(proc):
             return {"result": {"data": {"json": self.usuario if proc.endswith("localAuth.profile") else None}}}
         body = [um(x) for x in procs] if "batch=1" in url else um(procs[0])
         r.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
-    def aba(self, aceita=True):
+    def _trpc(self, r):
+        if self.sessao == "segura" and "localAuth.profile" in r.request.url:
+            self.retidas.append(r)  # o servidor ainda não respondeu
+            return
+        self._responde(r)
+
+    def solta_sessao(self):
+        """O servidor responde agora, a todas as abas que esperavam, uma logo atrás da outra."""
+        self.sessao = "ok"
+        retidas, self.retidas = self.retidas, []
+        for r in retidas:
+            self._responde(r)
+
+    def aba(self, aceita=True, sessao=True):
         page = self.ctx.new_page()
         page.e2e = {"aceita": aceita, "dialogos": [], "erros": []}
         page.on("pageerror", lambda e: page.e2e["erros"].append(str(e)))
@@ -109,28 +169,42 @@ class Mesa:
             d.accept() if page.e2e["aceita"] else d.dismiss()
         page.on("dialog", ao_dialogo)
         page.goto(BASE, wait_until="load")
-        pronto(page)
+        ABERTAS.append(page)
+        pronto(page, sessao)
         self.abas.append(page)
         return page
 
+    def fecha_aba(self, page):
+        """Fecha a aba (o navegador solta a trava que ela segurava)."""
+        page.close()
+        self.abas.remove(page)
+        ABERTAS.remove(page)
+        pausa(0.5)
+
     def fecha(self):
+        for pg in self.abas:
+            if pg in ABERTAS:
+                ABERTAS.remove(pg)
         self.b.close()
 
 
-def pronto(page):
+def pronto(page, sessao=True):
+    """Página aberta; com sessao=True, também a sessão conferida pelo servidor (e a oferta, se houver, feita)."""
     page.wait_for_function("typeof startGame==='function' && typeof humanPlay==='function' && typeof TT_G!=='undefined'"
-                           " && document.readyState==='complete'", timeout=30000)
-    time.sleep(0.3)
+                           " && document.readyState==='complete' && CPU_SAVE_LOADED===true", timeout=30000)
+    if sessao:
+        page.wait_for_function("CPU_SAVE_SESSION!==undefined", timeout=15000)
+    pausa(0.6)
 
 
-def recarrega(page):
+def recarrega(page, sessao=True):
     page.e2e["dialogos"].clear()
     page.reload(wait_until="load")
-    pronto(page)
+    pronto(page, sessao)
 
 
-def salvo(page):
-    raw = page.evaluate("localStorage.getItem('truco_save')")
+def salvo(page, conta=1):
+    raw = page.evaluate(f"localStorage.getItem('truco_save:{conta}')")
     return json.loads(raw) if raw else None
 
 
@@ -140,7 +214,7 @@ def espera(cond, seg=8.0, passo=0.1):
         v = cond()
         if v:
             return v
-        time.sleep(passo)
+        pausa(passo)
     return None
 
 
@@ -166,12 +240,13 @@ def comeca(page, ch=0):
     page.evaluate(f"() => {{ show('game'); startGame(CHARS[{ch}]); }}")
     page.wait_for_function("TT_G.handNo===1 && TT_G.pHand.length===3", timeout=8000)
     page.wait_for_function("!TT_G._dealUntil || Date.now() >= TT_G._dealUntil", timeout=12000)
-    time.sleep(0.2)
+    pausa(0.2)
 
 
 def gravacao_em_dia(page):
     """A gravação existe e é deste momento (mesma vez e mesma mesa)."""
-    s, st = salvo(page), estado(page)
+    st = estado(page)
+    s = salvo(page, st["owner"]) if st and st.get("owner") else None
     return bool(s and st and s["gid"] == st["gid"] and s["G"]["turn"] == st["turn"]
                 and len(s["G"]["table"]) == len(st["table"]) and len(s["G"]["pHand"]) == len(st["pHand"])
                 and len(s["G"]["aiHand"]) == len(st["aiHand"]))
@@ -231,7 +306,7 @@ def s1_vez_da_maquina(p):
         elif e and e["turn"] == "hu" and not e["pend"] and not any(t[0] == "hu" for t in e["table"]):
             page.evaluate("humanPlay(0)")
             jogou = len(estado(page)["pHand"]) < hu0 or estado(page)["handNo"] != st["handNo"]
-        time.sleep(0.2)
+        pausa(0.2)
     check("S1h", "e a sua jogada entra", jogou)
     check("S1z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
     m.fecha()
@@ -315,7 +390,8 @@ def s5_conta(p):
     check("S5b", "outra conta: a partida não volta", estado(page) is None)
     check("S5c", "outra conta: a gravação da Ana fica", (salvo(page) or {}).get("gid") == g["gid"])
     troca_conta(m, page, None)
-    recarrega(page)
+    recarrega(page, sessao=False)  # sem conta o servidor não confirma conta nenhuma
+    pausa(1.0)
     check("S5d", "sem conta: não pergunta e a gravação fica",
           len(page.e2e["dialogos"]) == 0 and estado(page) is None and (salvo(page) or {}).get("gid") == g["gid"])
     troca_conta(m, page, 1)
@@ -329,7 +405,7 @@ def s5_conta(p):
             page.evaluate("humanPlay(0)")
         else:
             espera(lambda: (lambda x: x and x["turn"] == "hu")(estado(page)), 6)
-        time.sleep(1.0)
+        pausa(1.0)
         check("S5f", "trocada a conta no meio, a partida para de gravar (a próxima decisão apaga e não regrava)",
               salvo(page) is None, salvo(page) and salvo(page)["owner"])
     check("S5z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
@@ -337,29 +413,34 @@ def s5_conta(p):
 
 
 def s6_duas_abas(p):
+    """Rodada 3 (P2-062-R2-01): a aba que joga segura a trava da conta; outra aba não pega a partida."""
     m = Mesa(p)
     a = m.aba()
     check("S6.0", "a aba A tem partida gravada", ate_sua_vez(a, True))
     g = salvo(a)
     tab_a = a.evaluate("cpuSaveTab()")
     b = m.aba(aceita=True)
-    stb = espera(lambda: estado(b), 5)
-    check("S6a", "a aba B pergunta e retoma a mesma partida", bool(stb) and stb["gid"] == g["gid"] and len(b.e2e["dialogos"]) == 1)
-    tab_b = b.evaluate("cpuSaveTab()")
-    check("S6b", "a gravação passa a ser da aba B", (salvo(b) or {}).get("tab") == tab_b and tab_b != tab_a)
-    parou = espera(lambda: a.evaluate("TT_G._ended===true && document.getElementById('home').classList.contains('on')"), 4)
-    check("S6c", "a aba A para na hora (fim sem pontuar) e volta ao início", bool(parou))
-    antes = salvo(b)
-    a.evaluate("try{humanPlay(0)}catch(e){}")
-    a.evaluate("try{saveGameState()}catch(e){}")
-    time.sleep(0.5)
-    depois = salvo(b)
-    check("S6d", "a aba A não grava por cima da B", depois == antes, depois and depois.get("tab"))
-    hu0 = len(estado(b)["pHand"])
+    pausa(1.0)
+    aviso = espera(lambda: "aberta em outra aba" in b.evaluate("document.getElementById('toast').textContent||''"), 3)
+    check("S6a", "com a partida aberta na aba A, a aba B não pergunta nem retoma",
+          len(b.e2e["dialogos"]) == 0 and estado(b) is None, b.e2e["dialogos"])
+    check("S6b", "a aba B avisa que a partida está aberta em outra aba", bool(aviso))
+    check("S6c", "a gravação continua da aba A", (salvo(a) or {}).get("tab") == tab_a and (salvo(a) or {}).get("gid") == g["gid"])
+    hu0 = len(estado(a)["pHand"])
+    a.bring_to_front()
+    a.evaluate("humanPlay(0)")
+    s = espera(lambda: (lambda x: x if x and len(x["G"]["pHand"]) == hu0 - 1 and x["tab"] == tab_a else None)(salvo(a)), 4)
+    check("S6d", "a aba A segue jogando e gravando", bool(s) and not a.evaluate("TT_G._ended"))
+    espera(lambda: (lambda e: e and e["phase"] == "playing" and e["turn"] == "hu" and not e["pend"] and gravacao_em_dia(a))(estado(a)), 8)
+    g2 = salvo(a)
+    m.fecha_aba(a)  # fechar A solta a trava
     b.bring_to_front()
-    b.evaluate("humanPlay(0)")
-    s = espera(lambda: (lambda x: x if x and len(x["G"]["pHand"]) == hu0 - 1 else None)(salvo(b)), 3)
-    check("S6e", "a aba B joga e continua gravando", bool(s) and s["tab"] == tab_b)
+    recarrega(b)
+    stb = espera(lambda: estado(b), 5)
+    check("S6e", "fechada a aba A, a aba B pergunta e retoma a mesma partida",
+          bool(stb) and bool(g2) and stb["gid"] == g2["gid"] and len(b.e2e["dialogos"]) == 1, b.e2e["dialogos"])
+    tab_b = b.evaluate("cpuSaveTab()")
+    check("S6f", "a gravação passa a ser da aba B", (salvo(b) or {}).get("tab") == tab_b and tab_b != tab_a)
     check("S6z", "sem erros de script", not a.e2e["erros"] and not b.e2e["erros"], a.e2e["erros"] + b.e2e["erros"])
     m.fecha()
 
@@ -379,8 +460,8 @@ def s8_vencida(p):
     m = Mesa(p)
     page = m.aba()
     check("S8.0", "havia partida gravada", ate_sua_vez(page, True))
-    page.evaluate("""() => { const s=JSON.parse(localStorage.getItem('truco_save')); s.ts=Date.now()-3600001;
-      localStorage.setItem('truco_save', JSON.stringify(s)); }""")
+    page.evaluate("""() => { const s=JSON.parse(localStorage.getItem('truco_save:1')); s.ts=Date.now()-3600001;
+      localStorage.setItem('truco_save:1', JSON.stringify(s)); }""")
     recarrega(page)
     check("S8a", "com mais de 1 hora: não pergunta, apaga e não volta",
           len(page.e2e["dialogos"]) == 0 and salvo(page) is None and estado(page) is None, page.e2e["dialogos"])
@@ -391,14 +472,17 @@ def s9_adulterada(p):
     m = Mesa(p)
     page = m.aba()
     check("S9.0", "havia partida gravada", ate_sua_vez(page, True))
-    original = page.evaluate("localStorage.getItem('truco_save')")
+    original = page.evaluate("localStorage.getItem('truco_save:1')")
     for code, desc, js in (
         ("S9a", "placar acima da meta", "s.G.score.hu=99"),
         ("S9b", "carta repetida na mão", "s.G.pHand[1]=s.G.pHand[0]"),
         ("S9c", "carta fora do baralho", "s.G.aiHand[0]={id:'99-Ouros'}"),
         ("S9d", "personagem que não existe", "s.G.char={id:'nao-existe'}"),
+        # Rodada 3 (P2-062-R2-04): estados que as regras do jogo não produzem.
+        ("S9e", "Truco da máquina sem resposta, em jogo", "s.G._trucoAnswered=false"),
+        ("S9f", "quem já jogou na mão não bate com a mesa", "s.G.pfirst.ai=!s.G.pfirst.ai"),
     ):
-        page.evaluate(f"() => {{ const s=JSON.parse({json.dumps(original)}); {js}; localStorage.setItem('truco_save', JSON.stringify(s)); }}")
+        page.evaluate(f"() => {{ const s=JSON.parse({json.dumps(original)}); {js}; localStorage.setItem('truco_save:1', JSON.stringify(s)); }}")
         recarrega(page)
         check(code, f"adulterada ({desc}): não pergunta, apaga e não volta",
               len(page.e2e["dialogos"]) == 0 and salvo(page) is None and estado(page) is None,
@@ -413,12 +497,12 @@ def s10_torneio(p):
     comeca(page)
     if estado(page)["turn"] == "hu":
         page.evaluate("humanPlay(0)")
-    time.sleep(1.2)
+    pausa(1.2)
     check("S10a", "partida de chave (BRACKET.currentMatch) não é gravada", salvo(page) is None)
     page.evaluate("BRACKET.currentMatch=null")
     page.evaluate("() => { show('game'); startGame(CHARS[0]); TT_G.tourney={round:1}; }")
     page.wait_for_function("TT_G.handNo===1 && TT_G.pHand.length===3", timeout=8000)
-    time.sleep(1.5)
+    pausa(1.5)
     check("S10b", "partida de torneio (TT_G.tourney) não é gravada", salvo(page) is None)
     m.fecha()
 
@@ -428,8 +512,15 @@ def s11_fim(p):
     page = m.aba()
     check("S11.0", "havia partida gravada", ate_sua_vez(page, True))
     page.evaluate("endGame('hu')")
-    time.sleep(0.6)
+    pausa(0.6)
     check("S11a", "o fim da partida apaga a gravação", page.evaluate("TT_G.phase") == "game_over" and salvo(page) is None)
+    # Rodada 3: o fim solta a trava da conta; a próxima partida dela, em outra aba, é gravada.
+    b = m.aba()
+    tab_b = b.evaluate("cpuSaveTab()")
+    ate_sua_vez(b, True, tentativas=4)
+    s = (lambda x: x if x and x["tab"] == tab_b and x["gid"] == b.evaluate("TT_G._gid") else None)(salvo(b))
+    check("S11b", "depois do fim, a partida nova da conta em outra aba é gravada (a trava foi solta)", bool(s))
+    check("S11z", "sem erros de script", not page.e2e["erros"] and not b.e2e["erros"], page.e2e["erros"] + b.e2e["erros"])
     m.fecha()
 
 
@@ -448,9 +539,128 @@ def s12_nova(p):
     m.fecha()
 
 
+def s13_retomadas_simultaneas(p):
+    """Rodada 3 (P2-062-R2-01): duas abas pedem a retomada no mesmo instante; só uma retoma."""
+    m = Mesa(p)
+    a = m.aba()
+    check("S13.0", "havia partida gravada", ate_sua_vez(a, True))
+    g = salvo(a)
+    m.fecha_aba(a)
+    m.sessao = "segura"  # as duas abas abrem esperando o servidor
+    b = m.aba(sessao=False)
+    c = m.aba(sessao=False)
+    check("S13a", "sem a sessão confirmada, nenhuma das duas pergunta", len(b.e2e["dialogos"]) + len(c.e2e["dialogos"]) == 0)
+    m.solta_sessao()  # o servidor responde às duas de uma vez: as duas pedem a retomada juntas
+    espera(lambda: estado(b) or estado(c), 6)
+    pausa(1.5)
+    sb, sc = estado(b), estado(c)
+    retomaram = [x for x in (sb, sc) if x and x["gid"] == g["gid"]]
+    check("S13b", "só uma das duas abas pergunta", len(b.e2e["dialogos"]) + len(c.e2e["dialogos"]) == 1,
+          {"b": b.e2e["dialogos"], "c": c.e2e["dialogos"]})
+    check("S13c", "só uma das duas abas retoma a partida", len(retomaram) == 1, {"b": bool(sb), "c": bool(sc)})
+    dona = b if sb else c
+    check("S13d", "a gravação fica com a aba que retomou", (salvo(dona) or {}).get("tab") == dona.evaluate("cpuSaveTab()"))
+    check("S13z", "sem erros de script", not b.e2e["erros"] and not c.e2e["erros"], b.e2e["erros"] + c.e2e["erros"])
+    m.fecha()
+
+
+def s14_outra_conta_no_aparelho(p):
+    """Rodada 3 (P2-062-R2-02): uma gravação por conta; a conta B jogando não apaga a da conta A."""
+    m = Mesa(p)
+    page = m.aba()
+    check("S14.0", "a Ana tem partida gravada", ate_sua_vez(page, True))
+    g = salvo(page)
+    troca_conta(m, page, 2)
+    recarrega(page)
+    check("S14a", "a Bia entra: nada a perguntar", len(page.e2e["dialogos"]) == 0, page.e2e["dialogos"])
+    ok = ate_sua_vez(page, True, tentativas=4)
+    sb = salvo(page, 2)
+    check("S14b", "a partida da Bia é gravada na gravação dela", ok and bool(sb) and sb["owner"] == "2" and sb["gid"] != g["gid"])
+    check("S14c", "e a gravação da Ana continua lá", (salvo(page, 1) or {}).get("gid") == g["gid"])
+    page.evaluate("endGame('hu')")
+    pausa(0.6)
+    check("S14d", "a Bia termina a partida: a dela sai, a da Ana fica",
+          salvo(page, 2) is None and (salvo(page, 1) or {}).get("gid") == g["gid"])
+    troca_conta(m, page, 1)
+    recarrega(page)
+    st = espera(lambda: estado(page), 5)
+    check("S14e", "a Ana de volta: pergunta e retoma a partida dela",
+          bool(st) and st["gid"] == g["gid"] and len(page.e2e["dialogos"]) == 1, page.e2e["dialogos"])
+    check("S14z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
+    m.fecha()
+
+
+def s15_sessao(p):
+    """Rodada 3 (P2-062-R2-03): só oferece depois de o servidor confirmar a conta."""
+    m = Mesa(p)
+    page = m.aba()
+    check("S15.0", "havia partida gravada", ate_sua_vez(page, True))
+    g = salvo(page)
+    m.sessao = "segura"
+    recarrega(page, sessao=False)
+    pausa(1.5)
+    check("S15a", "sessão ainda não confirmada: não pergunta, não retoma e a gravação fica",
+          len(page.e2e["dialogos"]) == 0 and estado(page) is None and (salvo(page) or {}).get("gid") == g["gid"],
+          page.e2e["dialogos"])
+    m.solta_sessao()
+    st = espera(lambda: estado(page), 6)
+    check("S15b", "o servidor confirma a conta: pergunta e retoma",
+          bool(st) and st["gid"] == g["gid"] and len(page.e2e["dialogos"]) == 1, page.e2e["dialogos"])
+    m.sessao = "401"
+    recarrega(page, sessao=True)
+    pausa(1.0)
+    check("S15c", "sessão expirada: não pergunta nem retoma",
+          len(page.e2e["dialogos"]) == 0 and estado(page) is None and page.evaluate("CPU_SAVE_SESSION") is None,
+          page.e2e["dialogos"])
+    check("S15d", "e a gravação da conta não é apagada (espera a dona entrar de novo)",
+          (salvo(page) or {}).get("gid") == g["gid"])
+    check("S15z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
+    m.fecha()
+
+
+def s16_replay_texto(p):
+    """Rodada 3 (P2-062-R2-05): o que vem do replay entra na tela como texto."""
+    m = Mesa(p)
+    page = m.aba()
+    mal = '<img src=x onerror="window.__xss=(window.__xss||0)+1">'
+    # Evento 1: tipo e placar adulterados. Evento 2: carta jogada pela máquina (o rótulo leva o nome adulterado).
+    page.evaluate("""(mal) => {
+      const c = makeDeck()[0];
+      _replayData = { char: { ...CHARS[0], name: mal }, finalScore: { hu: mal, ai: 3 }, hist: [],
+        events: [{ type: mal, data: { player: 'ai', hand: 1 }, ts: Date.now(), score: { hu: mal, ai: 0 }, rw: [] },
+                 { type: 'card_played', data: { player: 'ai', card: c, hand: 1 }, ts: Date.now(), score: { hu: 0, ai: 0 }, rw: [] }] };
+      _replayCursor = 0; show('replay-scr'); }""", mal)
+    le = """() => { const el = document.getElementById('replay-info'), tl = document.getElementById('replay-timeline');
+      return { xss: window.__xss, imgs: document.querySelectorAll('#replay-scr img[src="x"]').length,
+        texto: el ? el.textContent : '', html: el ? el.innerHTML : '', titulo: tl && tl.children[0] ? tl.children[0].title : '' }; }"""
+    # A linha de cima (nome e placar final) antes de o quadro do evento escrever por cima dela.
+    topo = page.evaluate("""() => { const f = renderReplayFrame; renderReplayFrame = () => {};
+      try { renderReplay(); } finally { renderReplayFrame = f; }
+      const el = document.getElementById('replay-info'); return el ? el.textContent : ''; }""")
+    page.evaluate("renderReplay()")
+    pausa(0.6)
+    r0 = page.evaluate(le)
+    page.evaluate("jumpReplay(1)")
+    pausa(0.6)
+    r1 = page.evaluate(le)
+    check("S16a", "nenhum código do replay executa", r0["xss"] is None and r1["xss"] is None, (r0["xss"], r1["xss"]))
+    check("S16b", "nenhum elemento é criado a partir do texto do replay", r0["imgs"] == 0 and r1["imgs"] == 0)
+    check("S16c", "nome e placar final aparecem como texto (escapados; placar que não é número vira 0)",
+          mal in topo and "Placar final: 0 × 3" in topo, topo)
+    check("S16d", "tipo do evento e placar dele como texto", mal in r0["texto"] and "Placar: 0×0" in r0["texto"]
+          and mal in r0["titulo"], r0)
+    check("S16e", "o nome no rótulo da jogada da máquina como texto", (mal + " jogou") in r1["texto"], r1["texto"])
+    check("S16z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
+    m.fecha()
+
+
 CENARIOS = [("S1", s1_vez_da_maquina), ("S2", s2_sua_vez), ("S3", s3_truco_pendente), ("S4", s4_apuracao),
             ("S5", s5_conta), ("S6", s6_duas_abas), ("S7", s7_recusa), ("S8", s8_vencida), ("S9", s9_adulterada),
-            ("S10", s10_torneio), ("S11", s11_fim), ("S12", s12_nova)]
+            ("S10", s10_torneio), ("S11", s11_fim), ("S12", s12_nova), ("S13", s13_retomadas_simultaneas),
+            ("S14", s14_outra_conta_no_aparelho), ("S15", s15_sessao), ("S16", s16_replay_texto)]
+SO = [x for x in os.environ.get("E2E_SO", "").split(",") if x]  # rodar só alguns cenários (depuração)
+if SO:
+    CENARIOS = [c for c in CENARIOS if c[0] in SO]
 
 print(f"navegador: {BROWSER}  runtime: {os.path.abspath(RUNTIME)}  modo: {'NEGATIVO ' + NEG if NEG else 'CORRIGIDO'}", flush=True)
 with sync_playwright() as p:
@@ -467,7 +677,7 @@ cenarios_falhos = sorted({c for c, _ in FALHAS}, key=lambda c: int(c[1:]))
 print("falhas:", len(FALHAS), FALHAS)
 print("cenários com falha:", cenarios_falhos)
 if NEG:
-    esperado = MUTACOES[NEG][2]
+    esperado = MUTACOES[NEG][1]
     pegou = esperado <= set(cenarios_falhos)
     print(f"controle negativo '{NEG}': esperado falhar {sorted(esperado)} -> {'DETECTADO' if pegou else 'NÃO DETECTADO'}")
     sys.exit(0 if pegou else 1)
