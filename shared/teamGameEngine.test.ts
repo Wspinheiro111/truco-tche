@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { makeDeck } from "./gameEngine";
-import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamForSeat } from "./teamGameEngine";
+import { GameRuleError, makeDeck } from "./gameEngine";
+import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamEnvidoChanceOpen, teamFold, teamFoldPoints, teamFoldReveal, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
   it("creates alternating team seats and deals three unique cards to each player", () => {
@@ -99,5 +99,128 @@ describe("team game engine", () => {
     const accepted = acceptTeamEnvido(envido, "p2");
     expect(accepted.state.envidoResolved).toBe(true);
     expect(["A", "B"]).toContain(accepted.envidoWinner);
+  });
+
+  describe("correr nas equipes (fold)", () => {
+    const modes = ["2v2", "3v3"] as const;
+    const otherTeam = (team: "A" | "B") => (team === "A" ? "B" : "A");
+    const freshHand = (mode: "2v2" | "3v3") => dealTeamHand(createTeamGameState(mode, 7));
+    // Primeira carta jogada pelo jogador da vez: a chance de Envido acaba e a vez passa ao próximo.
+    const afterFirstCard = (mode: "2v2" | "3v3") => {
+      const state = freshHand(mode);
+      return playTeamCard(state, state.turn, state.hands[state.turn][0].id).state;
+    };
+
+    it.each(modes)("%s: correr antes de qualquer carta vale 2 para a outra equipe", mode => {
+      const state = freshHand(mode);
+      const result = teamFold(state, "p1");
+      expect(result.handWinner).toBe("B");
+      expect(result.points).toBe(2);
+      expect(result.state.score).toEqual({ A: 0, B: 2 });
+      expect(result.state.phase).toBe("between_hands");
+      expect(result.gameWinner).toBeUndefined();
+    });
+
+    it.each(modes)("%s: correr depois da primeira carta vale 1", mode => {
+      const state = afterFirstCard(mode);
+      expect(teamEnvidoChanceOpen(state)).toBe(false);
+      const result = teamFold(state, state.turn);
+      expect(result.points).toBe(1);
+      expect(result.state.score[otherTeam(state.teams[state.turn])]).toBe(1);
+    });
+
+    it.each(modes)("%s: Truco aceito vale 2 (e Retruco aceito, 3; Vale Quatro aceito, 4)", mode => {
+      const base = afterFirstCard(mode);
+      const truco = callTeamTruco(base, base.turn);
+      const accepted2 = acceptTeamTruco(truco, truco.turn);
+      expect(teamFoldPoints(accepted2)).toBe(2);
+
+      const retruco = raiseTeamTruco(truco, truco.turn);
+      // Retruco pedido e sem resposta não conta: vale o Truco aceito antes (2).
+      expect(teamFoldPoints(retruco)).toBe(2);
+      const accepted3 = acceptTeamTruco(retruco, retruco.turn);
+      expect(teamFoldPoints(accepted3)).toBe(3);
+
+      const valeQuatro = raiseTeamTruco(retruco, retruco.turn);
+      const accepted4 = acceptTeamTruco(valeQuatro, valeQuatro.turn);
+      expect(teamFoldPoints(valeQuatro)).toBe(3);
+      expect(teamFoldPoints(accepted4)).toBe(4);
+      expect(teamFold(accepted4, accepted4.turn).points).toBe(4);
+    });
+
+    it.each(modes)("%s: Truco pedido e sem resposta não conta; vale o nível anterior", mode => {
+      const base = afterFirstCard(mode);
+      const pending = callTeamTruco(base, base.turn);
+      expect(pending.phase).toBe("truco_neg");
+      expect(teamFoldPoints(pending)).toBe(1);
+      // Quem corre é o da vez (a equipe que não pediu); a outra equipe leva 1.
+      expect(teamFold(pending, pending.turn).state.score[otherTeam(pending.teams[pending.turn])]).toBe(1);
+    });
+
+    it.each(modes)("%s: com a chance de Envido aberta e Truco pedido, vale 2 (o maior dos dois)", mode => {
+      const pending = callTeamTruco(freshHand(mode), "p1");
+      expect(teamEnvidoChanceOpen(pending)).toBe(true);
+      expect(teamFoldPoints(pending)).toBe(2);
+    });
+
+    it.each(modes)("%s: Envido resolvido na primeira rodada deixa só o valor do Truco", mode => {
+      const dealt = freshHand(mode);
+      // Sem Flor na mesa, o Envido fica disponível (mesma montagem do teste de Envido acima).
+      const state = { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
+      const resolved = acceptTeamEnvido(callTeamEnvido(state, "p1", "envido"), "p2").state;
+      expect(resolved.envidoResolved).toBe(true);
+      expect(teamEnvidoChanceOpen(resolved)).toBe(false);
+      expect(teamFoldPoints(resolved)).toBe(1);
+      expect(teamFold(resolved, "p1").points).toBe(1);
+    });
+
+    it.each(modes)("%s: quem não está na vez também pode correr, pelos dois lados", mode => {
+      const state = freshHand(mode);
+      expect(state.turn).toBe("p1");
+      // p3 é da equipe A, como p1, mas não está na vez; p2 é da equipe B.
+      expect(teamFold(state, "p3").handWinner).toBe("B");
+      expect(teamFold(state, "p2").handWinner).toBe("A");
+    });
+
+    it.each(modes)("%s: correr que fecha a partida termina o jogo", mode => {
+      const state = { ...freshHand(mode), score: { A: 0, B: 23 } };
+      const result = teamFold(state, "p1");
+      expect(result.gameWinner).toBe("B");
+      expect(result.state.phase).toBe("game_over");
+      expect(result.state.winner).toBe("B");
+      expect(result.state.score.B).toBe(25);
+    });
+
+    it.each(modes)("%s: correr fora de uma mão em jogo lança erro, e a segunda correr não pontua de novo", mode => {
+      const state = freshHand(mode);
+      const once = teamFold(state, "p1").state;
+      expect(() => teamFold(once, "p2")).toThrow(GameRuleError);
+      expect(() => teamFold(once, "p3")).toThrow(GameRuleError);
+      expect(once.score).toEqual({ A: 0, B: 2 });
+      expect(() => teamFold(createTeamGameState(mode, 3), "p1")).toThrow(GameRuleError);
+    });
+
+    it("a view do jogador traz foldPoints e canFold, e canFold cai com a mão encerrada", () => {
+      const state = freshHand("2v2");
+      const view = getTeamPlayerView(state, "p4");
+      expect(view.foldPoints).toBe(2);
+      expect(view.canFold).toBe(true);
+      const ended = teamFold(state, "p1").state;
+      expect(getTeamPlayerView(ended, "p4").canFold).toBe(false);
+    });
+
+    it("um estado gravado sem os campos opcionais (showdown, florResumeTurn) ainda corre e pontua", () => {
+      const { showdown: _showdown, florResumeTurn: _florResume, ...legacy } = freshHand("3v3");
+      const result = teamFold(legacy, "p1");
+      expect(result.points).toBe(2);
+      expect(result.state.score).toEqual({ A: 0, B: 2 });
+    });
+
+    it("mostra as cartas de quem correu só quando a mão já as tornou públicas; o resto vai face para baixo", () => {
+      const state = freshHand("2v2");
+      const withShow = { ...state, showdown: [{ player: "p3" as const, kind: "flor" as const, points: 31, cards: state.hands.p3 }] };
+      expect(teamFoldReveal(withShow, "p3")).toEqual({ kind: "flor", points: 31, cards: state.hands.p3 });
+      expect(teamFoldReveal(withShow, "p1")).toEqual({ kind: "deck", count: 3 });
+    });
   });
 });

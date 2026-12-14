@@ -5,6 +5,7 @@ import {
   envidoProofCards,
   envidoStake,
   faltaEnvidoValue,
+  type FoldReveal,
   getEnvidoBet,
   getEnvidoRefusalPoints,
   getFlorBet,
@@ -401,6 +402,56 @@ export function refuseTeamFlor(state: TeamGameState, responder: TeamPlayer) {
   return { ...scoreTeam(state, winner, points, { envidoResolved: true, phase: state.florResumeTurn ? "truco_neg" : "playing", turn: state.florResumeTurn ?? state.handMano, florResumeTurn: null }), points };
 }
 
+// ── Correr (fold) nas equipes ──
+// Mesma regra do 1x1 (foldPoints do motor): o último Truco aceito é o piso; enquanto a chance de Envido está
+// aberta (ninguém jogou carta na primeira rodada e o Envido não foi resolvido), correr vale 2. O maior dos dois
+// manda, nunca a soma. Qualquer integrante da equipe pode correr a qualquer momento da mão, mesmo fora da vez.
+const ACTIVE_HAND_PHASES: TeamPhase[] = ["playing", "truco_neg", "envido_neg", "flor_neg"];
+
+/** Antes da primeira carta da mão: nenhuma rodada ganha e ninguém jogou na rodada em curso. */
+function isBeforeFirstTeamCard(state: TeamGameState): boolean {
+  return state.roundWins.length === 0 && !allPlayedFirst(state);
+}
+
+export function teamEnvidoChanceOpen(state: TeamGameState): boolean {
+  return (state.phase === "playing" || state.phase === "truco_neg") && !state.envidoResolved && isBeforeFirstTeamCard(state);
+}
+
+/**
+ * Quanto vale correr: o último Truco aceito (1 sem Truco). Um pedido de Truco ainda sem resposta não conta: vale
+ * o nível anterior. Com a chance de Envido aberta, vale pelo menos 2. Nunca a soma das duas coisas.
+ */
+export function teamFoldPoints(state: TeamGameState): number {
+  const trucoPending = state.phase === "truco_neg" || (state.phase === "flor_neg" && state.florResumeTurn != null);
+  const accepted = trucoPending ? state.trucoLevel - 1 : state.trucoLevel;
+  const byTruco = TRUCO_POINTS[Math.max(1, accepted)];
+  return teamEnvidoChanceOpen(state) ? Math.max(byTruco, 2) : byTruco;
+}
+
+/**
+ * Correr da mão por um integrante de qualquer equipe, na vez dele ou não. A equipe adversária leva
+ * `teamFoldPoints`. Fora de uma mão em jogo lança GameRuleError (uma correr repetida ou atrasada não pontua de novo).
+ */
+export function teamFold(state: TeamGameState, player: TeamPlayer): { state: TeamGameState; handWinner: Team; gameWinner?: Team; points: number } {
+  if (!ACTIVE_HAND_PHASES.includes(state.phase)) throw new GameRuleError("Cannot fold outside an active hand");
+  const handWinner: Team = state.teams[player] === "A" ? "B" : "A";
+  const points = teamFoldPoints(state);
+  const result = scoreTeam(state, handWinner, points, { phase: "between_hands" });
+  return { state: result.state, handWinner, gameWinner: result.gameWinner, points };
+}
+
+/**
+ * O que quem correu mostra. Só o que a mão já tornou público no próprio estado: a mostra do Envido ou da Flor
+ * (`showdown`) quando o próprio jogador é quem mostra; no resto, as cartas vão ao baralho viradas. O motor não
+ * guarda quem cantou Flor recusada nem as três cartas de quem ganhou o Envido com outro integrante da equipe:
+ * esses casos saem viradas (ver o relatório).
+ */
+export function teamFoldReveal(state: TeamGameState, player: TeamPlayer): FoldReveal {
+  const shown = state.showdown?.find(entry => entry.player === player);
+  if (shown && shown.cards.length) return { kind: shown.kind, points: shown.points, cards: shown.cards };
+  return { kind: "deck", count: state.hands[player].length };
+}
+
 export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   const hands = Object.fromEntries(state.playerOrder.map(slot => [slot, slot === player ? state.hands[slot] : []]));
   const cardCounts = Object.fromEntries(state.playerOrder.map(slot => [slot, state.hands[slot].length]));
@@ -420,7 +471,13 @@ export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   // O valor do envido na tela é o mesmo que o aceite concede (Falta: do placar atual, P2-055-01). Só enquanto a
   // negociação está pendente: depois de resolvido, vale o que ficou guardado no aceite (P3-055-05).
   const envidoBet = state.envidoResolved ? state.envidoBet : envidoStake(state.envidoChain, state.envidoBet, state.score.A, state.score.B, state.target);
-  return { ...visible, envidoBet, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam, canFlorAnswer: canTeamFlorAnswer(state, player) };
+  return {
+    ...visible, envidoBet, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam,
+    canFlorAnswer: canTeamFlorAnswer(state, player),
+    // Correr vale para qualquer integrante, na vez dele ou não, enquanto a mão está em jogo.
+    canFold: ACTIVE_HAND_PHASES.includes(state.phase),
+    foldPoints: teamFoldPoints(state),
+  };
 }
 
 export function canTeamPlayerAct(state: TeamGameState, player: TeamPlayer) {

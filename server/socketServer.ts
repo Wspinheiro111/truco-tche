@@ -11,7 +11,7 @@ import {
   callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, isBeforeFirstCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
-import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
+import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
@@ -1767,8 +1767,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Team Game Actions (Mesa Presencial 2×2 e 3×3) ──
-    function scheduleNextTeamHand(room: TeamRoomData, eventId: string) {
-      scheduleNextTeamHandFor(io, room, eventId);
+    function scheduleNextTeamHand(room: TeamRoomData, eventId: string, delayMs = 1500) {
+      scheduleNextTeamHandFor(io, room, eventId, delayMs);
     }
 
     socket.on("team_play_card", (data: { cardId: string }, cb) => inRoom(socket.id, cb, async ctx => {
@@ -1801,6 +1801,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         // (outra instância venceu a versão, ou o banco falhou), nenhum jogador vê um Truco ou resultado
         // que não existe no estado persistido.
         let announce: () => void = () => {};
+        // Quanto esperar antes da próxima mão: quem correu com Flor ou Envido ganho mostra as cartas (como no 1×1).
+        let nextHandDelayMs = 1500;
         switch (data.type) {
           case "call_truco": room.state = callTeamTruco(room.state, player); break;
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
@@ -1817,6 +1819,13 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "call_flor": { const before = room.state.score; room.state = callTeamFlor(room.state, player, data.action || "flor"); announce = announceTeamFlor(io, room, room.state!, before, false); } break;
           case "accept_flor": result = acceptTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.florWinner}`, points: r0!.points, teamGame: true }); } break;
           case "refuse_flor": result = refuseTeamFlor(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("flor_resolved", { roomCode: room.code, accepted: false, points: r0!.points, teamGame: true }); } break;
+          // Correr: qualquer integrante, na vez dele ou não. Quem ganha é a outra equipe, pelo valor do motor (teamFoldPoints).
+          case "fold": {
+            result = teamFold(room.state, player); room.state = result.state;
+            const r0 = result; const reveal = teamFoldReveal(room.state!, player); const folderTeam = room.state!.teams[player];
+            nextHandDelayMs = foldRevealDelayMs(reveal);
+            announce = () => io.to(room.code).emit("player_folded", { roomCode: room.code, folderName: room.participants.get(player)?.userName, winnerName: `Equipe ${r0.handWinner}`, folder: player, folderTeam, reveal, teamGame: true });
+          } break;
           default: throw new SocketRequestError("Ação de equipe inválida");
         }
         const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
@@ -1832,7 +1841,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state.trucoLevel);
         if (cue) io.to(room.code).emit("negotiation_voice", cue);
         if (result?.gameWinner) finishTeamGame(room, result.gameWinner);
-        else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`);
+        else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`, nextHandDelayMs);
         // A flor que vale 3 na hora (cantada, ou no lugar do envido) pode fechar a partida.
         else if (!result && room.state.phase === "game_over" && room.state.winner) finishTeamGame(room, room.state.winner);
         cb?.({ ok: true });
@@ -3796,8 +3805,8 @@ async function dealNextTeamHand(io: Server, room: TeamRoomData, eventId: string)
   emitTeamGameState(io, room);
 }
 
-function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string) {
-  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId), { label: "next_hand" })), 1500);
+function scheduleNextTeamHandFor(io: Server, room: TeamRoomData, eventId: string, delayMs = 1500) {
+  setTimeout(() => teamRoomTasks(io, room).run("next_hand", () => withRoomLock(room.code, () => dealNextTeamHand(io, room, eventId), { label: "next_hand" })), delayMs);
 }
 
 /** Quem corre com Flor ou Envido ganho mostra as cartas: a próxima mão espera a mostra terminar. */
