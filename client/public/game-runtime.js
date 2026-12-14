@@ -2661,7 +2661,9 @@ function fxOpponentCall(kind,name,opts){
   }
   fxVibrate(kind);
   const label=FX_CALL_TEXT[kind]||'';
-  fxNotice(kind==='flor'?`${who} cantou Flor! Cuidado, tchê.`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
+  // Flor do adversário: o mesmo verso sorteado de quem canta, com o nome dele (e o som e o tom de aviso de rival).
+  const verse=FX_FLOR_VERSES[Math.floor(Math.random()*FX_FLOR_VERSES.length)];
+  fxNotice(kind==='flor'?`${who}: ${verse}`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
 }
 // Quem corre: som próprio e, se foi o adversário, o aviso com o nome.
 function fxFold(byMe,name){

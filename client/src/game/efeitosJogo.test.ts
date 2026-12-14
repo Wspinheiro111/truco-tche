@@ -73,7 +73,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     w.run("fxOpponentCall('flor','Bagual')");
     expect(w.log.sounds).toEqual(["florRival"]);
     expect(w.log.notices[0].cls).toContain("fx-flor-rival");
-    expect(w.log.notices[0].text).toContain("Bagual cantou Flor");
+    expect(w.log.notices[0].text).toMatch(/^Bagual: (Três da mesma cor: é flor, tchê!|Flor na mesa, tchê, o jardim chegou!|Bah, tá florido o baralho!)$/);
     // sem nome, o aviso não inventa um
     const semNome = world({ sfx: true });
     semNome.run("fxOpponentCall('truco','')");
