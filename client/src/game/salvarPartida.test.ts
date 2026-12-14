@@ -82,6 +82,8 @@ type Page = {
   confirmar: boolean;
   perguntas: number;
   aoPerguntar: (() => void) | null;
+  consultas: string[];    // pedidos ao servidor para saber quem é a conta da sessão (localAuth.profile)
+  pendentes: Array<(r: { perfil?: unknown; erro?: unknown }) => void>; // respostas que o teste ainda vai entregar
 };
 
 function loja(): Store {
@@ -106,7 +108,7 @@ function pagina(store: Store, opts: { inicio?: number; mao?: [string[], string[]
   const [mh, ma] = opts.mao ?? [MAO_HU, MAO_AI];
   const p: Page = {
     run: () => undefined, advance: () => {}, now: () => agora, stats: [], toasts: [], shown: [], hist: [], salvos: [], servidor: [], perfis: [], erros: [],
-    confirmar: true, perguntas: 0, aoPerguntar: null,
+    confirmar: true, perguntas: 0, aoPerguntar: null, consultas: [], pendentes: [],
   };
   const gravacao = (k: string) => k.startsWith("truco_save");
   const localStorage = {
@@ -149,8 +151,23 @@ function pagina(store: Store, opts: { inicio?: number; mao?: [string[], string[]
   const random = Object.create(Math, { random: { value: opts.random ?? (() => 0.99) } });
   const TT_P = { games: 3, wins: 1, losses: 2, streak: 0, bestStreak: 1, xp: 500, coins: 100, lv: 1, unlocked: [] as string[], advStats: {} as Record<string, number>, charStats: {} };
   let elo = 1000;
+  // window.saveLocalUser do runtime (a sessão é de verdade; a tela fica de fora): guarda a conta no aparelho e confirma a
+  // sessão (resposta do servidor) ou só avisa (conta vinda de outra aba, evento do armazenamento).
+  const window: Record<string, unknown> = {
+    addEventListener: noop,
+    saveLocalUser: (u: { id?: unknown } | null, origem?: string) => {
+      if (u) store.data.truco_local_user = JSON.stringify(u); else delete store.data.truco_local_user;
+      const id = u && u.id != null ? String(u.id) : null;
+      p.run(`${origem === "outra-aba" ? "cpuSaveSessionLocal" : "cpuSaveSessionChecked"}(${JSON.stringify(id)})`);
+    },
+  };
   const ctx: Record<string, unknown> = {
-    window: { addEventListener: noop },
+    window,
+    // O servidor da sessão: cada pedido fica aberto até o teste responder (responder). Sem resposta, a página espera.
+    trpcQuery: (caminho: string) => {
+      p.consultas.push(caminho);
+      return new Promise((ok, falha) => { p.pendentes.push(r => (r.erro !== undefined ? falha(r.erro) : ok(r.perfil))); });
+    },
     document: { getElementById: node, querySelector: node, createElement: node },
     navigator: store.semTravas ? {} : { locks },
     localStorage, Date: FakeDate, Math: random, crypto: { randomUUID },
@@ -222,6 +239,13 @@ async function recarregar(store: Store, a: Page, confirmar = true, sessao?: stri
   b.confirmar = confirmar;
   const retomou = (await b.run("checkSavedGame()")) as boolean;
   return { b, retomou };
+}
+// O servidor responde ao pedido de sessão mais antigo ainda aberto da página.
+async function responder(p: Page, r: { perfil?: unknown; erro?: unknown }) {
+  const f = p.pendentes.shift();
+  if (!f) throw new Error("nenhum pedido de sessão aberto");
+  f(r);
+  await esperar();
 }
 const ids = (cs: Array<{ id: string }>) => cs.map(c => c.id);
 const par = (o: any) => ({ hu: o?.hu, ai: o?.ai });
@@ -725,17 +749,18 @@ describe("sessão confirmada pelo servidor antes de oferecer (P2-062-R2-03)", ()
     expect(s.travas.size).toBe(0);
   });
 
-  it("aviso de outra aba (evento do armazenamento) não confirma a conta: sem trava e sem retomada até o servidor confirmar", async () => {
+  it("aviso de outra aba (evento do armazenamento) não confirma a conta: sem trava e sem retomada até o servidor responder", async () => {
     const { s, at } = await preparar();
     const b = pagina(s, { inicio: at, sessao: undefined as any });
     b.run("CPU_SAVE_SESSION=undefined;CPU_SAVE_OFFERED=false;CPU_SAVE_LOADED=true");
-    b.run("cpuSaveSessionLocal('7')");
+    b.run("window.saveLocalUser({id:7,name:'Ana'},'outra-aba')");
     await esperar();
-    expect(b.run("CPU_SAVE_SESSION")).toBeNull();
+    expect(b.run("CPU_SAVE_SESSION")).toBeUndefined(); // por conferir: a identidade do armazenamento não é confirmação
+    expect(b.consultas).toEqual(["localAuth.profile"]); // e a página pergunta ao servidor, uma vez
     expect(b.perguntas).toBe(0);
     expect(s.travas.size).toBe(0);
-    b.run("cpuSaveSessionChecked('7')");
-    await esperar();
+    await responder(b, { perfil: { id: 7, name: "Ana" } }); // quem confirma é o servidor
+    expect(b.run("CPU_SAVE_SESSION")).toBe("7");
     expect(b.perguntas).toBe(1);
   });
 
@@ -1535,5 +1560,233 @@ describe("torneio, chave e a trava da conta (P3-062-R3-01, P3-062-R3-02)", () =>
     expect(a.run("CPU_SAVE_LOCK.gid")).toBe(g2);
     expect(s.travas.get("truco-cpu-save:7")).toBe(a);
     expect(salvo(s).gid).toBe(g2);
+  });
+});
+
+// ── Rodada 5 (encerramento): a conta mudou em outra aba, e a saída antes da trava ─────────────────────────────────
+describe("troca de conta em outra aba: o servidor é consultado de verdade, uma vez (P2-062-R4-01)", () => {
+  const perfil = (id: number) => ({ id, name: "Ana" });
+  // O aviso de outra aba, do jeito do runtime: o ouvinte do armazenamento chama window.saveLocalUser(u, 'outra-aba').
+  const outraAba = (s: Store, p: Page, id: number | null) => {
+    logar(s, id);
+    p.run(`window.saveLocalUser(${id === null ? "null" : `{id:${id},name:'Ana'}`},'outra-aba')`);
+  };
+
+  it("A em duas abas, B entra em uma: a outra aba pergunta ao servidor sozinha, e a partida nova de B grava depois da resposta", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    expect(a.consultas).toEqual([]); // jogar não consulta o servidor
+    outraAba(s, a, 8);
+    expect(G(a)._ended).toBe(true); // a partida de A para: a aba agora é de B
+    await esperar();
+    expect(a.consultas).toEqual(["localAuth.profile"]); // pediu a confirmação sem ninguém chamar cpuSaveSessionChecked
+    expect(a.run("CPU_SAVE_SESSION")).toBeUndefined();
+    // B começa uma partida nesta aba enquanto o servidor não respondeu: a primeira decisão NÃO a interrompe.
+    const avisos = a.toasts.length; // o aviso da partida de A, que parou
+    await comecar(a);
+    expect(G(a)._owner).toBe("8");
+    a.run("humanPlay(0)");
+    a.advance(0);
+    expect(G(a)._ended).toBeFalsy();
+    expect(G(a).table).toHaveLength(1);
+    expect(a.toasts).toHaveLength(avisos);
+    expect(s.travas.size).toBe(0); // sem confirmação do servidor, nada é travado nem gravado
+    expect(salvo(s, 8)).toBeNull();
+    // O servidor responde: a conta é confirmada, a trava vem e a partida passa a ser gravada.
+    await responder(a, { perfil: perfil(8) });
+    expect(a.run("CPU_SAVE_SESSION")).toBe("8");
+    expect(s.travas.get("truco-cpu-save:8")).toBe(a);
+    expect(salvo(s, 8).gid).toBe(G(a)._gid);
+    expect(a.consultas).toHaveLength(1); // uma pergunta só, não uma por jogada
+    a.run("humanPlay(1)");
+    a.advance(0);
+    expect(a.consultas).toHaveLength(1);
+  });
+
+  it("o aviso repetido da mesma conta enquanto a pergunta está aberta não faz outra pergunta", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    outraAba(s, a, 8);
+    outraAba(s, a, 8);
+    a.run("cpuSaveSessionLocal('8')");
+    await esperar();
+    expect(a.consultas).toHaveLength(1);
+  });
+
+  it("a mesma conta já confirmada nesta aba: nenhuma pergunta", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    a.run("cpuSaveSessionLocal('7')");
+    await esperar();
+    expect(a.consultas).toEqual([]);
+    expect(G(a)._ended).toBeFalsy();
+  });
+
+  it("resposta velha depois de outra troca de conta é descartada: vale só a da última conta", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    outraAba(s, a, 8);
+    outraAba(s, a, 9);
+    await esperar();
+    expect(a.consultas).toHaveLength(2);
+    await responder(a, { perfil: perfil(8) }); // a da primeira pergunta chega tarde
+    expect(a.run("CPU_SAVE_SESSION")).toBeUndefined();
+    expect(contaAtual(s)).toBe("9");
+    await responder(a, { perfil: perfil(9) });
+    expect(a.run("CPU_SAVE_SESSION")).toBe("9");
+    expect(contaAtual(s)).toBe("9");
+  });
+
+  it("resposta velha depois de uma confirmação mais nova (login nesta aba) é descartada", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    outraAba(s, a, 8);
+    await esperar();
+    // O jogador entra como 9 nesta aba, e o servidor confirma 9 antes de a resposta da pergunta antiga chegar.
+    a.run("window.saveLocalUser({id:9,name:'Ana'})");
+    expect(a.run("CPU_SAVE_SESSION")).toBe("9");
+    await responder(a, { perfil: perfil(8) });
+    expect(a.run("CPU_SAVE_SESSION")).toBe("9");
+    expect(contaAtual(s)).toBe("9");
+  });
+
+  it("a abertura da página (checkSession) usa o mesmo número: a resposta de antes de uma troca de conta não vale", () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    const req = a.run("cpuSaveCheckBegin()");
+    expect(a.run(`cpuSaveCheckCurrent(${req})`)).toBe(true);
+    a.run("cpuSaveSessionLocal('8')");
+    expect(a.run(`cpuSaveCheckCurrent(${req})`)).toBe(false);
+    const req2 = a.run("cpuSaveCheckBegin()");
+    a.run("cpuSaveSessionChecked('8')");
+    expect(a.run(`cpuSaveCheckCurrent(${req2})`)).toBe(false);
+  });
+
+  it("o servidor diz que não há sessão (UNAUTHORIZED): a aba sai da conta e a partida para; o erro de rede só deixa por conferir", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    outraAba(s, a, 8);
+    await responder(a, { erro: new Error("sem rede") });
+    expect(a.run("CPU_SAVE_SESSION")).toBeUndefined();
+    expect(contaAtual(s)).toBe("8"); // um erro de rede não desconecta ninguém
+    logar(s, 7);
+    const b = pagina(s);
+    outraAba(s, b, 8);
+    await responder(b, { erro: Object.assign(new Error("Faça login"), { code: "UNAUTHORIZED", httpStatus: 401 }) });
+    expect(b.run("CPU_SAVE_SESSION")).toBeNull();
+    expect(contaAtual(s)).toBeNull();
+    logar(s, 7);
+    const c = pagina(s);
+    outraAba(s, c, 8);
+    await responder(c, { perfil: null }); // resposta vazia também é sem sessão
+    expect(c.run("CPU_SAVE_SESSION")).toBeNull();
+  });
+
+  it("a conta saiu em outra aba: a partida para, sem perguntar ao servidor", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    outraAba(s, a, null);
+    expect(G(a)._ended).toBe(true);
+    expect(a.run("CPU_SAVE_SESSION")).toBeNull();
+    await esperar();
+    expect(a.consultas).toEqual([]);
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("a conta do servidor é outra da que o aviso trouxe: a aba segue o servidor", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    outraAba(s, a, 8);
+    await responder(a, { perfil: perfil(7) });
+    expect(a.run("CPU_SAVE_SESSION")).toBe("7");
+    expect(contaAtual(s)).toBe("7");
+  });
+
+  it("no fonte: o ouvinte do armazenamento e saveLocalUser levam o aviso de outra aba a cpuSaveSessionLocal, que pergunta ao servidor", () => {
+    const ouvinte = runtime.slice(runtime.indexOf("window.addEventListener('storage',e=>{"), runtime.indexOf("function onHistoryAccountChanged()"));
+    expect(ouvinte).toContain("window.saveLocalUser(u,'outra-aba')");
+    const salvar = runtime.slice(runtime.indexOf("window.saveLocalUser = function(u, origem)"));
+    expect(salvar.slice(0, 900)).toContain("if (origem === 'outra-aba') cpuSaveSessionLocal(id); else cpuSaveSessionChecked(id);");
+    expect(fn("cpuSaveSessionLocal")).toContain("cpuSaveRevalidate()");
+    const check = runtime.slice(runtime.indexOf("async function checkSession()"), runtime.indexOf("function initLocalAuth()"));
+    expect(check).toContain("const req = cpuSaveCheckBegin();");
+    expect(check.match(/if \(!cpuSaveCheckCurrent\(req\)\) return;/g)).toHaveLength(2);
+  });
+});
+
+describe("sair da tela antes de a trava chegar cancela o pedido (P3-062-R4-01)", () => {
+  it("antes de o pedido sair (a conta é conferida na hora): a partida abandonada não pega a trava nem grava", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    a.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'))`);
+    a.run("cpuSaveLeft()"); // o jogador sai antes de qualquer microtarefa
+    a.advance(0);
+    await esperar();
+    expect(G(a)._ended).toBe(true);
+    expect(s.travas.size).toBe(0);
+    expect(salvo(s)).toBeNull();
+    expect(s.gravacoes).toBe(0);
+  });
+
+  it("com a trava pedida e ainda não concedida: nenhum retorno posterior a pega nem grava", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    a.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'))`);
+    a.advance(0);
+    await Promise.resolve(); // o pedido saiu (cpuSaveClaim), a trava ainda não chegou
+    expect(G(a)._claiming).toBe(true);
+    expect(a.run("CPU_SAVE_LOCK.release")).toBeNull();
+    a.run("cpuSaveLeft()");
+    await esperar();
+    expect(G(a)._ended).toBe(true);
+    expect(s.travas.size).toBe(0);
+    expect(salvo(s)).toBeNull();
+    expect(s.gravacoes).toBe(0);
+    expect(a.run("CPU_SAVE_LOCK.release")).toBeNull();
+  });
+
+  it("sem conta confirmada ainda (_claimWait): sair cancela, e a confirmação que chega depois não pega a trava", async () => {
+    const s = loja(); logar(s, 7);
+    s.data[chave(7)] = JSON.stringify({ v: 2, dead: true });
+    const a = pagina(s, { sessao: undefined as any });
+    a.run("CPU_SAVE_SESSION=undefined");
+    await comecar(a);
+    expect(G(a)._claimWait).toBe(true);
+    a.run("cpuSaveLeft()");
+    expect(G(a)._ended).toBe(true);
+    expect(G(a)._claimWait).toBe(false);
+    a.run("cpuSaveSessionChecked('7')");
+    await esperar();
+    expect(s.travas.size).toBe(0);
+    expect(salvo(s)).toEqual({ v: 2, dead: true }); // a gravação velha da conta nem foi tocada
+    expect(s.gravacoes).toBe(0);
+  });
+
+  it("a trava concedida no mesmo instante em que o jogador sai é solta: nada fica preso", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    a.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'))`);
+    a.advance(0);
+    // Deixa a trava chegar mas sai antes de o retorno do pedido rodar: a conta fica livre.
+    for (let i = 0; i < 40 && !a.run("CPU_SAVE_LOCK.release"); i++) await Promise.resolve();
+    a.run("cpuSaveLeft()");
+    await esperar();
+    expect(s.travas.size).toBe(0);
+    expect(a.run("CPU_SAVE_LOCK.release")).toBeNull();
+  });
+
+  it("a partida que sai e uma partida nova na mesma aba: só a nova trava e grava", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    a.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'))`);
+    a.run("cpuSaveLeft()");
+    const velha = G(a)._gid;
+    await comecar(a);
+    expect(G(a)._gid).not.toBe(velha);
+    expect(s.travas.get("truco-cpu-save:7")).toBe(a);
+    expect(salvo(s).gid).toBe(G(a)._gid);
   });
 });

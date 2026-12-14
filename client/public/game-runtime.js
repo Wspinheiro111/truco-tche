@@ -1047,7 +1047,8 @@ function startGame(ch){
   // Pede a trava da conta para esta partida (sem ela nada é gravado; com ela, a gravação velha da conta dá lugar a esta).
   // Depois de quem chamou terminar (P3-062-R3-01): o torneio marca TT_G.tourney logo após startGame, e partida de
   // torneio ou de chave nem pede a trava nem mexe na gravação avulsa da conta.
-  {const G=TT_G;Promise.resolve().then(()=>cpuSaveClaim(G));}
+  // _claiming já vale aqui (P3-062-R4-01): sair da tela antes de o pedido sair também o cancela.
+  {const G=TT_G;G._claiming=true;Promise.resolve().then(()=>cpuSaveClaim(G));}
   document.getElementById('g-ai-lbl').textContent=ch.name;
   document.getElementById('pr-ai-lbl').textContent=ch.name;
   document.getElementById('fz-ai-lbl').textContent=ch.name;
@@ -3188,6 +3189,7 @@ const CPU_SAVE_REPLAY_MAX=300;
 const CPU_SAVE_UNREADABLE={unreadable:true}; // o aparelho não deixou ler (P3-062-R2-01); comparado só por identidade
 let CPU_SAVE_BROKEN=false;   // o aparelho não deixou apagar nem invalidar uma gravação: esta página não grava mais
 let CPU_SAVE_SESSION;        // undefined: sessão ainda não conferida; null: sem sessão; texto: conta confirmada
+let CPU_SAVE_REQ=0,CPU_SAVE_ASKED=null; // número da última conferência da sessão; conta já perguntada ao servidor (P2-062-R4-01)
 let CPU_SAVE_LOADED=false,CPU_SAVE_OFFERED=false;
 const CPU_SAVE_LOCK={owner:null,gid:null,release:null,done:null}; // a trava que esta aba segura
 // Identidade desta aba (fica na gravação: quem gravou).
@@ -3263,11 +3265,15 @@ function cpuSaveAcquire(owner,gid,wanted){
 // espera a confirmação (cpuSaveSessionChecked); com outra conta, não pede. Torneio, chave, online e espectador
 // ficam de fora antes de qualquer trava ou remoção (P3-062-R3-01).
 function cpuSaveClaim(G){
-  if(!G||TT_G!==G||G._ended||!cpuSaveOwnerOk(G._owner)||!cpuSaveMode(G))return;
-  if(CPU_SAVE_SESSION===undefined){G._claimWait=true;return;}
+  if(!G)return;
+  if(TT_G!==G||G._ended||!cpuSaveOwnerOk(G._owner)||!cpuSaveMode(G)){G._claiming=false;return;}
+  if(CPU_SAVE_SESSION===undefined){G._claiming=false;G._claimWait=true;return;}
   G._claimWait=false;
-  if(G._owner!==CPU_SAVE_SESSION)return;
+  if(G._owner!==CPU_SAVE_SESSION){G._claiming=false;return;}
+  // P3-062-R4-01: _claiming vale do pedido até a trava chegar (ou ser recusada); cpuSaveLeft o cancela nesse intervalo.
+  G._claiming=true;
   cpuSaveAcquire(G._owner,G._gid,()=>TT_G===G&&!G._ended&&G.phase!=='game_over'&&G._owner===CPU_SAVE_SESSION&&cpuSaveMode(G)).then(ok=>{
+    G._claiming=false;
     if(!ok)return;
     if(TT_G!==G||G._ended){if(cpuSaveHolds(G))cpuSaveRelease();return;}
     const cur=cpuSaveRead(G._owner);
@@ -3396,12 +3402,16 @@ function cpuSaveHalt(msg){
 // A partida da aba continua só com a conta que a começou (P2-062-R3-02). Sessão ainda sendo conferida: espera.
 // A aba saiu da tela do jogo no meio da partida avulsa: a partida para aqui, sem efeito, e a trava é solta. Só a
 // partida que esta aba segura (torneio, chave e online seguem as próprias regras).
+// P3-062-R4-01: a partida que ainda espera a trava (sessão sendo conferida, _claimWait, ou trava pedida, _claiming)
+// também é abandonada: _ended corta o pedido (wanted() e o retorno da trava olham _ended), então nenhum retorno
+// posterior pega a trava nem grava a partida abandonada.
 function cpuSaveLeft(){
   const G=TT_G;
-  if(!G||!cpuSaveHolds(G)||G._ended||G.phase==='game_over')return;
-  G._ended=true;G._gen=Symbol('saiu');
+  if(!G||G._ended||G.phase==='game_over')return;
+  if(!cpuSaveHolds(G)&&!(cpuSaveMode(G)&&(G._claimWait||G._claiming)))return;
+  G._ended=true;G._gen=Symbol('saiu');G._claimWait=false;G._claiming=false;
   try{stopTimer();}catch(e){}
-  cpuSaveRelease();
+  if(cpuSaveHolds(G))cpuSaveRelease();
 }
 function cpuSaveOwnerStill(G){
   if(!G||typeof G._owner!=='string')return true;
@@ -3524,6 +3534,7 @@ function cpuSaveValidate(rec,now,owner){
 function cpuSaveBusy(){return !!(TT_G&&TT_G.char&&!TT_G._ended&&TT_G.phase!=='game_over');}
 // A conta confirmada pelo servidor (saveLocalUser). Com a página aberta e a conta confirmada, oferece a retomada.
 function cpuSaveSessionChecked(id){
+  CPU_SAVE_REQ++;CPU_SAVE_ASKED=null; // uma confirmação nova vale mais que qualquer resposta ainda a caminho
   CPU_SAVE_SESSION=id!=null&&cpuSaveOwnerOk(String(id))?String(id):null;
   cpuSaveIdentityGuard();
   const G=TT_G;
@@ -3531,13 +3542,36 @@ function cpuSaveSessionChecked(id){
   cpuSaveMaybeOffer();
 }
 // A conta mudou em outra aba (evento do armazenamento, sem resposta do servidor nesta página): não vale como
-// confirmação (P2-062-R3-02). Se não é a conta já confirmada aqui, esta página fica sem conta confirmada.
+// confirmação (P2-062-R3-02). Se não é a conta já confirmada aqui, a conta desta página fica por conferir
+// (undefined) e o servidor é consultado UMA vez (P2-062-R4-01): a resposta chega por saveLocalUser e confirma a
+// sessão; a partida desta conta, nova ou não, segue enquanto isso (o dono é o do aparelho) e não é gravada.
+// Saída em outra aba: sem conta, sem consulta.
 function cpuSaveSessionLocal(id){
   const v=id!=null&&cpuSaveOwnerOk(String(id))?String(id):null;
   if(v!==null&&v===CPU_SAVE_SESSION)return;
-  CPU_SAVE_SESSION=null;
+  if(v!==null&&CPU_SAVE_SESSION===undefined&&CPU_SAVE_ASKED===v)return; // já perguntado para esta conta
+  CPU_SAVE_REQ++; // a resposta de antes da troca não vale mais
+  if(v===null){CPU_SAVE_ASKED=null;CPU_SAVE_SESSION=null;cpuSaveIdentityGuard();return;}
+  CPU_SAVE_SESSION=undefined;CPU_SAVE_ASKED=v;
   cpuSaveIdentityGuard();
+  cpuSaveRevalidate();
 }
+// Pergunta ao servidor quem é a conta da sessão e a confirma por saveLocalUser (como o checkSession da abertura).
+// Cada pergunta tem um número (CPU_SAVE_REQ): se a conta mudou, ou chegou outra confirmação, depois de feita a
+// pergunta, a resposta é descartada. Falha de rede deixa a conta por conferir (a partida não grava); só "sem
+// sessão" (UNAUTHORIZED, 401, ou perfil vazio) faz o aparelho sair da conta.
+async function cpuSaveRevalidate(){
+  const req=++CPU_SAVE_REQ;
+  let perfil=null,sabe=false;
+  try{perfil=await trpcQuery('localAuth.profile');sabe=true;}
+  catch(e){sabe=!!e&&(e.code==='UNAUTHORIZED'||e.httpStatus===401);}
+  if(req!==CPU_SAVE_REQ||!sabe)return false;
+  try{window.saveLocalUser(perfil&&perfil.id!=null?perfil:null);}catch(e){console.error('[Partida salva]',e);return false;}
+  return true;
+}
+// O pedido da abertura (checkSession) usa o mesmo número: resposta antiga, de antes de uma troca de conta, é descartada.
+function cpuSaveCheckBegin(){return ++CPU_SAVE_REQ;}
+function cpuSaveCheckCurrent(req){return req===CPU_SAVE_REQ;}
 // Oferece a retomada uma vez por página: depois de abrir, com a conta confirmada e sem partida em andamento.
 function cpuSaveMaybeOffer(){
   if(!CPU_SAVE_LOADED||CPU_SAVE_OFFERED||typeof CPU_SAVE_SESSION!=='string')return;
@@ -7837,8 +7871,11 @@ async function renderOnlineHistory() {
 
   // ─── Check session on load ───
   async function checkSession() {
+    // Partida salva (P2-062-R4-01): resposta de antes de uma troca de conta ou de outra confirmação é descartada.
+    const req = cpuSaveCheckBegin();
     try {
       const profile = await trpcQuery('localAuth.profile');
+      if (!cpuSaveCheckCurrent(req)) return;
       if (profile && profile.id) {
         saveLocalUser(profile);
         updateLoggedScreen();
@@ -7857,6 +7894,7 @@ async function renderOnlineHistory() {
         }
       }
     } catch (e) {
+      if (!cpuSaveCheckCurrent(req)) return;
       // Not logged in — show register CTA
       saveLocalUser(null);
     }

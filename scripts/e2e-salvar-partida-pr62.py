@@ -1,4 +1,4 @@
-"""PR #62, rodadas 2 a 4: salvar e retomar a partida avulsa contra a máquina, num navegador de verdade.
+"""PR #62, rodadas 2 a 5: salvar e retomar a partida avulsa contra a máquina, num navegador de verdade.
 
 Serve o runtime de dist/public/game-runtime.js (ou E2E_RUNTIME) por cima do servidor em BASE_URL e roda:
   S1  vez da máquina: joga, recarrega, aceita, a partida volta igual e a máquina age
@@ -17,11 +17,15 @@ Serve o runtime de dist/public/game-runtime.js (ou E2E_RUNTIME) por cima do serv
   S18 (rodada 4) a conta muda em outra aba: a partida da conta anterior para na hora, sem pontuar, e fica salva para ela
   S19 (rodada 4) sair da tela do jogo (show de outra tela) no meio da partida solta a trava: outra aba retoma
   S20 (rodada 4) torneio começado com uma partida avulsa salva: não pega a trava nem apaga a avulsa; outra aba a retoma
+  S21 (rodada 5) a conta muda em outra aba: esta aba pergunta ao servidor UMA vez; com a resposta presa, a partida nova da
+      conta nova joga sem parar e sem gravar; solta a resposta, a conta é confirmada, a trava vem e a partida grava
+  S22 (rodada 5) sair da tela do jogo antes de a trava chegar (microtarefa ou sessão ainda presa): nenhuma trava, nenhuma gravação
 
 Uso:
   python3 scripts/e2e-salvar-partida-pr62.py                 # corrigido: tudo tem de passar
   python3 scripts/e2e-salvar-partida-pr62.py --neg pedido    # controle negativo: S3 e S4 têm de falhar
-  (--neg conta | abas | sessao | validacao | regras | replay | torneio | fim | invalidar | identidade | dona | sair | florenvido)
+  (--neg conta | abas | sessao | validacao | regras | replay | torneio | fim | invalidar | identidade | dona | sair | florenvido
+   | revalida | saidapendente)
 Variáveis: BASE_URL (padrão http://127.0.0.1:3100), E2E_RUNTIME, E2E_BROWSER (chromium|firefox|webkit),
 CHROMIUM_PATH (Chromium já instalado; vazio usa o do Playwright).
 """
@@ -77,6 +81,10 @@ MUTACOES = {
     # P2-062-R3-03: Flor e Envido incoerentes com as cartas aceitos.
     "florenvido": ([("  if(sung.some(p=>!hFlor[p]))return null;\n", ""),
                     ("  if(S.envWinner!==null&&!(S.envChain.length>0&&S.envRes&&S.envWinner===envGanha))return null;\n", "")], {"S9"}),
+    # P2-062-R4-01: a troca de conta em outra aba não pergunta ao servidor (a sessão fica sem confirmação).
+    "revalida": ([("  cpuSaveIdentityGuard();\n  cpuSaveRevalidate();\n}", "  cpuSaveIdentityGuard();\n}")], {"S21"}),
+    # P3-062-R4-01: sair da tela só cancela quem já segura a trava (o pedido pendente pega a trava depois).
+    "saidapendente": ([("  if(!cpuSaveHolds(G)&&!(cpuSaveMode(G)&&(G._claimWait||G._claiming)))return;", "  if(!cpuSaveHolds(G))return;")], {"S22"}),
 }
 NEG = sys.argv[sys.argv.index("--neg") + 1] if "--neg" in sys.argv else None
 if NEG and NEG not in MUTACOES:
@@ -146,6 +154,7 @@ class Mesa:
         # "401" responde sessão expirada.
         self.sessao = "ok"
         self.retidas = []
+        self.consultas = 0  # pedidos de localAuth.profile que chegaram ao servidor (de todas as abas)
 
     def _responde(self, r):
         url = r.request.url
@@ -162,6 +171,8 @@ class Mesa:
         r.fulfill(status=200, content_type="application/json", body=json.dumps(body))
 
     def _trpc(self, r):
+        if "localAuth.profile" in r.request.url:
+            self.consultas += 1
         if self.sessao == "segura" and "localAuth.profile" in r.request.url:
             self.retidas.append(r)  # o servidor ainda não respondeu
             return
@@ -740,6 +751,8 @@ def s18_conta_muda_em_outra_aba(p):
     g = salvo(a)
     placar = estado(a)["score"]
     b = m.aba()
+    m.usuario = {"id": 2, "name": "Bia"}  # a Bia entrou em B: a sessão do navegador (cookie) é dela para todas as abas
+    m.sessao = "segura"  # o servidor ainda não respondeu a A: só o aviso de outra aba (storage) chegou
     b.evaluate("localStorage.setItem('truco_local_user', JSON.stringify({id:2,name:'Bia'}))")
     a.bring_to_front()
     st = espera(lambda: (lambda x: x if x and x["ended"] else None)(estado(a)), 4)
@@ -747,11 +760,12 @@ def s18_conta_muda_em_outra_aba(p):
     check("S18a", "a aba A para a partida da Ana na hora, sem pontuar", bool(st) and st["score"] == placar, st)
     check("S18b", "e avisa que a conta mudou", "A conta mudou" in toast, toast)
     check("S18c", "a aba A não confirma a Bia como sessão (o aviso de outra aba não vale como servidor)",
-          a.evaluate("CPU_SAVE_SESSION") is None)
+          a.evaluate("CPU_SAVE_SESSION===undefined"))
     check("S18d", "a trava da conta foi solta", a.evaluate("CPU_SAVE_LOCK.release===null"))
     check("S18e", "a gravação da Ana fica", (salvo(a, 1) or {}).get("gid") == g["gid"] and salvo(a, 2) is None)
     pausa(2.0)
     check("S18f", "nada mais acontece na aba A (a máquina não joga)", estado(a)["score"] == placar and estado(a)["ended"])
+    m.solta_sessao()
     # A Ana volta (na aba B) e retoma de onde parou.
     b.evaluate("localStorage.setItem('truco_local_user', JSON.stringify({id:1,name:'Ana'}))")
     m.usuario = {"id": 1, "name": "Ana"}
@@ -804,12 +818,86 @@ def s20_torneio_com_avulsa(p):
     m.fecha()
 
 
+def s21_revalida_sessao(p):
+    """Rodada 5 (P2-062-R4-01): o aviso de outra aba pede a confirmação ao servidor, uma vez, e a partida nova da
+    conta nova joga sem parar enquanto a resposta não chega."""
+    m = Mesa(p)
+    a = m.aba()
+    b = m.aba()
+    antes = m.consultas
+    m.usuario = {"id": 2, "name": "Bia"}
+    m.sessao = "segura"
+    b.evaluate("localStorage.setItem('truco_local_user', JSON.stringify({id:2,name:'Bia'}))")
+    a.bring_to_front()
+    check("S21a", "a aba A pergunta ao servidor sozinha, depois do aviso de outra aba",
+          bool(espera(lambda: len(m.retidas) == 1, 5)), len(m.retidas))
+    check("S21b", "e a conta fica por conferir (o aviso não vale como confirmação)",
+          a.evaluate("CPU_SAVE_SESSION===undefined") and a.evaluate("CPU_SAVE_LOCK.release===null"))
+    # A Bia começa uma partida nesta aba enquanto a resposta do servidor não chegou.
+    comeca(a)
+    ok = espera(lambda: (lambda st: st and st["phase"] == "playing" and not st["pend"] and st["turn"] == "hu"
+                         and len(st["table"]) in (0, 1))(estado(a)) or (responde_maquina(a) and None), 12)
+    st = estado(a)
+    check("S21c", "partida da Bia começa na aba A com a conta por conferir", bool(st) and st["owner"] == "2", st)
+    if ok and st:
+        a.evaluate("humanPlay(0)")
+        pausa(1.5)
+        depois = estado(a)
+        toast = a.evaluate("document.getElementById('toast').textContent||''")
+        check("S21d", "a primeira decisão não interrompe a partida (nem avisa que a conta mudou)",
+              bool(depois) and not depois["ended"] and len(depois["pHand"]) == len(st["pHand"]) - 1 and "A conta mudou" not in toast,
+              {"depois": depois, "toast": toast})
+    check("S21e", "enquanto o servidor não responde, nada é gravado nem travado",
+          salvo(a, 2) is None and a.evaluate("CPU_SAVE_LOCK.release===null"))
+    m.solta_sessao()
+    check("S21f", "o servidor responde: a conta da Bia é confirmada", bool(espera(lambda: a.evaluate("CPU_SAVE_SESSION")=="2", 5)))
+    espera(lambda: a.evaluate("CPU_SAVE_LOCK.release!==null"), 5)
+    check("S21g", "a trava vem e a partida da Bia passa a ser gravada",
+          a.evaluate("CPU_SAVE_LOCK.release!==null") and bool(espera(lambda: gravacao_em_dia(a), 8)))
+    check("S21h", "uma pergunta só ao servidor por troca de conta (jogar não consulta)", m.consultas - antes == 1, m.consultas - antes)
+    check("S21z", "sem erros de script", not a.e2e["erros"] and not b.e2e["erros"], a.e2e["erros"] + b.e2e["erros"])
+    m.fecha()
+
+
+def s22_sair_antes_da_trava(p):
+    """Rodada 5 (P3-062-R4-01): sair da tela do jogo antes de a trava chegar cancela o pedido."""
+    m = Mesa(p)
+    a = m.aba()
+    # (1) Conta já confirmada: a partida começa e a tela é deixada na mesma tarefa, antes do pedido da trava.
+    a.evaluate("() => { show('game'); startGame(CHARS[0]); show('home'); }")
+    pausa(1.5)
+    check("S22a", "sair antes de o pedido da trava sair: a partida parou", bool(estado(a)) and estado(a)["ended"])
+    check("S22b", "nenhuma trava: nem desta página nem do navegador",
+          a.evaluate("CPU_SAVE_LOCK.release===null") and a.evaluate("navigator.locks.query().then(q=>q.held.length)") == 0)
+    check("S22c", "nada foi gravado da partida abandonada", salvo(a, 1) is None)
+    # (2) Sessão ainda sendo conferida: a partida espera a conta; sai; a confirmação chega depois.
+    m.sessao = "segura"
+    a.reload(wait_until="load")
+    pronto(a, sessao=False)
+    comeca(a)
+    pausa(0.5)
+    check("S22d", "com a sessão presa, a partida espera a conta e não pega a trava", a.evaluate("CPU_SAVE_LOCK.release===null"))
+    a.evaluate("show('home')")
+    pausa(0.4)
+    m.solta_sessao()
+    pausa(1.5)
+    check("S22e", "a confirmação chega depois de sair: não pega a trava nem grava",
+          a.evaluate("CPU_SAVE_LOCK.release===null") and a.evaluate("navigator.locks.query().then(q=>q.held.length)") == 0
+          and salvo(a, 1) is None and bool(estado(a)) and estado(a)["ended"])
+    # (3) Uma partida nova na mesma aba, depois, trava e grava normalmente.
+    ok = ate_sua_vez(a, True)
+    check("S22f", "uma partida nova depois disso trava e grava normalmente", ok and a.evaluate("CPU_SAVE_LOCK.release!==null"))
+    check("S22z", "sem erros de script", not a.e2e["erros"], a.e2e["erros"])
+    m.fecha()
+
+
 CENARIOS = [("S1", s1_vez_da_maquina), ("S2", s2_sua_vez), ("S3", s3_truco_pendente), ("S4", s4_apuracao),
             ("S5", s5_conta), ("S6", s6_duas_abas), ("S7", s7_recusa), ("S8", s8_vencida), ("S9", s9_adulterada),
             ("S10", s10_torneio), ("S11", s11_fim), ("S12", s12_nova), ("S13", s13_retomadas_simultaneas),
             ("S14", s14_outra_conta_no_aparelho), ("S15", s15_sessao), ("S16", s16_replay_texto),
             ("S17", s17_aparelho_nao_deixa), ("S18", s18_conta_muda_em_outra_aba), ("S19", s19_sair_do_jogo),
-            ("S20", s20_torneio_com_avulsa)]
+            ("S20", s20_torneio_com_avulsa),
+            ("S21", s21_revalida_sessao), ("S22", s22_sair_antes_da_trava)]
 SO = [x for x in os.environ.get("E2E_SO", "").split(",") if x]  # rodar só alguns cenários (depuração)
 if SO:
     CENARIOS = [c for c in CENARIOS if c[0] in SO]

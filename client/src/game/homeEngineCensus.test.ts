@@ -868,7 +868,7 @@ describe("última partida", () => {
         // mesma mão e a mesma geração (`_gen`). O apelido local `G` só é lido para `G.handNo` e `G._gen`; nada grava por ele (o texto
         // inteiro da função é conferido no teste dos temporizadores).
         ["const G=TT_G,hand=G.handNo,gen=G._gen;", 1],
-        ["if(TT_G!==G||", 2], // e (PR #62, rodada 4) cpuSaveClaim: a trava chegou, mas o jogo já é outro ou parou (solta)
+        ["if(TT_G!==G||", 3], // e (PR #62) cpuSaveClaim, duas vezes: o jogo ainda é o que pediu a trava? (rodada 5: antes de pedir e quando a trava chega, que solta)
         // Partida salva (PR #62, rodada 2). Os apelidos `G` só leem (a gravação escreve um retrato com lista fechada de campos,
         // cpuSaveSnapshot); a geração confere a partida e a decisão; a aba que perdeu a partida para; e a retomada troca o jogo
         // inteiro por um estado NOVO montado e conferido por cpuSaveValidate (placar inteiro de 0 a meta−1, cartas do baralho).
@@ -883,7 +883,7 @@ describe("última partida", () => {
         // Rodada 3 (P2-062-R2-01): a partida nova pede a trava da conta; a trava só serve se o jogo ainda for o mesmo.
         // O aviso do navegador entre abas (evento storage) saiu: a exclusão é a trava, não o aviso.
         // Rodada 4: startGame guarda o jogo em `const G=TT_G;` (acima) e pede a trava numa microtarefa.
-        ["if(!G||TT_G!==G||", 1], // cpuSaveClaim: o jogo ainda é o que pediu a trava?
+        // cpuSaveClaim (rodada 5): `if(!G)return;` e depois `if(TT_G!==G||...)` (contado acima); só lê.
         ["()=>TT_G===G&&!G._ended&&", 1], // cpuSaveClaim: ainda é para ficar com a trava?
         // saveMatchToServer (rodada 4, P2-062-R3-02): o resultado só vai para a conta dona da partida. Só lê.
         ["if(TT_G&&typeof TT_G._owner==='string'&&String(localUser.id)!==TT_G._owner)return;", 1],
@@ -1289,9 +1289,12 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // `cpuSaveHolds(G)` também em cpuSaveClaim (solta a trava que chegou tarde) e em cpuSaveLeft; `cpuSaveOwnerStill(G)` em
     // cpuSaveIdentityGuard; as comparações e negações desses (`G && ...`, `!G`, `G._owner === ...`) e as leituras dos campos.
     // Todos só leem: o único que muda o jogo é cpuSaveHalt/cpuSaveLeft, que marcam `_ended` e `_gen` (parar sem efeito).
+    // Rodada 5 (P3-062-R4-01): +10 `.prop` (as marcas `_claiming` e `_claimWait`: startGame 1, cpuSaveClaim 5, cpuSaveLeft 4),
+    // +1 `cpuSaveHolds(G)` e +1 `cpuSaveMode(G)` em cpuSaveLeft (a partida que ainda espera a trava também é abandonada).
+    // Nenhuma delas toca o placar, as cartas ou os pontos.
     expect(savedContexts.G).toEqual({
-      ".prop": 116, BinaryExpression: 12, Parameter: 8, PrefixUnaryExpression: 5, PropertyAssignment: 2, SpreadAssignment: 1, VariableDeclaration: 9,
-      "argumento de cpuSaveClaim": 2, "argumento de cpuSaveEligible": 1, "argumento de cpuSaveHolds": 4, "argumento de cpuSaveMode": 3,
+      ".prop": 126, BinaryExpression: 12, Parameter: 8, PrefixUnaryExpression: 5, PropertyAssignment: 2, SpreadAssignment: 1, VariableDeclaration: 9,
+      "argumento de cpuSaveClaim": 2, "argumento de cpuSaveEligible": 1, "argumento de cpuSaveHolds": 5, "argumento de cpuSaveMode": 4,
       "argumento de cpuSaveOwnerStill": 1, "argumento de cpuSaveSnapshot": 1, "argumento de cpuSaveStable": 1,
       "argumento de cpuSaveWrite": 1, "nome de propriedade": 5,
     });
