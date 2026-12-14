@@ -135,7 +135,12 @@ describe.skipIf(!mysqlTestUrl)("meta da partida sobrevive à atualização (MySQ
     const { code, by } = await createOneVsOne();
     const base = await stored(code);
     // Estado como a versão anterior o gravava: meta 12, Falta pendente com 8 a 7 (vale 4, fecha a partida aos 12).
-    const oldGame = engine.callEnvido({ ...base, target: 12, score: { p1: 8, p2: 7 } } as engine.GameState, base.turn, "falta_envido");
+    // Sem Flor nas mãos, para o Envido ser válido independentemente da distribuição aleatória.
+    const oldGame = engine.callEnvido(
+      { ...base, target: 12, score: { p1: 8, p2: 8 }, hasFlor: { p1: false, p2: false } } as engine.GameState,
+      base.turn,
+      "falta_envido",
+    );
     await persistAsOldVersion(code, { ...oldGame, target: 12 } as unknown as Record<string, any>);
     expect((await stored(code)).target).toBe(12);
 
@@ -153,8 +158,12 @@ describe.skipIf(!mysqlTestUrl)("meta da partida sobrevive à atualização (MySQ
 
     const after = await stored(code);
     expect(after.target).toBe(12);
+    // Com 8 a 8, a Falta vale 4 para quem ganha o envido, que chega aos 12; o outro lado fica em 8.
+    const winner = after.winner as "p1" | "p2";
+    const other = winner === "p1" ? "p2" : "p1";
+    expect(["p1", "p2"]).toContain(winner);
     expect(after.phase).toBe("game_over");
-    expect(after.score).toEqual({ p1: 12, p2: 7 });
+    expect(after.score).toEqual({ [winner]: 12, [other]: 8 });
   });
 
   it("partida antiga de 12 restaurada: uma nova mão, distribuída a partir do banco, mantém a meta 12", async () => {
