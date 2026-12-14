@@ -2797,3 +2797,15 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #marcador-scr .mc-cta-gold{background:linear-gradient(180deg,#f6c94a,#d4a018);color:#2a1a0c}
 /* Lobby: mesas abertas e partidas ao vivo usam all:unset; o foco do teclado precisa aparecer (P3-063). */
 .open-table:focus-visible,.live-table:focus-visible,.sp-back:focus-visible{outline:2px solid #f5d77c!important;outline-offset:2px!important}
+
+/* ══ Organizar a mão: trocar as cartas de lugar (só na tela; não muda regra nem jogada) ══ */
+.hand-org-btn{
+  margin-left:.5rem;padding:.28rem .7rem;min-height:32px;border-radius:999px;cursor:pointer;
+  border:1.5px solid rgba(242,185,56,.7);background:rgba(20,12,6,.7);color:#f6d780;
+  font:700 .72rem/1 system-ui,sans-serif;letter-spacing:.02em;
+}
+.hand-org-btn[hidden]{display:none}
+.hand-org-btn[aria-pressed="true"]{background:#f2b938;color:#2a1a08;border-color:#f2b938}
+.hand-org-btn:focus-visible{outline:3px solid #fff;outline-offset:2px}
+#p-hand .hc.org,#og-my-hand .hc.org{cursor:pointer;outline:2px dashed rgba(246,215,128,.85);outline-offset:3px}
+#p-hand .hc.org-sel,#og-my-hand .hc.org-sel{animation:none;outline:3px solid #f2b938;transform:translateY(-8px) scale(1.04);z-index:12;box-shadow:0 0 0 3px rgba(242,185,56,.5),0 14px 26px rgba(0,0,0,.55)}

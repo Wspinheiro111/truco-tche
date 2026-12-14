@@ -1938,21 +1938,93 @@ function bindPlayableCard(el, playable, onPlay){
     onPlay();
   };
 }
+// Organizar a mão: só muda a ordem em que as TUAS cartas aparecem na tela (nunca a regra nem o que vai ao servidor).
+// Liga pelo botão "Organizar"; toque em duas cartas para trocar de lugar. Sai sozinho quando uma carta é jogada.
+// Uma organização para a mesa contra a máquina e outra para a mesa online (tamanhos de mão independentes).
+let HAND_ORG={on:false,sel:null,order:[],size:0};
+let HAND_ORG_ON={on:false,sel:null,order:[],size:0};
+// Ordem de exibição das cartas online: a escolha do jogador, com cartas novas no fim e sumidas fora.
+function handOrgSorted(cards,org){
+  const ids=cards.map(c=>c.id);
+  if(org.size!==ids.length){org.on=false;org.sel=null;if(ids.length>org.size)org.order=[];}
+  org.size=ids.length;
+  const kept=org.order.filter(id=>ids.includes(id));
+  ids.forEach(id=>{if(!kept.includes(id))kept.push(id);});
+  org.order=kept;
+  return kept.map(id=>cards.find(c=>c.id===id));
+}
+function handOrgSwap(list,idA,idB){
+  const a=list.findIndex(c=>c.id===idA),b=list.findIndex(c=>c.id===idB);
+  if(a<0||b<0)return false;
+  const t=list[a];list[a]=list[b];list[b]=t;
+  return true;
+}
+// Botão ao lado da dica da mão; criado uma vez por tela.
+function handOrgEnsureButton(hintId,onToggle,org){
+  const hint=document.getElementById(hintId);if(!hint)return null;
+  let btn=hint.parentNode.querySelector('.hand-org-btn');
+  if(!btn){
+    btn=document.createElement('button');btn.type='button';btn.className='hand-org-btn';
+    btn.onclick=onToggle;
+    hint.parentNode.appendChild(btn);
+  }
+  btn.textContent=org.on?'Pronto':'↔ Organizar';
+  btn.setAttribute('aria-pressed',org.on?'true':'false');
+  btn.setAttribute('aria-label',org.on?'Terminar de organizar as cartas':'Organizar as cartas da mão: trocar de lugar');
+  btn.hidden=false;
+  return btn;
+}
+function handOrgOfflineToggle(){
+  HAND_ORG.on=!HAND_ORG.on;HAND_ORG.sel=null;
+  renderHand();
+}
+function handOrgOfflinePick(card){
+  if(HAND_ORG.sel===null||HAND_ORG.sel===card.id){HAND_ORG.sel=HAND_ORG.sel===card.id?null:card.id;}
+  else{handOrgSwap(TT_G.pHand,HAND_ORG.sel,card.id);HAND_ORG.sel=null;}
+  renderHand();
+}
+function handOrgOnlineToggle(){
+  HAND_ORG_ON.on=!HAND_ORG_ON.on;HAND_ORG_ON.sel=null;
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+  if(typeof sioGameState!=='undefined'&&sioGameState)renderOnlineGame(sioGameState);
+}
+function handOrgOnlinePick(card){
+  if(HAND_ORG_ON.sel===null||HAND_ORG_ON.sel===card.id){HAND_ORG_ON.sel=HAND_ORG_ON.sel===card.id?null:card.id;}
+  else{
+    const list=HAND_ORG_ON.order.map(id=>({id}));
+    if(handOrgSwap(list,HAND_ORG_ON.sel,card.id))HAND_ORG_ON.order=list.map(c=>c.id);
+    HAND_ORG_ON.sel=null;
+  }
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+  if(typeof sioGameState!=='undefined'&&sioGameState)renderOnlineGame(sioGameState);
+}
+function handOrgMark(d,card,org){
+  d.classList.add('org');
+  if(org.sel===card.id)d.classList.add('org-sel');
+  d.setAttribute('aria-label',`${d.getAttribute('aria-label')} — organizando: ${org.sel===card.id?'escolhida, toque em outra para trocar':'toque para escolher'}`);
+}
 function renderHand(){
   const hand=document.getElementById('p-hand');hand.innerHTML='';
   const can=TT_G.phase==='playing'&&TT_G.turn==='hu';
+  if(HAND_ORG.size!==TT_G.pHand.length){HAND_ORG.on=false;HAND_ORG.sel=null;HAND_ORG.size=TT_G.pHand.length;}
+  const org=HAND_ORG.on&&TT_G.pHand.length>1;
   TT_G.pHand.forEach((card,idx)=>{
     const d=document.createElement('div');
-    d.className='hc'+(can?'':' dis')+(isMan(card.rank,card.suit)?' man':'');
+    d.className='hc'+(can||org?'':' dis')+(isMan(card.rank,card.suit)?' man':'');
     const valTxt=CFG&&CFG.showVals?` · valor de truco: ${card.tv}`:'';
     d.title=`${card.rank} de ${card.suit}${valTxt}`;
     d.setAttribute('aria-label',`${card.rank} de ${card.suit}${isMan(card.rank,card.suit)?' (manilha)':''}${valTxt}`);
     renderReadableCard(d, card);
-    bindPlayableCard(d, can, ()=>humanPlay(idx));
+    if(org){handOrgMark(d,card,HAND_ORG);bindPlayableCard(d,true,()=>handOrgOfflinePick(card));}
+    else bindPlayableCard(d, can, ()=>humanPlay(idx));
     hand.appendChild(d);
   });
   typeof fxDealApply==='function'&&fxDealApply('me');
-  document.getElementById('hhint').textContent=can?'Toque para jogar':'';
+  document.getElementById('hhint').textContent=org?(HAND_ORG.sel?'Toque em outra carta para trocar':'Toque numa carta para escolher'):can?'Toque para jogar':'';
+  const ob=handOrgEnsureButton('hhint',handOrgOfflineToggle,HAND_ORG);
+  if(ob)ob.hidden=TT_G.pHand.length<2;
 }
 // Botão da barra de jogadas: nome em cima e o que vale embaixo.
 function sideBtn(cls,onclick,title,sub){
@@ -10747,18 +10819,26 @@ function renderOnlineGame(state) {
   // ── My hand (using card images like AI game) ──
   const handEl = document.getElementById('og-my-hand');
   // Preserve os alvos de toque quando o servidor repete a mesma mão e vez.
-  const handKey = JSON.stringify([isMyTurn, (state.myHand || []).map(card => card.id)]);
+  // Ordem na tela: a que o jogador escolheu em "Organizar" (só visual; o servidor continua recebendo o id da carta).
+  const shownHand = state.myHand ? handOrgSorted(state.myHand, HAND_ORG_ON) : null;
+  const orgOn = HAND_ORG_ON.on && !!shownHand && shownHand.length > 1;
+  const handKey = JSON.stringify([isMyTurn, orgOn, orgOn ? HAND_ORG_ON.sel : null, (shownHand || []).map(card => card.id)]);
+  const orgBtn = handOrgEnsureButton('og-hhint', handOrgOnlineToggle, HAND_ORG_ON);
+  if (orgBtn) orgBtn.hidden = !shownHand || shownHand.length < 2;
+  const orgHint = document.getElementById('og-hhint');
+  if (orgHint) orgHint.textContent = orgOn ? (HAND_ORG_ON.sel ? 'Toque em outra carta para trocar' : 'Toque numa carta para escolher') : '';
   if (handEl.dataset.handKey !== handKey) {
     handEl.dataset.handKey = handKey;
     handEl.innerHTML = '';
-    if (state.myHand) {
-      state.myHand.forEach(card => {
+    if (shownHand) {
+      shownHand.forEach(card => {
         const d = document.createElement('div');
         const isManilha = typeof isMan === 'function' ? isMan(card.rank, card.suit) : false;
-        d.className = 'hc' + (isMyTurn ? '' : ' dis') + (isManilha ? ' man' : '');
+        d.className = 'hc' + (isMyTurn || orgOn ? '' : ' dis') + (isManilha ? ' man' : '');
         d.title = card.rank + ' de ' + card.suit;
         d.setAttribute('aria-label', card.rank + ' de ' + card.suit + (isManilha ? ' (manilha)' : ''));
         renderReadableCard(d, card);
+        if (orgOn) { handOrgMark(d, card, HAND_ORG_ON); bindPlayableCard(d, true, () => handOrgOnlinePick(card)); handEl.appendChild(d); return; }
         bindPlayableCard(d, isMyTurn, () => {
             // Lock UI: disable all cards until server ACK
             const allCards = handEl.querySelectorAll('.hc');
