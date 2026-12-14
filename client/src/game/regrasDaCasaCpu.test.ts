@@ -25,7 +25,7 @@ const NAMES = [
   "cpuFaltaEnvidoValue", "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
   "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "canHumanOpenFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
-  "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
+  "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
   "cpuFullHand", "cpuProofCards", "cpuShowdownEntry", "cpuCardName", "cpuShowdownReveal", "humanFold", "machineFoldPoints",
   // P3-51-02: a limpeza do painel dos pontos do Envido e a partida nova (startGame), que a chama.
@@ -78,7 +78,7 @@ function game(over: Record<string, unknown> = {}): Game {
     setPh: noop, startTimer: noop, stopTimer: noop, aiTurn: noop, deal: noop, bubbleSay: noop, slang: () => "",
     aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t, closeModal: (id: string) => { g.closed.push(String(id)); },
     openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n, showCoachTip: noop,
-    endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200,
+    endGame: (w: string) => { g.ended = w; }, confirm: () => true, playMachineFoldReveal: () => 1200, fxDealCancel: noop,
     setTimeout: (f: () => void, ms?: number) => { timers.push(f); g.delays.push(Number(ms)); return 0; },
     // Para startGame (partida nova): conta local no aparelho, onboarding feito; a distribuição (deal) não roda.
     window: {}, TARGET_1v1: 12, clearGameSave: noop, laShowScreen: noop, show: noop, charAvatarHTML: () => "",

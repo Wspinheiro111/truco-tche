@@ -192,6 +192,7 @@ def machine(browser):
     check("B1: mão da máquina, vez dela", start["mano"] == "ai" and start["turn"] == "ai", start)
     bar_now = side()
     check("B1: na vez da máquina a barra oferece só 'Correr perde 2'", bar_now == ["Correr perde 2"], bar_now)
+    check("B1: a distribuição ainda corre (a barra apareceu durante ela)", page.evaluate("() => dealing()") is True)
     page.screenshot(path=os.path.join(SHOTS, "pr58-maquina-pe-fora-da-vez.png"))
     page.locator("#sbtns .sb-fold").click()
     page.wait_for_function(f"() => TT_G.score.ai === {start['score']['ai'] + 2}", timeout=TIMEOUT)

@@ -1131,9 +1131,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
     // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
+    // Defeito B1 (correr na distribuição): +1 Identifier, `guardedTimeout(renderSideBtns, dealMs + 30)` em deal(): refaz a barra ao fim da distribuição;
+    // recebe função, não texto, e não toca no jogo (TT_G).
     // PR #62: -2 Identifier (os `setTimeout(saveGameState, …)` de deal e humanPlay saíram) e +1 ArrowFunction (a gravação agendada de
-    // cpuSaveSchedule, presa à partida e à decisão); recebe função, não texto. Somado ao que veio da main (68 e 47).
-    expect(timerKinds).toEqual({ ArrowFunction: 69, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 45 });
+    // cpuSaveSchedule, presa à partida e à decisão); recebe função, não texto. Somado ao que veio da main (68 e 48).
+    expect(timerKinds).toEqual({ ArrowFunction: 69, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 46 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
@@ -1147,7 +1149,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
       "bird", "checkAchievements", "checkAdminAccess", "deal", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
-      "refreshHomeActiveRooms", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
+      "refreshHomeActiveRooms", "renderSideBtns", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
     ]); // PR #62: "saveGameState" saiu desta lista (a gravação agendada passa por cpuSaveSchedule, uma função com a trava da geração)
     // Os únicos textos do jogo que citam o fim da partida, o histórico ou o jogo salvo: mensagens de erro e as chaves do
     // armazenamento. Um botão com `onclick="endGame('ai')"` dentro de um texto de modelo apareceria aqui.
@@ -1506,6 +1508,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       // escondido pela conta achatada): o botão de regras de checkAdminAccess chama `loadRulesTestReport()`, que só existe para ele
       // como `window.loadRulesTestReport` (gravado duas vezes, ver abaixo)
       "loadRulesTestReport",
+      // definido fora do runtime, por marcador.ts (window.openMarcador): login e cadastro o chamam quando o destino pendente é o marcador
+      "openMarcador",
       // restos antigos, sem declaração e sem quem os execute hoje (definidos fora deste arquivo ou nunca)
       "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
     ].sort());
@@ -1694,6 +1698,7 @@ describe("o resto do cliente e o que ele serve ao navegador: portas que mexeriam
       "client/src/components/ui/sidebar.tsx": 1,
       "client/src/contexts/ThemeContext.tsx": 2,
       "client/src/game/cards.ts": 1,
+      "client/src/game/marcador.ts": 10, // marcador de pontos das cartas reais: só o placar (banco IndexedDB truco_marcador, transação readwrite; sem ele, a chave truco_marcador_v1 do localStorage, que também traz o placar das versões anteriores) e o pedido pendente do login (truco_marcador_pendente, sessionStorage); não toca no jogo
       "client/src/game/homeLive.ts": 1, // o único `window.localStorage.getItem(key)` da Home: só lê
       "client/src/pwa/installPrompt.ts": 1, // só a chave truco_pwa_install_snooze_until (convite de instalar fechado)
     });
