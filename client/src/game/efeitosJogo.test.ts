@@ -14,25 +14,66 @@ function slice(from: string, to: string) {
   return runtime.slice(a, b);
 }
 
-const FX_SOURCE = slice("const FX_FLOR_VERSES", "let fxOnlineDealt=null;");
+const FX_SOURCE = slice("const FX_FLOR_VERSES", "// AI speed multiplier");
+const ENGINE_SOURCE = slice("function makeSfxEngine(", "const SFX = window.SFX");
 
-function world(cfg: Record<string, unknown>, reduce = false) {
-  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], notices: [] as { cls: string; text: string; role: string | null }[] };
-  const body = { appendChild: (el: { cls: string; text: string; role: string | null }) => { log.notices.push(el); } };
-  const sfx = new Proxy({}, { get: (_t, name: string) => () => { log.sounds.push(name); } });
+// Relógio simulado: setTimeout e Date.now são do teste, então o ritmo da distribuição é medido sem esperar.
+function makeClock() {
+  let now = 1_000_000;
+  let next = 1;
+  const pending = new Map<number, { at: number; fn: () => void }>();
+  return {
+    now: () => now,
+    pending: () => pending.size,
+    setTimeout: (fn: () => void, ms = 0) => { const id = next++; pending.set(id, { at: now + Math.max(0, ms), fn }); return id; },
+    clearTimeout: (id: number) => { pending.delete(id); },
+    advance(ms: number) {
+      const target = now + ms;
+      for (;;) {
+        let best: [number, { at: number; fn: () => void }] | null = null;
+        for (const entry of pending) if (entry[1].at <= target && (!best || entry[1].at < best[1].at || (entry[1].at === best[1].at && entry[0] < best[0]))) best = entry;
+        if (!best) break;
+        pending.delete(best[0]);
+        now = Math.max(now, best[1].at);
+        best[1].fn();
+      }
+      now = target;
+    },
+  };
+}
+
+type FakeEl = { cls: string; text: string; role: string | null; style: { visibility: string }; removed: boolean };
+function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE, rnd: () => number = () => 0) {
+  const clock = makeClock();
+  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], cancels: 0, hushes: 0, notices: [] as FakeEl[] };
+  const live: Record<string, FakeEl> = {};
+  const body = { appendChild: (el: FakeEl) => { log.notices.push(el); live[(el as any).id] = el; } };
+  const sfx = new Proxy({}, { get: (_t, name: string) => name === "hush" ? () => { log.hushes++; } : () => { log.sounds.push(name); } });
+  // Duas mãos de três cartas (id da mão do jogador e do adversário) e as telas, para a distribuição.
+  const makeBox = () => ({ children: [0, 1, 2].map(() => ({ style: { visibility: "" } })) });
+  const boxes: Record<string, { children: { style: { visibility: string } }[] }> = {
+    "p-hand": makeBox(), "ai-bks": makeBox(), "og-my-hand": makeBox(), "og-opp-hand": makeBox(),
+  };
+  const classes: Record<string, Set<string>> = { game: new Set(), "online-game": new Set() };
+  const screens = Object.fromEntries(Object.keys(classes).map(id => [id, {
+    classList: { add: (c: string) => classes[id].add(c), remove: (c: string) => classes[id].delete(c) },
+  }]));
+  const M = Object.create(Math); M.random = rnd;
   const ctx: Record<string, unknown> = {
-    CFG: cfg, SFX: sfx, setTimeout: () => 0, Date, Math, Array, String, JSON, Number,
+    CFG: cfg, SFX: sfx, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now }, Math: M, Array, String, JSON, Number,
     navigator: { vibrate: (p: unknown) => { log.vibrations.push(p); return true; } },
     window: {
       matchMedia: () => ({ matches: reduce }),
-      speechSynthesis: { cancel: () => {}, speak: (u: { text: string }) => { log.spoken.push(u.text); }, getVoices: () => [{ lang: "pt-BR" }] },
+      speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); }, getVoices: () => [{ lang: "pt-BR" }] },
     },
     SpeechSynthesisUtterance: function (this: { text: string }, text: string) { this.text = text; },
     document: {
       body,
-      getElementById: () => null,
+      getElementById: (id: string) => (id === "fx-notice" ? (live["fx-notice"] && !live["fx-notice"].removed ? { remove() { live["fx-notice"].removed = true; } } : null) : (boxes[id] || screens[id] || null)),
+      querySelector: () => null,
+      querySelectorAll: () => [],
       createElement: () => {
-        const el: any = { cls: "", text: "", role: null, className: "", id: "", setAttribute(k: string, v: string) { if (k === "role") el.role = v; }, remove() {} };
+        const el: any = { cls: "", text: "", role: null, id: "", removed: false, style: { visibility: "" }, parentNode: {}, setAttribute(k: string, v: string) { if (k === "role") el.role = v; }, remove() { el.removed = true; } };
         Object.defineProperty(el, "textContent", { set(v: string) { el.text = v; }, get() { return el.text; } });
         Object.defineProperty(el, "className", { set(v: string) { el.cls = v; }, get() { return el.cls; } });
         return el;
@@ -40,15 +81,16 @@ function world(cfg: Record<string, unknown>, reduce = false) {
     },
   };
   vm.createContext(ctx);
-  vm.runInContext(FX_SOURCE, ctx);
-  return { ctx, log, run: (code: string) => vm.runInContext(code, ctx) };
+  vm.runInContext(source, ctx);
+  const visible = (id: string) => boxes[id].children.map(c => c.style.visibility !== "hidden");
+  return { ctx, log, clock, boxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
   it("desligado, nada acontece: sem som, vibração, voz nem aviso", () => {
     const w = world({ sfx: false });
     w.run("fxOpponentCall('truco','Bagual');fxFold(false,'Bagual');fxMyFlorVerse();fxEnvidoResult(true);");
-    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], notices: [] });
+    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], notices: [], cancels: 0, hushes: 0 });
   });
 
   it("o adversário cantou: som do canto, vibração e o nome de quem cantou", () => {
@@ -91,18 +133,18 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(dele.log.notices.map(n => n.text)).toEqual(["Bagual correu!"]);
   });
 
-  it("os três versos da Flor: um é sorteado, aparece na tela e a voz narradora o diz", () => {
+  it("os três versos da Flor, com o sorteio controlado: cada valor traz um verso, na tela e na voz narradora", () => {
     const versos = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
-    const vistos = new Set<string>();
-    for (let i = 0; i < 80; i++) {
-      const w = world({ sfx: true });
-      const verso = w.run("fxMyFlorVerse()") as string;
-      expect(versos).toContain(verso);
-      expect(w.log.notices.map(n => n.text)).toEqual([verso]);
-      expect(w.log.spoken).toEqual([verso]);
-      vistos.add(verso);
-    }
-    expect(vistos.size).toBe(3);
+    [0, 0.4, 0.99].forEach((r, i) => {
+      const w = world({ sfx: true }, false, FX_SOURCE, () => r);
+      expect(w.run("fxMyFlorVerse()")).toBe(versos[i]);
+      expect(w.log.notices.map(n => n.text)).toEqual([versos[i]]);
+      expect(w.log.spoken).toEqual([versos[i]]);
+    });
+    // a Flor do adversário sorteia da mesma lista, com o nome
+    const rival = world({ sfx: true }, false, FX_SOURCE, () => 0.5);
+    rival.run("fxOpponentCall('flor','Bagual')");
+    expect(rival.log.notices[0].text).toBe(`Bagual: ${versos[1]}`);
   });
 
   it("a voz narradora diz se ganhou ou perdeu o Envido", () => {
@@ -123,42 +165,316 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(w.log.notices).toHaveLength(2);
   });
 
-  it("o resultado do Envido por equipes é lido do ponto de vista da minha equipe", () => {
+  it("o resultado do Envido por equipes é lido do ponto de vista da minha equipe, sem adivinhar", () => {
     const w = world({ sfx: true });
-    w.run("var sioGameState={team:'A'};" + slice("function fxTeamEnvidoResult", "// Distribuição das cartas"));
-    w.run("fxTeamEnvidoResult({winnerName:'Equipe A'});fxTeamEnvidoResult({winnerName:'Equipe B'});fxTeamEnvidoResult({});");
+    w.run("var sioGameState={team:'A'};");
+    w.run("fxTeamEnvidoResult({winnerName:'Equipe A'});fxTeamEnvidoResult({winnerName:'Equipe B'});");
     expect(w.log.spoken).toEqual(["Você ganhou o Envido!", "Você perdeu o Envido."]);
+    // nome inesperado, vazio, sem dados ou minha equipe desconhecida: não narra (não vira "perdeu")
+    const semNarracao = world({ sfx: true });
+    semNarracao.run("var sioGameState={team:'A'};fxTeamEnvidoResult({winnerName:'Equipe C'});fxTeamEnvidoResult({winnerName:'Bagual'});fxTeamEnvidoResult({winnerName:''});fxTeamEnvidoResult({});fxTeamEnvidoResult(null);");
+    semNarracao.run("sioGameState={team:undefined};fxTeamEnvidoResult({winnerName:'Equipe A'});sioGameState={team:'Z'};fxTeamEnvidoResult({winnerName:'Equipe B'});sioGameState=null;fxTeamEnvidoResult({winnerName:'Equipe A'});");
+    expect(semNarracao.log.spoken).toEqual([]);
+  });
+
+  it("desligar o interruptor corta o que estava em andamento: voz, vibração, aviso, sons agendados e distribuição", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");                       // aviso na tela e voz falando
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    expect(w.visible("p-hand")).toEqual([true, true, true]); // ainda nada escondido antes de redesenhar
+    w.run("fxDealApply('me');fxDealApply('opp')");
+    expect(w.visible("p-hand")).toEqual([false, false, false]);
+    w.ctx.CFG = { sfx: false };
+    const cancelsAntes = w.log.cancels;
+    w.run("fxEffectsOff()");
+    expect(w.log.hushes).toBe(1);
+    expect(w.log.cancels).toBe(cancelsAntes + 1);   // a voz narradora foi cortada
+    expect(w.log.vibrations.at(-1)).toBe(0);        // vibração em andamento cancelada
+    expect(w.log.notices[0].removed).toBe(true);    // aviso some na hora
+    expect(w.visible("p-hand")).toEqual([true, true, true]); // cartas todas visíveis de volta
+    expect(w.classes.game.has("fx-dealing")).toBe(false);
+    const cartasAntes = w.log.sounds.filter(n => n === "card").length;
+    w.clock.advance(5000);                          // nenhum passo da distribuição sobrou para tocar depois
+    expect(w.log.sounds.filter(n => n === "card").length).toBe(cartasAntes);
+    expect(w.clock.pending()).toBe(0);
+    expect(w.run("fxDealLocked()")).toBe(false);
   });
 });
 
+const fresh = (over: Record<string, unknown> = {}) => ({
+  roomCode: "ABC", phase: "playing", myHand: [{ id: "a" }, { id: "b" }, { id: "c" }], table: [], roundWins: [], score: { p1: 0, p2: 0 },
+  handMano: "p1", turnTimeoutMs: 30000, turnTimeLeftMs: 29900, trucoLevel: 1, envidoChain: [], florChain: [], ...over,
+});
+
 describe("efeitos: distribuição das cartas e reduzir movimento", () => {
-  it("a distribuição é mais lenta que a de antes (280 ms de voo + 80 ms de pausa por carta) e uma carta de cada vez", () => {
-    const step = Number(/const FX_DEAL_STEP_MS=(\d+);/.exec(runtime)?.[1]);
-    expect(step).toBeGreaterThanOrEqual(500);
-    // 6 cartas, intercaladas: adversário, eu, adversário, eu...
-    expect(runtime).toContain("fxDealTime(side,i){return FX_DEAL.t0+150+(side==='opp'?2*i:2*i+1)*FX_DEAL_STEP_MS;}");
+  it("contra a máquina: uma carta de cada vez no ritmo de 600 ms (adversário, eu, adversário...) e termina 400 ms depois da última", () => {
+    const w = world({ sfx: true });
+    const ms = w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    expect(ms).toBe(150 + 5 * 600 + 400);
+    w.run("fxDealApply('me');fxDealApply('opp')");
+    expect([w.visible("ai-bks"), w.visible("p-hand")]).toEqual([[false, false, false], [false, false, false]]);
+    // cada carta chega no seu tempo: a do adversário em 150, a minha em 750, a do adversário em 1350, a minha em 1950...
+    const chegadas: [number, string, number][] = [[150, "ai-bks", 0], [750, "p-hand", 0], [1350, "ai-bks", 1], [1950, "p-hand", 1], [2550, "ai-bks", 2], [3150, "p-hand", 2]];
+    let t = 0;
+    for (const [at, box, i] of chegadas) {
+      w.clock.advance(at - 1 - t); t = at - 1;
+      expect(w.visible(box)[i], `${box}[${i}] antes de ${at}`).toBe(false);
+      w.clock.advance(1); t = at;
+      expect(w.visible(box)[i], `${box}[${i}] em ${at}`).toBe(true);
+    }
+    expect(w.log.sounds.filter(n => n === "card")).toHaveLength(6);
+    expect(w.run("fxDealLocked()")).toBe(true);
+    w.clock.advance(3550 - t - 1);
+    expect(w.run("fxDealLocked()")).toBe(true);
+    w.clock.advance(1);
+    expect(w.run("fxDealLocked()")).toBe(false);
+    expect(w.classes.game.has("fx-dealing")).toBe(false);
+    expect(w.clock.pending()).toBe(0);
   });
 
-  it("todas as modalidades distribuem devagar: contra a máquina, 1×1 e equipes online", () => {
+  it("com o interruptor desligado, as cartas aparecem de uma vez: nada fica escondido e nada trava", () => {
+    const w = world({ sfx: false });
+    expect(w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})")).toBe(0);
+    w.run("fxDealApply('me');fxDealApply('opp')");
+    expect(w.visible("p-hand")).toEqual([true, true, true]);
+    expect(w.run("fxDealLocked()")).toBe(false);
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  it("uma tela redesenhada no meio da distribuição esconde só as cartas que faltam e mostra as que já chegaram", () => {
+    const w = world({ sfx: true });
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    w.clock.advance(1000); // chegaram: adversário 0 (150) e eu 0 (750)
+    for (const box of ["p-hand", "ai-bks"]) w.boxes[box].children.forEach(c => { c.style.visibility = "hidden"; }); // o redesenho recria tudo escondido
+    w.run("fxDealApply('me');fxDealApply('opp')");
+    expect(w.visible("ai-bks")).toEqual([true, false, false]);
+    expect(w.visible("p-hand")).toEqual([true, false, false]);
+  });
+
+  it("o número da distribuição só cresce e uma nova apaga os passos da anterior: nada atrasado age na mão seguinte", () => {
+    const w = world({ sfx: true });
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    expect(w.run("FX_DEAL.token")).toBe(1);
+    w.clock.advance(2000);
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})"); // mão nova com a anterior pela metade
+    expect(w.run("FX_DEAL.token")).toBe(2);
+    w.run("fxDealCancel()");
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    expect(w.run("FX_DEAL.token")).toBe(3);   // nunca volta a 1 depois de uma limpeza
+    expect(w.clock.pending()).toBe(7);        // só os 6 passos e o fim da distribuição nova
+  });
+
+  it("trocar de partida ou de mão cancela a distribuição: cartas de volta, travas soltas, nenhum passo restante", () => {
+    const w = world({ sfx: true });
+    w.run("var mesma=true;fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>mesma,{screen:'game'});fxDealApply('me');fxDealApply('opp');");
+    w.clock.advance(800);
+    w.run("mesma=false");
+    expect(w.run("fxDealLocked()")).toBe(false);
+    w.clock.advance(600); // o próximo passo (em 1350 ms) percebe a troca e limpa tudo
+    expect(w.visible("p-hand")).toEqual([true, true, true]);
+    expect(w.visible("ai-bks")).toEqual([true, true, true]);
+    expect(w.clock.pending()).toBe(0);
+    expect(w.classes.game.has("fx-dealing")).toBe(false);
+  });
+
+  it("online, o ritmo é 400 ms por carta e a mão nova dispara a distribuição uma vez", () => {
+    const w = world({ sfx: true });
+    w.run("var sioGameState=null;");
+    const ms = (state: unknown) => { w.ctx.__s = state; w.run("sioGameState=__s;fxOnlineDealCheck(__s);return_=FX_DEAL&&FX_DEAL.token"); return w.run("FX_DEAL&&FX_DEAL.token"); };
+    expect(ms(fresh())).toBe(1);
+    expect(w.run("FX_DEAL.step")).toBe(400);
+    expect(w.run("fxDealEnd()-FX_DEAL.t0")).toBe(150 + 5 * 400 + 400);
+    expect(ms(fresh())).toBe(1);                               // o mesmo estado repetido não refaz
+    expect(ms(fresh({ turnTimeLeftMs: 29000 }))).toBe(1);      // nem uma atualização do relógio
+    // duas mãos seguidas com as MESMAS três cartas: o placar e o mão mudam, e a distribuição acontece de novo
+    expect(ms(fresh({ score: { p1: 0, p2: 1 }, handMano: "p2" }))).toBe(2);
+  });
+
+  it("online, voltar à mesa com a mão já começada (reconexão) mostra a situação de agora, sem refazer a distribuição", () => {
+    for (const estado of [fresh({ turnTimeLeftMs: 20000 }), fresh({ trucoLevel: 2 }), fresh({ envidoChain: ["envido"] }),
+      fresh({ roundWins: ["p1"] }), fresh({ table: [{ player: "p1" }, { player: "p2" }] }), fresh({ phase: "truco_neg" }), fresh({ myHand: [{ id: "a" }] })]) {
+      const w = world({ sfx: true });
+      w.run("var sioGameState=null;");
+      w.ctx.__s = estado;
+      w.run("sioGameState=__s;fxOnlineDealCheck(__s)");
+      expect(w.run("FX_DEAL"), JSON.stringify(estado)).toBeNull();
+    }
+  });
+
+  it("online, uma mesa ou mão diferente cancela a distribuição em andamento", () => {
+    const w = world({ sfx: true });
+    w.run("var sioGameState=null;");
+    w.ctx.__a = fresh(); w.ctx.__b = fresh({ roomCode: "OUTRA" });
+    w.run("sioGameState=__a;fxOnlineDealCheck(__a);fxDealApply('me');fxDealApply('opp')");
+    expect(w.run("fxDealLocked()")).toBe(true);
+    w.run("sioGameState=__b"); // troca de mesa
+    expect(w.run("fxDealLocked()")).toBe(false);
+    w.run("fxDealApply('me')");
+    expect(w.run("FX_DEAL")).toBeNull();
+    expect(w.visible("og-my-hand")).toEqual([true, true, true]);
+  });
+
+  it("enquanto as cartas chegam, jogar e cantar online esperam; responder a um canto e o fim da distribuição liberam", () => {
+    const emitidos: string[] = [];
+    const w = world({ sfx: true });
+    w.ctx.sio = { emit: (t: string) => { emitidos.push(t); } };
+    w.run("var sioGameState=null;");
+    w.run(slice("const FX_DEAL_LOCKED_ACTIONS", "function renderTeamSeats"));
+    w.ctx.__s = fresh();
+    w.run("sioGameState=__s;fxOnlineDealCheck(__s)");
+    const erros: unknown[] = [];
+    const tenta = (type: string) => w.run(`emitOnlineGameplayAction('${type}',{},r=>__r.push(r))`);
+    w.ctx.__r = erros;
+    for (const t of ["play_card", "call_truco", "call_envido", "call_flor"]) tenta(t);
+    expect(emitidos).toEqual([]);
+    expect(erros).toEqual(Array(4).fill({ error: "Espere as cartas chegarem à mesa." }));
+    tenta("accept_truco");                                    // responder não trava
+    expect(emitidos).toEqual(["accept_truco"]);
+    w.run("sioGameState={...__s,canFlorAnswer:true}");        // Flor como resposta a um canto também não
+    tenta("call_flor");
+    expect(emitidos).toEqual(["accept_truco", "call_flor"]);
+    w.run("sioGameState=__s");
+    w.clock.advance(150 + 5 * 400 + 400);                     // a distribuição acabou
+    tenta("play_card");
+    expect(emitidos.at(-1)).toBe("play_card");
+  });
+
+  it("contra a máquina, a mão não aceita jogada nem canto enquanto as cartas chegam (stepPending)", () => {
+    const w = world({ sfx: true });
+    w.run("var TT_G={table:[],_dealUntil:0};");
+    w.run(slice("function stepPending(){", "// P3-51-02"));
+    expect(w.run("stepPending()")).toBe(false);
+    w.run("TT_G._dealUntil=Date.now()+3550");
+    expect(w.run("stepPending()")).toBe(true);
+    w.clock.advance(3549);
+    expect(w.run("stepPending()")).toBe(true);
+    w.clock.advance(1);
+    expect(w.run("stepPending()")).toBe(false);
+    // as jogadas, os cantos, a desistência e a vez da máquina consultam stepPending
+    for (const fn of ["humanPlay", "humanTruco", "humanFold", "aiTurn"]) {
+      expect(slice(`function ${fn}(`, "\nfunction ").slice(0, 400), fn).toContain("stepPending()");
+    }
+  });
+
+  it("todas as modalidades distribuem devagar: contra a máquina, 1×1 e equipes online (mesmo desenho online)", () => {
     expect(slice("function animateDeal", "// ═══")).toContain("fxDealBegin({me:'p-hand', opp:'ai-bks'}");
-    expect(runtime).toContain("fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'}");
-    // o online é o mesmo desenho para 1×1 e equipes: a mão nova dispara a distribuição uma vez
     expect(slice("function renderOnlineGame", "// ── Table cards")).toContain("fxOnlineDealCheck(state)");
+    expect(runtime).toContain("fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'}");
   });
 
-  it("a vez da máquina e o relógio do jogador esperam a última carta chegar", () => {
+  it("a vez da máquina e o relógio do jogador esperam o fim da distribuição", () => {
     const deal = slice("const dealMs=", "// Save state + coach");
+    expect(deal).toContain("TT_G._dealUntil=dealMs>0?Date.now()+dealMs:0");
     expect(deal).toContain("guardedTimeout(startTimer,dealMs)");
     expect(deal).toContain("guardedTimeout(aiTurn,dealMs+aiDelay(900))");
   });
 
   it("com reduzir movimento, as cartas não voam (continuam aparecendo uma a uma) e o CSS corta as animações", () => {
-    expect(slice("function fxDealReveal", "// ids:")).toContain("if(fxReduceMotion()||typeof el.animate!=='function')return;");
+    const w = world({ sfx: true }, true);
+    w.boxes["p-hand"].children.forEach((c: any) => { c.animate = () => { throw new Error("voou com reduzir movimento"); }; });
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'});fxDealApply('me');");
+    w.clock.advance(4000);
+    expect(w.log.sounds.filter(n => n === "card")).toHaveLength(6);
     const css = readFileSync(new URL("./game.css", import.meta.url), "utf8");
     expect(css).toMatch(/@media \(prefers-reduced-motion:reduce\)\{[^@]*\.fx-notice\{animation:none\}/);
     expect(css).toContain("#game *,#online-game *,.modal *{animation-duration:.01ms!important");
     expect(world({ sfx: true }, true).run("fxReduceMotion()")).toBe(true);
     expect(world({ sfx: true }, false).run("fxReduceMotion()")).toBe(false);
+  });
+
+  it("controle negativo: sem a trava e sem a limpeza, os testes acima falhariam", () => {
+    // sem a trava: fxDealLocked sempre falso
+    const semTrava = FX_SOURCE.replace("function fxDealLocked(){return !!FX_DEAL&&Date.now()<fxDealEnd()&&fxDealAlive();}", "function fxDealLocked(){return false;}");
+    expect(semTrava).not.toBe(FX_SOURCE);
+    const w = world({ sfx: true }, false, semTrava);
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    expect(w.run("fxDealLocked()")).toBe(false);
+    // sem o contador monotônico (token volta a 1 depois da limpeza), o número se repetiria
+    const semContador = FX_SOURCE.replace("const token=++FX_DEAL_SEQ;", "const token=(FX_DEAL&&FX_DEAL.token||0)+1;");
+    expect(semContador).not.toBe(FX_SOURCE);
+    const x = world({ sfx: true }, false, semContador);
+    x.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'});");
+    x.run("fxDealCancel();");
+    x.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'});");
+    expect(x.run("FX_DEAL.token")).toBe(1);
+  });
+});
+
+describe("efeitos: motor de sons e interruptor", () => {
+  function engineWorld(isOn: (() => boolean) | null) {
+    const clock = makeClock();
+    const out = { oscillators: 0, suspended: 0 };
+    class FakeCtx {
+      state = "running"; currentTime = 0; destination = {}; sampleRate = 100;
+      createOscillator() { return { connect() {}, type: "", frequency: { value: 0 }, start() { out.oscillators++; }, stop() {} }; }
+      createGain() { return { connect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} } }; }
+      createBuffer() { return { getChannelData: () => new Float32Array(4) }; }
+      createBufferSource() { return { connect() {}, start() { out.oscillators++; } }; }
+      suspend() { this.state = "suspended"; out.suspended++; }
+      resume() { this.state = "running"; }
+    }
+    const ctx: Record<string, unknown> = { window: { AudioContext: FakeCtx }, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Math, Float32Array };
+    vm.createContext(ctx);
+    vm.runInContext(ENGINE_SOURCE, ctx);
+    ctx.__on = isOn;
+    const engine = vm.runInContext("makeSfxEngine(__on||undefined)", ctx) as Record<string, () => void>;
+    return { engine, clock, out };
+  }
+
+  it("uma sequência já agendada se cala quando o interruptor é desligado no meio", () => {
+    const on = { v: true };
+    const { engine, clock, out } = engineWorld(() => on.v);
+    engine.truco();                  // três notas, 0, 120 e 240 ms
+    clock.advance(10);
+    expect(out.oscillators).toBe(1);
+    on.v = false;
+    clock.advance(500);
+    expect(out.oscillators).toBe(1); // as outras duas não tocaram
+    on.v = true;
+    engine.click();
+    expect(out.oscillators).toBe(2);
+  });
+
+  it("hush cancela o que estava agendado e suspende o áudio", () => {
+    const { engine, clock, out } = engineWorld(() => true);
+    engine.fold();
+    clock.advance(10);
+    const antes = out.oscillators;
+    (engine as any).hush();
+    clock.advance(2000);
+    expect(out.oscillators).toBe(antes);
+    expect(out.suspended).toBe(1);
+    expect(Object.keys(engine)).toEqual(expect.arrayContaining(["card", "fold", "florRival", "truco"]));
+  });
+
+  it("controle negativo: sem o interruptor no motor, a sequência tocaria inteira", () => {
+    const { engine, clock, out } = engineWorld(null);
+    engine.truco();
+    clock.advance(500);
+    expect(out.oscillators).toBe(3);
+  });
+});
+
+describe("efeitos: contraste dos avisos (WCAG AA, texto normal 4,5:1)", () => {
+  const css = readFileSync(new URL("./game.css", import.meta.url), "utf8");
+  const luminance = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (a: string, b: string) => { const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m); return (x + 0.05) / (y + 0.05); };
+  const rules = [...css.matchAll(/\.fx-notice(?:\.fx-[a-z-]+)?\{[^}]*\}/g)].map(m => m[0]);
+
+  it("o texto claro contra os dois extremos de cada fundo (Truco/Envido, Flor, Flor do adversário, Correr)", () => {
+    const text = /color:(#[0-9a-f]{6})/i.exec(rules[0])![1];
+    const fundos = rules.map(r => [...r.matchAll(/linear-gradient\(135deg,(#[0-9a-f]{6}),(#[0-9a-f]{6})\)/gi)].flatMap(m => [m[1], m[2]])).filter(l => l.length);
+    expect(fundos).toHaveLength(4);
+    for (const stops of fundos) for (const stop of stops) expect(contrast(text, stop), stop).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("controle negativo: as cores da rodada anterior não passavam", () => {
+    expect(contrast("#fff3d6", "#b8860b")).toBeLessThan(4.5);
+    expect(contrast("#fff3d6", "#db2777")).toBeLessThan(4.5);
+    expect(contrast("#fff3d6", "#6b7280")).toBeLessThan(4.5);
   });
 });
 

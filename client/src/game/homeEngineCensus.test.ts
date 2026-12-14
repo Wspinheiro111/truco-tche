@@ -889,11 +889,12 @@ describe("última partida", () => {
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
         "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
-        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
+        "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_dealUntil", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "showdown", "trucoPendEnv", "pfirst", "bluffing", "replay",
       ]); // `dealt`, `envWinner` e `florSung` vêm do PR da Flor online (as cartas dadas, quem ganhou o Envido e quem cantou Flor, só para mostrar ao correr; não mexem no placar).
       // `showdown`: regra da casa de 06/12 (cartas no fim da mão), as cartas que provam os pontos, zeradas a cada mão; não é o placar.
-      // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar
+      // `_envResolving`, `_florResolving`, `_handEnding` e `_gen` vêm do PR #23 (envido e flor valem uma vez; uma desistência por mão; geração da mão); não são o placar.
+      // `_dealUntil` (PR de efeitos): até quando as cartas ainda estão chegando à mesa (distribuição lenta); stepPending a lê para não aceitar jogada nem canto; não é o placar.
 
       // Gravação por desestruturação ou por laço (`[TT_G.score.hu] = ...`, `{x: TT_G.score.hu} = ...`, `for (TT_G.score.hu of ...)`).
       expect(game.match(/\[[^\]]*TT_G\.score[^\]]*\]=(?![=>])/g)).toBeNull();
@@ -1089,8 +1090,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
     // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 69, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
-    // PR de efeitos (14/12): +8 ArrowFunction e -1 Identifier. Os sons do motor de som (notas em sequência, `setTimeout(() => tone(…), i*gap)`), a distribuição
+    expect(timerKinds).toEqual({ ArrowFunction: 65, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
     // sendBracketResult, prêmio da chave no saldo, decisão do Will de 07/12); recebe a função `r`, não texto, e não toca no jogo.
