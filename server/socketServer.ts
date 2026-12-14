@@ -80,6 +80,8 @@ interface RoomData {
   countedInGame?: boolean;
   /** Marca que o encerramento já foi anunciado e gravado nesta instância. */
   gameEnded?: boolean;
+  /** O fim público já mandado a quem assistia (P2-063-R2-01): quem volta antes da limpeza o recebe na resposta. */
+  spectatorFinish?: SpectatorFinish;
   /** O fim é por W.O. (tolerância de reconexão esgotada). Vai para a obrigação do resultado. */
   resultWalkover?: boolean;
   /**
@@ -1869,6 +1871,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
             roundWins: room.state.roundWins,
             cards: result.completedTrick || [],
           });
+          // P2-063-02: o estado já vem com a mesa limpa; as duas cartas da vaza vão a quem assiste neste aviso público.
+          emitToSpectators(io, room, "spectator_trick", {
+            roomCode: room.code,
+            version: room.snapshotVersion,
+            result: result.roundResult,
+            roundWins: room.state.roundWins,
+            cards: (result.completedTrick || []).map(({ card, player }) => ({ card, player })),
+          });
         }
         if (result.handWinner) {
           io.to(room.code).emit("hand_winner", { roomCode: room.code,
@@ -2190,20 +2200,38 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!room) return cb?.({ error: "Sala não encontrada" });
       // P1-005: a sala particular só é vista por quem é dela; para os demais, a mesma resposta de sala inexistente.
       if (!canWatchRoom(room, socketToUser.get(socket.id)?.userId)) return cb?.({ error: "Sala não encontrada" });
-      room.spectators.add(socket.id);
-      let watched = socketToWatchedRooms.get(socket.id);
-      if (!watched) socketToWatchedRooms.set(socket.id, watched = new Set());
-      watched.add(room.code);
-      socket.join(room.code);
-      if (room.state) {
-        socket.emit("spectator_state", { roomCode: room.code,
-          score: room.state.score,
-          roundWins: room.state.roundWins,
-          phase: room.state.phase,
-          table: room.state.table,
-          names: room.nameMap,
-        });
+      // P2-063-R2-01: sala sem partida começada é recusada; partida com o fim já ANUNCIADO (a sala só espera a
+      // limpeza de 30 s) também, e quem volta nessa janela recebe o fim público na resposta, porque o
+      // spectator_end já saiu antes de ele voltar. Fim ainda sendo gravado não é fim (P2-063-R3-02).
+      const watchable = spectateAvailability(room);
+      if (watchable === "not_started") return cb?.({ error: "A partida ainda não começou" });
+      if (watchable === "ended") return cb?.({ error: "A partida terminou", ended: room.spectatorFinish ?? null });
+      // P2-063-R2-02: um socket assiste uma mesa só. Aceitar esta substitui qualquer outra, no servidor e de uma vez:
+      // nenhuma inscrição anterior sobra, nem se o cliente perder um stop_spectate.
+      const watched = socketToWatchedRooms.get(socket.id) ?? new Set<string>();
+      for (const other of Array.from(watched)) {
+        if (other !== room.code) { rooms.get(other)?.spectators.delete(socket.id); watched.delete(other); }
       }
+      room.spectators.add(socket.id);
+      watched.add(room.code);
+      socketToWatchedRooms.set(socket.id, watched);
+      // P1-063-01: sem socket.join(room.code). O canal da sala leva os avisos dos jogadores (pontos de Envido,
+      // cartas mostradas ao correr, voz da negociação, fim); quem assiste recebe só os eventos públicos
+      // emitidos a ele um a um (spectator_state, spectator_trick, spectator_end).
+      // A resposta sai antes do primeiro estado (mesma conexão, mesma ordem): o cliente confirma a mesa e então
+      // aceita o estado dela.
+      cb?.({ ok: true, code: room.code });
+      socket.emit("spectator_state", spectatorView(room));
+    });
+
+    // Quem deixa de assistir sai da lista de espectadores; a partida segue. Repetir o pedido não muda nada.
+    socket.on("stop_spectate", (data: { code: string }, cb) => {
+      const code = String(data?.code ?? "").toUpperCase();
+      const watched = socketToWatchedRooms.get(socket.id);
+      if (!watched?.has(code)) return cb?.({ ok: true });
+      rooms.get(code)?.spectators.delete(socket.id);
+      watched.delete(code);
+      if (watched.size === 0) socketToWatchedRooms.delete(socket.id);
       cb?.({ ok: true });
     });
 
@@ -2249,7 +2277,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on("list_live_rooms", (_data, cb) => {
       const viewerId = socketToUser.get(socket.id)?.userId;
       const liveRooms = Array.from(rooms.values())
-        .filter(r => r.state !== null && r.guestSocket) // partidas em andamento
+        // Partidas em andamento: uma encerrada fica na memória até a limpeza, mas não é mais "ao vivo" (P3-063-01).
+        .filter(r => r.state !== null && r.guestSocket && r.state.phase !== "game_over" && !r.gameEnded)
         .filter(r => canWatchRoom(r, viewerId)) // P1-005: sala particular só para quem é dela
         .map(r => ({
           code: r.code,
@@ -3640,6 +3669,7 @@ export async function deliverPersistedFinish(io: Server, room: RoomData) {
     room.finishDelivered = true;
     room.gameEnded = true;
     emitFinishToRoom(io, room.code, finish);
+    emitSpectatorEnd(io, room, finish);
     for (const id of [room.userMap.p1, room.userMap.p2]) {
       if (userToRoom.get(id) === room.code) userToRoom.delete(id);
     }
@@ -3870,6 +3900,75 @@ function startTeamGameTask(io: Server, code: string) {
   });
 }
 
+/**
+ * O que quem só assiste vê: nomes de cada lado, placar, vazas, vez e valor do Truco, e as cartas já jogadas na
+ * mesa. Nunca as mãos (as cartas que ainda não foram jogadas) nem os pontos de Envido/Flor, que seguem a regra
+ * da casa de só aparecer ao fim da mão para quem joga.
+ */
+export function spectatorView(room: RoomData) {
+  const state = room.state!;
+  return {
+    roomCode: room.code,
+    score: state.score,
+    target: state.target,
+    roundWins: state.roundWins,
+    phase: state.phase,
+    turn: state.turn,
+    trucoLevel: state.trucoLevel,
+    trucoCaller: state.trucoCaller,
+    table: state.table,
+    names: room.nameMap,
+    spectators: room.spectators.size,
+    version: room.snapshotVersion,
+  };
+}
+
+export type SpectatorFinish = { roomCode: string; winner: Player; winnerName: string; score: unknown; names: RoomData["nameMap"]; isWalkover: boolean; left: boolean };
+
+/**
+ * P2-063-R2-01 / P2-063-R3-02. Se dá para assistir a sala agora: "not_started" sem partida (só o anfitrião
+ * esperando), "ended" só depois do fim ANUNCIADO a quem assiste (spectatorFinish, gravado por emitSpectatorEnd),
+ * "live" no resto.
+ *
+ * `gameEnded` não serve aqui: endOnlineGame o marca ANTES de gravar o fim (é a trava contra fim duplicado) e o
+ * desfaz se a gravação falha. Durante essa gravação o pedido é aceito: se o fim for gravado, quem entrou está na
+ * lista e recebe o spectator_end; se falhar, a partida segue e ele continua assistindo.
+ */
+export function spectateAvailability(room: Pick<RoomData, "state" | "spectatorFinish">): "live" | "not_started" | "ended" {
+  if (room.spectatorFinish) return "ended";
+  if (!room.state) return "not_started";
+  return "live";
+}
+
+/** Emite um aviso público só aos espectadores da sala, um a um (eles não estão no canal dos jogadores). */
+function emitToSpectators(io: Server, room: RoomData, event: string, payload: unknown) {
+  for (const specId of Array.from(room.spectators)) io.to(specId).emit(event, payload);
+}
+
+/**
+ * P2-063-06. O fim gravado da partida, para quem assiste: vencedor, nomes e placar, os mesmos dados públicos do
+ * game_over (sem cartas). Depois do aviso o espectador sai da lista: a sala vai ser limpa.
+ */
+function emitSpectatorEnd(io: Server, room: RoomData, finish: { winner: Player; winnerName: string; score: unknown; isWalkover: boolean; left: boolean }) {
+  const payload: SpectatorFinish = {
+    roomCode: room.code,
+    winner: finish.winner,
+    winnerName: finish.winnerName,
+    score: finish.score,
+    names: room.nameMap,
+    isWalkover: finish.isWalkover,
+    left: finish.left,
+  };
+  room.spectatorFinish = payload;
+  emitToSpectators(io, room, "spectator_end", payload);
+  for (const specId of Array.from(room.spectators)) {
+    const watched = socketToWatchedRooms.get(specId);
+    watched?.delete(room.code);
+    if (watched && watched.size === 0) socketToWatchedRooms.delete(specId);
+  }
+  room.spectators.clear();
+}
+
 // ── Helper: emit game state to each player (hiding opponent cards) ──
 function emitGameState(io: Server, room: RoomData) {
   if (!room.state) return;
@@ -3914,15 +4013,7 @@ function emitGameState(io: Server, room: RoomData) {
   });
 
   // Spectators get limited view
-  for (const specId of Array.from(room.spectators)) {
-    io.to(specId).emit("spectator_state", { roomCode: room.code,
-      score: room.state.score,
-      roundWins: room.state.roundWins,
-      phase: room.state.phase,
-      table: room.state.table,
-      names: room.nameMap,
-    });
-  }
+  emitToSpectators(io, room, "spectator_state", spectatorView(room));
 
   // Start turn timer for the current player
   startTurnTimer(io, room);
@@ -4164,14 +4255,17 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   cancelNextHand(room);
   room.finishDelivered = true;
 
-  emitFinishToRoom(io, room.code, {
+  const finish = {
     roomCode: room.code,
     winner,
     winnerName: room.nameMap[winner],
     score: room.state.score,
     isWalkover,
     left,
-  });
+  };
+  emitFinishToRoom(io, room.code, finish);
+  // P2-063-06: quem assiste recebe o fim gravado (fim normal, W.O. ou saída), fora do canal dos jogadores.
+  emitSpectatorEnd(io, room, finish);
 
   // A obrigação já está gravada com o snapshot final. Esta instância tenta cumprir logo;
   // se não conseguir, a varredura de qualquer instância cumpre. Durável: nunca é
