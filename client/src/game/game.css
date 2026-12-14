@@ -2812,71 +2812,67 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #p-hand .hc.org-sel,#og-my-hand .hc.org-sel{animation:none;outline:3px solid #f2b938;transform:translateY(-8px) scale(1.04);z-index:12;box-shadow:0 0 0 3px rgba(242,185,56,.5),0 14px 26px rgba(0,0,0,.55)}
 
 /* ── Mesa mais realista (só visual): mão em leque, moldura de madeira e vazas em coluna ──
-   Não mexe nas cartas, nas regras nem no que o JavaScript faz. A inclinação do leque usa as
-   propriedades `rotate` e `translate` (e não `transform`), porque a animação de distribuição
-   (cardDeal) termina em `transform:none` e taparia qualquer `transform` daqui. */
-#game.g2 #p-hand,#online-game #og-my-hand{--fan-ov:clamp(12px,4.2vw,30px);padding-top:.35rem}
-/* leque: só fora do modo Organizar (lá as cartas ficam soltas e lado a lado, para tocar em cada uma) */
-#game.g2 #p-hand:not(:has(.hc.org)),#online-game #og-my-hand:not(:has(.hc.org)){gap:0}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc,#online-game #og-my-hand:not(:has(.hc.org)) .hc{
-  transform-origin:50% 135%;
-  transition:translate .16s cubic-bezier(.34,1.4,.64,1),rotate .16s ease,box-shadow .16s;
-}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc+.hc,#online-game #og-my-hand:not(:has(.hc.org)) .hc+.hc{margin-left:calc(var(--fan-ov) * -1)}
-/* 3 cartas */
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(3),
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(3){rotate:-9deg;translate:0 9px}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:nth-child(2):nth-last-child(2),
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:nth-child(2):nth-last-child(2){z-index:2}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:last-child:nth-child(3),
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:last-child:nth-child(3){rotate:9deg;translate:0 9px}
-/* 2 cartas */
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(2),
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(2){rotate:-6deg;translate:0 5px}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:last-child:nth-child(2),
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:last-child:nth-child(2){rotate:6deg;translate:0 5px}
-/* a carta que o dedo ou o mouse toca endireita e sobe */
-@media (hover:hover){
-  #game.g2 #p-hand:not(:has(.hc.org)) .hc:hover:not(.dis),
-  #online-game #og-my-hand:not(:has(.hc.org)) .hc:hover:not(.dis){rotate:0deg;translate:0 -16px;z-index:12}
-}
-#game.g2 #p-hand:not(:has(.hc.org)) .hc:focus-visible,
-#online-game #og-my-hand:not(:has(.hc.org)) .hc:focus-visible{rotate:0deg;translate:0 -12px;z-index:12}
-@media (prefers-reduced-motion:reduce){
-  #game.g2 #p-hand .hc,#online-game #og-my-hand .hc{transition:none}
+   Não mexe nas cartas, nas regras nem no JavaScript. Vale para a mesa contra a máquina e para o
+   online 1x1; duplas e trios (team-mode) ficam exatamente como estavam.
+   A inclinação usa as propriedades `rotate` e `translate` (e não `transform`), porque a animação de
+   distribuição (cardDeal) termina em `transform:none` e taparia qualquer `transform`. Navegador sem
+   essas propriedades fica com a mão de antes: o leque inteiro está dentro de @supports. */
+@supports (rotate:1deg) and (translate:0 1px){
+  #game.g2 #p-hand:not(:has(.hc.org)) .hc,
+  #online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc{transform-origin:50% 135%;transition:translate .16s cubic-bezier(.34,1.4,.64,1),rotate .16s ease,box-shadow .16s}
+  #game.g2 #p-hand,
+  #online-game:not(.team-mode) #og-my-hand{--fan-ov:clamp(12px,4.2vw,30px);padding-top:.35rem}
+  #game.g2 #p-hand:not(:has(.hc.org)),
+  #online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)){gap:0}
+  #game.g2 #p-hand:not(:has(.hc.org)) .hc+.hc,
+  #online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc+.hc{margin-left:calc(var(--fan-ov) * -1)}
+  :where(#game.g2 #p-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(3)),
+  :where(#online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(3)){rotate:-9deg;translate:0 9px}
+  :where(#game.g2 #p-hand:not(:has(.hc.org)) .hc:nth-child(2):nth-last-child(2)),
+  :where(#online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:nth-child(2):nth-last-child(2)){z-index:2}
+  :where(#game.g2 #p-hand:not(:has(.hc.org)) .hc:last-child:nth-child(3)),
+  :where(#online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:last-child:nth-child(3)){rotate:9deg;translate:0 9px}
+  :where(#game.g2 #p-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(2)),
+  :where(#online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:first-child:nth-last-child(2)){rotate:-6deg;translate:0 5px}
+  :where(#game.g2 #p-hand:not(:has(.hc.org)) .hc:last-child:nth-child(2)),
+  :where(#online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:last-child:nth-child(2)){rotate:6deg;translate:0 5px}
+  @media (hover:hover){
+    #game.g2 #p-hand:not(:has(.hc.org)) .hc:hover:not(.dis),
+    #online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:hover:not(.dis){rotate:0deg;translate:0 -16px;z-index:12}
+  }
+  #game.g2 #p-hand:not(:has(.hc.org)) .hc:focus-visible,
+  #online-game:not(.team-mode) #og-my-hand:not(:has(.hc.org)) .hc:focus-visible{rotate:0deg;translate:0 -12px;z-index:12}
+  @media (prefers-reduced-motion:reduce){
+    #game.g2 #p-hand .hc,
+    #online-game:not(.team-mode) #og-my-hand .hc{transition:none}
+  }
 }
 
 /* moldura de madeira também no celular (no computador a mesa já tem a sua) e luz de cima no feltro */
 @media (max-width:899px){
-  #game.g2 .g2-felt,#online-game .og-mesa{
-    border:6px solid #5c3720;border-color:#6d4427 #4b2c17 #3d2412 #5a361e;
-    box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 0 46px rgba(0,0,0,.4),0 0 0 2px #2b1809,0 10px 24px rgba(0,0,0,.5);
-  }
+  #game.g2 .g2-felt,
+#online-game:not(.team-mode) .og-mesa{border:6px solid #5c3720;border-color:#6d4427 #4b2c17 #3d2412 #5a361e;box-shadow:inset 0 0 0 1px rgba(255,255,255,.07),inset 0 0 46px rgba(0,0,0,.4),0 0 0 2px #2b1809,0 10px 24px rgba(0,0,0,.5)}
 }
-#game.g2 .g2-felt{
-  background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),
-             radial-gradient(ellipse at 50% 42%,var(--g2-felt-in) 0%,#1d5536 55%,var(--g2-felt-out) 100%);
-}
-#online-game .og-mesa{
-  background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),
-             radial-gradient(ellipse at 50% 42%,#2a7049 0%,#1d5536 55%,#123c25 100%);
-}
+#game.g2 .g2-felt{background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),radial-gradient(ellipse at 50% 42%,var(--g2-felt-in) 0%,#1d5536 55%,var(--g2-felt-out) 100%)}
+#online-game:not(.team-mode) .og-mesa{background:radial-gradient(ellipse 85% 42% at 50% 6%,rgba(255,255,225,.13) 0%,transparent 72%),radial-gradient(ellipse at 50% 42%,#2a7049 0%,#1d5536 55%,#123c25 100%)}
 
-/* vazas já jogadas: uma coluna pequena na lateral da mesa, a mais antiga em cima; o meio fica para as cartas da vez */
-#game.g2 .g2-play,#online-game:not(.team-mode) .og-mesa-inner{position:relative}
-#game.g2 .g2-won:not(:empty),#online-game:not(.team-mode) .g2-won:not(:empty){
-  position:absolute;left:0;top:50%;translate:0 -50%;z-index:1;
-  flex-direction:column;align-items:flex-start;gap:.35rem;pointer-events:none;
-}
-#game.g2 .g2-won .g2-trick{flex-direction:row;align-items:center;gap:.25rem}
+/* vazas já jogadas em coluna: só quando a mesa tem largura e altura de sobra. O espaço da coluna é
+   reservado de verdade (ela fica no fluxo, ao lado das cartas da vez) e as miniaturas encolhem com a
+   altura da mesa para caberem 3 vazas. Sem espaço, valem o tamanho e a disposição de antes.
+   Os rótulos saem só da vista (continuam para leitor de tela). */
+@container (min-width:300px) and (min-height:150px){
+  #game.g2 .g2-won:not(:empty),
+#online-game:not(.team-mode) .g2-won:not(:empty){flex-direction:column;align-items:flex-start;gap:.35rem;flex:none}
+  #game.g2 .g2-won .g2-trick,
 #online-game:not(.team-mode) .g2-won .g2-trick{flex-direction:row;align-items:center;gap:.25rem}
-#game.g2 .g2-won .g2-pair{gap:0}
+  #game.g2 .g2-won .g2-pair,
 #online-game:not(.team-mode) .g2-won .g2-pair{gap:0}
-#game.g2 .g2-won .g2-pair .g2-mini+.g2-mini{margin-left:-12px}
+  #game.g2 .g2-won .g2-pair .g2-mini+.g2-mini,
 #online-game:not(.team-mode) .g2-won .g2-pair .g2-mini+.g2-mini{margin-left:-12px}
-#game.g2 .g2-won .g2-mini .tc{width:clamp(26px,7vw,36px)}
-#online-game:not(.team-mode) .g2-won .g2-mini .tc{width:clamp(26px,7vw,36px)}
-#game.g2 .g2-won .g2-mini-lbl{display:none}
-#online-game:not(.team-mode) .g2-won .g2-mini-lbl{display:none}
-#game.g2 .g2-won .g2-trick-tag{display:none}
-#online-game:not(.team-mode) .g2-won .g2-trick-tag{display:none}
+  #game.g2 .g2-won .g2-mini .tc,
+#online-game:not(.team-mode) .g2-won .g2-mini .tc{width:min(clamp(26px,7vw,36px),calc((100cqh - .75rem) * .2222))}
+  #game.g2 .g2-won .g2-mini-lbl,
+  #game.g2 .g2-won .g2-trick-tag,
+#online-game:not(.team-mode) .g2-won .g2-mini-lbl,
+  #online-game:not(.team-mode) .g2-won .g2-trick-tag{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
+}
