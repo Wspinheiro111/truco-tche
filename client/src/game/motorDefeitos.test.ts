@@ -313,7 +313,7 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
 });
 
 describe("defeito 3 (proteção): temporizadores de mãos e partidas anteriores", () => {
-  const TRUCO = ["refuseTruco", "humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen"];
+  const TRUCO = ["refuseTruco", "humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "trucoAnswerOpen"];
   const trucoWorld = () => {
     const dealt: number[] = [];
     const world = loadWorld(TRUCO, {
@@ -432,7 +432,7 @@ describe("auditoria rodada 2: Flor idempotente e temporizadores internos da IA",
 });
 
 describe("auditoria rodada 3: desistência única e Envido depois do fim", () => {
-  const FOLD_NAMES = ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending"];
+  const FOLD_NAMES = ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing"];
   const foldWorld = (extra: Record<string, unknown> = {}) => loadWorld(FOLD_NAMES, {
     TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, pfirst: { ai: true, hu: false }, _gen: Symbol("mao") }),
     TT_P: player(), TT_TP: TRUCO_POINTS, confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
@@ -501,7 +501,7 @@ const ENGINE = [
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
   "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "canHumanOpenFlor", "resolveFlor", "humanFold", "machineFoldPoints",
-  "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
+  "endGame", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
 ];
@@ -943,7 +943,7 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
 
 describe("correr contra a máquina e a chance de Envido (Will, 2026-12-13)", () => {
   const world = (pfirst: { ai: boolean; hu: boolean }, extra: Record<string, unknown> = {}) => loadWorld(
-    ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending"], {
+    ["humanFold", "machineFoldPoints", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing"], {
       TT_G: hand({ phase: "playing", turn: "hu", score: { hu: 4, ai: 4 }, target: 12, handNo: 1, envChain: [], pfirst, _gen: Symbol("mao"), ...extra }),
       TT_P: player(), TT_TP: TRUCO_POINTS, confirm: () => true, stopTimer: () => {}, addHist: () => {}, toast: () => {}, renderScores: () => {},
       aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", endGame: () => {}, deal: () => {},
@@ -1193,7 +1193,7 @@ describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
   const sideBar = (state: Record<string, unknown>) => {
     const html: Record<string, string> = {};
     const sbtns = { set innerHTML(value: string) { html.sbtns = value; }, get innerHTML() { return html.sbtns ?? ""; } };
-    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "canHumanOpenFlor", "cpuNextEnvido", "stepPending", "hideTrucoCall", "machineFoldPoints"], {
+    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "canHumanOpenFlor", "cpuNextEnvido", "stepPending", "foldBlocked", "dealing", "hideTrucoCall", "machineFoldPoints"], {
       TT_G: hand({ char: gauchao(), target: 18, ...state }), TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS,
       document: { getElementById: (id: string) => (id === "sbtns" ? sbtns : null) },
     });

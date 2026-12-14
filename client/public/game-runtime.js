@@ -484,6 +484,14 @@ function stepPending(){
     ||(TT_G._envResolving&&!TT_G.envRes)
     ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
 }
+// Defeito B1: enquanto as cartas chegam só Correr fica disponível (jogada e cantos seguem travados por stepPending).
+// Mesmas condições de stepPending, menos a distribuição.
+function dealing(){return !!(TT_G._dealUntil&&Date.now()<TT_G._dealUntil);}
+function foldBlocked(){
+  return !!(TT_G._ended||TT_G.phase==='game_over'||TT_G._handEnding
+    ||(TT_G._envResolving&&!TT_G.envRes)
+    ||(TT_G.table&&TT_G.table.some(t=>t.player==='hu')&&TT_G.table.some(t=>t.player==='ai')));
+}
 
 // P3-51-02: o único lugar que fecha e esvazia o painel dos pontos do Envido contra a máquina (pts-reveal). Muda a
 // sequência do painel, o que invalida o fechamento agendado de qualquer revelação anterior; devolve a nova.
@@ -1073,6 +1081,7 @@ function deal(){
   const dealMs=(gameEl&&gameEl.classList.contains('on')?Number(animateDeal()):0)||0;
   TT_G._dealUntil=dealMs>0?Date.now()+dealMs:0; // enquanto as cartas chegam, a mão não aceita jogada nem canto (stepPending)
   renderAll();updateManoIndicator();
+  if(dealMs)guardedTimeout(renderSideBtns,dealMs+30); // fim da distribuição: a barra volta ao normal (B1)
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
   if(thisMano==='hu'){if(dealMs)guardedTimeout(startTimer,dealMs);else startTimer();}
   else guardedTimeout(aiTurn,dealMs+aiDelay(900));
@@ -2006,10 +2015,12 @@ function renderSideBtns(){
   }
   hideTrucoCall();
   // Com um passo automático pendente (vaza sendo apurada, mão encerrada) não há decisão a oferecer.
-  if(TT_G.phase!=='playing'||stepPending())return;
+  if(TT_G.phase!=='playing'||foldBlocked())return;
   const btns=[];
+  // Cartas ainda chegando: só Correr (jogada e cantos esperam a distribuição). B1.
+  const distribuindo=dealing();
   // Na vez da máquina só se oferece Correr: quem é pé corre antes de a mão jogar (regra do Will, 2026-12-13).
-  if(TT_G.turn==='hu'){
+  if(TT_G.turn==='hu'&&!distribuindo){
     if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
       const lvl=TT_G.truLvl+1;
       btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
@@ -2119,12 +2130,13 @@ function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
   // Pode correr na vez da máquina (o pé corre antes de a mão jogar): quem corre tira a jogada agendada dela
   // (markAction muda a geração e _handEnding segura o passo automático).
-  if(TT_G.phase!=='playing'||stepPending())return;
+  if(TT_G.phase!=='playing'||foldBlocked())return;
   const pts=machineFoldPoints();
   if(!confirm('Correr da mão? '+aiName()+' leva '+pts+(pts>1?' pontos.':' ponto.')))return;
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
-  if(TT_G.phase!=='playing'||stepPending())return;
+  if(TT_G.phase!=='playing'||foldBlocked())return;
   TT_G._handEnding=true;markAction('correu');
+  fxDealCancel(); // distribuição em curso para na hora, antes da mostra das cartas de quem corre
   stopTimer();SFX.fold();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
   addHist('Você correu. '+aiNameHtml()+' +'+pts+'pt.');toast('Você correu! '+aiName()+' +'+pts+' 🏳','lose');

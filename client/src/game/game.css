@@ -2751,7 +2751,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 .fx-notice.fx-fold{background:linear-gradient(135deg,#1f2937,#4b5563)}
 /* Distribuição lenta: enquanto as cartas chegam, a mão e as jogadas não respondem ao toque. */
 #game.fx-dealing #p-hand,#game.fx-dealing #sbtns,#online-game.fx-dealing #og-my-hand{pointer-events:none}
-#game.fx-dealing #sbtns{opacity:.6}
+/* Contra a máquina só o Correr (a barra mostra só ele nessa janela, B1) recebe toque; o resto da barra segue travado. */
+#game.fx-dealing #sbtns .sb-fold{pointer-events:auto}
 /* Online: só as jogadas e os cantos esperam; responder a um canto (a distribuição se cancela) e o Correr (1×1, duplas e trios) não. */
 #online-game.fx-dealing #og-actions .sb-truco,#online-game.fx-dealing #og-actions .sb-envido,#online-game.fx-dealing #og-actions .sb-flor:not(#og-flor-only){pointer-events:none;opacity:.6}
 @keyframes fxNoticeIn{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}

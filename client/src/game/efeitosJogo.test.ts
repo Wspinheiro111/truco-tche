@@ -484,9 +484,26 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     w.clock.advance(1);
     expect(w.run("stepPending()")).toBe(false);
     // as jogadas, os cantos, a desistência e a vez da máquina consultam stepPending
-    for (const fn of ["humanPlay", "humanTruco", "humanFold", "aiTurn"]) {
+    for (const fn of ["humanPlay", "humanTruco", "aiTurn"]) {
       expect(slice(`function ${fn}(`, "\nfunction ").slice(0, 400), fn).toContain("stepPending()");
     }
+    // B1: só Correr é permitido durante a distribuição; o resto do que segura a mão (foldBlocked) continua valendo
+    expect(slice("function humanFold(", "\nfunction ").slice(0, 700)).toContain("foldBlocked()");
+    // P3-066-02: a distribuição em curso é cancelada ao confirmar, depois de markAction e antes da mostra das cartas
+    const fold = slice("function humanFold(", "\nfunction ");
+    expect(fold.indexOf("markAction('correu')")).toBeGreaterThan(-1);
+    expect(fold.indexOf("fxDealCancel()")).toBeGreaterThan(fold.indexOf("markAction('correu')"));
+    expect(fold.indexOf("fxDealCancel()")).toBeLessThan(fold.indexOf("playMachineFoldReveal('hu')"));
+    // P2-066-01: só o Correr recebe toque na barra durante a distribuição (CSS), o resto da barra e a mão seguem travados
+    const css = readFileSync(new URL("./game.css", import.meta.url), "utf8");
+    expect(css).toMatch(/#game\.fx-dealing #p-hand,#game\.fx-dealing #sbtns,#online-game\.fx-dealing #og-my-hand\{pointer-events:none\}/);
+    expect(css).toMatch(/#game\.fx-dealing #sbtns \.sb-fold\{pointer-events:auto\}/);
+    expect(css).not.toMatch(/#game\.fx-dealing #sbtns\{opacity/);
+    w.run("TT_G._dealUntil=Date.now()+3550");
+    expect(w.run("dealing()")).toBe(true);
+    expect(w.run("foldBlocked()")).toBe(false);
+    w.run("TT_G._handEnding=true");
+    expect(w.run("foldBlocked()")).toBe(true);
   });
 
   it("todas as modalidades distribuem devagar: contra a máquina, 1×1 e equipes online (mesmo desenho online)", () => {
