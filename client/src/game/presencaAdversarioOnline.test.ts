@@ -43,6 +43,7 @@ function stateWorld() {
     syncOnlineTrickHistory: () => {},
     clearOnlineResolvedTrick: () => {},
     closeOnlineModal: () => {},
+    onlinePlayLockReconcile: () => {},
     renderOnlineGame: () => {},
     // O verdadeiro showOpponentAwayBanner liga o relógio da faixa; aqui só registra e marca "contando".
     showOpponentAwayBanner: (name: string, ms: number) => { banners.push({ name, ms }); (ctx as Data).sioOpponentGracePeriod = 1; },

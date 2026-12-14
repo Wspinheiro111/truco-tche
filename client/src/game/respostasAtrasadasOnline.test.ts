@@ -54,6 +54,7 @@ function world(opts: { room?: string | null } = {}) {
     // Rodada 6 do PR #28 (P3-028-R5-01): liberar a mesa também tira o painel das cartas mostradas.
     forgetOnlineShowdown: () => {},
     show: (screen: string) => { effects.push(`mostra:${screen}`); },
+    onlinePlayLockReconcile: () => {},
     renderOnlineGame: (state: State) => { effects.push(`desenha:${String(state.roomCode)}`); },
   };
   vm.createContext(ctx);

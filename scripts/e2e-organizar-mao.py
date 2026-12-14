@@ -172,6 +172,43 @@ def render(pg, **o):
     pg.wait_for_timeout(150)
 
 
+def r3_checks(pg):
+    # Rodada 3: colisão de cardId entre mãos, chave com a identidade da mão e queda com jogada pendente.
+    # Também roda sozinho (NEG_ONLY=1) para o controle negativo isolado.
+    # O8 (P2-067-R2-01 e R2-03): a mesma carta em outra mão. Resposta velha de erro NÃO solta a trava da jogada nova.
+    render(pg, ids=HAND, mano="p1", vira="1-Ouros", v=10)
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)   # cbs[2]: jogada na mão A
+    keyA = pg.evaluate("document.getElementById('og-my-hand').dataset.handKey")
+    render(pg, ids=HAND, mano="p2", vira="7-Bastos", v=11)                  # mão B: MESMOS ids, MESMA ordem, mesmas condições
+    keyB = pg.evaluate("document.getElementById('og-my-hand').dataset.handKey")
+    check("O8a a chave de renderização muda com a identidade da mão (mesmos ids, mesma ordem)", keyA != keyB, [keyA, keyB])
+    check("O8b mão nova destrava as cartas", not any(online_dis(pg)), online_dis(pg))
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)   # cbs[3]: MESMA carta, mão B
+    check("O8c a mesma carta é enviada de novo na mão nova", pg.evaluate("window.__emits.length") == 4 and
+          pg.evaluate("window.__emits[2].p.cardId") == pg.evaluate("window.__emits[3].p.cardId"))
+    pg.evaluate("window.__cbs[2]&&window.__cbs[2]({error:'erro velho da mão A, mesma carta'})"); pg.wait_for_timeout(250)
+    check("O8d erro velho da mesma carta NÃO solta a trava da jogada nova", all(online_dis(pg)), online_dis(pg))
+    pg.evaluate("window.__cbs[3]&&window.__cbs[3]({error:'erro da jogada atual'})"); pg.wait_for_timeout(250)
+    check("O8e o erro da jogada atual solta a própria trava", not any(online_dis(pg)), online_dis(pg))
+
+    # O9 (P2-067-R2-02): desconexão com jogada pendente. Cai, volta, e só o estado do servidor decide.
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)   # cbs[4]
+    n = pg.evaluate("window.__emits.length")
+    pg.evaluate("typeof onlinePlayLockLost==='function'&&onlinePlayLockLost()"); render(pg, ids=HAND, mano="p2", vira="7-Bastos", v=12)
+    check("O9a cair a conexão NÃO solta a trava (a jogada pode ter valido)", all(online_dis(pg)), online_dis(pg))
+    pg.evaluate("typeof onlinePlayLockLost==='function'&&onlinePlayLockReconnected()"); pg.evaluate("typeof onlinePlayLockLost==='function'&&onlinePlayLockReconcile({roomCode:'x'})")
+    render(pg, ids=HAND, mano="p2", vira="7-Bastos", v=13)
+    check("O9b reconectar sem estado do servidor ainda não solta", all(online_dis(pg)), online_dis(pg))
+    pg.evaluate("typeof onlinePlayLockLost==='function'&&onlinePlayLockReconcile({synchronized:true})")
+    render(pg, ids=HAND, mano="p2", vira="7-Bastos", v=14)
+    check("O9c estado do servidor com a mesma mão (jogada perdida) solta a trava", not any(online_dis(pg)), online_dis(pg))
+    check("O9d nada foi reenviado sozinho", pg.evaluate("window.__emits.length") == n, pg.evaluate("window.__emits.length"))
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)
+    check("O9e o jogador consegue jogar de novo", pg.evaluate("window.__emits.length") == n + 1)
+    pg.evaluate("window.__cbs[%d]&&window.__cbs[%d]({error:'x'})" % (n, n)); pg.wait_for_timeout(200)
+
+
+
 def run_online(browser):
     pg = open_page(browser)
     pg.evaluate("showOnlineLayoutPreview()"); pg.wait_for_timeout(600)
@@ -206,24 +243,31 @@ def run_online(browser):
 
     # O3: trava de ACK
     check("O3a depois de jogar, todas as cartas ficam travadas", all(online_dis(pg)), online_dis(pg))
-    ob.click(); pg.wait_for_timeout(150)
-    oc = pg.locator("#og-my-hand .hc"); oc.nth(0).click(); oc.nth(2).click(); pg.wait_for_timeout(150)
-    ob.click(); pg.wait_for_timeout(250)
-    check("O3b Organizar → Pronto com ACK pendente não destrava", all(online_dis(pg)), online_dis(pg))
+    before = online_shown(pg)
+    check("O3b0 com ACK pendente o botão Organizar fica desabilitado", pg.evaluate("document.querySelector('#online-game .hand-org-btn').disabled") is True)
+    ob.dispatch_event("click"); pg.wait_for_timeout(150)
+    oc = pg.locator("#og-my-hand .hc"); oc.nth(0).dispatch_event("click"); oc.nth(2).dispatch_event("click"); pg.wait_for_timeout(150)
+    check("O3b com ACK pendente Organizar não liga, não troca e não destrava",
+          all(online_dis(pg)) and pg.evaluate("HAND_ORG_ON.on") is False and online_shown(pg) == before and pg.evaluate("window.__emits.length") == 1,
+          [online_dis(pg), online_shown(pg), before])
     pg.locator("#og-my-hand .hc").nth(1).dispatch_event("click"); pg.wait_for_timeout(150)
     check("O3c segundo clique não envia outra jogada", pg.evaluate("window.__emits.length") == 1)
     render(pg, ids=HAND)  # atualização concorrente do servidor, mesma mão
     check("O3d atualização concorrente do servidor não destrava", all(online_dis(pg)), online_dis(pg))
-    pg.evaluate("window.__cbs[0]({error:'recusada'})"); pg.wait_for_timeout(300)
+    pg.evaluate("window.__cbs[0]&&window.__cbs[0]({error:'recusada'})"); pg.wait_for_timeout(300)
     check("O3e erro do servidor destrava as cartas", not any(online_dis(pg)), online_dis(pg))
     pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)
     check("O3f nova jogada é enviada depois do erro", pg.evaluate("window.__emits.length") == 2)
-    pg.evaluate("window.__cbs[0]({error:'resposta atrasada da jogada antiga'})"); pg.wait_for_timeout(250)
+    pg.evaluate("window.__cbs[0]&&window.__cbs[0]({error:'resposta atrasada da jogada antiga'})"); pg.wait_for_timeout(250)
     check("O3g erro atrasado da jogada antiga não solta a trava da nova", all(online_dis(pg)), online_dis(pg))
-    pg.evaluate("window.__cbs[1]({})"); pg.wait_for_timeout(150)
+    pg.evaluate("window.__cbs[1]&&window.__cbs[1]({})"); pg.wait_for_timeout(150)
     check("O3h sucesso do ACK mantém travado até a mão mudar", all(online_dis(pg)), online_dis(pg))
     render(pg, ids=HAND[1:], v=2)
     check("O3i mão com uma carta a menos libera o resto", not any(online_dis(pg)) and len(online_shown(pg)) == 2, online_dis(pg))
+
+    check("O3j botão Organizar volta a habilitar quando a trava sai", pg.evaluate("document.querySelector('#online-game .hand-org-btn').disabled") is False)
+
+    r3_checks(pg)
 
     # O4 / O5 / O6 (mão de 3 cartas de novo)
     render(pg, ids=HAND, mano="p2", vira="3-Copas", v=3)
@@ -252,8 +296,18 @@ def run_online(browser):
 
 with sync_playwright() as p:
     b = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"]) if CHROME else p.chromium.launch()
-    run_offline(b)
-    run_online(b)
+    if os.environ.get("NEG_ONLY"):
+        pg = open_page(b)
+        pg.evaluate("showOnlineLayoutPreview()"); pg.wait_for_timeout(600)
+        pg.evaluate("""()=>{window.__emits=[];window.__cbs=[];
+          window.emitOnlineGameplayAction=(a,p,cb)=>{window.__emits.push({a,p});window.__cbs.push(cb);};
+          window.syncOnlineStateNow=()=>{};}""")
+        render(pg, ids=HAND)
+        pg.evaluate("window.__emits.push({}); window.__emits.push({}); window.__cbs.push(null); window.__cbs.push(null)")
+        r3_checks(pg)
+    else:
+        run_offline(b)
+        run_online(b)
     b.close()
 print("\nFALHAS:", FAILS if FAILS else "nenhuma")
 sys.exit(1 if FAILS else 0)

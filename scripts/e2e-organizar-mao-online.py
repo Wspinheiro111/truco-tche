@@ -9,6 +9,7 @@ O que prova (cada item imprime OK/FALHA; sai com código 1 se houver falha):
   R3) clique duplo rápido em duas cartas: só UMA jogada sai (trava de ACK), medido no emit real do navegador.
   R4) mão nova (p2 passa a ser o mão): o modo Organizar e a ordem NÃO sobrevivem à mão nova.
   R5) a rede cai e volta no meio da mão (offline/online do contexto): a ordem escolhida é preservada na mesma mão.
+  R8) jogada pendente + queda de rede: a trava só solta pelo estado do servidor, sem reenvio; depois joga normal.
   R6) recarregar a página volta à ordem do servidor (a ordem só existe na tela; não é gravada).
   R7) sem erros de página nos dois navegadores.
 
@@ -60,6 +61,13 @@ def main():
         print("navegador: chromium", browser.version, flush=True)
         errors = []
         host, guest = pages = [pr64.open_player(browser, seat, errors) for seat in (1, 2)]
+        if os.environ.get("OLD_RUNTIME"):  # controle negativo: serve o runtime antigo no lugar do atual
+            body = open(os.environ["OLD_RUNTIME"], encoding="utf-8").read()
+            for page in pages:
+                page.route("**/game-runtime.js*", lambda route: route.fulfill(status=200, content_type="application/javascript", body=body))
+                page.reload(wait_until="domcontentloaded")
+                page.wait_for_function("window.localUser?.id && window.sioAuthenticated")
+                page.get_by_role("button", name="Abrir Mesa Presencial").click()
         host.locator("#in-person-mode").select_option("1v1")
         host.get_by_role("button", name="Criar Mesa Presencial").click()
         host.get_by_role("button", name="Copiar convite").click()
@@ -158,9 +166,42 @@ def main():
         check("R5: e a mão do servidor continua a original", srv(p2) == orig, srv(p2))
         p2.screenshot(path=os.path.join(pr64.SHOTS, "og-online-2-depois-da-reconexao.png"))
 
+        # R8 (P2-067-R2-02): jogada pendente + queda de rede. A jogada nunca chegou ao servidor (emit seguro: não sai e
+        # não tem resposta). Ao voltar, o estado do servidor (mesma mão de 3 cartas) solta a trava; nada é reenviado.
+        toggle(p2)  # Pronto
+        p2.evaluate("""() => { window.__held = []; window.__origEmit = window.emitOnlineGameplayAction;
+          window.emitOnlineGameplayAction = function (name, payload, cb) {
+            if (name === 'play_card') { window.__held.push(payload.cardId); return; }
+            return window.__origEmit.apply(this, arguments); }; }""")
+        pr64.wait_turn(pages, "p2", 0)
+        card = ids(p2)[0]
+        p2.locator(f'#og-my-hand .hc[data-card-id="{card}"]').click()
+        p2.wait_for_timeout(300)
+        dis = p2.evaluate("() => [...document.querySelectorAll('#og-my-hand .hc')].map(e => e.classList.contains('dis'))")
+        check("R8: com a jogada pendente, as 3 cartas ficam travadas e Organizar desabilitado",
+              all(dis) and p2.evaluate("() => document.querySelector('#og-hhint ~ .hand-org-btn').disabled") is True, dis)
+        p2.context.set_offline(True)
+        p2.evaluate("() => sio.io.engine.close()")  # a queda é detectada de verdade pelo Socket.IO (evento 'disconnect')
+        p2.wait_for_function("() => sioConnected === false", timeout=10000)
+        p2.wait_for_timeout(1500)
+        lost = p2.evaluate("() => !!(ONLINE_PLAY_LOCK && ONLINE_PLAY_LOCK.lost)")
+        check("R8: o evento de desconexão marcou a jogada pendente como perdida", lost is True, lost)
+        dis = p2.evaluate("() => [...document.querySelectorAll('#og-my-hand .hc')].map(e => e.classList.contains('dis'))")
+        check("R8: cair a conexão NÃO solta a trava sozinho", all(dis), dis)
+        p2.context.set_offline(False)
+        p2.wait_for_function("() => [...document.querySelectorAll('#og-my-hand .hc')].every(e => !e.classList.contains('dis'))"
+                             " && document.querySelectorAll('#og-my-hand .hc').length === 3", timeout=30000)
+        check("R8: depois de voltar, o estado do servidor (mesma mão) soltou a trava", True)
+        check("R8: nada foi reenviado sozinho e o servidor continua com 3 cartas",
+              p2.evaluate("() => window.__held.length") == 1 and len(srv(p2)) == 3, srv(p2))
+        p2.evaluate("() => { window.emitOnlineGameplayAction = window.__origEmit; }")
+        p2.locator(f'#og-my-hand .hc[data-card-id="{card}"]').click()
+        p2.wait_for_function("() => (window.sioGameState?.myHand || []).length === 2", timeout=15000)
+        check("R8: o jogador joga de novo e o servidor aceita a carta", card not in srv(p2), srv(p2))
+
         # R6: recarregar a página volta à ordem do servidor.
         p2.reload(wait_until="domcontentloaded")
-        p2.wait_for_function("() => window.sioGameState?.phase === 'playing' && (document.querySelectorAll('#og-my-hand .hc').length) === 3",
+        p2.wait_for_function("() => window.sioGameState?.phase === 'playing' && (document.querySelectorAll('#og-my-hand .hc').length) === 2",
                              timeout=30000)
         p2.wait_for_timeout(1000)
         check("R6: depois de recarregar, a tela volta à ordem do servidor", ids(p2) == srv(p2), [ids(p2), srv(p2)])

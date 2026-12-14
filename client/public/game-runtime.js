@@ -2016,13 +2016,31 @@ function handOrgOnlineRefresh(){
   if(handEl)delete handEl.dataset.handKey;
   if(ONLINE_HAND_CTX)renderOnlineMyHand(ONLINE_HAND_CTX.state,ONLINE_HAND_CTX.isMyTurn,ONLINE_HAND_CTX.serverState);
 }
+// Reconciliação da jogada pendente com o estado do servidor depois de uma reconexão: a conexão que levou o pedido
+// morreu e a resposta não chega mais. A trava não solta na queda; marca-se como perdida, e só o primeiro estado
+// que o servidor devolve a este cliente DEPOIS de reconectar (reconexão ou sincronização) decide: se a mão encolheu,
+// a jogada valeu; se continua igual, não valeu. Nos dois casos a tela passa a seguir o servidor. Nada é reenviado.
+function onlinePlayLockLost(){
+  if(ONLINE_PLAY_LOCK)ONLINE_PLAY_LOCK.lost=true;
+}
+function onlinePlayLockReconnected(){
+  if(ONLINE_PLAY_LOCK&&ONLINE_PLAY_LOCK.lost)ONLINE_PLAY_LOCK.resync=true;
+}
+function onlinePlayLockReconcile(data){
+  const lock=ONLINE_PLAY_LOCK;
+  if(!lock||!lock.lost||!lock.resync)return;
+  if(!data||!(data.reconnected||data.synchronized))return;
+  ONLINE_PLAY_LOCK=null;
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+}
 function handOrgOnlineToggle(){
-  if(fxDealLocked())return;
+  if(fxDealLocked()||ONLINE_PLAY_LOCK)return;
   HAND_ORG_ON.on=!HAND_ORG_ON.on;HAND_ORG_ON.sel=null;
   handOrgOnlineRefresh();
 }
 function handOrgOnlinePick(card){
-  if(fxDealLocked())return;
+  if(fxDealLocked()||ONLINE_PLAY_LOCK)return;
   handOrgPickId(HAND_ORG_ON,card.id);
   handOrgOnlineRefresh();
 }
@@ -7900,6 +7918,7 @@ function ensureSocket() {
     showConnectionBanner('hidden');
     // Authenticate before requesting a reconnection, so identity is verified server-side.
     _sioDoAuth(function() {
+      onlinePlayLockReconnected();
       tryRejoinGame();
       // P2-063-04: quem só assistia volta a receber a mesa (ou é avisado de que ela acabou).
       resumeSpectatingAfterReconnect();
@@ -7915,6 +7934,7 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    onlinePlayLockLost();
     // Os pedidos sem resposta morrem com a conexão: a resposta não chega mais (P3-23-20).
     onlineTableRequests.clear();
     markOnlineTrickGap();
@@ -8049,6 +8069,7 @@ function ensureSocket() {
         && data.teams[data.florCaller] !== data.team;
       if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
+    onlinePlayLockReconcile(data);
     renderOnlineGame(data);
   });
 
@@ -10754,9 +10775,14 @@ function renderOnlineMyHand(state, isMyTurn, serverState) {
   const locked = !!ONLINE_PLAY_LOCK;
   const orgOn = HAND_ORG_ON.on && !!shownHand && shownHand.length > 1;
   // Preserve os alvos de toque quando o servidor repete a mesma mão e vez.
-  const handKey = JSON.stringify([isMyTurn, locked, orgOn, orgOn ? HAND_ORG_ON.sel : null, (shownHand || []).map(card => card.id)]);
+  // A identidade da mão (ref) entra na chave: duas mãos com as mesmas cartas na mesma ordem não reaproveitam os toques da anterior.
+  const handKey = JSON.stringify([ref, isMyTurn, locked, orgOn, orgOn ? HAND_ORG_ON.sel : null, (shownHand || []).map(card => card.id)]);
   const orgBtn = handOrgEnsureButton('og-hhint', handOrgOnlineToggle, HAND_ORG_ON);
-  if (orgBtn) orgBtn.hidden = !shownHand || shownHand.length < 2;
+  if (orgBtn) {
+    orgBtn.hidden = !shownHand || shownHand.length < 2;
+    // Com a jogada esperando a resposta do servidor, organizar fica parado (decisão de produto).
+    orgBtn.disabled = locked;
+  }
   const orgHint = document.getElementById('og-hhint');
   if (orgHint) orgHint.textContent = orgOn ? (HAND_ORG_ON.sel ? 'Toque em outra carta para trocar' : isMyTurn ? 'Sua vez: toque em Pronto para jogar' : 'Toque numa carta para escolher') : '';
   if (handEl.dataset.handKey === handKey) return;
@@ -10777,14 +10803,17 @@ function renderOnlineMyHand(state, isMyTurn, serverState) {
       bindPlayableCard(d, playable, () => {
         if (ONLINE_PLAY_LOCK) return;
         // Lock UI: disable all cards until server ACK (a trava vale também se a mão for redesenhada, organizada, etc.)
-        ONLINE_PLAY_LOCK = { cardId: card.id, size: shownHand.length, ref };
+        // Cada tentativa tem o próprio objeto de trava: uma resposta antiga só solta a trava que ela mesma criou.
+        const actionLock = { cardId: card.id, size: shownHand.length, ref, lost: false, resync: false };
+        ONLINE_PLAY_LOCK = actionLock;
         const allCards = handEl.querySelectorAll('.hc');
         allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
         emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
           if (res && res.error) {
             toast(res.error, 'warn');
             // Resposta atrasada de uma jogada antiga não solta a trava de outra.
-            if (ONLINE_PLAY_LOCK && ONLINE_PLAY_LOCK.cardId === card.id) ONLINE_PLAY_LOCK = null;
+            if (ONLINE_PLAY_LOCK !== actionLock) return; // resposta de uma tentativa antiga: não mexe na trava atual
+            ONLINE_PLAY_LOCK = null;
             // Re-render to restore clickability on error
             delete handEl.dataset.handKey;
             renderOnlineGame(sioGameState);
@@ -10793,6 +10822,7 @@ function renderOnlineMyHand(state, isMyTurn, serverState) {
           // On success, server will emit new game_state which re-renders
           syncOnlineStateNow();
         });
+        handOrgOnlineRefresh(); // a trava já vale: cartas e botão Organizar desabilitados na hora
       });
       handEl.appendChild(d);
     });

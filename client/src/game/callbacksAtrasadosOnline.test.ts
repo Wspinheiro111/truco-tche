@@ -70,6 +70,7 @@ function world(opts: { room?: string | null; role?: string } = {}) {
     stopTournamentMatchMonitor: () => {},
     toast: (text: string) => { effects.push(`aviso:${text}`); },
     show: (screen: string) => { effects.push(`mostra:${screen}`); },
+    onlinePlayLockReconcile: () => {},
     renderOnlineGame: (state: State) => { effects.push(`desenha:${String(state.roomCode)}`); },
   };
   vm.createContext(ctx);
