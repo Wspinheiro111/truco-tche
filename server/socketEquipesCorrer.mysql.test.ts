@@ -215,6 +215,49 @@ describe.skipIf(!mysqlTestUrl)("Correr nas equipes: MySQL real, sockets de verda
     expect(back.last().canFold).toBe(true);
   });
 
+  it.each(["2v2", "3v3"] as const)("%s: com Truco pendente, o parceiro de quem responde corre (não só quem responde): a outra equipe leva o nível anterior", async mode => {
+    const { players, turnPlayer } = await openTable(mode);
+    const first = turnPlayer();
+    expect((await playCard(first))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().table.length === 1), 6000, "a primeira carta");
+    const caller = turnPlayer();
+    expect((await action(caller, "call_truco"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "truco_neg"), 6000, "o Truco pendente");
+    const responder = turnPlayer();
+    const partner = players.find(player => player !== responder && teamOf(player) === teamOf(responder))!;
+    // Todos podem correr com o Truco pendente; o pedido sem resposta não conta (vale 1).
+    for (const player of players) {
+      expect(player.last().canFold).toBe(true);
+      expect(player.last().foldPoints).toBe(1);
+    }
+    const folderTeam = teamOf(partner);
+    expect((await action(partner, "fold"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => scoreOf(player, otherTeam(folderTeam)) === 1), 6000, "o ponto da correr");
+    expect(players.every(player => scoreOf(player, folderTeam) === 0)).toBe(true);
+  });
+
+  it.each(["2v2", "3v3"] as const)("%s: com Envido esperando resposta, ninguém corre (recusado, sem ponto); respondido, volta a poder", async mode => {
+    const { code, players, turnPlayer } = await openTable(mode);
+    // Sem Flor na mesa (as mãos são sorteadas): o Envido fica de pé e espera resposta.
+    const room = __teamRooms.get(code)!;
+    room.state!.hasFlor = Object.fromEntries(Object.keys(room.state!.hasFlor).map(seat => [seat, false])) as typeof room.state.hasFlor;
+    const caller = turnPlayer();
+    expect((await action(caller, "call_envido", { action: "real_envido" }))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "envido_neg"), 6000, "o Envido pendente");
+    for (const player of players) expect(player.last().canFold).toBe(false);
+    const acks = await Promise.all(players.map(player => action(player, "fold")));
+    for (const ack of acks) {
+      expect(ack?.ok).toBeFalsy();
+      expect(String(ack?.error)).toContain("Answer the pending envido or flor before folding");
+    }
+    await sleep(200);
+    expect(players.every(player => scoreOf(player, "A") === 0 && scoreOf(player, "B") === 0)).toBe(true);
+    expect(room.state!.phase).toBe("envido_neg");
+    // Respondido o Envido (não quero), a mão volta e correr vale de novo.
+    expect((await action(turnPlayer(), "refuse_envido"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "playing" && player.last().canFold === true), 6000, "a mão de volta");
+  });
+
   it.each(["2v2", "3v3"] as const)("%s: correr que leva a outra equipe aos 24 encerra a partida", async mode => {
     const { code, players, bySeat } = await openTable(mode);
     const folder = bySeat("p1");

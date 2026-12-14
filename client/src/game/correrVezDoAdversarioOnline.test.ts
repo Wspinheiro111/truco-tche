@@ -123,6 +123,33 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
     expect(bar.labels()).toEqual(["Correr|perde 2"]);
   });
 
+  it("em equipes, com Truco pendente, quem não responde também vê Correr (canFold do servidor; achado do Codex no #59)", () => {
+    const bar = loadBar();
+    bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints: 1, trucoLevel: 2 }));
+    expect(bar.labels()).toEqual(["Correr|perde 1"]);
+  });
+
+  it("em equipes, quem responde ao Truco vê só as respostas: o \"Não quero\" já é o correr dele (sem dois botões de correr)", () => {
+    const trucoCall = { dataset: { level: "2" } };
+    const bar = loadBar({
+      renderOnlineTrucoAnswer: (el: { appendChild: (b: Button) => void }) => {
+        for (const text of ["Quero|", "Não quero|"]) el.appendChild({ textContent: text, className: "", onclick: null, type: "" });
+      },
+    });
+    const realGet = bar.store.document.getElementById;
+    bar.store.document.getElementById = (id: string) => (id === "m-online-truco" ? trucoCall : realGet(id));
+    bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints: 1, trucoLevel: 2 }));
+    expect(bar.labels()).toEqual(["Quero|", "Não quero|"]);
+  });
+
+  it("em equipes, com Envido ou Flor esperando resposta, ninguém vê Correr (o servidor manda canFold falso)", () => {
+    for (const phase of ["envido_neg", "flor_neg"]) {
+      const bar = loadBar();
+      bar.render(state({ phase, currentPlayer: "p2", isTeamGame: true, participants: [], canFold: false, foldPoints: 2 }));
+      expect(bar.labels().some(label => label.startsWith("Correr"))).toBe(false);
+    }
+  });
+
   it("fora da fase de jogada não aparece Correr na vez do adversário", () => {
     const bar = loadBar();
     bar.render(state({ phase: "truco_neg", currentPlayer: "p1", truChal: "p1", trucoLevel: 2 }));

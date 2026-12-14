@@ -405,8 +405,11 @@ export function refuseTeamFlor(state: TeamGameState, responder: TeamPlayer) {
 // ── Correr (fold) nas equipes ──
 // Mesma regra do 1x1 (foldPoints do motor): o último Truco aceito é o piso; enquanto a chance de Envido está
 // aberta (ninguém jogou carta na primeira rodada e o Envido não foi resolvido), correr vale 2. O maior dos dois
-// manda, nunca a soma. Qualquer integrante da equipe pode correr a qualquer momento da mão, mesmo fora da vez.
-const ACTIVE_HAND_PHASES: TeamPhase[] = ["playing", "truco_neg", "envido_neg", "flor_neg"];
+// manda, nunca a soma. Qualquer integrante da equipe pode correr a qualquer momento da mão, mesmo fora da vez,
+// com a mão em jogo ou com um Truco esperando resposta. Com um Envido ou uma Flor esperando resposta, primeiro se
+// responde: correr ali entregaria só o valor da mão e apagaria o Envido ou a Flor pendente (PR #59, achado do Codex).
+const FOLD_PHASES: TeamPhase[] = ["playing", "truco_neg"];
+const SONG_PENDING_PHASES: TeamPhase[] = ["envido_neg", "flor_neg"];
 
 /** Antes da primeira carta da mão: nenhuma rodada ganha e ninguém jogou na rodada em curso. */
 function isBeforeFirstTeamCard(state: TeamGameState): boolean {
@@ -430,10 +433,12 @@ export function teamFoldPoints(state: TeamGameState): number {
 
 /**
  * Correr da mão por um integrante de qualquer equipe, na vez dele ou não. A equipe adversária leva
- * `teamFoldPoints`. Fora de uma mão em jogo lança GameRuleError (uma correr repetida ou atrasada não pontua de novo).
+ * `teamFoldPoints`. Com Envido ou Flor esperando resposta, ou fora de uma mão em jogo, lança GameRuleError (uma
+ * correr repetida ou atrasada não pontua de novo).
  */
 export function teamFold(state: TeamGameState, player: TeamPlayer): { state: TeamGameState; handWinner: Team; gameWinner?: Team; points: number } {
-  if (!ACTIVE_HAND_PHASES.includes(state.phase)) throw new GameRuleError("Cannot fold outside an active hand");
+  if (SONG_PENDING_PHASES.includes(state.phase)) throw new GameRuleError("Answer the pending envido or flor before folding");
+  if (!FOLD_PHASES.includes(state.phase)) throw new GameRuleError("Cannot fold outside an active hand");
   const handWinner: Team = state.teams[player] === "A" ? "B" : "A";
   const points = teamFoldPoints(state);
   const result = scoreTeam(state, handWinner, points, { phase: "between_hands" });
@@ -474,8 +479,9 @@ export function getTeamPlayerView(state: TeamGameState, player: TeamPlayer) {
   return {
     ...visible, envidoBet, hands, cardCounts, hasFlor, envidoPoints, showdown, myHand: state.hands[player], team: myTeam,
     canFlorAnswer: canTeamFlorAnswer(state, player),
-    // Correr vale para qualquer integrante, na vez dele ou não, enquanto a mão está em jogo.
-    canFold: ACTIVE_HAND_PHASES.includes(state.phase),
+    // Correr vale para qualquer integrante, na vez dele ou não, com a mão em jogo ou com Truco pendente (não com
+    // Envido ou Flor esperando resposta). A tela usa este campo para mostrar o botão.
+    canFold: FOLD_PHASES.includes(state.phase),
     foldPoints: teamFoldPoints(state),
   };
 }

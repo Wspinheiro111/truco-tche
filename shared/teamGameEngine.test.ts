@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { GameRuleError, makeDeck } from "./gameEngine";
-import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamTruco, teamEnvidoChanceOpen, teamFold, teamFoldPoints, teamFoldReveal, teamForSeat } from "./teamGameEngine";
+import { acceptTeamEnvido, acceptTeamTruco, callTeamEnvido, callTeamTruco, createTeamGameState, dealTeamHand, getTeamModeConfig, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamTruco, teamEnvidoChanceOpen, teamFold, teamFoldPoints, teamFoldReveal, teamForSeat } from "./teamGameEngine";
 
 describe("team game engine", () => {
   it("creates alternating team seats and deals three unique cards to each player", () => {
@@ -198,6 +198,47 @@ describe("team game engine", () => {
       expect(() => teamFold(once, "p3")).toThrow(GameRuleError);
       expect(once.score).toEqual({ A: 0, B: 2 });
       expect(() => teamFold(createTeamGameState(mode, 3), "p1")).toThrow(GameRuleError);
+    });
+
+    it.each(modes)("%s: com Truco pendente, qualquer integrante das duas equipes corre (não só quem responde)", mode => {
+      const pending = callTeamTruco(afterFirstCard(mode), afterFirstCard(mode).turn);
+      expect(pending.phase).toBe("truco_neg");
+      const responder = pending.turn;
+      const responderTeam = pending.teams[responder];
+      // Um parceiro de quem responde (não é a vez dele) e alguém da equipe que pediu o Truco.
+      const partner = pending.playerOrder.find(player => player !== responder && pending.teams[player] === responderTeam)!;
+      const caller = pending.trucoCaller!;
+      for (const player of [partner, caller]) {
+        expect(getTeamPlayerView(pending, player).canFold).toBe(true);
+        const result = teamFold(pending, player);
+        expect(result.points).toBe(1);
+        expect(result.handWinner).toBe(otherTeam(pending.teams[player]));
+      }
+    });
+
+    it.each(modes)("%s: com Envido esperando resposta, ninguém corre antes de responder (o Envido não some por 1 ponto)", mode => {
+      const dealt = freshHand(mode);
+      const state = { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
+      const pending = callTeamEnvido(state, "p1", "real_envido");
+      expect(pending.phase).toBe("envido_neg");
+      for (const player of pending.playerOrder) {
+        expect(() => teamFold(pending, player)).toThrow("Answer the pending envido or flor before folding");
+        expect(getTeamPlayerView(pending, player).canFold).toBe(false);
+      }
+      // Respondido o Envido (não quero), a mão volta e correr vale de novo.
+      const refused = refuseTeamEnvido(pending, pending.turn).state;
+      expect(refused.phase).toBe("playing");
+      expect(getTeamPlayerView(refused, "p2").canFold).toBe(true);
+      expect(teamFold(refused, "p2").points).toBe(1);
+    });
+
+    it.each(modes)("%s: com Flor esperando resposta, ninguém corre antes de responder", mode => {
+      const dealt = freshHand(mode);
+      const pending = { ...dealt, phase: "flor_neg" as const, florChain: ["flor"], florBet: 3, florCaller: "p1" as const, turn: "p2" as const };
+      for (const player of pending.playerOrder) {
+        expect(() => teamFold(pending, player)).toThrow("Answer the pending envido or flor before folding");
+        expect(getTeamPlayerView(pending, player).canFold).toBe(false);
+      }
     });
 
     it("a view do jogador traz foldPoints e canFold, e canFold cai com a mão encerrada", () => {

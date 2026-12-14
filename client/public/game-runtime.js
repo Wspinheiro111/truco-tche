@@ -10216,13 +10216,17 @@ function renderOnlineGame(state) {
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
   const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const trucoCall = document.getElementById('m-online-truco');
-  // Equipes: correr é de qualquer integrante durante a mão em jogo, mesmo fora da vez (botão Correr, mais abaixo).
-  const teamFoldOpen = Boolean(state.isTeamGame) && state.phase === 'playing' && !trucoCall;
+  // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
+  // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
+  // achado do Codex). Quem responde ao Truco já tem o "Não quero" (o correr dele), então não ganha um segundo botão
+  // vermelho. Sem canFold (estado antigo), só com a mão em jogo.
+  const teamFoldOpen = Boolean(state.isTeamGame) && !trucoCall
+    && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
   const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
-  const actionsKey = trucoCall
+  const actionsKey = (trucoCall
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts
@@ -10230,7 +10234,7 @@ function renderOnlineGame(state) {
       ? JSON.stringify([state.isTeamGame, showActions, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
     : showFoldOnly
       ? 'foldOnly:' + state.foldPoints
-      : '';
+      : '') + (teamFoldOpen ? '|teamFold:' + state.foldPoints : '');
   // Updates with the same actions must preserve focus and the target of a tap.
   if (actionsEl.dataset.actionsKey === actionsKey) return;
   actionsEl.dataset.actionsKey = actionsKey;
@@ -10298,8 +10302,9 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(foldBtn);
     }
   }
-  // Equipes: "Correr" para cada integrante durante a mão em jogo, na vez dele ou não. A equipe adversária leva
-  // state.foldPoints (o servidor manda o valor). Sem confirmação, como o Correr on-line do 1×1.
+  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não (quem responde
+  // ao Truco usa o "Não quero"). A equipe adversária leva state.foldPoints (o servidor manda o valor). Sem
+  // confirmação, como o Correr on-line do 1×1.
   if (teamFoldOpen) {
     const teamFoldBtn = document.createElement('button');
     teamFoldBtn.type = 'button';
@@ -10308,7 +10313,11 @@ function renderOnlineGame(state) {
     teamFoldBtn.onclick = () => {
       teamFoldBtn.disabled = true;
       emitOnlineGameplayAction('fold', {}, (r) => {
-        if (r?.error) { teamFoldBtn.disabled = false; return toast(r.error, 'warn'); }
+        if (r?.error) {
+          teamFoldBtn.disabled = false;
+          // Corrida com um Envido ou uma Flor cantados no mesmo instante: o servidor recusa e pede a resposta antes.
+          return toast(/envido or flor/i.test(r.error) ? 'Responda o Envido ou a Flor antes de correr.' : r.error, 'warn');
+        }
         syncOnlineStateNow();
       });
     };
