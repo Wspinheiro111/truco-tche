@@ -939,7 +939,7 @@ function startGame(ch){
   // P3-51-02: os pontos do Envido de uma revelação da partida anterior não ficam na tela da nova.
   clearPtsReveal();
   TT_G={
-    char:ch,target:TARGET_1v1,
+    char:ch,target:TARGET_1v1, // P2-057-01: meta da partida inteira, fixada aqui; deal() não a reatribui
     score:{ai:0,hu:0},
     phase:'playing',turn:'hu',mano:'hu',handMano:'hu',
     pHand:[],aiHand:[],table:[],rw:[],
@@ -958,8 +958,6 @@ function startGame(ch){
   document.getElementById('opp-name').textContent=ch.name;
   document.getElementById('opp-sb').textContent=(ch.loc?ch.loc+' · ':'')+ch.style;
   bubbleSay(ch.catch||'Boa sorte!');
-  // Remove variant badge se existir
-  const vb=document.getElementById('variant-badge');if(vb)vb.remove();
   show('game');SFX.deal();
   // Coach mode
   if(CFG&&CFG.coachMode){
@@ -976,8 +974,6 @@ function startGame(ch){
 function deal(){
   if(TT_G.phase==='game_over')return;
   stopTimer();
-  // Apply variant target
-  const target=(CFG&&CFG.variant15)?15:TARGET_1v1;
   const deck=makeDeck();
   const ph=deck.splice(0,3),ah=deck.splice(0,3);
   const pc=calcEnvido(ph),ac=calcEnvido(ah);
@@ -985,7 +981,7 @@ function deal(){
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   TT_G._revealWait=0; // a espera da mostra de quem correu vale só para o fim da mesma mão
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
+    pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
@@ -996,10 +992,6 @@ function deal(){
     bluffing:Math.random()<TT_G.char.bluff,
     replay:TT_G.replay||[],
   });
-  if(CFG&&CFG.variant15&&!document.getElementById('variant-badge')){
-    const b=document.createElement('span');b.id='variant-badge';b.className='variant-badge';b.textContent='a 15';
-    const ph_el=document.getElementById('g-ph');if(ph_el&&ph_el.parentNode)ph_el.parentNode.insertBefore(b,ph_el.nextSibling);
-  }
   SFX.deal();cpuShowdownSync();
   renderAll();updateManoIndicator();
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
@@ -2560,7 +2552,6 @@ function applyCfg(){
   setV('cfg-speed',CFG.speed);setT('cfg-speed-val',['Rápida','Normal','Lenta'][CFG.speed-1]);
   set('cfg-kbd',CFG.kbd);
   set('cfg-coach',CFG.coachMode||false);
-  set('cfg-15',CFG.variant15||false);
   set('cfg-voice',CFG.voice||false);
   renderDeckPicker();
   timerMax=CFG.timer;
@@ -2674,7 +2665,7 @@ const TIPS=[
   {title:'Suas cartas 🃏',body:'Toque para jogar. As marcadas com ★ são as manilhas — as mais fortes!',target:'p-hand'},
   {title:'Truco! 🔥',body:'Clique aqui para gritar Truco e aumentar os pontos em jogo.',target:'sbtns'},
   {title:'Envido 🎯',body:'Antes da 1ª carta, peça Envido para disputar pontos extras.',target:'sbtns'},
-  {title:'Placar 🏆',body:'Primeiro a 12 pontos vence! Acompanhe as rodadas pelos bolinhas acima.',target:'g-mid'},
+  {title:'Placar 🏆',body:'Primeiro a 18 pontos vence! Acompanhe as rodadas pelos bolinhas acima.',target:'g-mid'},
 ];
 let tipIdx=0;
 function showTips(){
@@ -5874,7 +5865,7 @@ const OB_STEPS = [
   { title:'Jogar uma carta', body:'Toque em qualquer carta para jogá-la. Comece com uma carta média para não revelar suas manilhas!', target:'p-hand' },
   { title:'Botões de ação', body:'Antes de jogar, você pode pedir Envido (disputar pontos extras) ou gritar Truco para aumentar a aposta!', target:'sbtns' },
   { title:'A mesa de jogo', body:'As cartas jogadas aparecem aqui no feltro verde. Quem jogar a carta mais forte vence a rodada!', target:'felt-wrap' },
-  { title:'O placar', body:'Primeiro a 12 pontos vence a partida! Acompanhe o placar aqui no topo.', target:'g-hdr' },
+  { title:'O placar', body:'Primeiro a 18 pontos vence a partida! Acompanhe o placar aqui no topo.', target:'g-hdr' },
   { title:'Pronto! Bom jogo! 🎉', body:'Agora é com você. Se precisar de ajuda, ative o Modo Treino nas configurações!', target:null },
 ];
 let _obStep = 0;
@@ -5929,15 +5920,6 @@ function skipOnboarding() {
   localStorage.setItem('truco_ob_done','1');
 }
 
-// ╔══════════════════════════════════════════════════════════════╗
-//  TRUCO A 15 VARIANT
-// ╚══════════════════════════════════════════════════════════════╝
-function toggleVariant15() {
-  const is15 = document.getElementById('cfg-15').checked;
-  CFG.variant15 = is15;
-  saveCfg();
-  toast(is15 ? 'Variante Truco a 15 ativada' : 'Voltando ao Truco a 12', 'info');
-}
 
 // Override deal() to use correct target
 // ╔══════════════════════════════════════════════════════════════╗
@@ -6229,7 +6211,6 @@ document.addEventListener('DOMContentLoaded', () => {
 document.addEventListener('change', e => {
   if (e.target.id === 'cfg-voice') toggleVoice();
   if (e.target.id === 'cfg-coach') toggleCoachMode();
-  if (e.target.id === 'cfg-15') toggleVariant15();
 });
 
 // Add "Ver Replay" to history entries
@@ -10313,7 +10294,7 @@ function showOnlineLayoutPreview() {
   renderOnlineGame({
     phase: 'playing', turn: 'p1', currentPlayer: 'p1', myRole: 'p1',
     myName: 'Você', opponentName: 'Gaudério', myHand: previewHand,
-    opponentCardCount: 3, table: [], roundWins: [], score: { p1: 4, p2: 3 }, target: 12,
+    opponentCardCount: 3, table: [], roundWins: [], score: { p1: 4, p2: 3 }, target: TARGET_1v1,
     mano: 'p1', handMano: 'p1', trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
     envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false, envidoPoints: { p1: 0, p2: 0 },
     hasFlor: { p1: false, p2: false }, florChain: [], florBet: 0, florCaller: null,

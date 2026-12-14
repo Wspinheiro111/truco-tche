@@ -83,7 +83,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 7: 1×1 entre instâncias, gravação ver
     return (rows as { version: number; status: string; lastEventId: string; stateJson: string }[])[0];
   };
 
-  /** O p1 pede truco e o p2 corre: com o placar 11×0, o p1 fecha a partida em 12×0. */
+  /** O p1 pede truco e o p2 corre: com o placar 17×0, o p1 fecha a partida em 18×0. */
   function finishByRefusal(state: GameState) {
     const refused = refuseTruco(callTruco(state, "p1"), "p2");
     expect(refused.gameWinner).toBe("p1");
@@ -108,30 +108,30 @@ describe.skipIf(!mysqlTestUrl)("Rodada 7: 1×1 entre instâncias, gravação ver
   });
 
   it("fim gravado por X e tempo esgotado de Y com outro resultado: o banco não muda e Y fica com o fim gravado", async () => {
-    const { code, x, y } = await openGame({ p1: 11, p2: 0 });
+    const { code, x, y } = await openGame({ p1: 17, p2: 0 });
     x.state = finishByRefusal(x.state!);
     await expect(persistRoomState(x, "game_over:p1")).resolves.toBe(true);
     const finished = await row(code);
     expect(finished.status).toBe("finished");
     expect(readOnlineResult(finished.stateJson)?.obligation.winner).toBe("p1");
 
-    // Y, atrasada, esgota o tempo do p1: o adversário ganharia 2 pontos (11×2, chance de Envido aberta), outro resultado.
+    // Y, atrasada, esgota o tempo do p1: o adversário ganharia 2 pontos (17×2, chance de Envido aberta), outro resultado.
     y.state = { ...fold(y.state!, "p1").state, phase: "between_hands" } as GameState;
-    expect(y.state!.score).toEqual({ p1: 11, p2: 2 });
+    expect(y.state!.score).toEqual({ p1: 17, p2: 2 });
     await expect(persistRoomState(y, "turn_timeout")).resolves.toBe(false);
 
     // O banco ficou igual: mesma versão, mesmo fim, mesma obrigação do resultado.
     expect(await row(code)).toEqual(finished);
-    // A cópia de Y adotou o fim gravado. Antes ela ficava com o 11×1 que ninguém gravou, e
+    // A cópia de Y adotou o fim gravado. Antes ela ficava com o 17×1 que ninguém gravou, e
     // era esse estado que os jogadores de Y viam, sem game_over.
     expect(y.state!.phase).toBe("game_over");
     expect(y.state!.winner).toBe("p1");
-    expect(y.state!.score).toEqual({ p1: 12, p2: 0 });
+    expect(y.state!.score).toEqual({ p1: 18, p2: 0 });
     expect(y.snapshotVersion).toBe(finished.version);
   });
 
   it("o mesmo fim em X e em Y: uma gravação só, e Y adota a obrigação gravada", async () => {
-    const { code, x, y } = await openGame({ p1: 11, p2: 0 });
+    const { code, x, y } = await openGame({ p1: 17, p2: 0 });
     const end = finishByRefusal(x.state!);
     x.state = end;
     y.state = end;

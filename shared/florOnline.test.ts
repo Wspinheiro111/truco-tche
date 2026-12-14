@@ -51,11 +51,11 @@ describe("Flor online 1×1: pontos automáticos contra quem não tem Flor", () =
   });
 
   it("a Flor automática pode fechar a partida", () => {
-    const state = { ...dealt(FLOR_P1, SEM_FLOR_P2), score: { p1: 10, p2: 0 } };
+    const state = { ...dealt(FLOR_P1, SEM_FLOR_P2), score: { p1: 16, p2: 0 } };
     const after = callFlor(state, "p1", "flor");
     expect(after.phase).toBe("game_over");
     expect(after.winner).toBe("p1");
-    expect(after.score.p1).toBe(13);
+    expect(after.score.p1).toBe(19);
   });
 
   it("com Flor dos dois, a Flor continua pedindo resposta (Quero ou Contra-Flor; à flor não se diz Não quero, regra do PR #28)", () => {

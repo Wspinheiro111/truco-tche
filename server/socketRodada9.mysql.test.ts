@@ -63,7 +63,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 9: caminhos mistos de entrega do fim (MyS
       ids.push(row.insertId);
       userIds.push(row.insertId);
     }
-    const state: GameState = { ...dealHand(createGameState()), score: { p1: 11, p2: 0 }, turn: "p1", turnStartedAt: Date.now() };
+    const state: GameState = { ...dealHand(createGameState()), score: { p1: 17, p2: 0 }, turn: "p1", turnStartedAt: Date.now() };
     await d.insert(onlineRooms).values({ code, hostId: ids[0], hostName: "Jogador a", guestId: ids[1], guestName: "Jogador b", status: "playing" });
     await d.insert(activeOnlineGames).values({
       roomCode: code, player1Id: ids[0], player1Name: "Jogador a", player2Id: ids[1], player2Name: "Jogador b",
@@ -113,7 +113,7 @@ describe.skipIf(!mysqlTestUrl)("Rodada 9: caminhos mistos de entrega do fim (MyS
     await deliverPersistedFinish(io, y);
     expect(a.finals).toHaveLength(1);
     expect(b.finals).toHaveLength(1);
-    expect(b.finals[0].data).toMatchObject({ roomCode: code, winner: "p1", score: { p1: 12, p2: 0 } });
+    expect(b.finals[0].data).toMatchObject({ roomCode: code, winner: "p1", score: { p1: 18, p2: 0 } });
   });
 
   it("coletiva, depois individual: a mesma conexão não repete, e uma conexão nova recebe de novo", async () => {

@@ -148,21 +148,20 @@ export function winRate(wins: number, games: number): number | null {
 }
 
 /**
- * A opção "Truco a 15" do jogo (nos Ajustes, aberto pela Home). Cada partida
- * tem UMA meta: 12, ou 15 com a opção ligada. O jogo lê a opção de novo a cada
- * mão (`deal()`), então desligar ou ligar a opção no meio de uma partida, se um
- * dia a tela deixar, mudaria a meta dali em diante. Esse caso não é coberto: o
- * placar que sair dele é julgado como o de qualquer partida, e some se não couber
- * em nenhuma das duas metas ou aparece se couber numa delas (15×13, por exemplo,
- * cabe na meta 15). A entrada guardada não diz qual era a meta, e entre uma
- * partida e outra ela pode ter mudado.
+ * Metas antigas do 1x1 contra a máquina. Desde 13/12 (Will) o jogo só tem a meta
+ * TARGET_1V1 (18); a opção "Truco a 15" saiu dos Ajustes. O histórico local, porém,
+ * guarda partidas de antes da mudança, jogadas a 12 ou a 15, e a entrada guardada
+ * não diz qual era a meta. Por isso essas duas metas seguem aceitas na conta de
+ * "placar possível", junto com a de 18: a Home continua mostrando a última partida
+ * antiga em vez de escondê-la.
  *
  * Retomar uma partida salva também ficaria fora da conta, porque `Object.assign`
  * devolveria ao jogo um placar vindo de fora. Hoje isso não acontece: a função
  * que salva usa um nome que não existe e o erro é engolido, então nada é salvo.
  * Os testes de homeLive.test.ts travam esses pontos do texto do jogo.
  */
-const TARGET_VARIANT_15 = 15;
+const TARGET_HISTORICO_12 = 12;
+const TARGET_HISTORICO_15 = 15;
 
 /**
  * O maior número de pontos que uma única jogada soma no jogo contra os
@@ -211,7 +210,11 @@ function reachableWith(target: number, winner: number, loser: number): boolean {
  */
 export function isPossibleFinalScore(winner: number, loser: number): boolean {
   if (!Number.isInteger(winner) || !Number.isInteger(loser)) return false;
-  return reachableWith(TARGET_1V1, winner, loser) || reachableWith(TARGET_VARIANT_15, winner, loser);
+  return (
+    reachableWith(TARGET_1V1, winner, loser) ||
+    reachableWith(TARGET_HISTORICO_15, winner, loser) ||
+    reachableWith(TARGET_HISTORICO_12, winner, loser)
+  );
 }
 
 /**

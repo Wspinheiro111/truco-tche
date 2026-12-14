@@ -179,12 +179,12 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
   it("fold_hand que alcança a meta encerra a partida uma vez", async () => {
     const { code, by } = await openMatch();
     const room = serverA.__rooms.get(code)!;
-    room.state = { ...room.state!, score: { p1: 10, p2: 0 } };
+    room.state = { ...room.state!, score: { p1: 16, p2: 0 } };
     await play(by, [T, ["p2", "raise_truco"], ["p1", "accept_truco"]]);
     expect((await by.p2.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
     const after = await storedScore(code);
     expect(after.phase).toBe("game_over");
-    expect(after.score.p1).toBe(13);
+    expect(after.score.p1).toBe(19);
     expect((await by.p2.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).not.toBe(true);
     expect((await storedScore(code)).score).toEqual(after.score);
   });
