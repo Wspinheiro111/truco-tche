@@ -291,7 +291,7 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
   });
 
   it("online, voltar à mesa com a mão já começada (reconexão) mostra a situação de agora, sem refazer a distribuição", () => {
-    for (const estado of [fresh({ turnTimeLeftMs: 20000 }), fresh({ trucoLevel: 2 }), fresh({ envidoChain: ["envido"] }),
+    for (const estado of [fresh({ turnTimeLeftMs: 20000 }), fresh({ turnTimeLeftMs: 28900 }), fresh({ trucoLevel: 2 }), fresh({ envidoChain: ["envido"] }),
       fresh({ roundWins: ["p1"] }), fresh({ table: [{ player: "p1" }, { player: "p2" }] }), fresh({ phase: "truco_neg" }), fresh({ myHand: [{ id: "a" }] })]) {
       const w = world({ sfx: true });
       w.run("var sioGameState=null;");

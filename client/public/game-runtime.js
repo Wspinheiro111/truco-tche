@@ -2831,7 +2831,7 @@ function fxOnlineHandKey(state){
   const vira=state&&state.vira?(state.vira.id||String(state.vira.rank)+String(state.vira.suit)):'';
   return [String(state&&state.roomCode||''),JSON.stringify(state&&state.score||null),String(state&&(state.handMano||state.mano)||''),vira,ids].join('|');
 }
-// Uma mão que acabou de ser dada (nada jogado nem cantado, e o relógio do servidor ainda no começo) dispara a distribuição
+// Uma mão que acabou de ser dada (nada jogado nem cantado, e o relógio do servidor ainda no começo, até 1 s) dispara a distribuição
 // uma vez. Voltar à mesa depois (reconexão, outra aba) mostra a situação de agora, sem refazer a distribuição.
 let fxOnlineDealt=null;
 function fxOnlineDealCheck(state){
@@ -2845,7 +2845,7 @@ function fxOnlineDealCheck(state){
     fxOnlineDealt=key;
     const total=Number(state.turnTimeoutMs)||0;
     const left=state.turnTimeLeftMs==null?total:Number(state.turnTimeLeftMs);
-    if(total&&total-left>2500)return;
+    if(total&&total-left>1000)return;
     fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'},'#online-game .og-mesa',3,
       ()=>!!sioGameState&&fxOnlineHandKey(sioGameState)===key,{step:FX_DEAL_STEP_ONLINE_MS,screen:'online-game'});
   }catch(e){}
