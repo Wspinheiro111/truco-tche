@@ -280,7 +280,8 @@ def ate_sua_vez(page, mesa_vazia, tentativas=10):
 
 def responde_maquina(page):
     """A máquina pediu algo: aceita pela barra (o mesmo botão que a pessoa toca)."""
-    page.evaluate("() => { const b=document.querySelector('#sbtns .sb-yes'); if(b) b.click(); }")
+    # Truco e Flor respondem pela barra; o Envido (a máquina canta depois da sua carta, regra do pé) pelo painel dele.
+    page.evaluate("() => { const b=document.querySelector('#sbtns .sb-yes')||document.querySelector('#m-envido .mb-yes, #m-flor .mb-yes'); if(b) b.click(); }")
 
 
 # ── Cenários ─────────────────────────────────────────────────────────────
@@ -313,7 +314,7 @@ def s1_vez_da_maquina(p):
     agiu = espera(lambda: (lambda e: e and (len(e["aiHand"]) < ai0 or e["phase"] != "playing"))(estado(page)), 10)
     check("S1g", "depois de voltar, a máquina age", bool(agiu))
     jogou = False
-    fim = time.time() + 10
+    fim = time.time() + 30  # a máquina pode cantar (Envido do pé, Flor, Truco) e a vez demorar; 10 s era justo demais
     while time.time() < fim and not jogou:
         e = estado(page)
         if e and e["phase"] != "playing":
@@ -322,7 +323,7 @@ def s1_vez_da_maquina(p):
             page.evaluate("humanPlay(0)")
             jogou = len(estado(page)["pHand"]) < hu0 or estado(page)["handNo"] != st["handNo"]
         pausa(0.2)
-    check("S1h", "e a sua jogada entra", jogou)
+    check("S1h", "e a sua jogada entra", jogou, estado(page))
     check("S1z", "sem erros de script", not page.e2e["erros"], page.e2e["erros"])
     m.fecha()
 
@@ -453,7 +454,12 @@ def s6_duas_abas(p):
     a.evaluate("humanPlay(0)")
     s = espera(lambda: (lambda x: x if x and len(x["G"]["pHand"]) == hu0 - 1 and x["tab"] == tab_a else None)(salvo(a)), 4)
     check("S6d", "a aba A segue jogando e gravando", bool(s) and not a.evaluate("TT_G._ended"))
-    est = espera(lambda: (lambda e: e and e["phase"] == "playing" and e["turn"] == "hu" and not e["pend"] and gravacao_em_dia(a))(estado(a)), 15)
+    def estavel_a():
+        e = estado(a)
+        if e and e["phase"] != "playing":
+            responde_maquina(a)  # a máquina cantou (Envido do pé, Flor, Truco): responde, como a pessoa faria
+        return bool(e and e["phase"] == "playing" and e["turn"] == "hu" and not e["pend"] and gravacao_em_dia(a))
+    est = espera(estavel_a, 15)
     g2 = salvo(a)
     m.fecha_aba(a)  # fechar A solta a trava
     b.bring_to_front()
