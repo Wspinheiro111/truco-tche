@@ -48,6 +48,19 @@ const guardaBruto = (page, obj) => page.evaluate(o => new Promise(ok => {
   if (typeof indexedDB === 'undefined') return ok();
   const q = indexedDB.deleteDatabase('truco_marcador'); q.onsuccess = q.onerror = q.onblocked = () => ok();
 }), obj);
+/** Prende uma transação readwrite no banco do marcador nesta aba (até window.__solta()); false se não houver banco. */
+const seguraIDB = p => p.evaluate(() => new Promise(ok => {
+  const r = indexedDB.open('truco_marcador');
+  r.onerror = () => { window.__solta = () => {}; ok(false); };
+  r.onsuccess = () => {
+    let tx, loja; const d = r.result;
+    try { tx = d.transaction('placar', 'readwrite'); loja = tx.objectStore('placar'); } catch (e) { d.close(); window.__solta = () => {}; return ok(false); }
+    window.__soltar = false;
+    const gira = () => { if (!window.__soltar) loja.get('nada').onsuccess = gira; };
+    tx.oncomplete = () => d.close();
+    gira(); window.__solta = () => { window.__soltar = true; }; ok(true);
+  };
+}));
 const placar = page => page.evaluate(() => [document.querySelector('[data-pts="nos"]').textContent, document.querySelector('[data-pts="eles"]').textContent].join('x'));
 
 (async () => {
@@ -215,6 +228,44 @@ const placar = page => page.evaluate(() => [document.querySelector('[data-pts="n
       const x = `${await placar(a)} / ${await placar(b)}`; if (x !== '17x6 / 17x6') falhas.push(x);
     }
     check('P2-061-05c rajadas nas duas abas ao mesmo tempo, 5 rodadas (meta 24): sempre 17×6', falhas.length === 0, falhas.join('; '));
+    await ctx.close(); }
+
+  // ── Rodada 5, P2-061-07: placar 10×8 guardado; a primeira leitura da aba A fica presa atrás de uma transação da aba B
+  { const { ctx } = await contexto(browser, { logado: true }); const a = await aba(ctx); const b = await aba(ctx);
+    a.on('dialog', d => d.accept()); b.on('dialog', d => d.accept());
+    let confirmou = 0; a.on('dialog', () => { confirmou++; });
+    await a.evaluate(() => openMarcador()); await b.evaluate(() => openMarcador());
+    for (let i = 0; i < 10; i++) await a.click('[data-mc="nos:1"]');
+    for (let i = 0; i < 8; i++) await a.click('[data-mc="eles:1"]');
+    await b.waitForTimeout(500);
+    await seguraIDB(b);
+    await a.reload(); await pronta(a); await a.evaluate(() => openMarcador()); await a.waitForTimeout(300);
+    const travado = await a.evaluate(() => [document.querySelector('[data-mc-novo]').disabled, document.querySelector('#mc-meta').disabled, document.getElementById('marcador-scr').getAttribute('aria-busy')].join(','));
+    // tentativas "por baixo" da trava visual: clique programático e troca de meta por evento
+    await a.evaluate(() => { document.querySelector('[data-mc-novo]').click(); const s = document.querySelector('#mc-meta'); s.value = '24'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await b.evaluate(() => window.__solta()); await a.waitForTimeout(700);
+    check('P2-061-07a enquanto o placar carrega, Nova partida e meta ficam desativadas (aria-busy)', travado === 'true,true,true', travado);
+    check('P2-061-07b Nova partida e troca de meta antes de carregar não apagam: 10×8 na meta 18 nas duas', (await placar(a)) === '10x8' && (await placar(b)) === '10x8' && (await a.inputValue('#mc-meta')) === '18' && confirmou === 0, `${await placar(a)} / ${await placar(b)} meta ${await a.inputValue('#mc-meta')} confirmações ${confirmou}`);
+    // toque desta aba ainda na fila + Nova partida/troca de meta: travadas
+    await seguraIDB(b);
+    await a.evaluate(() => { document.querySelector('[data-mc="eles:1"]').click(); document.querySelector('[data-mc-novo]').click(); const s = document.querySelector('#mc-meta'); s.value = '30'; s.dispatchEvent(new Event('change', { bubbles: true })); });
+    await a.waitForTimeout(200);
+    await b.evaluate(() => window.__solta()); await a.waitForTimeout(700);
+    check('P2-061-07c com um toque na fila, Nova partida e troca de meta não apagam: 10×9 na meta 18', (await placar(a)) === '10x9' && (await placar(b)) === '10x9' && (await a.inputValue('#mc-meta')) === '18' && confirmou === 0, `${await placar(a)} / ${await placar(b)} meta ${await a.inputValue('#mc-meta')} confirmações ${confirmou}`);
+    await a.click('[data-mc-novo]'); await a.waitForTimeout(500);
+    check('P2-061-07d com o placar à vista, Nova partida pede confirmação e zera', confirmou === 1 && (await placar(a)) === '0x0', `confirmações ${confirmou}, ${await placar(a)}`);
+    await ctx.close(); }
+
+  // ── Rodada 5, P3-061-09: IndexedDB que não abre, localStorage funcionando: os pontos sobrevivem ao recarregar
+  { const { ctx } = await contexto(browser, { logado: true, initScript: () => {
+      if (typeof IDBFactory !== 'undefined') IDBFactory.prototype.open = function () { throw new DOMException('bloqueado', 'SecurityError'); };
+    } });
+    const page = await aba(ctx); await page.evaluate(() => openMarcador());
+    for (let i = 0; i < 3; i++) await page.click('[data-mc="nos:1"]');
+    await page.click('[data-mc="eles:1"]'); await page.waitForTimeout(300);
+    await page.reload(); await pronta(page); await page.evaluate(() => openMarcador()); await page.waitForTimeout(400);
+    const guardado = await page.evaluate(() => localStorage.getItem('truco_marcador_v1'));
+    check('P3-061-09 sem IndexedDB (não abre) e com localStorage: 3×1 continua depois de recarregar', (await placar(page)) === '3x1', `${await placar(page)} guardado=${guardado}`);
     await ctx.close(); }
 
   // ── P3-061-07: o placar veio da outra aba e o armazenamento desta cai no meio da partida

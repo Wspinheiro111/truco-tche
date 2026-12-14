@@ -214,12 +214,137 @@ describe("P3-061-07: o armazenamento falha no meio da partida", () => {
     a.pontua("eles", 1);
     expect(a.pontua("nos", 1)).toMatchObject({ nos: 1, eles: 5, meta: 24 });
   });
-  it("IndexedDB que não abre: vai para a memória a partir do placar guardado (versão anterior), sem perder", async () => {
+});
+
+describe("P3-061-09: IndexedDB que não abre usa o localStorage de verdade", () => {
+  const CHAVE = M.CHAVE_MARCADOR;
+  const naoAbre = { open: () => { throw new Error("InvalidStateError"); } } as unknown as IDBFactory;
+  /** Abertura que falha do jeito assíncrono (onerror), como no navegador. */
+  const abreComErro = { open: () => {
+    const r: Record<string, unknown> = { error: new Error("UnknownError") };
+    setTimeout(() => (r.onerror as () => void)?.(), 0);
+    return r;
+  } } as unknown as IDBFactory;
+  for (const [nome, fabrica] of [["exceção ao abrir", naoAbre], ["erro assíncrono ao abrir", abreComErro]] as const) {
+    it(`${nome}: os pontos vão para o localStorage e voltam depois de recarregar`, async () => {
+      const banco = M.criaBancoIDB(fabrica); const a = M.criaAba(banco);
+      await a.zera(24);
+      for (let i = 0; i < 3; i++) await a.pontua("nos", 1);
+      await a.pontua("eles", 1);
+      expect(banco.emMemoria()).toBe(false);
+      expect(JSON.parse(localStorage.getItem(CHAVE)!)).toMatchObject({ nos: 3, eles: 1, meta: 24 });
+      const depoisDeRecarregar = M.criaBancoIDB(fabrica);
+      expect(await depoisDeRecarregar.le()).toMatchObject({ nos: 3, eles: 1, meta: 24 });
+    });
+  }
+  it("parte do placar que já estava no localStorage (versão anterior ou outra aba sem IndexedDB)", async () => {
     localStorage.setItem(CHAVE, JSON.stringify({ nos: 7, eles: 3, meta: 24 }));
-    const quebrado = { open: () => { throw new Error("InvalidStateError"); } } as unknown as IDBFactory;
-    const banco = M.criaBancoIDB(quebrado);
-    expect(await M.criaAba(banco).pontua("nos", 1)).toMatchObject({ nos: 8, eles: 3, meta: 24 });
+    expect(await M.criaAba(M.criaBancoIDB(naoAbre)).pontua("nos", 1)).toMatchObject({ nos: 8, eles: 3, meta: 24 });
+  });
+  it("os dois armazenamentos falham: conta na memória da aba, sem quebrar", async () => {
+    vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("SecurityError"); });
+    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("QuotaExceededError"); });
+    const banco = M.criaBancoIDB(naoAbre); const a = M.criaAba(banco);
+    await a.pontua("nos", 1); await a.pontua("nos", 1);
+    expect(await a.pontua("eles", 1)).toMatchObject({ nos: 2, eles: 1 });
     expect(banco.emMemoria()).toBe(true);
+  });
+});
+
+describe("P2-061-07: nada destrutivo antes de o placar de verdade aparecer", () => {
+  const W = window as unknown as Record<string, unknown>;
+  let stop = () => undefined as void;
+  let root: HTMLElement;
+  const q = (s: string) => root.querySelector<HTMLElement>(s)!;
+  /** Banco assíncrono com o placar 10×8 guardado; leituras e mudanças só andam quando `solta()` é chamado. */
+  function bancoPreso() {
+    const d = disco();
+    d.grava({ nos: 10, eles: 8, meta: 18, epoca: "e1" });
+    let solta!: () => void;
+    const portao = new Promise<void>(r => { solta = r; });
+    const t = bancoTransacional(d);
+    const banco: M.Banco = {
+      le: () => portao.then(() => d.le()),
+      muda: f => portao.then(() => t.muda(f)),
+      ouve: () => () => undefined,
+      emMemoria: () => false,
+    };
+    return { d, banco, solta };
+  }
+  function monta(banco: M.Banco) {
+    document.body.innerHTML = "";
+    root = document.createElement("div");
+    root.innerHTML = legacyMarkup;
+    document.body.appendChild(root);
+    stop = M.installMarcador(root, { banco, intervaloConta: 50 });
+    M.abreMarcador();
+  }
+  beforeEach(() => {
+    Object.assign(W, { show: (id: string) => { document.querySelectorAll(".scr").forEach(s => s.classList.remove("on")); document.getElementById(id)?.classList.add("on"); }, localUser: { id: 1 } });
+  });
+  afterEach(() => { stop(); for (const k of ["localUser", "show"]) delete W[k]; });
+
+  it("10×8 guardado e leitura presa: Nova partida e troca de meta não fazem nada; ao chegar, 10×8 intacto", async () => {
+    const { d, banco, solta } = bancoPreso();
+    const confirma = vi.spyOn(window, "confirm").mockReturnValue(true);
+    monta(banco);
+    q("[data-mc-novo]").click(); // clique "por baixo" do disabled
+    const sel = q("[data-mc-meta]") as HTMLSelectElement;
+    sel.value = "24"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+    solta(); await espera(10);
+    expect(d.le()).toMatchObject({ nos: 10, eles: 8, meta: 18 });
+    expect(q('[data-pts="nos"]').textContent).toBe("10");
+    expect(sel.value).toBe("18");
+    expect(confirma).not.toHaveBeenCalled();
+    // agora, com o placar à vista, a Nova partida pede confirmação e zera
+    q("[data-mc-novo]").click(); await espera(10);
+    expect(confirma).toHaveBeenCalledTimes(1);
+    expect(d.txt()).toBe("0x0");
+  });
+
+  it("enquanto carrega, Nova partida e meta aparecem desativadas e a tela avisa que está ocupada (aria-busy)", async () => {
+    const { banco, solta } = bancoPreso();
+    monta(banco);
+    expect(q("[data-mc-novo]").hasAttribute("disabled")).toBe(true);
+    expect(q("[data-mc-meta]").hasAttribute("disabled")).toBe(true);
+    expect(q("#marcador-scr").getAttribute("aria-busy")).toBe("true");
+    solta(); await espera(10);
+    expect(q("[data-mc-novo]").hasAttribute("disabled")).toBe(false);
+    expect(q("[data-mc-meta]").hasAttribute("disabled")).toBe(false);
+    expect(q("#marcador-scr").getAttribute("aria-busy")).toBe("false");
+  });
+
+  it("toque antes do carregamento conta sobre o placar real (10×8 → 11×8), não sobre o 0×0 provisório", async () => {
+    const { d, banco, solta } = bancoPreso();
+    monta(banco);
+    q('[data-mc="nos:1"]').click();
+    solta(); await espera(10);
+    expect(d.txt()).toBe("11x8");
+  });
+
+  it("com um toque ainda na fila, a Nova partida fica travada (não apaga o ponto que a pessoa não viu)", async () => {
+    const d = disco(); d.grava({ nos: 10, eles: 8, meta: 18, epoca: "e1" });
+    const t = bancoTransacional(d);
+    let solta!: () => void;
+    let portao: Promise<void> = Promise.resolve();
+    const banco: M.Banco = { le: () => t.le(), muda: f => portao.then(() => t.muda(f)), ouve: () => () => undefined, emMemoria: () => false };
+    const confirma = vi.spyOn(window, "confirm").mockReturnValue(true);
+    monta(banco); await espera(5);
+    portao = new Promise<void>(r => { solta = r; });
+    q('[data-mc="eles:1"]').click(); // fica na fila
+    q("[data-mc-novo]").click();
+    const sel = q("[data-mc-meta]") as HTMLSelectElement;
+    sel.value = "30"; sel.dispatchEvent(new Event("change", { bubbles: true }));
+    solta(); await espera(10);
+    expect(d.le()).toMatchObject({ nos: 10, eles: 9, meta: 18 });
+    expect(confirma).not.toHaveBeenCalled();
+  });
+
+  it("com banco síncrono (localStorage) nada fica travado: a tela já nasce com o placar real", () => {
+    localStorage.setItem(M.CHAVE_MARCADOR, JSON.stringify({ meta: 18, epoca: "e1", nos: 10, eles: 8 }));
+    monta(M.criaBancoLocal());
+    expect(q('[data-pts="nos"]').textContent).toBe("10");
+    expect(q("[data-mc-novo]").hasAttribute("disabled")).toBe(false);
   });
 });
 

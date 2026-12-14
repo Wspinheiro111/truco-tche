@@ -157,13 +157,20 @@ export function criaBancoLocal(): Banco {
 }
 
 /**
- * IndexedDB: cada mudança numa transação readwrite (o navegador põe em fila as de todas as abas). Se o IndexedDB não
- * abrir ou falhar no meio, o placar continua na memória desta aba a partir do último que ela conhecia.
+ * IndexedDB: cada mudança numa transação readwrite (o navegador põe em fila as de todas as abas).
+ * - Se o IndexedDB NÃO ABRIR (nunca funcionou nesta página: modo privado antigo, bloqueado, erro de abertura), o placar
+ *   passa para o localStorage de verdade (criaBancoLocal), que guarda entre recarregamentos; se o localStorage também
+ *   falhar, aí sim a memória (P3-061-09).
+ * - Se ele FALHAR DEPOIS de ter funcionado, o placar continua na memória desta aba a partir do último que ela conhecia
+ *   (P3-061-07): o localStorage pode estar velho em relação ao IndexedDB, e gravar nele faria outra aba voltar atrás.
  */
 export function criaBancoIDB(fabrica: IDBFactory = indexedDB): Banco {
   let ultimo: Placar | null = null;
   let memoria = false;
   let abrindo: Promise<IDBDatabase> | null = null;
+  let abriu = false;
+  let reserva: Banco | null = null;
+  const ouvintes = new Set<() => void>();
   const canal = typeof BroadcastChannel === "function" ? new BroadcastChannel(CANAL_MARCADOR) : null;
   const abre = () => abrindo ??= new Promise<IDBDatabase>((ok, erro) => {
     const r = fabrica.open(BANCO_MARCADOR, 1);
@@ -171,6 +178,7 @@ export function criaBancoIDB(fabrica: IDBFactory = indexedDB): Banco {
     r.onsuccess = () => {
       const d = r.result;
       d.onversionchange = () => { d.close(); abrindo = null; };
+      abriu = true;
       ok(d);
     };
     r.onerror = () => erro(r.error);
@@ -181,7 +189,17 @@ export function criaBancoIDB(fabrica: IDBFactory = indexedDB): Banco {
     ultimo = f(atual) ?? atual;
     return ultimo;
   };
+  /** Abertura falhou: daqui em diante tudo vai para o localStorage (com os ouvintes de outras abas passados para ele). */
+  function usaReserva(): Banco {
+    if (!reserva) {
+      reserva = criaBancoLocal();
+      canal?.close();
+      ouvintes.forEach(f => reserva!.ouve(f));
+    }
+    return reserva;
+  }
   function transacao(modo: IDBTransactionMode, f: (atual: Placar) => Placar | null): Promise<Placar> {
+    if (reserva) return Promise.resolve(modo === "readonly" ? reserva.le() : reserva.muda(f));
     if (memoria) return Promise.resolve(naMemoria(f));
     return abre().then(d => new Promise<Placar>((ok, erro) => {
       const tx = d.transaction(LOJA, modo);
@@ -201,18 +219,23 @@ export function criaBancoIDB(fabrica: IDBFactory = indexedDB): Banco {
         ok(fica!);
       };
       tx.onerror = tx.onabort = () => erro(tx.error ?? new Error("transação abortada"));
-    })).catch(() => { memoria = true; canal?.close(); return naMemoria(f); });
+    })).catch(() => {
+      if (!abriu) { const b = usaReserva(); return modo === "readonly" ? b.le() : b.muda(f); }
+      memoria = true; canal?.close();
+      return naMemoria(f);
+    });
   }
   return {
     le: () => transacao("readonly", () => null),
     muda: f => transacao("readwrite", f),
     ouve(f) {
-      if (!canal) return () => undefined;
-      const h = () => { if (!memoria) f(); };
-      canal.addEventListener("message", h);
-      return () => canal.removeEventListener("message", h);
+      if (reserva) return reserva.ouve(f);
+      ouvintes.add(f);
+      const h = () => { if (!memoria && !reserva) f(); };
+      canal?.addEventListener("message", h);
+      return () => { ouvintes.delete(f); canal?.removeEventListener("message", h); };
     },
-    emMemoria: () => memoria,
+    emMemoria: () => (reserva ? reserva.emMemoria() : memoria),
   };
 }
 
@@ -286,6 +309,11 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
   // Até a primeira leitura chegar (IndexedDB é assíncrono), a tela mostra 0×0 e o toque vale na partida que estiver lá.
   let estado: Placar = { ...placarInicial(), epoca: "" };
   let carregado = false;
+  let lendo = 0;
+  // Nova partida e troca de meta apagam o placar: só valem sobre um placar que a pessoa está VENDO de verdade. Enquanto a
+  // primeira leitura não chegou, uma releitura está a caminho ou um toque desta aba está na fila, elas ficam travadas
+  // (P2-061-07): a confirmação nunca é pedida sobre um 0×0 provisório nem sobre um número que ainda vai mudar.
+  const ocupado = () => !carregado || naFila > 0 || lendo > 0;
   const aberto = () => el.classList.contains("on");
 
   function pinta() {
@@ -299,7 +327,9 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
       por<HTMLButtonElement>(`[data-mc="${lado}:1"]`)?.toggleAttribute("disabled", estado[lado] >= estado.meta || v !== null || empate);
     }
     const sel = por<HTMLSelectElement>("[data-mc-meta]");
-    if (sel) sel.value = String(estado.meta);
+    if (sel) { sel.value = String(estado.meta); sel.toggleAttribute("disabled", ocupado()); }
+    por<HTMLButtonElement>("[data-mc-novo]")?.toggleAttribute("disabled", ocupado());
+    el!.setAttribute("aria-busy", String(ocupado()));
     const frase = v
       ? `${v === "nos" ? "Nós ganhamos" : "Eles ganharam"}! Toque em “Nova partida” pra recomeçar.`
       : empate ? "Os dois lados chegaram na meta ao mesmo tempo: corrija com o −." : "";
@@ -313,8 +343,11 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
   /** Lê o banco e pinta (na hora ou quando a leitura chegar). */
   function relê() {
     const r = banco.le();
-    const fim = (p: Placar) => { if (naFila === 0) { estado = p; carregado = true; pinta(); } };
-    if (r instanceof Promise) r.then(fim, () => undefined); else fim(r);
+    const fim = (p: Placar) => { if (naFila === 0) { estado = p; carregado = true; } pinta(); };
+    if (r instanceof Promise) {
+      lendo++; pinta();
+      r.then(p => { lendo--; fim(p); }, () => { lendo--; pinta(); });
+    } else fim(r);
   }
   const emAndamento = () => (estado.nos > 0 || estado.eles > 0) && !vencedor(estado);
 
@@ -338,6 +371,7 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     epocaSeguinte = envio.tipo === "zera" ? envio.nova : epoca;
     naFila++;
     const r = aba.executa(envio);
+    if (r instanceof Promise) pinta();
     const fim = (p: Placar) => { naFila--; estado = p; carregado = true; pinta(); };
     if (r instanceof Promise) r.then(fim, () => { naFila--; relê(); });
     else fim(r);
@@ -349,6 +383,7 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     if (semConta()) return;
     relêSilencioso();
     if (alvo.dataset.mcNovo !== undefined) {
+      if (ocupado()) return;
       if (emAndamento() && !window.confirm("Zerar o placar e começar outra partida?")) return;
       if (semConta()) return;
       faz({ tipo: "zera", meta: estado.meta });
@@ -363,6 +398,7 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     if (!t.matches("[data-mc-meta]")) return;
     if (semConta()) { t.value = String(estado.meta); return; }
     relêSilencioso();
+    if (ocupado()) { t.value = String(estado.meta); return; }
     // Trocar a meta zera o placar: com partida em andamento pede confirmação; se cancelar, nada muda (nem o armazenamento).
     if (emAndamento() && !window.confirm("Trocar a meta zera o placar. Continuar?")) {
       t.value = String(estado.meta);
