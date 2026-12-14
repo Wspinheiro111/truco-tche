@@ -50,7 +50,9 @@ function world(opts: { spectating?: string | null; lobbyOn?: boolean } = {}) {
   const acks: Array<{ event: string; code: string; cb: (r: Res) => void; done: boolean }> = [];
   const toasts: string[] = [];
   const screens: string[] = [];
-  const timers: Array<{ fn: () => void; ms: number }> = [];
+  let timerId = 0;
+  const timers: Array<{ id: number; fn: () => void; ms: number }> = [];
+  const clock = { now: 1_000_000 };
   const ctx: Record<string, unknown> = {
     document: {
       getElementById: (id: string) => {
@@ -68,8 +70,10 @@ function world(opts: { spectating?: string | null; lobbyOn?: boolean } = {}) {
     // A imagem da carta vem do baralho escolhido; aqui não há imagem e a carta fica com o texto (o caminho real).
     cimg: () => "",
     attachCardArt: () => {},
-    setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
-    clearTimeout: () => { timers.length = 0; },
+    setTimeout: (fn: () => void, ms: number) => { timerId += 1; timers.push({ id: timerId, fn, ms }); return timerId; },
+    clearTimeout: (id: number) => { const i = timers.findIndex(t => t.id === id); if (i >= 0) timers.splice(i, 1); },
+    Date: { now: () => clock.now },
+    Map,
     toast: (msg: string) => { toasts.push(msg); },
     show: (id: string) => {
       screens.push(id);
@@ -116,8 +120,11 @@ function world(opts: { spectating?: string | null; lobbyOn?: boolean } = {}) {
     get, emitted, toasts, screens, cards, reply, acks,
     run: <T>(code: string) => vm.runInContext(code, ctx) as T,
     fire: (event: string, data: unknown) => handlers.get(event)!(data),
-    /** Roda os relógios marcados até agora (a vaza que some, a nova tentativa do stop_spectate). */
+    /** Roda os relógios marcados até agora (a vaza que some, o prazo e a nova tentativa do stop_spectate). */
     tick: () => { const due = timers.splice(0); for (const t of due) t.fn(); return due.map(t => t.ms); },
+    /** Roda só os relógios de `ms` milissegundos marcados até agora. */
+    tickOnly: (ms: number) => { const due = timers.filter(t => t.ms === ms); for (const t of due) timers.splice(timers.indexOf(t), 1); for (const t of due) t.fn(); return due.length; },
+    advance: (ms: number) => { clock.now += ms; },
     set: (name: string, value: unknown) => { ctx[name] = value; },
     watching: () => vm.runInContext("sioSpectating", ctx) as string | null,
     pending: () => vm.runInContext("_spectatorPending", ctx) as string | null,
@@ -398,33 +405,154 @@ describe("pedidos de assistir", () => {
   });
 });
 
-describe("P3-063-R2-01: stop_spectate com resposta", () => {
+describe("P3-063-R2-01 / P3-063-R3-01: stop_spectate com resposta, prazo e limpeza", () => {
+  const stops = (w: ReturnType<typeof world>) => w.emitted.filter(e => e === "stop_spectate:ABC123").length;
+
   it("recusado (sessão indisponível, fila cheia): tenta de novo no máximo 2 vezes, com espera crescente", () => {
     const w = world();
     w.run("leaveSpectate()");
     w.reply("stop_spectate", "ABC123", { error: "Muitas solicitações pendentes" });
-    expect(w.tick()).toEqual([700]);
+    expect(w.tickOnly(700)).toBe(1);
     w.reply("stop_spectate", "ABC123", { error: "Muitas solicitações pendentes" });
-    expect(w.tick()).toEqual([1400]);
+    expect(w.tickOnly(1400)).toBe(1);
     w.reply("stop_spectate", "ABC123", { error: "Muitas solicitações pendentes" });
-    expect(w.tick()).toEqual([]);
-    expect(w.emitted.filter(e => e === "stop_spectate:ABC123")).toHaveLength(3);
+    w.tick();
+    expect(stops(w)).toBe(3);
   });
 
-  it("confirmado: nenhuma nova tentativa", () => {
+  it("confirmado: nenhuma nova tentativa, nem quando o prazo vence depois", () => {
     const w = world();
     w.run("leaveSpectate()");
     w.reply("stop_spectate", "ABC123", { ok: true });
-    expect(w.tick()).toEqual([]);
-    expect(w.emitted.filter(e => e.startsWith("stop_spectate"))).toHaveLength(1);
+    w.tick();
+    expect(stops(w)).toBe(1);
   });
 
-  it("se a mesa voltou a ser pedida antes da nova tentativa, não a encerra", () => {
+  it("a resposta nunca chega: o prazo de 4 s conta como falha e tenta de novo (no máximo 2 vezes)", () => {
+    const w = world();
+    w.run("leaveSpectate()");
+    expect(w.tickOnly(4000)).toBe(1);
+    expect(w.tickOnly(700)).toBe(1);
+    expect(w.tickOnly(4000)).toBe(1);
+    expect(w.tickOnly(1400)).toBe(1);
+    expect(w.tickOnly(4000)).toBe(1);
+    w.tick();
+    expect(stops(w)).toBe(3);
+  });
+
+  it("a resposta que chega depois do prazo não dispara uma tentativa a mais", () => {
+    const w = world();
+    w.run("leaveSpectate()");
+    w.tickOnly(4000); // prazo vencido: uma nova tentativa marcada
+    w.reply("stop_spectate", "ABC123", { error: "atrasada" }); // a primeira responde tarde
+    w.tickOnly(700);
+    expect(stops(w)).toBe(2);
+  });
+
+  it("falha temporária: a segunda tentativa é aceita e a limpeza termina", () => {
+    const w = world();
+    w.run("leaveSpectate()");
+    w.reply("stop_spectate", "ABC123", { error: "Conferência da sessão indisponível" });
+    w.tickOnly(700);
+    w.reply("stop_spectate", "ABC123", { ok: true });
+    w.tick();
+    expect(stops(w)).toBe(2);
+  });
+
+  it("se a mesa voltou a ser pedida durante a recuperação, não a encerra (nem pelo prazo)", () => {
     const w = world();
     w.run("leaveSpectate()");
     w.reply("stop_spectate", "ABC123", { error: "Muitas solicitações pendentes" });
     w.run("spectateRoom('ABC123')");
     w.tick();
     expect(w.emitted).toEqual(["stop_spectate:ABC123", "spectate:ABC123"]);
+    w.reply("spectate", "ABC123", { ok: true });
+    expect(w.watching()).toBe("ABC123");
+  });
+
+  it("tentativas esgotadas: avisos que ainda chegam da mesa deixada pedem nova parada, no máximo uma a cada 10 s", () => {
+    const w = world();
+    w.run("leaveSpectate()");
+    for (let i = 0; i < 3; i++) { w.tickOnly(4000); w.tick(); }
+    expect(stops(w)).toBe(3);
+    const stray = { ...base, version: 40, phase: "playing", turn: "p1", roundWins: [], table: [{ player: "p1", card: card(2) }] };
+    w.advance(11_000);
+    w.fire("spectator_state", stray);
+    expect(stops(w)).toBe(4);
+    w.fire("spectator_trick", { roomCode: "ABC123", version: 41, cards: [] });
+    w.fire("spectator_state", { ...stray, version: 42 });
+    expect(stops(w)).toBe(4);
+    w.advance(11_000);
+    w.fire("spectator_state", { ...stray, version: 43 });
+    expect(stops(w)).toBe(5);
+    // O aviso de fora nunca entra na tela.
+    expect(w.cards("p1")).toEqual([]);
+  });
+
+  it("aviso velho da mesa assistida agora não é tratado como mesa deixada", () => {
+    const w = world();
+    w.fire("spectator_state", { ...base, version: 9, phase: "playing", turn: "p1", roundWins: [], table: [] });
+    w.advance(20_000);
+    w.fire("spectator_state", { ...base, version: 3, phase: "playing", turn: "p1", roundWins: [], table: [] });
+    expect(w.emitted.filter(e => e.startsWith("stop_spectate"))).toEqual([]);
+  });
+
+  it("a limpeza não toca na partida própria: só stop_spectate, nada de sair da mesa", () => {
+    const w = world({ spectating: null });
+    w.set("sioRoom", "MINHA1");
+    w.advance(20_000);
+    w.fire("spectator_state", { ...base, roomCode: "VELHA9", version: 5, phase: "playing", turn: "p1", roundWins: [], table: [] });
+    expect(w.emitted).toEqual(["stop_spectate:VELHA9"]);
+  });
+});
+
+describe("P2-063-R3-01: pedidos repetidos para a mesma mesa", () => {
+  it("toque duplo antes da primeira resposta: um pedido só, e a inscrição fica e recebe as cartas", () => {
+    const w = world({ spectating: null });
+    w.run("spectateRoom('ABC123')");
+    w.run("spectateRoom('ABC123')");
+    expect(w.emitted).toEqual(["spectate:ABC123"]);
+    w.reply("spectate", "ABC123", { ok: true });
+    expect(w.watching()).toBe("ABC123");
+    expect(w.emitted.filter(e => e.startsWith("stop_spectate"))).toEqual([]);
+    w.fire("spectator_trick", { roomCode: "ABC123", version: 2, cards: [{ player: "p1", card: card(1) }, { player: "p2", card: card(3) }] });
+    expect(w.cards("p2")).toEqual([label(3)]);
+  });
+
+  it("dois pedidos da mesma mesa aceitos na ordem do servidor (saiu e voltou ao lobby no meio): o velho não desfaz o novo", () => {
+    const w = world({ spectating: null });
+    w.run("spectateRoom('ABC123')");
+    w.run("leaveOnlineLobby()");
+    w.run("openOnlineLobby()");
+    w.run("spectateRoom('ABC123')");
+    expect(w.emitted).toEqual(["spectate:ABC123", "spectate:ABC123"]);
+    w.reply("spectate", "ABC123", { ok: true }); // o velho
+    expect(w.emitted.filter(e => e.startsWith("stop_spectate"))).toEqual([]);
+    w.reply("spectate", "ABC123", { ok: true }); // o novo
+    expect(w.watching()).toBe("ABC123");
+    expect(w.screens.at(-1)).toBe("spectate-scr");
+    w.fire("spectator_state", { ...base, version: 3, phase: "playing", turn: "p1", roundWins: [], table: [{ player: "p1", card: card(4) }] });
+    expect(w.cards("p1")).toEqual([label(4)]);
+  });
+
+  it("pedido duplicado na reconexão (o velho ainda responde depois do novo): a inscrição continua", () => {
+    const w = world({ spectating: null });
+    w.run("spectateRoom('ABC123')");
+    w.run("resumeSpectatingAfterReconnect()");
+    expect(w.emitted).toEqual(["spectate:ABC123", "spectate:ABC123"]);
+    w.acks[1].done = true; w.acks[1].cb({ ok: true }); // o novo confirma
+    w.acks[0].done = true; w.acks[0].cb({ ok: true }); // o velho chega depois
+    expect(w.watching()).toBe("ABC123");
+    expect(w.emitted.filter(e => e.startsWith("stop_spectate"))).toEqual([]);
+  });
+
+  it("saída voluntária durante pedido duplicado: a resposta tarde é desfeita", () => {
+    const w = world({ spectating: null });
+    w.run("spectateRoom('ABC123')");
+    w.run("spectateRoom('ABC123')");
+    w.run("leaveOnlineLobby()");
+    w.reply("spectate", "ABC123", { ok: true });
+    expect(w.watching()).toBeNull();
+    expect(w.emitted).toEqual(["spectate:ABC123", "stop_spectate:ABC123"]);
   });
 });

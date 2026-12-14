@@ -2200,9 +2200,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!room) return cb?.({ error: "Sala não encontrada" });
       // P1-005: a sala particular só é vista por quem é dela; para os demais, a mesma resposta de sala inexistente.
       if (!canWatchRoom(room, socketToUser.get(socket.id)?.userId)) return cb?.({ error: "Sala não encontrada" });
-      // P2-063-R2-01: assistir segue a mesma regra da lista ao vivo. Sala sem partida começada é recusada; partida
-      // encerrada (fim já anunciado, a sala só espera a limpeza de 30 s) também, e quem volta nessa janela recebe o
-      // fim público na resposta, porque o spectator_end já saiu antes de ele voltar.
+      // P2-063-R2-01: sala sem partida começada é recusada; partida com o fim já ANUNCIADO (a sala só espera a
+      // limpeza de 30 s) também, e quem volta nessa janela recebe o fim público na resposta, porque o
+      // spectator_end já saiu antes de ele voltar. Fim ainda sendo gravado não é fim (P2-063-R3-02).
       const watchable = spectateAvailability(room);
       if (watchable === "not_started") return cb?.({ error: "A partida ainda não começou" });
       if (watchable === "ended") return cb?.({ error: "A partida terminou", ended: room.spectatorFinish ?? null });
@@ -3925,12 +3925,16 @@ export function spectatorView(room: RoomData) {
 export type SpectatorFinish = { roomCode: string; winner: Player; winnerName: string; score: unknown; names: RoomData["nameMap"]; isWalkover: boolean; left: boolean };
 
 /**
- * P2-063-R2-01. Se dá para assistir a sala agora: "not_started" sem partida (só o anfitrião esperando), "ended"
- * depois do fim anunciado (gameEnded), "live" no resto. A última jogada já põe a fase em game_over antes do fim
- * ser gravado e anunciado; nesse instante quem entra ainda está na lista e recebe o spectator_end.
+ * P2-063-R2-01 / P2-063-R3-02. Se dá para assistir a sala agora: "not_started" sem partida (só o anfitrião
+ * esperando), "ended" só depois do fim ANUNCIADO a quem assiste (spectatorFinish, gravado por emitSpectatorEnd),
+ * "live" no resto.
+ *
+ * `gameEnded` não serve aqui: endOnlineGame o marca ANTES de gravar o fim (é a trava contra fim duplicado) e o
+ * desfaz se a gravação falha. Durante essa gravação o pedido é aceito: se o fim for gravado, quem entrou está na
+ * lista e recebe o spectator_end; se falhar, a partida segue e ele continua assistindo.
  */
-export function spectateAvailability(room: Pick<RoomData, "state" | "gameEnded">): "live" | "not_started" | "ended" {
-  if (room.gameEnded) return "ended";
+export function spectateAvailability(room: Pick<RoomData, "state" | "spectatorFinish">): "live" | "not_started" | "ended" {
+  if (room.spectatorFinish) return "ended";
   if (!room.state) return "not_started";
   return "live";
 }

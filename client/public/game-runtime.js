@@ -8271,11 +8271,11 @@ function ensureSocket() {
   sio.on('spectator_state', (data) => {
     // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta), e nunca um estado
     // mais velho que o último aplicado.
-    if (!acceptSpectatorEvent(data)) return;
+    if (!acceptSpectatorEvent(data)) { if (typeof noteStraySpectatorEvent === 'function') noteStraySpectatorEvent(data); return; }
     renderSpectatorState(data);
   });
   sio.on('spectator_trick', (data) => {
-    if (!acceptSpectatorEvent(data)) return;
+    if (!acceptSpectatorEvent(data)) { if (typeof noteStraySpectatorEvent === 'function') noteStraySpectatorEvent(data); return; }
     renderSpectatorTrick(data);
   });
   sio.on('spectator_end', (data) => {
@@ -9882,20 +9882,54 @@ function cancelPendingSpectate() {
   _spectatorRequestSeq++;
 }
 
+var STOP_SPECTATE_ACK_MS = 4000;
+var STRAY_SPECTATOR_STOP_GAP_MS = 10000;
+var _spectatorStrayStopAt = new Map();
+
+/** A mesa ainda é desejada por este cliente: a assistida agora ou a pedida que espera resposta. */
+function spectatorWants(code) {
+  return !!code && (code === sioSpectating || code === _spectatorPending);
+}
+
 /**
- * P3-063-R2-01: deixa de assistir no servidor, com resposta. Uma recusa (conferência da sessão indisponível,
- * pedidos demais na fila) tenta de novo poucas vezes, com espera crescente, e só enquanto a mesa não voltou a ser
- * a pedida ou a assistida. O pedido é idempotente no servidor; e qualquer mesa aceita depois substitui esta.
+ * P3-063-R2-01 / P3-063-R3-01: deixa de assistir no servidor, com resposta. Recusa (conferência da sessão
+ * indisponível, pedidos demais na fila) ou resposta que não chega em 4 s contam como falha: nova tentativa no
+ * máximo 2 vezes, com espera crescente, e só enquanto a mesa não voltou a ser desejada. Uma resposta que chega
+ * depois do prazo não dispara outra tentativa (cada envio decide uma vez só). Esgotadas as tentativas, a limpeza
+ * segue pelos avisos que ainda chegarem dessa mesa (noteStraySpectatorEvent). O pedido é idempotente no servidor.
  */
 function stopSpectateOnServer(code, attempt) {
   if (!code || !sio || !sioConnected) return;
   var n = attempt || 0;
+  var settled = false;
+  var retry = () => {
+    if (n >= STOP_SPECTATE_RETRIES || spectatorWants(code)) return;
+    setTimeout(() => { if (!spectatorWants(code)) stopSpectateOnServer(code, n + 1); }, 700 * (n + 1));
+  };
+  var ackTimer = setTimeout(() => { if (settled) return; settled = true; retry(); }, STOP_SPECTATE_ACK_MS);
+  // Avisos dessa mesa que já estavam a caminho não pedem outra parada logo em seguida.
+  _spectatorStrayStopAt.set(code, Date.now());
   sio.emit('stop_spectate', { code: code }, (res) => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(ackTimer);
     if (res && res.ok) return;
-    if (n >= STOP_SPECTATE_RETRIES) return;
-    if (code === sioSpectating || code === _spectatorPending) return;
-    setTimeout(() => { if (code !== sioSpectating && code !== _spectatorPending) stopSpectateOnServer(code, n + 1); }, 700 * (n + 1));
+    retry();
   });
+}
+
+/**
+ * P3-063-R3-01: um aviso de espectador de uma mesa que este cliente não quer mais prova que o servidor ainda o
+ * manda para cá (todas as tentativas de parar falharam). Pede para parar de novo, no máximo uma vez a cada 10 s
+ * por mesa: a limpeza acompanha os avisos e acaba com eles (parada aceita, mesa encerrada ou nova mesa aceita).
+ * Não toca na partida própria: stop_spectate só tira o socket da lista de espectadores.
+ */
+function noteStraySpectatorEvent(d) {
+  var code = d && d.roomCode ? String(d.roomCode) : '';
+  if (!code || spectatorWants(code)) return;
+  var last = _spectatorStrayStopAt.get(code);
+  if (last && Date.now() - last < STRAY_SPECTATOR_STOP_GAP_MS) return;
+  stopSpectateOnServer(code);
 }
 
 function spectateRoom(code) {
@@ -9903,6 +9937,8 @@ function spectateRoom(code) {
   // Quem tem mesa própria não sai dela para espiar outra.
   if (sioRoom) { toast('Termine a sua partida antes de assistir outra.', 'warn'); return; }
   const requested = String(code).toUpperCase();
+  // P2-063-R3-01: toque duplo na mesma mesa enquanto o primeiro pedido espera resposta: o primeiro vale.
+  if (_spectatorPending === requested) return;
   // P2-063-05: só a resposta do pedido mais recente desta navegação vale.
   const seq = ++_spectatorRequestSeq;
   _spectatorPending = requested;
@@ -9917,9 +9953,13 @@ function spectateRoom(code) {
       return;
     }
     if (!current) {
+      // P2-063-R3-01: resposta velha de uma mesa que continua desejada (pedida de novo, ou já confirmada por outro
+      // pedido): a inscrição é a mesma e não se desfaz.
+      if (spectatorWants(requested)) return;
       // Resposta tarde (saiu do lobby, sentou numa mesa ou pediu outra): o servidor trocou a inscrição por esta;
       // desfaz. A confirmada de antes já não é mandada, então deixa de valer aqui também.
-      if (sioSpectating !== requested) { sioSpectating = null; stopSpectateOnServer(requested); }
+      sioSpectating = null;
+      stopSpectateOnServer(requested);
       return;
     }
     // O servidor já tirou este socket da mesa anterior; o pedido abaixo só confirma (é idempotente).
@@ -9950,7 +9990,7 @@ function resumeSpectatingAfterReconnect() {
   const seq = ++_spectatorRequestSeq;
   sio.emit('spectate', { code: requested }, (res) => {
     if (seq !== _spectatorRequestSeq || sioSpectating !== requested || sioRoom) {
-      if (res && !res.error && sioSpectating !== requested) stopSpectateOnServer(requested);
+      if (res && !res.error && !spectatorWants(requested)) stopSpectateOnServer(requested);
       return;
     }
     if (res && !res.error) return;

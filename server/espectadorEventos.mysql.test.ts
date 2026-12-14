@@ -295,6 +295,80 @@ describe.skipIf(!mysqlTestUrl)("PR #63: o espectador só recebe os avisos públi
     expect(room.spectators.size).toBe(0);
   });
 
+  /** Segura a linha da partida no banco (outra sessão, FOR UPDATE): a gravação do fim espera até soltar. */
+  async function holdRow(roomCode: string) {
+    const lock = await mysql.createConnection(mysqlTestUrl!);
+    await lock.beginTransaction();
+    await lock.execute("SELECT version FROM activeOnlineGames WHERE roomCode = ? FOR UPDATE", [roomCode]);
+    return lock;
+  }
+
+  it("P2-063-R3-02: enquanto o fim está sendo gravado, a partida não é dada como terminada; gravado, o fim chega", async () => {
+    const a = await person("M");
+    const b = await person("N");
+    const c5 = await startMatch(a, b);
+    const room = server.__rooms.get(c5)!;
+    const lock = await holdRow(c5);
+    try {
+      const leaving = b.client.timeout(15000).emitWithAck("leave_match", {});
+      // A trava contra fim duplicado já está marcada, a gravação está presa no banco.
+      await waitFor(() => room.gameEnded === true, 4000, "o início do fim");
+      expect(room.spectatorFinish).toBeUndefined();
+      const during = await person("O");
+      const res = await during.client.timeout(6000).emitWithAck("spectate", { code: c5 });
+      expect(res, JSON.stringify(res)).toEqual({ ok: true, code: c5 });
+      expect(room.spectators.has(during.client.id!)).toBe(true);
+      await lock.commit();
+      await leaving;
+      // Gravado e anunciado: quem entrou durante a gravação recebe o fim (público, sem cartas de mão).
+      await waitFor(() => named(during, "spectator_end").length > 0, 8000, "o fim para quem entrou durante a gravação");
+      expect(named(during, "spectator_end")[0]).toMatchObject({ roomCode: c5, left: true, isWalkover: false });
+      expect(JSON.stringify(during.events)).not.toContain("myHand");
+      for (const event of PLAYER_ONLY) expect(named(during, event), event).toEqual([]);
+      // Só agora a partida é dada como terminada, com o fim na resposta.
+      const after = await person("P");
+      const ended = await after.client.timeout(6000).emitWithAck("spectate", { code: c5 });
+      expect(ended.error).toBe("A partida terminou");
+      expect(ended.ended).toMatchObject({ roomCode: c5, left: true });
+    } finally {
+      await lock.rollback().catch(() => {});
+      await lock.end();
+    }
+  });
+
+  it("P2-063-R3-02: a gravação do fim falha (outra instância mudou a partida): nada de fim anunciado, quem assiste continua", async () => {
+    const a = await person("Q");
+    const b = await person("R");
+    const c6 = await startMatch(a, b);
+    const room = server.__rooms.get(c6)!;
+    const lock = await holdRow(c6);
+    let during: Person | null = null;
+    try {
+      const leaving = b.client.timeout(15000).emitWithAck("leave_match", {}).catch((e: unknown) => ({ error: String(e) }));
+      await waitFor(() => room.gameEnded === true, 4000, "o início do fim");
+      during = await person("S2");
+      expect((await during.client.timeout(6000).emitWithAck("spectate", { code: c6 }))?.ok).toBe(true);
+      // Outra "instância" grava uma versão nova antes: a gravação do fim desta perde a corrida.
+      await lock.execute("UPDATE activeOnlineGames SET version = version + 1 WHERE roomCode = ?", [c6]);
+      await lock.commit();
+      const left = await leaving;
+      expect((left as { ok?: boolean })?.ok, JSON.stringify(left)).not.toBe(true);
+      await sleep(500);
+      // A trava foi desfeita pelo próprio servidor; nada de fim anunciado a quem assiste.
+      expect(room.gameEnded).toBe(false);
+      expect(room.spectatorFinish).toBeUndefined();
+      expect(named(during, "spectator_end")).toEqual([]);
+      expect(room.spectators.has(during.client.id!)).toBe(true);
+      // Um pedido novo também é aceito: a partida não terminou.
+      const again = await person("T");
+      expect(await again.client.timeout(6000).emitWithAck("spectate", { code: c6 })).toEqual({ ok: true, code: c6 });
+      for (const event of PLAYER_ONLY) expect(named(during, event), event).toEqual([]);
+    } finally {
+      await lock.rollback().catch(() => {});
+      await lock.end();
+    }
+  });
+
   it("P3-063-R2-02: W.O. (o adversário não volta no prazo) chega como spectator_end com isWalkover", async () => {
     server.configureWalkoverForTests({ graceMs: 400, retryMs: 200 });
     try {

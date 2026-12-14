@@ -1,7 +1,7 @@
 // Modo espectador: quem assiste vê nomes, placar e as cartas já jogadas na mesa, nunca as mãos.
 import { describe, expect, it } from "vitest";
 import { createGameState, dealHand } from "../shared/gameEngine";
-import { spectatorView } from "./socketServer";
+import { spectateAvailability, spectatorView } from "./socketServer";
 
 describe("spectatorView", () => {
   it("não leva as mãos nem os pontos de envido/flor, só o que está na mesa", () => {
@@ -28,5 +28,19 @@ describe("spectatorView", () => {
     expect(Object.keys(view)).not.toContain("hasFlor");
     expect(state.hands.p1.length).toBe(3);
     expect(view.table).toEqual([]);
+  });
+});
+
+describe("spectateAvailability (P2-063-R3-02)", () => {
+  const state = dealHand(createGameState(7));
+  it("sem partida ainda: not_started", () => {
+    expect(spectateAvailability({ state: null } as never)).toBe("not_started");
+  });
+  it("fim sendo gravado (gameEnded já marcado, sem fim anunciado) segue ao vivo", () => {
+    expect(spectateAvailability({ state, gameEnded: true } as never)).toBe("live");
+  });
+  it("só o fim anunciado ao espectador conta como encerrada", () => {
+    const finish = { roomCode: "ABC123", winner: "p1", left: false, isWalkover: false };
+    expect(spectateAvailability({ state, gameEnded: true, spectatorFinish: finish } as never)).toBe("ended");
   });
 });
