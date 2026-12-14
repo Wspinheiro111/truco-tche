@@ -38,7 +38,8 @@ function element(): any {
   });
 }
 
-function loadBar(extra: Record<string, unknown> = {}) {
+/** `real`: funções do runtime carregadas de verdade junto do renderOnlineGame (por exemplo as respostas do Truco). */
+function loadBar(extra: Record<string, unknown> = {}, real: string[] = []) {
   const actions = {
     dataset: {} as Record<string, string>,
     children: [] as Button[],
@@ -66,13 +67,14 @@ function loadBar(extra: Record<string, unknown> = {}) {
     setOnlineBtnLabel: (btn: Button, title: string, sub: string) => { btn.textContent = `${title}|${sub}`; },
     ...extra,
   };
-  const local = new Set(["renderOnlineGame"]);
+  const local = new Set(["renderOnlineGame", ...real]);
   const world = new Proxy(store, {
     has: (_t, key) => typeof key === "string" && !local.has(key),
     get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" ? undefined : mute()),
     set: (target, key, value) => { target[key as string] = value; return true; },
   });
-  const factory = new Function("__world", `with (__world) { ${topLevelFunction("renderOnlineGame")}\nreturn { renderOnlineGame }; }`);
+  const realSource = real.map(name => topLevelFunction(name)).join("\n");
+  const factory = new Function("__world", `with (__world) { ${realSource}\n${topLevelFunction("renderOnlineGame")}\nreturn { renderOnlineGame }; }`);
   const { renderOnlineGame } = factory(world) as { renderOnlineGame: (state: unknown) => void };
   const labels = () => actions.children.map(btn => btn.textContent);
   return { render: renderOnlineGame, labels, actions, store };
@@ -129,17 +131,33 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
     expect(bar.labels()).toEqual(["Correr|perde 1"]);
   });
 
-  it("em equipes, quem responde ao Truco vê só as respostas: o \"Não quero\" já é o correr dele (sem dois botões de correr)", () => {
-    const trucoCall = { dataset: { level: "2" } };
-    const bar = loadBar({
-      renderOnlineTrucoAnswer: (el: { appendChild: (b: Button) => void }) => {
-        for (const text of ["Quero|", "Não quero|"]) el.appendChild({ textContent: text, className: "", onclick: null, type: "" });
-      },
-    });
+  // P2-059-03 (GPT): quem responde ao Truco vê as respostas e também o Correr, cada um com o seu valor. No primeiro
+  // Truco, antes da primeira carta, Não quero perde 1 e Correr perde 2; nos aumentos os dois valem o mesmo.
+  const answerBar = (level: number, foldPoints: number) => {
+    const bar = loadBar({}, ["renderOnlineTrucoAnswer"]);
+    const trucoCall = { dataset: { level: String(level) } };
     const realGet = bar.store.document.getElementById;
     bar.store.document.getElementById = (id: string) => (id === "m-online-truco" ? trucoCall : realGet(id));
+    bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints, trucoLevel: level }));
+    return bar;
+  };
+
+  it("em equipes, quem responde ao Truco vê Quero, Retruco, Não quero e Correr, cada um com o seu valor (P2-059-03)", () => {
+    // Primeiro Truco antes da primeira carta: Não quero perde 1, Correr perde 2 (chance de Envido aberta).
+    expect(answerBar(2, 2).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1", "Correr|perde 2"]);
+    // Primeiro Truco depois da primeira carta (ou com o Envido resolvido): os dois valem 1.
+    expect(answerBar(2, 1).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1", "Correr|perde 1"]);
+  });
+
+  it("em equipes, com Retruco e Vale Quatro pendentes, Não quero e Correr têm o mesmo valor", () => {
+    expect(answerBar(3, 2).labels()).toEqual(["Quero|vale 3", "Vale Quatro|vale 4", "Não quero|perde 2", "Correr|perde 2"]);
+    expect(answerBar(4, 3).labels()).toEqual(["Quero|vale 4", "Não quero|perde 3", "Correr|perde 3"]);
+  });
+
+  it("em equipes, o valor do Correr de quem responde redesenha a barra quando muda (foldPoints na chave)", () => {
+    const bar = answerBar(2, 2);
     bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints: 1, trucoLevel: 2 }));
-    expect(bar.labels()).toEqual(["Quero|", "Não quero|"]);
+    expect(bar.labels().at(-1)).toBe("Correr|perde 1");
   });
 
   it("em equipes, com Envido ou Flor esperando resposta, ninguém vê Correr (o servidor manda canFold falso)", () => {

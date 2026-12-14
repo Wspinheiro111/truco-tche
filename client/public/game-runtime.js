@@ -10218,9 +10218,10 @@ function renderOnlineGame(state) {
   const trucoCall = document.getElementById('m-online-truco');
   // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
   // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
-  // achado do Codex). Quem responde ao Truco já tem o "Não quero" (o correr dele), então não ganha um segundo botão
-  // vermelho. Sem canFold (estado antigo), só com a mão em jogo.
-  const teamFoldOpen = Boolean(state.isTeamGame) && !trucoCall
+  // achado do Codex). Quem responde ao Truco também ganha o Correr, ao lado do "Não quero": são duas ações com valores
+  // próprios (Não quero = recusa do Truco, refuseTeamTruco; Correr = foldPoints, que vale 2 com a chance de Envido
+  // aberta). P2-059-03 do GPT. Sem canFold (estado antigo), só com a mão em jogo.
+  const teamFoldOpen = Boolean(state.isTeamGame)
     && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
@@ -10302,13 +10303,13 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(foldBtn);
     }
   }
-  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não (quem responde
-  // ao Truco usa o "Não quero"). A equipe adversária leva state.foldPoints (o servidor manda o valor). Sem
-  // confirmação, como o Correr on-line do 1×1.
+  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não (para quem
+  // responde ao Truco, depois de Quero / Não quero). A equipe adversária leva state.foldPoints (o servidor manda o
+  // valor). Sem confirmação, como o Correr on-line do 1×1.
   if (teamFoldOpen) {
     const teamFoldBtn = document.createElement('button');
     teamFoldBtn.type = 'button';
-    teamFoldBtn.className = 'sb sb-fold';
+    teamFoldBtn.className = 'sb sb-fold sb-team-fold';
     setOnlineBtnLabel(teamFoldBtn, 'Correr', 'perde ' + (state.foldPoints || 1));
     teamFoldBtn.onclick = () => {
       teamFoldBtn.disabled = true;

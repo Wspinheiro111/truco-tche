@@ -258,6 +258,131 @@ describe.skipIf(!mysqlTestUrl)("Correr nas equipes: MySQL real, sockets de verda
     await waitFor(() => players.every(player => player.last().phase === "playing" && player.last().canFold === true), 6000, "a mão de volta");
   });
 
+  // ── P2-059-03 (GPT, rodada 2): "Não quero" e Correr são ações distintas, cada uma com o seu valor ──────────────────
+  /** Mesa com um Truco (ou Retruco) esperando resposta; devolve quem pediu, quem responde e o parceiro de quem responde. */
+  async function pendingTruco(mode: Mode, opts: { afterFirstCard?: boolean; retruco?: boolean } = {}) {
+    const table = await openTable(mode);
+    const { players, turnPlayer } = table;
+    if (opts.afterFirstCard) {
+      expect((await playCard(turnPlayer()))?.ok).toBe(true);
+      await waitFor(() => players.every(player => player.last().table.length === 1), 6000, "a primeira carta");
+    }
+    const caller = turnPlayer();
+    expect((await action(caller, "call_truco"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "truco_neg"), 6000, "o Truco pendente");
+    let asker = caller;
+    let responder = turnPlayer();
+    if (opts.retruco) {
+      expect((await action(responder, "raise_truco"))?.ok).toBe(true);
+      await waitFor(() => players.every(player => player.last().trucoLevel === 3 && player.last().phase === "truco_neg"), 6000, "o Retruco pendente");
+      asker = responder;
+      responder = turnPlayer();
+    }
+    const askerTeam = teamOf(asker);
+    const responderTeam = teamOf(responder);
+    expect(askerTeam).not.toBe(responderTeam);
+    const partner = players.find(player => player !== responder && teamOf(player) === responderTeam)!;
+    return { ...table, asker, responder, partner, askerTeam, responderTeam };
+  }
+
+  const refuseVersusFold = [
+    { name: "antes da primeira carta, Envido aberto", opts: {}, refuse: 1, fold: 2 },
+    { name: "depois da primeira carta", opts: { afterFirstCard: true }, refuse: 1, fold: 1 },
+    { name: "Retruco pendente antes da primeira carta", opts: { retruco: true }, refuse: 2, fold: 2 },
+  ];
+  for (const scenario of refuseVersusFold) {
+    for (const [type, who] of [["refuse_truco", "responder"], ["fold", "responder"], ["fold", "partner"]] as const) {
+      const expected = type === "fold" ? scenario.fold : scenario.refuse;
+      const label = type === "fold" ? `Correr de ${who === "partner" ? "um parceiro de quem responde" : "quem responde"}` : "Não quero de quem responde";
+      it.each(["2v2", "3v3"] as const)(`%s, ${scenario.name}: ${label} dá ${expected} à equipe que pediu`, async mode => {
+        const t = await pendingTruco(mode, scenario.opts);
+        // A tela mostra o valor do Correr (foldPoints) para todos; o do Não quero sai do nível pendente.
+        for (const player of t.players) {
+          expect(player.last().canFold).toBe(true);
+          expect(player.last().foldPoints).toBe(scenario.fold);
+        }
+        const actor = t[who];
+        expect((await action(actor, type))?.ok).toBe(true);
+        await waitFor(() => t.players.every(player => scoreOf(player, t.askerTeam) === expected), 6000, `os ${expected} pontos`);
+        await sleep(200);
+        expect(t.players.every(player => scoreOf(player, t.responderTeam) === 0 && scoreOf(player, t.askerTeam) === expected)).toBe(true);
+      });
+    }
+  }
+
+  // ── P3-059-05: concorrência entre equipes opostas, privacidade da revelação e reconexão durante a pausa ────────────
+  it.each(["2v2", "3v3"] as const)("%s: equipes opostas correm ao mesmo tempo: uma só vale, o placar anda uma vez", async mode => {
+    const { players } = await openTable(mode);
+    const teamA = players.find(player => teamOf(player) === "A")!;
+    const teamB = players.find(player => teamOf(player) === "B")!;
+    const acks = await Promise.all([action(teamA, "fold"), action(teamB, "fold")]);
+    expect(acks.filter(ack => ack?.ok)).toHaveLength(1);
+    expect(acks.filter(ack => ack?.error)).toHaveLength(1);
+    await waitFor(() => players.every(player => scoreOf(player, "A") + scoreOf(player, "B") === 2), 6000, "os 2 pontos");
+    await sleep(300);
+    expect(players.every(player => scoreOf(player, "A") + scoreOf(player, "B") === 2)).toBe(true);
+    // O mesmo placar em todas as telas: ninguém vê pontos dos dois lados.
+    const first = players[0].last().score;
+    expect(players.every(player => player.last().score.A === first.A && player.last().score.B === first.B)).toBe(true);
+    expect(first.A === 0 || first.B === 0).toBe(true);
+    await waitFor(() => players.every(player => player.folds.length === 1), 6000, "um único aviso de correr");
+    await sleep(200);
+    expect(players.every(player => player.folds.length === 1)).toBe(true);
+  });
+
+  it.each(["2v2", "3v3"] as const)("%s: a revelação ao correr, depois do Envido resolvido, não leva carta de ninguém além do que a mão já tornou público", async mode => {
+    const { code, players, turnPlayer } = await openTable(mode);
+    // Sem Flor na mesa (as mãos são sorteadas): o Envido é aceito e resolvido antes de correr.
+    const room = __teamRooms.get(code)!;
+    room.state!.hasFlor = Object.fromEntries(Object.keys(room.state!.hasFlor).map(seat => [seat, false])) as typeof room.state.hasFlor;
+    const handsBefore = new Map(players.map(player => [player.last().myRole, player.last().myHand.map(card => card.id)]));
+    const caller = turnPlayer();
+    expect((await action(caller, "call_envido", { action: "envido" }))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "envido_neg"), 6000, "o Envido pendente");
+    const responder = turnPlayer();
+    expect((await action(responder, "accept_envido"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.last().phase === "playing"), 6000, "o Envido resolvido");
+    // Quem corre é um parceiro de quem aceitou o Envido (o "desistente é o companheiro"). O Envido já está resolvido: vale 1.
+    const folder = players.find(player => player !== responder && teamOf(player) === teamOf(responder))!;
+    const before = players[0].last().score;
+    expect((await action(folder, "fold"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => player.folds.length === 1), 6000, "o aviso de correr");
+    const folderTeam = teamOf(folder);
+    const winnerTeam = otherTeam(folderTeam);
+    await waitFor(() => players.every(player => scoreOf(player, winnerTeam) > before[winnerTeam]), 6000, "o ponto da correr");
+    for (const receiver of players) {
+      const event = receiver.folds[0];
+      expect(event.folder).toBe(folder.last().myRole);
+      const json = JSON.stringify(event);
+      // Nenhuma carta de quem não é o desistente aparece na revelação, para nenhum destinatário.
+      for (const [seat, ids] of handsBefore) {
+        if (seat === folder.last().myRole) continue;
+        for (const id of ids) expect(json.includes(`"${id}"`)).toBe(false);
+      }
+      // Do desistente, só o que o showdown já tinha tornado público; sem showdown, o maço virado.
+      expect(["deck", "envido", "flor"]).toContain(event.reveal.kind);
+      if (event.reveal.kind === "deck") for (const id of handsBefore.get(folder.last().myRole)!) expect(json.includes(`"${id}"`)).toBe(false);
+    }
+  });
+
+  it.each(["2v2", "3v3"] as const)("%s: quem se reconecta durante a pausa depois de correr vê o placar certo, sem Correr, e a próxima mão chega", async mode => {
+    const { code, players } = await openTable(mode);
+    const folder = players.find(player => teamOf(player) === "A")!;
+    expect((await action(folder, "fold"))?.ok).toBe(true);
+    await waitFor(() => players.every(player => scoreOf(player, "B") === 2), 6000, "os 2 pontos");
+    const back = await connectAs(players[1].userId, players[1].userName);
+    const ack = await back.client.timeout(10000).emitWithAck("reconnect_game", {});
+    expect(ack?.code).not.toBe("room_busy");
+    await waitFor(() => back.states.length > 0, 6000, "o estado de volta");
+    expect(back.last().roomCode).toBe(code);
+    expect(back.last().score).toEqual({ A: 0, B: 2 });
+    // Durante a pausa (mão encerrada) não há Correr; depois que a próxima mão é dada, volta, com o placar mantido.
+    if (back.last().phase !== "playing") expect(back.last().canFold).toBe(false);
+    await waitFor(() => back.last().phase === "playing" && back.last().myHand.length === 3, 10000, "a próxima mão");
+    expect(back.last().canFold).toBe(true);
+    expect(back.last().score).toEqual({ A: 0, B: 2 });
+  });
+
   it.each(["2v2", "3v3"] as const)("%s: correr que leva a outra equipe aos 24 encerra a partida", async mode => {
     const { code, players, bySeat } = await openTable(mode);
     const folder = bySeat("p1");

@@ -216,6 +216,82 @@ describe("team game engine", () => {
       }
     });
 
+    // P2-059-03 (GPT, rodada 2): "Não quero" (recusa do Truco, regra histórica) e Correr (teamFoldPoints) são duas ações
+    // com valores próprios. Só diferem quando o primeiro Truco está pendente com a chance de Envido aberta: Não quero
+    // vale 1, Correr vale 2. Aqui cada ação é conferida pelo valor que a tela mostra e pelo que o motor concede.
+    describe("Não quero x Correr com Truco pendente (P2-059-03)", () => {
+      const noEnvido = (mode: "2v2" | "3v3") => {
+        const dealt = freshHand(mode);
+        return { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
+      };
+      /** Truco (nível 2), Retruco (3) e Vale Quatro (4) pendentes, a partir de uma mão em jogo. */
+      const pendings = (base: ReturnType<typeof freshHand>) => {
+        const truco = callTeamTruco(base, base.turn);
+        const retruco = raiseTeamTruco(truco, truco.turn);
+        const valeQuatro = raiseTeamTruco(retruco, retruco.turn);
+        return { truco, retruco, valeQuatro };
+      };
+      type Context = { label: string; start: (mode: "2v2" | "3v3") => ReturnType<typeof freshHand>; envidoOpen: boolean };
+      const contexts: Context[] = [
+        { label: "antes da primeira carta, Envido aberto", start: freshHand, envidoOpen: true },
+        { label: "antes da primeira carta, Envido resolvido", start: mode => { const s = noEnvido(mode); return acceptTeamEnvido(callTeamEnvido(s, "p1", "envido"), "p2").state; }, envidoOpen: false },
+        { label: "depois da primeira carta", start: afterFirstCard, envidoOpen: false },
+      ];
+      // Nível pendente -> o que "Não quero" concede (regra histórica: 1, 2, 3) e o piso do Truco para correr (1, 2, 3).
+      const refuseTable = { truco: 1, retruco: 2, valeQuatro: 3 } as const;
+
+      for (const context of contexts) {
+        it.each(modes)(`%s, ${context.label}: valor de Não quero e de Correr, de cada lado, com Truco, Retruco e Vale Quatro pendentes`, mode => {
+          const base = context.start(mode);
+          expect(teamEnvidoChanceOpen(base)).toBe(context.envidoOpen);
+          const sets = pendings(base);
+          for (const [name, pending] of Object.entries(sets) as Array<[keyof typeof refuseTable, typeof sets.truco]>) {
+            const caller = pending.trucoCaller!;
+            const callerTeam = pending.teams[caller];
+            const responderTeam = otherTeam(callerTeam);
+            const responders = pending.playerOrder.filter(player => pending.teams[player] === responderTeam);
+            const callers = pending.playerOrder.filter(player => pending.teams[player] === callerTeam);
+            // O valor que a tela mostra no Correr é o do motor; o do Não quero é o da recusa.
+            const refuse = refuseTable[name];
+            const foldValue = context.envidoOpen ? Math.max(refuse, 2) : refuse;
+            for (const player of pending.playerOrder) expect(getTeamPlayerView(pending, player).foldPoints).toBe(foldValue);
+            // Não quero: qualquer integrante da equipe que responde recusa; a equipe que pediu leva o valor da recusa.
+            for (const responder of responders) {
+              const refused = refuseTeamTruco(pending, responder);
+              expect(refused.handWinner).toBe(callerTeam);
+              expect(refused.points).toBe(refuse);
+              expect(refused.state.score[callerTeam]).toBe(pending.score[callerTeam] + refuse);
+              // Correr da mesma equipe que responde: o valor é o do motor, que pode passar o da recusa só no primeiro Truco.
+              const folded = teamFold(pending, responder);
+              expect(folded.handWinner).toBe(callerTeam);
+              expect(folded.points).toBe(foldValue);
+              expect(folded.state.score[callerTeam]).toBe(pending.score[callerTeam] + foldValue);
+              expect(folded.points >= refused.points).toBe(true);
+              expect(folded.points > refused.points).toBe(name === "truco" && context.envidoOpen);
+            }
+            // Quem pediu o Truco também corre pelo mesmo valor do motor (a equipe que responde leva).
+            for (const player of callers) {
+              const folded = teamFold(pending, player);
+              expect(folded.handWinner).toBe(responderTeam);
+              expect(folded.points).toBe(foldValue);
+              expect(folded.state.score[responderTeam]).toBe(pending.score[responderTeam] + foldValue);
+            }
+          }
+        });
+      }
+
+      it.each(modes)("%s: controle negativo — se Correr usasse o valor da recusa, o primeiro Truco com Envido aberto daria 1 e não 2", mode => {
+        // Reproduz a inconsistência original do GPT: quem responde por "Não quero" perde 1, o parceiro que corre perde 2.
+        const pending = callTeamTruco(freshHand(mode), "p1");
+        const responder = pending.turn;
+        const partner = pending.playerOrder.find(player => player !== responder && pending.teams[player] === pending.teams[responder])!;
+        expect(refuseTeamTruco(pending, responder).points).toBe(1);
+        expect(teamFold(pending, partner).points).toBe(2);
+        // Os dois valores têm de estar à vista na tela (cada botão com o seu): a vista traz o valor do Correr.
+        expect(getTeamPlayerView(pending, partner).foldPoints).toBe(2);
+      });
+    });
+
     it.each(modes)("%s: com Envido esperando resposta, ninguém corre antes de responder (o Envido não some por 1 ponto)", mode => {
       const dealt = freshHand(mode);
       const state = { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };

@@ -6,8 +6,11 @@ navegador de verdade, uma sessão Chromium por jogador, Mesa Presencial 2x2 e 3x
   T2) na mão seguinte, o jogador da vez joga a primeira carta: quem está fora da vez vê "Correr · perde 1"; um
       integrante corre: a outra equipe leva 1.
   T3) dois integrantes da mesma equipe correm juntos: a equipe adversária leva uma vez só.
-  T4) com um Truco esperando resposta: quem responde vê Quero / Não quero; todos os outros, das duas equipes, veem
-      "Correr · perde 1"; o parceiro de quem responde corre e a outra equipe leva 1 (achado do Codex no PR #59).
+  T4) com um Truco esperando resposta (depois da primeira carta): quem responde vê Quero, Não quero e Correr, cada um
+      com o seu valor; todos os outros, das duas equipes, veem "Correr · perde 1"; o parceiro de quem responde corre e
+      a outra equipe leva 1 (achado do Codex no PR #59; P2-059-03 do GPT).
+  T6) o primeiro Truco ANTES da primeira carta: "Não quero perde 1" e "Correr perde 2" na tela de quem responde; o parceiro
+      vê "Correr perde 2"; Não quero dá 1 e Correr dá 2, exatamente o que a tela mostrava (P2-059-03).
   T5) com Envido (ou Flor) esperando resposta: ninguém vê Correr e o servidor recusa correr, sem mudar o placar.
 
 Use uma aplicação local e um banco descartável (cadastra 4 + 6 jogadores).
@@ -153,9 +156,9 @@ def table(browser, count):
         page.wait_for_timeout(600)
     responder = by_role["p1"].evaluate(VIEW)["turn"]
     resp_bar = by_role[responder].evaluate(BAR)
-    check(f"{mode} T4: quem responde ({responder}) vê Quero e Não quero, sem um segundo Correr",
-          any(b.startswith("Quero") for b in resp_bar) and any(b.startswith("Não quero") for b in resp_bar)
-          and not any(b.startswith("Correr") for b in resp_bar), resp_bar)
+    # P2-059-03: quem responde também tem o Correr, separado do Não quero, cada um com o seu valor (depois da carta: 1 e 1).
+    check(f"{mode} T4: quem responde ({responder}) vê Quero, Não quero e Correr, cada um com o seu valor",
+          any(b.startswith("Quero") for b in resp_bar) and "Não quero perde 1" in resp_bar and "Correr perde 1" in resp_bar, resp_bar)
     others = [r for r in by_role if r != responder]
     bars = {r: by_role[r].evaluate(BAR) for r in others}
     check(f"{mode} T4: com o Truco pendente, todos os outros (das duas equipes) veem 'Correr perde 1'",
@@ -200,6 +203,48 @@ def table(browser, count):
             print(f"AVISO {mode} T5: a Flor da mesa encerrou o Envido na hora; sem pendência para conferir", flush=True)
     else:
         print(f"AVISO {mode} T5: quem tem a vez está de Flor (sem Envido); sem pendência para conferir", flush=True)
+
+    # T6 (P2-059-03): o primeiro Truco ANTES da primeira carta, com a chance de Envido aberta. "Não quero" perde 1
+    # (recusa do Truco, regra histórica) e "Correr" perde 2 (foldPoints). A tela mostra os dois valores; cada ação dá
+    # exatamente o que a tela mostra. Duas mãos: na primeira, quem responde recusa; na segunda, o parceiro corre.
+    def truco_before_first_card():
+        wait_hand(pages)
+        turn_ = by_role["p1"].evaluate(VIEW)["turn"]
+        by_role[turn_].locator("#og-actions .sb-truco").click()
+        for page in pages:
+            page.wait_for_function("window.sioGameState?.phase === 'truco_neg'", timeout=TIMEOUT)
+            page.wait_for_timeout(600)
+        resp = by_role["p1"].evaluate(VIEW)["turn"]
+        resp_team = by_role[resp].evaluate(VIEW)["team"]
+        part = next(r for r in by_role if r not in (resp, turn_) and by_role[r].evaluate(VIEW)["team"] == resp_team)
+        return turn_, resp, resp_team, part
+
+    caller, responder, responder_team, partner = truco_before_first_card()
+    asker_team = "B" if responder_team == "A" else "A"
+    resp_bar = by_role[responder].evaluate(BAR)
+    check(f"{mode} T6: primeiro Truco antes da carta: {responder} vê 'Não quero perde 1' e 'Correr perde 2'",
+          "Não quero perde 1" in resp_bar and "Correr perde 2" in resp_bar, resp_bar)
+    partner_bar = by_role[partner].evaluate(BAR)
+    check(f"{mode} T6: o parceiro {partner} vê só 'Correr perde 2'", partner_bar == ["Correr perde 2"], partner_bar)
+    before = by_role["p1"].evaluate(VIEW)["score"]
+    by_role[responder].locator("#og-actions button:has-text('Não quero')").click()
+    for page in pages:
+        page.wait_for_function(f"window.sioGameState?.score?.{asker_team} === {before[asker_team] + 1}", timeout=TIMEOUT)
+    by_role["p1"].wait_for_timeout(600)
+    after = by_role["p1"].evaluate(VIEW)["score"]
+    check(f"{mode} T6: Não quero de {responder} deu 1 à equipe {asker_team}",
+          after == {asker_team: before[asker_team] + 1, responder_team: before[responder_team]}, after)
+
+    caller, responder, responder_team, partner = truco_before_first_card()
+    asker_team = "B" if responder_team == "A" else "A"
+    before = by_role["p1"].evaluate(VIEW)["score"]
+    by_role[partner].locator("#og-actions .sb-team-fold").click()
+    for page in pages:
+        page.wait_for_function(f"window.sioGameState?.score?.{asker_team} === {before[asker_team] + 2}", timeout=TIMEOUT)
+    by_role["p1"].wait_for_timeout(600)
+    after = by_role["p1"].evaluate(VIEW)["score"]
+    check(f"{mode} T6: Correr do parceiro {partner} (mesma situação) deu 2 à equipe {asker_team}, como a tela mostrava",
+          after == {asker_team: before[asker_team] + 2, responder_team: before[responder_team]}, after)
 
     relevant = [e for e in errors if "ResizeObserver" not in e]
     check(f"{mode}: sem erros nas páginas", not relevant, relevant)
