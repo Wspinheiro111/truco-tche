@@ -2782,3 +2782,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #marcador-scr .mc-foot{padding:1rem;display:flex;justify-content:center}
 #marcador-scr .mc-novo{padding:.8rem 2rem;border-radius:14px;border:2px solid var(--gold);background:var(--surf);color:var(--txt);font:inherit;font-size:1.1rem;cursor:pointer}
 #marcador-scr[data-vencedor="nos"] .mc-side:first-child .mc-pts,#marcador-scr[data-vencedor="eles"] .mc-side:last-child .mc-pts{color:var(--gold-l)}
+#marcador-scr .mc-cta{padding:.2rem 1rem 1rem;text-align:center;color:var(--txt2);font-size:.85rem}
+#marcador-scr .mc-cta p{margin:0 0 .5rem}
+#marcador-scr .mc-cta-btns{display:flex;gap:.6rem;justify-content:center;flex-wrap:wrap}
+#marcador-scr .mc-cta-btn{padding:.6rem 1.1rem;border-radius:12px;border:1.5px solid var(--gold);background:transparent;color:var(--txt);font:inherit;font-weight:700;cursor:pointer}
+#marcador-scr .mc-cta-gold{background:linear-gradient(180deg,#f6c94a,#d4a018);color:#2a1a0c}
