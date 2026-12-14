@@ -6985,7 +6985,9 @@ async function renderOnlineHistory() {
         window._pendingGameChar = null;
         closeModal('m-auth');
         setTimeout(() => {
-          if (pendingChar === 'online') {
+          if (pendingChar === 'marcador') {
+            openMarcador();
+          } else if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
             openAISelection();
@@ -7047,7 +7049,9 @@ async function renderOnlineHistory() {
         window._pendingGameChar = null;
         closeModal('m-auth');
         setTimeout(() => {
-          if (pendingChar === 'online') {
+          if (pendingChar === 'marcador') {
+            openMarcador();
+          } else if (pendingChar === 'online') {
             openOnlineLobby();
           } else if (pendingChar === 'ai-section') {
             openAISelection();
