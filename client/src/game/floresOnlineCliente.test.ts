@@ -275,7 +275,9 @@ describe("ligações no jogo (texto do runtime)", () => {
   });
   it("contra a máquina: a tecla F segue respondendo ao Truco com Flor (sem botão novo) e correr usa a mostra", () => {
     // atalho F: vale na vez do jogador e também com a pergunta do Truco aberta
-    expect(runtime).toContain("||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;");
+    // P3-064-01: a tecla, o botão e a execução usam a mesma condição (canHumanOpenFlor), que inclui a resposta ao Truco.
+    expect(runtime).toContain("if(canHumanOpenFlor())humanFlor('flor');break;");
+    expect(runtime).toContain("const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();\n  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!!TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null;");
     expect(runtime).not.toMatch(/sideBtn\('sb-flor'[^\n]*trucoAnswer/);
     expect(runtime.match(/const revealWait=playMachineFoldReveal\('(hu|ai)'\);TT_G\._revealWait=revealWait;/g)?.length).toBe(3);
     // última mão: a tela de fim (m-go) espera a mostra; o resultado e a premiação não mudam

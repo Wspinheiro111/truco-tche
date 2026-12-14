@@ -18,13 +18,15 @@ export function runRulesSelfCheck() {
       const accepted = acceptTruco(callTruco(dealt, dealt.turn));
       if (accepted.phase !== "playing" || accepted.trucoLevel !== 2) throw new Error("Aceite de Truco inválido");
     }),
-    captureCheck("envido-before-card", "envido", "Envido fica bloqueado após a primeira carta", () => {
-      const dealt = dealHand(createGameState(102));
+    // Pedido de 2026-12-14: o Envido fecha na PRÓPRIA primeira carta; o pé ainda canta depois da carta do mão.
+    captureCheck("envido-before-card", "envido", "Envido fica bloqueado após a própria primeira carta (o pé ainda canta)", () => {
+      const dealt = { ...dealHand(createGameState(102)), hasFlor: { p1: false, p2: false } };
       const player = dealt.turn;
       const afterCard = playCard(dealt, player, dealt.hands[player][0].id).state;
       let blocked = false;
-      try { callEnvido(afterCard, afterCard.turn, "envido"); } catch { blocked = true; }
-      if (!blocked) throw new Error("Envido foi aceito após a primeira carta");
+      try { callEnvido({ ...afterCard, turn: player }, player, "envido"); } catch { blocked = true; }
+      if (!blocked) throw new Error("Envido foi aceito após a primeira carta de quem pediu");
+      if (callEnvido(afterCard, afterCard.turn, "envido").phase !== "envido_neg") throw new Error("O pé não conseguiu pedir Envido");
     }),
     captureCheck("envido-start", "envido", "Envido inicia antes da primeira carta", () => {
       const dealt = { ...dealHand(createGameState(103)), hasFlor: { p1: false, p2: false } };

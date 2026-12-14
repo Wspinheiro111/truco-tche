@@ -23,7 +23,7 @@ function fn(name: string): string {
 
 const NAMES = [
   "cpuFaltaEnvidoValue", "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
-  "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge",
+  "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "canHumanOpenFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
   "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.

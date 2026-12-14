@@ -65,6 +65,7 @@ const PAYLOADS: Record<string, { required: boolean; validate?: Validator }> = {
   chat_history: { required: false, validate: optionalCursor },
   quick_chat: { required: true, validate: phrase },
   spectate: { required: true, validate: text("code", ROOM_CODE) },
+  stop_spectate: { required: true, validate: text("code", ROOM_CODE) },
   list_rooms: { required: false },
   create_tournament: { required: true, validate: all(text("name", "Informe o nome do torneio"), integer("maxPlayers", "Número de jogadores inválido")) },
   join_tournament: { required: true, validate: integer("tournamentId", TOURNAMENT) },

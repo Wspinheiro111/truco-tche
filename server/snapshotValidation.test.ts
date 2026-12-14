@@ -73,10 +73,10 @@ function playoutTeam(mode: "2v2" | "3v3", seed: number): Any[] {
 }
 
 describe("P3-23-27: o que o motor real grava sempre é aceito (nenhum snapshot válido é quebrado)", () => {
-  it("1×1: 40 partidas aleatórias, todas as fases visitadas, todo estado aceito", () => {
+  it("1×1: 50 partidas aleatórias, todas as fases visitadas, todo estado aceito", () => {
     const phases = new Set<string>();
     let total = 0;
-    for (let seed = 1; seed <= 40; seed++) {
+    for (let seed = 1; seed <= 50; seed++) {
       for (const state of playout1v1(seed)) {
         phases.add(state.phase);
         total += 1;

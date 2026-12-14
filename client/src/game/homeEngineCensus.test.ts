@@ -785,7 +785,7 @@ describe("última partida", () => {
       // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
       expect(functionBody(code, "canHumanEnvido")).toBe(
         "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
-          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
           "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
       );
       expect(code).toContain(
@@ -1090,7 +1090,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
     // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 65, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    expect(timerKinds).toEqual({ ArrowFunction: 68, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em

@@ -117,12 +117,17 @@ describe("botões de Envido e Flor nas equipes", () => {
     expect(normalize(base({ hasFlor: { p1: false, p3: true } }))).toMatchObject({ canEnvido: false, canFlor: true });
   });
 
-  it("depois que qualquer jogador jogou a 1ª carta (mesmo outro, não o da vez), nem Envido nem Flor", () => {
+  // Pedido de 2026-12-14 (em todos os modos): Envido e Flor até a PRÓPRIA primeira carta.
+  it("outros jogaram a 1ª carta e eu ainda não: Envido e Flor seguem; depois da minha carta ou da 1ª rodada, não", () => {
     for (const who of ["p1", "p2", "p4"]) {
       const played = { p1: false, p2: false, p3: false, p4: false, [who]: true };
-      expect(normalize(base({ playedFirst: played }))).toMatchObject({ canEnvido: false });
-      expect(normalize(base({ playedFirst: played, hasFlor: { p3: true } }))).toMatchObject({ canFlor: false });
+      expect(normalize(base({ playedFirst: played }))).toMatchObject({ canEnvido: true });
+      expect(normalize(base({ playedFirst: played, hasFlor: { p3: true } }))).toMatchObject({ canFlor: true });
     }
+    const mine = { p1: true, p2: true, p3: true, p4: false };
+    expect(normalize(base({ playedFirst: mine }))).toMatchObject({ canEnvido: false });
+    expect(normalize(base({ playedFirst: mine, hasFlor: { p3: true } }))).toMatchObject({ canFlor: false });
+    expect(normalize(base({ roundWins: ["A"] }))).toMatchObject({ canEnvido: false });
   });
 
   it("só a própria flor tira o Envido (a do parceiro nem chega, W9 06/12); flor já cantada ou resolvida tira a Flor", () => {
