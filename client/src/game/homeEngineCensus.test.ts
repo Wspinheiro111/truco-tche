@@ -731,7 +731,7 @@ describe("última partida", () => {
           "TT_G.score[winner]+=TT_G.envBet", // envido aceito
           "TT_G.score[winner]+=pts", // envido recusado
           "TT_G.score[hw]+=pts", // ganhou a mão
-          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts)", // correr da mão: o último Truco aceito (nunca passa da meta)
+          "TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts)", // correr da mão: o maior entre o último Truco aceito e a chance de Envido (nunca passa da meta)
           "TT_G.score[winner]+=pts", // truco recusado
           "TT_G.score[winner]+=TT_G.flBet", // flor aceita
           "TT_G.score[winner]+=pts", // flor recusada
@@ -785,7 +785,7 @@ describe("última partida", () => {
       // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
       expect(functionBody(code, "canHumanEnvido")).toBe(
         "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
-          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu" +
           "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
       );
       expect(code).toContain(

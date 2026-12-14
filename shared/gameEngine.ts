@@ -918,8 +918,9 @@ export function refuseFlor(
 
 // ── Fold (correr) ──
 /**
- * Quanto vale correr da mão: o último Truco aceito é o piso (regra confirmada pelo Will em 2026-12-13).
- * Sem Truco, 1. Com o Truco aceito, 2; com o Retruco aceito, 3; com o Vale Quatro aceito, 4. Com um pedido
+ * Quanto vale correr da mão: o maior entre (a) o último Truco aceito e (b) 2 enquanto a chance de Envido estiver
+ * aberta (regra confirmada pelo Will em 2026-12-13); nunca a soma. Sem Truco aceito, (a) é 1. Com o Truco aceito, 2;
+ * com o Retruco aceito, 3; com o Vale Quatro aceito, 4. Com um pedido
  * ainda sem resposta (o Truco esperando resposta, ou a Flor cantada em resposta a ele), o pedido não conta:
  * vale o nível anterior, como em refuseTruco (Truco pedido: 1; Retruco pedido: 2; Vale Quatro pedido: 3).
  */
