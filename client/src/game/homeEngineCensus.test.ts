@@ -1428,6 +1428,8 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       // escondido pela conta achatada): o botão de regras de checkAdminAccess chama `loadRulesTestReport()`, que só existe para ele
       // como `window.loadRulesTestReport` (gravado duas vezes, ver abaixo)
       "loadRulesTestReport",
+      // definido fora do runtime, por marcador.ts (window.openMarcador): login e cadastro o chamam quando o destino pendente é o marcador
+      "openMarcador",
       // restos antigos, sem declaração e sem quem os execute hoje (definidos fora deste arquivo ou nunca)
       "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
     ].sort());

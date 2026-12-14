@@ -24,13 +24,19 @@ export function ajusta(estado: EstadoMarcador, lado: Lado, delta: number): Estad
 export const vencedor = (estado: EstadoMarcador): Lado | null =>
   estado.nos >= estado.meta ? "nos" : estado.eles >= estado.meta ? "eles" : null;
 
-/** Lê o placar guardado; qualquer coisa estranha volta ao placar zerado. */
+/**
+ * Lê o placar guardado. Política para o que não faz sentido:
+ * - JSON quebrado ou meta fora da lista: placar zerado na meta padrão;
+ * - ponto que não é inteiro: vira 0; ponto acima da meta: vira a meta;
+ * - os dois lados na meta ao mesmo tempo (o jogo nunca chega aí): estado impossível, placar zerado na mesma meta.
+ */
 export function leEstado(bruto: string | null): EstadoMarcador {
   try {
     const o = JSON.parse(bruto ?? "null");
     const meta = normalizaMeta(o?.meta);
     const pega = (n: unknown) => (Number.isInteger(n) ? Math.max(0, Math.min(meta, n as number)) : 0);
-    return { nos: pega(o?.nos), eles: pega(o?.eles), meta };
+    const estado = { nos: pega(o?.nos), eles: pega(o?.eles), meta };
+    return estado.nos >= meta && estado.eles >= meta ? placarInicial(meta) : estado;
   } catch {
     return placarInicial();
   }
@@ -43,21 +49,32 @@ export function palitos(pontos: number): string {
   return [...Array(grupos).fill("𝍸"), resto ? "|".repeat(resto) : ""].filter(Boolean).join(" ");
 }
 
-/** O marcador é só para quem tem conta: sem conta, abre o mesmo pedido de entrada do Jogar Online. */
+type W = Record<string, unknown>;
+const w = () => window as unknown as W;
+
+/** O marcador é só para quem tem conta: sem conta, abre o pedido de entrada e, depois do login ou cadastro, volta aqui. */
 export function abreMarcador(): void {
-  const w = window as unknown as Record<string, unknown>;
-  const auth = w.AUTH as { user?: unknown } | undefined;
-  if (!w.localUser && !auth?.user) {
-    if (typeof w.showLoginRequiredModal === "function") (w.showLoginRequiredModal as () => void)();
+  const auth = w().AUTH as { user?: unknown } | undefined;
+  if (!w().localUser && !auth?.user) {
+    w()._pendingGameChar = "marcador";
+    if (typeof w().openModal === "function") (w().openModal as (id: string) => void)("m-auth");
+    else document.getElementById("m-auth")?.classList.remove("hidden");
+    if (typeof w().laShowScreen === "function") (w().laShowScreen as (id: string) => void)("la-login");
+    const info = document.getElementById("la-login-info");
+    if (info) {
+      info.textContent = "Faça login ou crie sua conta para usar o marcador de pontos!";
+      info.classList.remove("hidden");
+    }
     return;
   }
-  if (typeof w.show === "function") (w.show as (id: string) => void)("marcador-scr");
+  if (typeof w().show === "function") (w().show as (id: string) => void)("marcador-scr");
+  document.getElementById("marcador-titulo")?.focus();
 }
 
 export function installMarcador(root: HTMLElement): () => void {
   const el = root.querySelector<HTMLElement>("#marcador-scr");
   if (!el) return () => undefined;
-  (window as unknown as Record<string, unknown>).openMarcador = abreMarcador;
+  w().openMarcador = abreMarcador;
   const por = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel);
   let estado = leEstado(safeGet());
 
@@ -80,17 +97,16 @@ export function installMarcador(root: HTMLElement): () => void {
     if (sel) sel.value = String(estado.meta);
     const v = vencedor(estado);
     const aviso = por<HTMLElement>("[data-mc-aviso]");
-    if (aviso) {
-      aviso.hidden = !v;
-      aviso.textContent = v ? `${v === "nos" ? "Nós ganhamos" : "Eles ganharam"}! Toque em “Nova partida” pra recomeçar.` : "";
-    }
+    // A região fica sempre na página (role=status): só o texto muda, e é isso que o leitor de tela anuncia.
+    if (aviso) aviso.textContent = v ? `${v === "nos" ? "Nós ganhamos" : "Eles ganharam"}! Toque em “Nova partida” pra recomeçar.` : "";
     el!.dataset.vencedor = v ?? "";
   }
+  const emAndamento = () => (estado.nos > 0 || estado.eles > 0) && !vencedor(estado);
   function onClick(ev: Event) {
     const alvo = (ev.target as HTMLElement).closest<HTMLElement>("[data-mc],[data-mc-novo]");
     if (!alvo || !el!.contains(alvo)) return;
     if (alvo.dataset.mcNovo !== undefined) {
-      if ((estado.nos > 0 || estado.eles > 0) && !vencedor(estado) && !window.confirm("Zerar o placar e começar outra partida?")) return;
+      if (emAndamento() && !window.confirm("Zerar o placar e começar outra partida?")) return;
       estado = placarInicial(estado.meta);
     } else {
       const [lado, delta] = (alvo.dataset.mc ?? "").split(":");
@@ -103,12 +119,29 @@ export function installMarcador(root: HTMLElement): () => void {
   function onMeta(ev: Event) {
     const t = ev.target as HTMLSelectElement;
     if (!t.matches("[data-mc-meta]")) return;
-    estado = { ...placarInicial(Number(t.value)) };
+    // Trocar a meta zera o placar: com partida em andamento pede confirmação; se cancelar, nada muda (nem o armazenamento).
+    if (emAndamento() && !window.confirm("Trocar a meta zera o placar. Continuar?")) {
+      t.value = String(estado.meta);
+      return;
+    }
+    estado = placarInicial(Number(t.value));
     salva();
+    pinta();
+  }
+  // Outra aba (ou janela) mexeu no placar: esta tela acompanha em vez de sobrescrever depois.
+  function onStorage(ev: StorageEvent) {
+    if (ev.key !== CHAVE_MARCADOR && ev.key !== null) return;
+    estado = leEstado(ev.key === null ? null : ev.newValue);
     pinta();
   }
   el.addEventListener("click", onClick);
   el.addEventListener("change", onMeta);
+  window.addEventListener("storage", onStorage);
   pinta();
-  return () => { delete (window as unknown as Record<string, unknown>).openMarcador; el.removeEventListener("click", onClick); el.removeEventListener("change", onMeta); };
+  return () => {
+    delete w().openMarcador;
+    el.removeEventListener("click", onClick);
+    el.removeEventListener("change", onMeta);
+    window.removeEventListener("storage", onStorage);
+  };
 }
