@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
-import { callEnvido, callFlor, createGameState, dealHand, getPlayerView, makeDeck, type GameState, type Player } from "@shared/gameEngine";
+import { calcEnvido, callEnvido, callFlor, createGameState, dealHand, getPlayerView, makeDeck, TARGET_1V1, type GameState, type Player } from "@shared/gameEngine";
+import { CHARS } from "./characters";
 import { callTeamEnvido, callTeamFlor, createTeamGameState, dealTeamHand, getTeamPlayerView, type TeamGameState, type TeamMode, type TeamPlayer } from "@shared/teamGameEngine";
 
 // PR de efeitos (14/12): som próprio para Correr, vibração, aviso de quem cantou, versos da Flor, voz narradora
@@ -453,19 +454,38 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
   });
 
   it("restaurar uma partida salva no meio da distribuição solta a trava e agenda a vez da máquina", () => {
+    // PR #62 (rodada 2): a gravação não guarda o instante da distribuição (_dealUntil); a retomada monta o estado
+    // novo com a trava solta e, com a vez da máquina, agenda a jogada dela. Usa o bloco da partida salva de verdade.
     const agendados: string[] = [];
     const w = world({ sfx: true });
-    w.ctx.localStorage = { getItem: () => JSON.stringify({ G: { char: { id: "x", name: "Bagual" }, turn: "ai", table: [], _dealUntil: 1_000_000 + 5000 }, ts: 1_000_000 }), removeItem: () => {} };
+    const baralho = makeDeck();
+    const hu = baralho.filter(c => ["4-Copas", "5-Espadas", "6-Ouros"].includes(c.id)).map(c => ({ id: c.id }));
+    const ai = baralho.filter(c => ["1-Espadas", "3-Copas", "2-Bastos"].includes(c.id)).map(c => ({ id: c.id }));
+    const G = {
+      char: { id: CHARS[0].id }, target: TARGET_1V1, score: { hu: 2, ai: 1 }, phase: "playing", turn: "ai", mano: "hu", handMano: "ai", handNo: 2,
+      pHand: hu, aiHand: ai, dealt: { hu, ai }, table: [], rw: [], done: [], truLvl: 1, truChal: null, lastTruChal: null, _trucoAnswered: true,
+      envChain: [], envBet: 0, envChal: null, lastEnvChal: null, envRes: false, envWinner: null, _envResolving: false, _florResolving: false,
+      florChain: [], flBet: 0, florChal: null, florSung: { hu: false, ai: false }, trucoPendEnv: false, pfirst: { hu: false, ai: false },
+      bluffing: false, showdown: [], replay: [], _dealUntil: 1_000_000 + 5000,
+    };
+    const store: Record<string, string> = {
+      truco_local_user: JSON.stringify({ id: 5 }),
+      truco_save: JSON.stringify({ v: 2, owner: "5", gid: "g1", tab: "outra", ts: 1_000_000, elapsed: 0, G }),
+    };
+    w.ctx.localStorage = { getItem: (k: string) => store[k] ?? null, setItem: (k: string, v: string) => { store[k] = v; }, removeItem: (k: string) => { delete store[k]; } };
+    (w.ctx.window as any).addEventListener = () => {};
     Object.assign(w.ctx, {
-      confirm: () => true, CHARS: [], charAvatarHTML: () => "", show: () => {}, renderAll: () => {}, updateManoIndicator: () => {}, setPh: () => {},
-      aiName: () => "Bagual", checkRound: () => {}, startTimer: () => {}, aiTurn: () => {}, aiDelay: (n: number) => n, cpuFaltaEnvidoValue: () => 0, clearGameSave: () => {},
+      confirm: () => true, CHARS, TARGET_1v1: TARGET_1V1, makeDeck, calcEnvido, charAvatarHTML: () => "", show: () => {}, renderAll: () => {},
+      updateManoIndicator: () => {}, setPh: () => {}, aiName: () => "Bagual", startTimer: () => {}, stopTimer: () => {}, aiTurn: () => {},
+      aiDelay: (n: number) => n, addHist: () => {}, toast: () => {}, clearPtsReveal: () => "", BRACKET: { currentMatch: null },
       guardedTimeout: (fn: { name: string }) => { agendados.push(fn.name); },
     });
     const el = () => ({ textContent: "", innerHTML: "" });
     (w.ctx.document as any).getElementById = () => el();
-    w.run("var TT_G={table:[]};");
+    w.run("var TT_G={table:[]};var _gameStart=0;");
     w.run(slice("function stepPending(){", "// P3-51-02"));
-    w.run(slice("function checkSavedGame(){", "// ══"));
+    w.run(slice("function cpuReplayPublic(", "// A mesa de um momento do replay"));
+    w.run(slice("const CPU_SAVE_TTL=", "\n// ══"));
     expect(w.run("checkSavedGame()")).toBe(true);
     expect(w.run("TT_G._dealUntil")).toBe(0);
     expect(w.run("stepPending()")).toBe(false);
@@ -496,7 +516,7 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
   });
 
   it("a vez da máquina e o relógio do jogador esperam o fim da distribuição", () => {
-    const deal = slice("const dealMs=", "// Save state + coach");
+    const deal = slice("const dealMs=", "// Partida salva (PR #62): início de mão");
     expect(deal).toContain("TT_G._dealUntil=dealMs>0?Date.now()+dealMs:0");
     expect(deal).toContain("guardedTimeout(startTimer,dealMs)");
     expect(deal).toContain("guardedTimeout(aiTurn,dealMs+aiDelay(900))");

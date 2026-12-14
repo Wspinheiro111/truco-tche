@@ -159,8 +159,9 @@ describe("ícones gaúchos", () => {
       expect(icoOf(charAvatarHTML(salvo))).toBe("missioneiro");
       const curupiraSalvo = { id: "curupira", name: "Curupira", av: "🌿", loc: "Litoral Gaúcho" };
       expect(icoOf(charAvatarHTML(curupiraSalvo))).toBe("pescador");
-      // o caminho de retomada (linha do checkSavedGame) usa o CHARS quando acha o id
-      expect(RUNTIME).toContain("const ch=CHARS.find(c=>c.id===TT_G.char.id)||TT_G.char;");
+      // o caminho de retomada (validação da partida salva, PR #62) usa sempre o personagem do CHARS pelo id; personagem
+      // fora do catálogo não é retomado (antes, caía no personagem gravado)
+      expect(RUNTIME).toContain("const ch=S.char&&typeof S.char==='object'?CHARS.find(c=>c.id===S.char.id):null;");
       expect(RUNTIME).toContain("_replayData.char ? charAvatarHTML(_replayData.char) : ''");
       expect(RUNTIME).toContain("${charAvatarHTML(e.charAv)}");
     });

@@ -758,9 +758,10 @@ describe("última partida", () => {
 
       // 3) Envido aceito: o que se soma é TT_G.envBet, e só estes lugares o escrevem.
       expect(rightSides(code, writeTo(".envBet"))).toEqual(
-        sorted(["bet", "bet", "newBet", "newBet", "newBet", "cpuEnvidoBet(TT_G.envChain)", "cpuFaltaEnvidoValue()", "cpuFaltaEnvidoValue()"]),
-      ); // as duas últimas: Falta Envido aceito vale o que falta ao placar mais alto para a meta (Will, 13/12), e a
-      // Falta pendente de um jogo salvo pela versão anterior volta com esse mesmo valor (P2-055-01)
+        sorted(["bet", "bet", "newBet", "newBet", "newBet", "cpuEnvidoBet(TT_G.envChain)", "cpuFaltaEnvidoValue()"]),
+      ); // a última: Falta Envido aceito vale o que falta ao placar mais alto para a meta (Will, 13/12). A correção da
+      // Falta pendente de um jogo salvo pela versão anterior (P2-055-01) saiu no PR #62: nenhuma gravação no meio de um
+      // pedido de Envido é retomada, e a gravação antiga ({G, ts}) é descartada.
       expect(code).toContain("const{action:act,bet}=data;TT_G.envChain.push(act);TT_G.envBet=bet;"); // rede antiga: valor de fora
       // `let bet` aparece numa conta só: a abertura do envido pela IA (2 ou 3). A flor sai de cpuFlorBet.
       expect(rightSides(code, writeTo("let bet"))).toEqual(["action==='real_envido'?3:2"]);
@@ -858,7 +859,7 @@ describe("última partida", () => {
       const known: Array<[string, number]> = [
         ["TT_G={char:ch,target:TARGET_1v1,score:{ai:0,hu:0},phase:'playing',", 1], // a partida abre com 0×0 e meta 12
         ["let TT_G={};", 1],
-        ["Object.assign(TT_G,", 3], // nova mão, jogo salvo, quem assiste (abaixo)
+        ["Object.assign(TT_G,", 2], // nova mão e quem assiste (abaixo); a retomada da partida salva não usa mais Object.assign (PR #62)
         ["TT_G&&TT_G.", 3],
         ["!TT_G)", 2],
         ["const prevGame=TT_G;", 1],
@@ -868,8 +869,16 @@ describe("última partida", () => {
         // inteiro da função é conferido no teste dos temporizadores).
         ["const G=TT_G,hand=G.handNo,gen=G._gen;", 1],
         ["if(TT_G!==G||", 1],
-        // O salvamento grava o jogo inteiro como valor de {G, ts} em truco_save; a retomada lê de volta (checkSavedGame).
-        ["JSON.stringify({G:TT_G,ts:Date.now()})", 1],
+        // Partida salva (PR #62, rodada 2). Os apelidos `G` só leem (a gravação escreve um retrato com lista fechada de campos,
+        // cpuSaveSnapshot); a geração confere a partida e a decisão; a aba que perdeu a partida para; e a retomada troca o jogo
+        // inteiro por um estado NOVO montado e conferido por cpuSaveValidate (placar inteiro de 0 a meta−1, cartas do baralho).
+        ["const G=TT_G;", 2], // saveGameState e cpuSaveDrop
+        ["const G=TT_G,gen=G&&G._gen;", 1], // cpuSaveSchedule
+        ["if(TT_G===G&&TT_G._gen===gen)", 1],
+        ["if(!TT_G||TT_G._ended||", 1], // cpuSaveSuperseded
+        ["||!TT_G||typeof TT_G._gid", 1], // o aviso do navegador de que outra aba gravou
+        ["TT_G=st2.G;", 1], // checkSavedGame
+        ["if(cpuSaveEligible(TT_G)&&cpuSaveStable(TT_G))cpuSaveWrite(TT_G);", 1],
       ];
       let rest = game;
       for (const [needle, times] of known) {
@@ -878,13 +887,11 @@ describe("última partida", () => {
       }
       expect(rest.match(/(?<![\w$.])TT_G(?!\.)/g), "TT_G solto").toBeNull();
 
-      // Só estes três Object.assign mexem no jogo de uma vez: a nova mão (um objeto escrito ali, sem `score`), o
-      // jogo salvo (`savedG`) e o estado de quem assiste (`data.state`). Os dois últimos dependem de dados de fora do
-      // jogo: a partida salva no aparelho (truco_save, que o próprio jogo grava com {G:TT_G}) e quem assiste, que não
-      // joga. Restaurar a partida salva é o que esta passagem deixa entrar: o placar que volta vem do que o próprio
-      // aparelho guardou, não da regra do Home. Quem mexer nessa passagem precisa rever essa decisão.
+      // Só estes dois Object.assign mexem no jogo de uma vez: a nova mão (um objeto escrito ali, sem `score`) e o estado de
+      // quem assiste (`data.state`, que não joga). A partida salva (PR #62) não entra mais por Object.assign: a retomada monta
+      // um estado novo, campo a campo, com o placar conferido (inteiro, de 0 a meta−1) por cpuSaveValidate.
       const assigned = rightSides(game, /Object\.assign\(TT_G,/g);
-      expect(assigned.filter(text => !text.startsWith("{"))).toEqual(["data.state", "savedG"]);
+      expect(assigned.filter(text => !text.startsWith("{"))).toEqual(["data.state"]);
       const deal = assigned.filter(text => text.startsWith("{"));
       expect(deal).toHaveLength(1);
       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
@@ -966,12 +973,14 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(rooted("TT_G.target")).toEqual([]);
     expect(rooted("TT_TP")).toEqual([]);
     expect(rooted("TARGET_1v1")).toEqual([]);
-    expect(writes.filter(item => item.path === "TT_G").map(item => item.via)).toEqual(["assign"]); // a abertura da partida
+    // A abertura da partida e (PR #62) a retomada da partida salva, que troca o jogo por um estado novo conferido por cpuSaveValidate.
+    expect(writes.filter(item => item.path === "TT_G").map(item => item.via)).toEqual(["assign", "assign"]);
     // O adversário que a linha "Última contra os gaudérios" mostra é `TT_G.char` no instante em que a partida acaba: só é
     // trocado ao escolher o gaudério da partida e para o modo espectador. Uma terceira troca (por exemplo, ao encerrar a
     // partida) faria a Home mostrar contra quem o jogador não jogou, e um valor possível não tem como ser flagrado pela regra do placar.
-    expect(rooted("TT_G.char")).toEqual(["TT_G.char:assign", "TT_G.char:assign"]);
-    // E o que chega de fora para o jogo (partida salva, estado de quem assiste) não é reescrito antes de entrar.
+    // PR #62: a retomada não troca mais `TT_G.char` depois de entrar; o personagem vem do catálogo (CHARS) dentro do estado novo.
+    expect(rooted("TT_G.char")).toEqual(["TT_G.char:assign"]);
+    // E o que chega de fora para o jogo (estado de quem assiste) não é reescrito antes de entrar. A partida salva não entra mais como chegou.
     expect(rooted("savedG")).toEqual([]);
     expect(rooted("data.state")).toEqual([]);
   });
@@ -981,14 +990,23 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     const { ".prop": fields, ...bare } = contexts.TT_G;
     expect(fields).toBeGreaterThan(0); // `TT_G.algo` (ler ou gravar um campo) pode aparecer à vontade
     expect(bare).toEqual({
-      BinaryExpression: 6, // `TT_G = {...}` na abertura, três `TT_G && ...`, `TT_G !== prevGame` e (PR #23) `TT_G !== G` em guardedTimeout
-      PrefixUnaryExpression: 2, // `!TT_G`
-      PropertyAssignment: 1, // `{G: TT_G, ts}` do salvamento: o jogo inteiro vai para truco_save
-      VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
-      "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
+      // `TT_G = {...}` na abertura, três `TT_G && ...`, `TT_G !== prevGame`, (PR #23) `TT_G !== G` em guardedTimeout e (PR #62)
+      // `TT_G === G` na gravação agendada e `TT_G = st2.G` na retomada (estado novo conferido por cpuSaveValidate)
+      BinaryExpression: 8,
+      PrefixUnaryExpression: 4, // `!TT_G`; PR #62: a aba que perdeu a partida (cpuSaveSuperseded) e o aviso de outra aba
+      // `let TT_G = {}`, `const prevGame = TT_G`, (PR #23) `const G = TT_G` em guardedTimeout e (PR #62) os apelidos de leitura
+      // `const G = TT_G` em saveGameState, cpuSaveSchedule e cpuSaveDrop. O `{G: TT_G, ts}` do salvamento saiu: a gravação é um
+      // retrato com lista fechada de campos (cpuSaveSnapshot), nunca o jogo inteiro.
+      VariableDeclaration: 6,
+      "argumento de Object.assign": 2, // nova mão e quem assiste (a partida salva não entra mais por Object.assign)
+      // PR #62: na retomada, a gravação imediata que toma a partida para esta aba (só leem o jogo)
+      "argumento de cpuSaveEligible": 1,
+      "argumento de cpuSaveStable": 1,
+      "argumento de cpuSaveWrite": 1,
     });
     expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 19 }); // uma desestruturação e dezenove leituras (o correr da mão usa machineFoldPoints)
-    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, PropertyAssignment: 2 }); // startGame e o preview; deal() não a lê mais
+    // startGame e o preview; deal() não a lê mais. PR #62: a retomada só aceita a partida com a meta do 1×1 (`S.target !== TARGET_1v1`).
+    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, BinaryExpression: 1, PropertyAssignment: 2 });
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).
     const scoreUses: Record<string, number> = {};
@@ -1032,6 +1050,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "char", "target", "score", "phase", "turn", "mano", "handMano", "pHand", "aiHand", "table", "rw", "truLvl",
       "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "envPts", "florChain", "flBet",
       "florChal", "trucoPendEnv", "hFlor", "pfirst", "bluffing", "hist", "replay", "isOnline",
+      "_owner", "_gid", // PR #62: a conta que começou a partida e a identidade dela (partida salva); não são o placar
     ]);
     const initScore = inits[0].properties.find(property => property.name?.getText(engine) === "score") as ts.PropertyAssignment;
     expect(squash(initScore.initializer.getText(engine))).toBe("{ai:0,hu:0}");
@@ -1085,7 +1104,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Só o jogo (`TT_G`) recebe `Object.assign`, e nenhum outro `Object.*` muda a forma de um objeto, com uma exceção conferida
     // abaixo: `tournamentEntry`, o estado local da entrada no confronto do campeonato (vem da main, PR #17: 98b55dc e a505aae, P2-17-15 e
     // P2-17-18; não é o jogo, o placar, o histórico nem o perfil). A exceção é exata (1 chamada) e o objeto é fixado pelo texto de sua declaração.
-    expect(objectCalls).toEqual({ "Object.assign(TT_G)": 3, "Object.assign(tournamentEntry)": 1 });
+    expect(objectCalls).toEqual({ "Object.assign(TT_G)": 2, "Object.assign(tournamentEntry)": 1 }); // PR #62: a retomada não usa mais Object.assign
     expect(game).toContain(squash("const tournamentEntry = { room: null, step: null, busy: false, warned: false };"));
     // Temporizador com texto (`setTimeout("endGame('hu')", 0)`) executaria código: aqui todos recebem função ou o nome de uma.
     // Os seis a mais que na base do PR vêm da main (PR #17): quatro avisos de erro do vínculo com o Google (`setTimeout(() => toast(…), 300)`,
@@ -1093,7 +1112,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
     // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 65, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    // PR #62: -2 Identifier (os `setTimeout(saveGameState, …)` de deal e humanPlay saíram) e +1 ArrowFunction (a gravação agendada de
+    // cpuSaveSchedule, presa à partida e à decisão); recebe função, não texto.
+    expect(timerKinds).toEqual({ ArrowFunction: 66, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 45 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
@@ -1107,13 +1128,14 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
       "bird", "checkAchievements", "checkAdminAccess", "deal", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
-      "refreshHomeActiveRooms", "saveGameState", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
-    ]);
+      "refreshHomeActiveRooms", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
+    ]); // PR #62: "saveGameState" saiu desta lista (a gravação agendada passa por cpuSaveSchedule, uma função com a trava da geração)
     // Os únicos textos do jogo que citam o fim da partida, o histórico ou o jogo salvo: mensagens de erro e as chaves do
     // armazenamento. Um botão com `onclick="endGame('ai')"` dentro de um texto de modelo apareceria aqui.
     expect(mentions.sort()).toEqual([
       "endGame initAdvStats error", "endGame stats error", "endGame: modal m-go not found!",
-      "truco_hist", "truco_hist", "truco_save", "truco_save", "truco_save",
+      // truco_save (PR #62): ler, gravar, apagar e o aviso do navegador de que outra aba gravou
+      "truco_hist", "truco_hist", "truco_save", "truco_save", "truco_save", "truco_save",
     ]);
   });
 
@@ -1126,7 +1148,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       applyNetMove: { FunctionDeclaration: 1 }, // a rede antiga: definida e nunca chamada (pesa na conta de MAX_AWARD)
       checkSavedGame: { FunctionDeclaration: 1, chamada: 1 },
       endGame: { ConditionalExpression: 1, FunctionDeclaration: 1, TypeOfExpression: 1, chamada: 9 },
-      saveGameState: { FunctionDeclaration: 1, "argumento de setTimeout": 2 },
+      saveGameState: { FunctionDeclaration: 1, chamada: 1 }, // PR #62: só a gravação agendada (cpuSaveSchedule) a chama
       saveMatchHistory: { FunctionDeclaration: 1, VariableDeclaration: 1, chamada: 1 },
     });
     // Nenhuma função destas é declarada duas vezes (o navegador ficaria com a última, o teste de texto leria a primeira):
@@ -1212,15 +1234,24 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // que ninguém declarava: o erro era engolido e "truco_save" nunca existia. Agora a partida salva é retomada ao
     // recarregar, e o placar restaurado volta por Object.assign(TT_G, savedG), sem passar pela regra do Home. Este teste
     // quebra de propósito para alguém olhar essa passagem (decisão do Will no PR do salvamento).
+    // PR #62 (rodada 2): grava só a partida avulsa da conta, num momento estável, e só se a partida ainda for desta aba.
     expect(functionBody(game, "saveGameState")).toBe(
-      "function saveGameState(){if(TT_G.phase==='game_over'||!TT_G.char)return;try{localStorage.setItem('truco_save',JSON.stringify({G:TT_G,ts:Date.now()}));}catch(e){}}",
+      "function saveGameState(){const G=TT_G;if(!cpuSaveEligible(G)||!cpuSaveStable(G))return false;const cur=cpuSaveRead();" +
+        "if(cur&&cur.gid===G._gid&&cur.tab!==cpuSaveTab()){cpuSaveSuperseded();return false;}return cpuSaveWrite(G);}",
     );
     const savedContexts = contextsOf(engine, ["G", "savedG"]);
-    // a leitura em `{G:savedG}`, o `{G:TT_G,ts}` do salvamento (aqui `G` é só a chave) e `{...G}` num autoteste de administrador; e (PR #23) o apelido local de
-    // guardedTimeout: a declaração `const G = TT_G`, `TT_G !== G` e as duas leituras `G.handNo` e `G._gen`. Esta conta junta todo `G`
-    // do arquivo; quem resolve pelo escopo é a lista de nomes sem declaração, que continua com o `G` solto só em simHand.
-    expect(savedContexts.G).toEqual({ ".prop": 2, BindingElement: 1, BinaryExpression: 1, PropertyAssignment: 1, SpreadAssignment: 1, VariableDeclaration: 1 });
-    expect(savedContexts.savedG).toEqual({ ".prop": 3, BindingElement: 1, VariableDeclaration: 1, "argumento de Object.assign": 1 }); // `{G: savedG}` e o `Object.assign`, mais um `savedG` do mesmo autoteste
+    // `{...G}` num autoteste de administrador; (PR #23) o apelido local de guardedTimeout (`const G = TT_G`, `TT_G !== G`, `G.handNo`,
+    // `G._gen`); e (PR #62) o `G` local da partida salva: o parâmetro de cpuSaveEligible, cpuSaveStable, cpuSaveSnapshot e cpuSaveWrite,
+    // os apelidos `const G = TT_G` de saveGameState, cpuSaveSchedule e cpuSaveDrop, as leituras dos campos (`.prop`), `G:` como chave do
+    // registro gravado e do estado conferido (`G: cpuSaveSnapshot(G)`, `{elapsed, G: {...}}`; "nome de propriedade" são `st2.G`,
+    // `rec.G` e `st.G`). Esta conta junta todo `G` do arquivo; quem resolve pelo escopo é a lista de nomes sem declaração, que continua
+    // com o `G` solto só em simHand.
+    expect(savedContexts.G).toEqual({
+      ".prop": 77, BinaryExpression: 4, Parameter: 4, PrefixUnaryExpression: 2, PropertyAssignment: 2, SpreadAssignment: 1, VariableDeclaration: 4,
+      "argumento de cpuSaveEligible": 1, "argumento de cpuSaveSnapshot": 1, "argumento de cpuSaveStable": 1, "argumento de cpuSaveWrite": 1, "nome de propriedade": 3,
+    });
+    // `savedG` (o jogo gravado que entrava por Object.assign) só resta no autoteste de administrador.
+    expect(savedContexts.savedG).toEqual({ ".prop": 2, VariableDeclaration: 1 });
     // O estado de quem assiste entra como chegou: `data.state` aparece uma só vez, direto no `Object.assign`.
     const dataState: ts.Node[] = [];
     walk(engine, node => {
@@ -1447,7 +1478,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // `Symbol('restaurada')` na partida salva). O `G` solto continua listado, só em simHand: o `const G` de guardedTimeout
     // é local e não o esconde (era o defeito da conta achatada, P3-20-07).
     // Rodada 3 do #23 (P2-23-06): `markAction` renova a geração a cada decisão aceita dentro da mão (`Symbol(kind)`).
-    expect(free.get("Symbol")).toEqual(["checkSavedGame", "deal", "markAction"]);
+    // PR #62: a geração da partida retomada nasce no estado novo (cpuSaveValidate) e a aba que perdeu a partida para outra aba
+    // recebe uma geração nova (cpuSaveSuperseded), que anula os temporizadores dela.
+    expect(free.get("Symbol")).toEqual(["cpuSaveSuperseded", "cpuSaveValidate", "deal", "markAction"]);
   });
 
   it("controle da lista de nomes sem declaração: ela olha o escopo, e a conta achatada da rodada 4 deixava passar o G solto", () => {
