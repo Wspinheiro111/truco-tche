@@ -8600,6 +8600,8 @@ function openOnlineLobby() {
 
 function leaveOnlineLobby() {
   stopActiveRoomsRefresh();
+  // P2-063-R2-03: um pedido de assistir ainda sem resposta não abre a tela do espectador depois da saída.
+  if (typeof cancelPendingSpectate === 'function') cancelPendingSpectate();
   if (sioInQueue && sio) {
     sio.emit('cancel_matchmaking');
     sioInQueue = false;
@@ -9858,63 +9860,113 @@ function loadLiveRooms() {
   });
 }
 
+/**
+ * P2-063-R2-02: duas mesas diferentes, nunca a mesma variável. `sioSpectating` é a mesa CONFIRMADA (o servidor
+ * respondeu ok e manda os avisos dela); `_spectatorPending` é a mesa PEDIDA que ainda espera resposta. O servidor
+ * troca a inscrição de uma vez ao aceitar uma mesa nova, então só uma resposta ok mexe na confirmada; uma recusa
+ * deixa tudo como estava.
+ */
+var _spectatorPending = null;
+var STOP_SPECTATE_RETRIES = 2;
+
+/** P2-063-R2-03: a lista ao vivo fica no lobby; um pedido só abre a tela do espectador se o lobby ainda está na tela. */
+function spectatorLobbyOnScreen() {
+  var lobby = document.getElementById('online-lobby');
+  return !!(lobby && lobby.classList && lobby.classList.contains('on'));
+}
+
+/** Esquece o pedido de assistir que ainda não teve resposta (o jogador saiu do lobby, sentou numa mesa...). */
+function cancelPendingSpectate() {
+  if (!_spectatorPending) return;
+  _spectatorPending = null;
+  _spectatorRequestSeq++;
+}
+
+/**
+ * P3-063-R2-01: deixa de assistir no servidor, com resposta. Uma recusa (conferência da sessão indisponível,
+ * pedidos demais na fila) tenta de novo poucas vezes, com espera crescente, e só enquanto a mesa não voltou a ser
+ * a pedida ou a assistida. O pedido é idempotente no servidor; e qualquer mesa aceita depois substitui esta.
+ */
+function stopSpectateOnServer(code, attempt) {
+  if (!code || !sio || !sioConnected) return;
+  var n = attempt || 0;
+  sio.emit('stop_spectate', { code: code }, (res) => {
+    if (res && res.ok) return;
+    if (n >= STOP_SPECTATE_RETRIES) return;
+    if (code === sioSpectating || code === _spectatorPending) return;
+    setTimeout(() => { if (code !== sioSpectating && code !== _spectatorPending) stopSpectateOnServer(code, n + 1); }, 700 * (n + 1));
+  });
+}
+
 function spectateRoom(code) {
   if (!sio || !sioConnected) return;
   // Quem tem mesa própria não sai dela para espiar outra.
   if (sioRoom) { toast('Termine a sua partida antes de assistir outra.', 'warn'); return; }
-  // O servidor manda o primeiro spectator_state ANTES de responder ao pedido: a mesa pedida já
-  // precisa valer para o portão quando ele chega (senão o estado da segunda mesa assistida cairia).
-  const watchedBefore = sioSpectating;
   const requested = String(code).toUpperCase();
   // P2-063-05: só a resposta do pedido mais recente desta navegação vale.
   const seq = ++_spectatorRequestSeq;
-  sioSpectating = requested;
-  resetSpectatorView();
+  _spectatorPending = requested;
   sio.emit('spectate', { code: requested }, (res) => {
-    const current = seq === _spectatorRequestSeq && sioSpectating === requested && !sioRoom;
+    const current = seq === _spectatorRequestSeq && _spectatorPending === requested && !sioRoom && spectatorLobbyOnScreen();
+    if (seq === _spectatorRequestSeq && _spectatorPending === requested) _spectatorPending = null;
     if (!res || res.error) {
+      // Recusa: o servidor não mexeu em nada, a mesa confirmada (se houver) segue a mesma.
       if (!current) return;
-      sioSpectating = watchedBefore;
       toast((res && res.error) || 'Não foi possível assistir.', 'warn');
+      if (res && res.ended) loadLiveRooms();
       return;
     }
     if (!current) {
-      // A resposta chegou tarde (o jogador já saiu, sentou numa mesa ou pediu outra): desfaz a inscrição aceita.
-      if (sioSpectating !== requested) sio.emit('stop_spectate', { code: requested });
+      // Resposta tarde (saiu do lobby, sentou numa mesa ou pediu outra): o servidor trocou a inscrição por esta;
+      // desfaz. A confirmada de antes já não é mandada, então deixa de valer aqui também.
+      if (sioSpectating !== requested) { sioSpectating = null; stopSpectateOnServer(requested); }
       return;
     }
-    // P2-063-03: a mesa assistida antes deixa de ser enviada a este socket.
-    if (watchedBefore && watchedBefore !== requested) sio.emit('stop_spectate', { code: watchedBefore });
+    // O servidor já tirou este socket da mesa anterior; o pedido abaixo só confirma (é idempotente).
+    const before = sioSpectating;
+    sioSpectating = requested;
+    resetSpectatorView();
+    if (before && before !== requested) stopSpectateOnServer(before);
     show('spectate-scr');
   });
 }
 
 /**
- * P2-063-04: depois de uma reconexão o socket é novo e não assiste nada no servidor. Sem mesa própria, refaz o
- * pedido da mesa que estava na tela; se ela acabou ou não está nesta instância, avisa e volta ao lobby.
+ * P2-063-04 / P2-063-R2-03: depois de uma reconexão o socket é novo e não assiste nada no servidor.
+ * - Pedido ainda sem resposta quando a conexão caiu: refeito como pedido novo (abre a tela se o lobby segue aberto).
+ * - Mesa confirmada (a tela do espectador está aberta): refaz a inscrição; se a partida terminou nesse meio tempo,
+ *   mostra o fim que o servidor devolve; se a sala sumiu, avisa e volta ao lobby.
  */
 function resumeSpectatingAfterReconnect() {
-  if (!sioSpectating || sioRoom || !sio || !sioConnected) return;
+  if (sioRoom || !sio || !sioConnected) return;
+  if (_spectatorPending) {
+    const pending = _spectatorPending;
+    _spectatorPending = null;
+    if (spectatorLobbyOnScreen()) spectateRoom(pending); else _spectatorRequestSeq++;
+    return;
+  }
+  if (!sioSpectating) return;
   const requested = sioSpectating;
   const seq = ++_spectatorRequestSeq;
   sio.emit('spectate', { code: requested }, (res) => {
     if (seq !== _spectatorRequestSeq || sioSpectating !== requested || sioRoom) {
-      if (res && !res.error && sioSpectating !== requested) sio.emit('stop_spectate', { code: requested });
+      if (res && !res.error && sioSpectating !== requested) stopSpectateOnServer(requested);
       return;
     }
-    if (!res || res.error) {
-      toast('A partida que você assistia terminou ou não está mais disponível.', 'warn');
-      leaveSpectate();
-    }
+    if (res && !res.error) return;
+    if (res && res.ended && String(res.ended.roomCode) === requested) { renderSpectatorEnd(res.ended); return; }
+    toast('A partida que você assistia terminou ou não está mais disponível.', 'warn');
+    leaveSpectate();
   });
 }
 
 function leaveSpectate() {
   const code = sioSpectating;
   sioSpectating = null;
+  _spectatorPending = null;
   _spectatorRequestSeq++;
   resetSpectatorView();
-  if (code && sio && sioConnected) sio.emit('stop_spectate', { code });
+  if (code) stopSpectateOnServer(code);
   if (typeof openOnlineLobby === 'function') openOnlineLobby(); else show('home');
 }
 
@@ -11592,13 +11644,15 @@ function dropRetiredSocket() {
 function noteOnlineTableEntered() {
   trackOnlineNavigation();
   // Sentar numa mesa encerra a espiada (o servidor deixa de mandar a mesa de fora).
+  // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05, P2-063-R2-03).
+  if (typeof cancelPendingSpectate === 'function') cancelPendingSpectate();
   if (typeof sioSpectating !== 'undefined' && sioSpectating) {
     const watched = sioSpectating;
     sioSpectating = null;
-    // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05).
     if (typeof _spectatorRequestSeq === 'number') _spectatorRequestSeq++;
     if (typeof resetSpectatorView === 'function') resetSpectatorView();
-    if (sio && sioConnected) sio.emit('stop_spectate', { code: watched });
+    if (typeof stopSpectateOnServer === 'function') stopSpectateOnServer(watched);
+    else if (sio && sioConnected) sio.emit('stop_spectate', { code: watched });
   }
   if (!awaitingLeftResult) return;
   awaitingLeftResult = null;

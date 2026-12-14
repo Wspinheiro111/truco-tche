@@ -21,7 +21,7 @@ const eventsSource = slice("sio.on('round_result'", "// ── Online Stats ─�
 const spectatorSource = slice("sio.on('spectator_state'", "// Tournament events");
 const voiceSource = slice("function speakOnlineNegotiation(", "function openOnlineEnvidoPicker(");
 // Candidato 28: o pedido de assistir roda de verdade, com um servidor falso que manda o estado ANTES da resposta (como o real).
-const spectateSource = slice("function spectateRoom(", "var _currentBracketTournamentId = null;");
+const spectateSource = slice("var _spectatorPending = null;", "var _currentBracketTournamentId = null;");
 // A tela do espectador roda de verdade (P3-063: nada de espião no lugar do desenho).
 const spectatorScreenSource = slice("// ── Tela do espectador ──", "// ── Live Rooms ──");
 // P3-23-23: o aviso de ausência do adversário e o estado usam a mesma função da faixa; ela roda de verdade aqui.
@@ -37,14 +37,15 @@ function world(active: string | null, spectating: string | null = null, override
   // A conexão atual: o fim da partida só vale pela conexão em uso (a aposentada tem outro caminho).
   const socket = {
     on: (event: string, fn: Handler) => { handlers.set(event, fn); },
-    // O servidor responde ao pedido de assistir mandando o spectator_state e só então o ack (socketServer.ts, "spectate").
+    // O servidor responde ao pedido de assistir com o ack e só então manda o spectator_state, pela mesma conexão
+    // e nessa ordem (socketServer.ts, "spectate", P2-063-R2-02).
     emit: (event: string, data: { code: string }, cb: (res: { ok?: boolean; error?: string }) => void) => {
       emitted.push(`${event}:${data?.code ?? ""}`);
       if (event !== "spectate") return;
       const refused = spectateRefusals.get(String(data.code));
       if (refused) { cb({ error: refused }); return; }
-      handlers.get("spectator_state")?.({ roomCode: String(data.code).toUpperCase(), score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
       cb({ ok: true });
+      handlers.get("spectator_state")?.({ roomCode: String(data.code).toUpperCase(), score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
     },
   };
   const spectateRefusals = new Map<string, string>();
@@ -70,7 +71,8 @@ function world(active: string | null, spectating: string | null = null, override
     awaitingLeftResult: null,
     window: {},
     // Toda leitura de um elemento da tela conta como efeito: um evento de outra mesa não chega nela.
-    document: { getElementById: (id: string) => { effects.push(`tela:${id}`); return element(); }, createElement: () => element() },
+    // O lobby está na tela quando o pedido de assistir é respondido (a lista ao vivo fica nele).
+    document: { getElementById: (id: string) => { if (id === "online-lobby") return { classList: { contains: (c: string) => c === "on" } }; effects.push(`tela:${id}`); return element(); }, createElement: () => element() },
     setInterval: () => 0,
     clearInterval: () => {},
     setTimeout: () => 0,
@@ -175,7 +177,7 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     expect(w.effects).toContain("tela:sp-score-p1");
   });
 
-  it("candidato 28: ao trocar de mesa assistida, o primeiro estado da nova aparece (o servidor o manda antes do ack)", () => {
+  it("candidato 28: ao trocar de mesa assistida, o primeiro estado da nova aparece (logo depois do ack)", () => {
     const w = world(null, "VELHA9");
     w.spectate("NOVA55");
     expect(w.watching()).toBe("NOVA55");

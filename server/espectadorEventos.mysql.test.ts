@@ -136,17 +136,36 @@ describe.skipIf(!mysqlTestUrl)("PR #63: o espectador só recebe os avisos públi
     expect(io.sockets.adapter.rooms.get(code)?.has(watcher.client.id!)).toBeFalsy();
   });
 
-  it("uma vaza inteira (com Envido) chega ao espectador com as duas cartas e sem avisos de jogador", async () => {
-    // Quem é mão pede Envido antes da primeira carta; o outro aceita (com Flor pode virar Flor: tanto faz aqui).
+  it("P2-063-R2-01: sala sem partida começada é recusada (a lista e o pedido seguem a mesma regra)", async () => {
+    const lonely = await person("S");
+    const created = await lonely.client.timeout(6000).emitWithAck("create_room", { mode: "1v1" });
+    expect(created?.success, JSON.stringify(created)).toBe(true);
+    roomCodes.push(created.code as string);
+    const res = await watcher.client.timeout(6000).emitWithAck("spectate", { code: created.code });
+    expect(res).toEqual({ error: "A partida ainda não começou" });
+    expect(server.__rooms.get(created.code)!.spectators.has(watcher.client.id!)).toBe(false);
+    // A mesa assistida antes continua inscrita: uma recusa não mexe em nada.
+    expect(server.__rooms.get(code)!.spectators.has(watcher.client.id!)).toBe(true);
+    await lonely.client.timeout(6000).emitWithAck("cancel_room", {}).catch(() => null);
+  });
+
+  it("uma vaza inteira (com Envido de verdade) chega ao espectador com as duas cartas e sem avisos de jogador", async () => {
+    // P3-063-R2-02: o Envido é negociado sempre, não "se der". Sem Flor e com pontos conhecidos, o pedido de quem
+    // é mão é aceito e os dois jogadores recebem envido_resolved (com os pontos); o espectador não.
+    const room = server.__rooms.get(code)!;
+    room.state!.hasFlor = { p1: false, p2: false };
+    room.state!.envidoPoints = { p1: 27, p2: 31 };
     const mano = onTurn(host, guest);
     const other = mano === host ? guest : host;
     const called = await mano.client.timeout(6000).emitWithAck("call_envido", { action: "envido" });
-    if (called?.ok) {
-      await waitFor(() => last(other).phase !== "playing" || last(mano).phase === "playing", 3000, "o pedido de Envido");
-      if (last(other).phase === "envido_neg") await other.client.timeout(6000).emitWithAck("accept_envido", {});
-      else if (last(other).phase === "flor_neg") await other.client.timeout(6000).emitWithAck("accept_flor", {});
-      await waitFor(() => last(host).phase === "playing" && last(guest).phase === "playing", 4000, "a volta ao jogo");
-    }
+    expect(called?.ok, JSON.stringify(called)).toBe(true);
+    await waitFor(() => last(other).phase === "envido_neg", 3000, "o pedido de Envido");
+    expect((await other.client.timeout(6000).emitWithAck("accept_envido", {}))?.ok).toBe(true);
+    await waitFor(() => named(host, "envido_resolved").length > 0 && named(guest, "envido_resolved").length > 0, 4000, "o Envido resolvido para os jogadores");
+    await waitFor(() => last(host).phase === "playing" && last(guest).phase === "playing", 4000, "a volta ao jogo");
+    // Controle: o aviso privado existiu (para os jogadores) e não chegou a quem assiste.
+    expect(named(watcher, "envido_resolved")).toEqual([]);
+    expect(named(watcher, "envido_called")).toEqual([]);
     // Duas cartas: a vaza fecha.
     const first = onTurn(host, guest);
     const firstCard = last(first).myHand![0];
@@ -191,14 +210,17 @@ describe.skipIf(!mysqlTestUrl)("PR #63: o espectador só recebe os avisos públi
     }
   });
 
-  it("stop_spectate tira da contagem; trocar de mesa não deixa a anterior inscrita", async () => {
+  it("stop_spectate tira da contagem; aceitar outra mesa substitui a anterior no servidor (P2-063-R2-02)", async () => {
     const other1 = await person("D");
     const other2 = await person("E");
     const code2 = await startMatch(other1, other2);
-    // Assiste a segunda e encerra a primeira, como o cliente faz depois da resposta.
+    // Assiste a segunda SEM mandar parar a primeira (um stop_spectate perdido): o servidor troca de uma vez.
     expect((await watcher.client.timeout(6000).emitWithAck("spectate", { code: code2 }))?.ok).toBe(true);
-    expect((await watcher.client.timeout(6000).emitWithAck("stop_spectate", { code }))?.ok).toBe(true);
     expect(server.__rooms.get(code)!.spectators.has(watcher.client.id!)).toBe(false);
+    expect(server.__rooms.get(code2)!.spectators.has(watcher.client.id!)).toBe(true);
+    // stop_spectate é idempotente: o da primeira (já trocada) responde ok e não mexe na segunda.
+    expect((await watcher.client.timeout(6000).emitWithAck("stop_spectate", { code }))?.ok).toBe(true);
+    expect((await watcher.client.timeout(6000).emitWithAck("stop_spectate", { code }))?.ok).toBe(true);
     expect(server.__rooms.get(code2)!.spectators.has(watcher.client.id!)).toBe(true);
     const before = named(watcher, "spectator_state").filter(s => s.roomCode === code).length;
     const first = onTurn(host, guest);
@@ -226,5 +248,68 @@ describe.skipIf(!mysqlTestUrl)("PR #63: o espectador só recebe os avisos públi
     const list = await watcher.client.timeout(6000).emitWithAck("list_live_rooms", {});
     expect((list.rooms as Array<{ code: string }>).map(r => r.code)).not.toContain(code);
     expect(server.__rooms.get(code)?.spectators.size ?? 0).toBe(0);
+  });
+
+  it("P2-063-R2-01: quem volta na janela de limpeza (sala ainda na memória) não fica preso: recebe o fim na resposta", async () => {
+    // A sala encerrada continua na memória por 30 s; uma conexão nova (o espectador que caiu) pede de novo.
+    expect(server.__rooms.get(code)?.gameEnded).toBe(true);
+    const back = await person("C2");
+    const res = await back.client.timeout(6000).emitWithAck("spectate", { code });
+    expect(res.error).toBe("A partida terminou");
+    expect(res.ended.roomCode).toBe(code);
+    expect(res.ended.left).toBe(true);
+    expect(res.ended.winner).toBe(last(host).myRole);
+    expect(JSON.stringify(res.ended)).not.toContain("myHand");
+    expect(server.__rooms.get(code)!.spectators.has(back.client.id!)).toBe(false);
+    expect(named(back, "spectator_state")).toEqual([]);
+  });
+
+  it("P3-063-R2-02: vitória normal (pontos) chega como spectator_end; o mesmo fim lido do banco também (fim gravado)", async () => {
+    const a = await person("F");
+    const b = await person("G");
+    const viewer = await person("H");
+    const c3 = await startMatch(a, b);
+    expect((await viewer.client.timeout(6000).emitWithAck("spectate", { code: c3 }))?.ok).toBe(true);
+    const room = server.__rooms.get(c3)!;
+    // Os dois a um ponto da meta: quem corre entrega a mão e o outro fecha a partida por pontos.
+    room.state!.score = { p1: room.state!.target - 1, p2: room.state!.target - 1 };
+    const folder = onTurn(a, b);
+    const winnerRole = (folder === a ? last(b) : last(a)).myRole;
+    expect((await folder.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
+    await waitFor(() => named(viewer, "spectator_end").length > 0, 8000, "o fim normal para o espectador");
+    const end = named(viewer, "spectator_end")[0];
+    expect(end).toMatchObject({ roomCode: c3, winner: winnerRole, isWalkover: false, left: false });
+    expect(named(viewer, "game_over")).toEqual([]);
+    expect(named(viewer, "player_folded")).toEqual([]);
+    expect(named(a, "player_folded").length).toBeGreaterThan(0);
+    // Fim gravado: uma cópia da sala que ainda não anunciou (como a de outra instância) lê o fim do banco e o
+    // entrega a quem assiste por deliverPersistedFinish.
+    const late = await person("I");
+    room.finishDelivered = false;
+    room.gameEnded = false;
+    room.spectatorFinish = undefined;
+    room.spectators.add(late.client.id!);
+    await server.deliverPersistedFinish(io, room);
+    await waitFor(() => named(late, "spectator_end").length > 0, 4000, "o fim gravado para o espectador");
+    expect(named(late, "spectator_end")[0]).toMatchObject({ roomCode: c3, winner: winnerRole, isWalkover: false });
+    expect(room.spectators.size).toBe(0);
+  });
+
+  it("P3-063-R2-02: W.O. (o adversário não volta no prazo) chega como spectator_end com isWalkover", async () => {
+    server.configureWalkoverForTests({ graceMs: 400, retryMs: 200 });
+    try {
+      const a = await person("J");
+      const b = await person("K");
+      const viewer = await person("L");
+      const c4 = await startMatch(a, b);
+      expect((await viewer.client.timeout(6000).emitWithAck("spectate", { code: c4 }))?.ok).toBe(true);
+      const aRole = last(a).myRole;
+      b.client.close();
+      await waitFor(() => named(viewer, "spectator_end").length > 0, 10000, "o W.O. para o espectador");
+      expect(named(viewer, "spectator_end")[0]).toMatchObject({ roomCode: c4, winner: aRole, isWalkover: true });
+      for (const event of PLAYER_ONLY) expect(named(viewer, event), event).toEqual([]);
+    } finally {
+      server.configureWalkoverForTests(null);
+    }
   });
 });
