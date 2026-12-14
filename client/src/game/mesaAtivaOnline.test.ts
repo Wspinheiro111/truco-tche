@@ -51,6 +51,8 @@ function world(active: string | null, spectating: string | null = null, override
     showOnlineFoldReveal: () => {},
     sioConnected: true,
     show: spy("mostra-tela"),
+    renderSpectatorState: spy("tela-espectador"),
+    resetSpectatorView: () => {},
     sioRoom: active,
     sioSpectating: spectating,
     sioRole: "p1",
@@ -164,8 +166,7 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     w.fire("spectator_state", { roomCode: "ANTIGA", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
     expect(w.effects).toEqual([]);
     w.fire("spectator_state", { roomCode: "VIVA22", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
-    expect(w.effects).toContain("tela:og-score-me");
-    expect(w.effects).toContain("tela:og-name-opp");
+    expect(w.effects).toContain("tela-espectador");
   });
 
   it("candidato 28: ao trocar de mesa assistida, o primeiro estado da nova aparece (o servidor o manda antes do ack)", () => {
@@ -173,7 +174,7 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     w.spectate("NOVA55");
     expect(w.watching()).toBe("NOVA55");
     // O estado inicial da mesa nova chegou antes da resposta e entrou na tela.
-    expect(w.effects).toContain("tela:og-score-me");
+    expect(w.effects).toContain("tela-espectador");
     // A mesa assistida antes continua barrada.
     w.effects.length = 0;
     w.fire("spectator_state", { roomCode: "VELHA9", score: { p1: 9, p2: 9 }, names: { p1: "A", p2: "B" } });
@@ -184,7 +185,7 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     const w = world(null, null);
     w.spectate("NOVA55");
     expect(w.watching()).toBe("NOVA55");
-    expect(w.effects).toContain("tela:og-score-me");
+    expect(w.effects).toContain("tela-espectador");
   });
 
   it("candidato 28: se o servidor recusa o pedido, a mesa assistida antes continua valendo", () => {
@@ -192,9 +193,9 @@ describe("P3-23-08: a mesa ativa decide o que entra na tela", () => {
     w.refuse("NOVA55", "Sala não encontrada");
     w.spectate("NOVA55");
     expect(w.watching()).toBe("VELHA9");
-    expect(w.effects).not.toContain("tela:og-score-me");
+    expect(w.effects).not.toContain("tela-espectador");
     w.fire("spectator_state", { roomCode: "VELHA9", score: { p1: 1, p2: 2 }, names: { p1: "A", p2: "B" } });
-    expect(w.effects).toContain("tela:og-score-me");
+    expect(w.effects).toContain("tela-espectador");
   });
 });
 

@@ -2196,14 +2196,21 @@ export function initSocketServer(httpServer: HttpServer): Server {
       watched.add(room.code);
       socket.join(room.code);
       if (room.state) {
-        socket.emit("spectator_state", { roomCode: room.code,
-          score: room.state.score,
-          roundWins: room.state.roundWins,
-          phase: room.state.phase,
-          table: room.state.table,
-          names: room.nameMap,
-        });
+        socket.emit("spectator_state", spectatorView(room));
       }
+      cb?.({ ok: true });
+    });
+
+    // Quem deixa de assistir sai da lista de espectadores e da sala de eventos; a partida segue.
+    socket.on("stop_spectate", (data: { code: string }, cb) => {
+      const code = String(data?.code ?? "").toUpperCase();
+      const watched = socketToWatchedRooms.get(socket.id);
+      if (!watched?.has(code)) return cb?.({ ok: true });
+      rooms.get(code)?.spectators.delete(socket.id);
+      watched.delete(code);
+      if (watched.size === 0) socketToWatchedRooms.delete(socket.id);
+      // Um jogador da mesma sala (outra aba, mesmo socket) continua nela.
+      if (socketToRoom.get(socket.id) !== code) socket.leave(code);
       cb?.({ ok: true });
     });
 
@@ -3869,6 +3876,28 @@ function startTeamGameTask(io: Server, code: string) {
   });
 }
 
+/**
+ * O que quem só assiste vê: nomes de cada lado, placar, vazas, vez e valor do Truco, e as cartas já jogadas na
+ * mesa. Nunca as mãos (as cartas que ainda não foram jogadas) nem os pontos de Envido/Flor, que seguem a regra
+ * da casa de só aparecer ao fim da mão para quem joga.
+ */
+export function spectatorView(room: RoomData) {
+  const state = room.state!;
+  return {
+    roomCode: room.code,
+    score: state.score,
+    target: state.target,
+    roundWins: state.roundWins,
+    phase: state.phase,
+    turn: state.turn,
+    trucoLevel: state.trucoLevel,
+    trucoCaller: state.trucoCaller,
+    table: state.table,
+    names: room.nameMap,
+    spectators: room.spectators.size,
+  };
+}
+
 // ── Helper: emit game state to each player (hiding opponent cards) ──
 function emitGameState(io: Server, room: RoomData) {
   if (!room.state) return;
@@ -3914,13 +3943,7 @@ function emitGameState(io: Server, room: RoomData) {
 
   // Spectators get limited view
   for (const specId of Array.from(room.spectators)) {
-    io.to(specId).emit("spectator_state", { roomCode: room.code,
-      score: room.state.score,
-      roundWins: room.state.roundWins,
-      phase: room.state.phase,
-      table: room.state.table,
-      names: room.nameMap,
-    });
+    io.to(specId).emit("spectator_state", spectatorView(room));
   }
 
   // Start turn timer for the current player

@@ -109,6 +109,8 @@ var sioSpectating = null;
  */
 function fromOtherOnlineTable(data) {
   const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
+  // Quem só assiste (sem mesa própria) vê tudo pela tela do espectador: os avisos da mesa não valem para ele.
+  if (!sioRoom && sioSpectating) return true;
   return !!(eventRoom && sioRoom && eventRoom !== String(sioRoom));
 }
 /**
@@ -8263,30 +8265,12 @@ function ensureSocket() {
       showQuickChatBubble(QUICK_PHRASES[data.phraseId] || '?', false);
     }
   });
-  // ── Espectador: estado inicial ──
+  // ── Espectador: a mesa vista de fora (nomes, placar e só as cartas já jogadas) ──
   sio.on('spectator_state', (data) => {
     // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta).
-    if (data && data.roomCode && sioSpectating && String(data.roomCode) !== sioSpectating) return;
-    // Exibir estado parcial na tela de jogo online como espectador
-    const phEl = document.getElementById('og-phase');
-    if (phEl) phEl.textContent = '👁️ Assistindo ao vivo';
-    const s1El = document.getElementById('og-score-opp');
-    const s2El = document.getElementById('og-score-me');
-    if (s1El && data.score) s1El.textContent = data.score.p1;
-    if (s2El && data.score) s2El.textContent = data.score.p2;
-    if (data.names) {
-      const n1 = document.getElementById('og-name-opp');
-      const n2 = document.getElementById('og-name-me');
-      if (n1) n1.textContent = data.names.p1 || 'P1';
-      if (n2) n2.textContent = data.names.p2 || 'P2';
-    }
-    // Ocultar ações e chat rápido para espectador
-    const actEl = document.getElementById('og-actions');
-    if (actEl) actEl.style.display = 'none';
-    const qcEl = document.getElementById('quick-chat-bar');
-    if (qcEl) qcEl.style.display = 'none';
-    const handEl = document.getElementById('og-my-hand');
-    if (handEl) { handEl.innerHTML = '<div style="font-size:.7rem;color:var(--txt3);text-align:center;padding:.5rem">👁️ Modo espectador — você está assistindo</div>'; }
+    if (!sioSpectating) return;
+    if (data && data.roomCode && String(data.roomCode) !== sioSpectating) return;
+    renderSpectatorState(data || {});
   });
   // Tournament events
   sio.on('tournament_created', (data) => {
@@ -8739,6 +8723,8 @@ function setOnlineLobbyMode(mode) {
   var waiting = document.getElementById('online-waiting-area');
   var browsing = mode === 'browse';
   if (panel) panel.style.display = browsing ? 'block' : 'none';
+  var livePanel = document.getElementById('live-rooms-panel');
+  if (livePanel) livePanel.style.display = browsing ? 'block' : 'none';
   if (waiting) waiting.style.display = browsing ? 'none' : 'flex';
   // Sem um adapter global de Socket.IO, este polling curto alcança salas criadas
   // por outra instância Autoscale usando a consulta persistida `list_rooms`.
@@ -8861,11 +8847,17 @@ function renderActiveRooms(rooms) {
     var host = escapeRoomText(room.hostName || 'Jogador');
     var code = String(room.code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
     var viewers = Number(room.spectators || 0);
-    return '<div style="display:flex;align-items:center;gap:.65rem;padding:.58rem;border-radius:9px;background:rgba(255,255,255,.045);margin-bottom:.4rem;border:1px solid rgba(255,255,255,.06)">' +
-      '<div style="width:30px;height:30px;border-radius:50%;display:grid;place-items:center;background:rgba(200,168,75,.18);border:1px solid rgba(200,168,75,.28);font-size:.9rem">🤠</div>' +
-      '<div style="min-width:0;flex:1"><div style="color:rgba(255,255,255,.9);font-size:.72rem;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + host + '</div>' +
-      '<div style="color:rgba(255,255,255,.42);font-size:.58rem;margin-top:.1rem">' + escapeRoomText(roomModeLabel(room.mode)) + ' · ' + escapeRoomText(roomStakeLabel(room.stakeTier)) + ' · ' + escapeRoomText(roomRegionLabel(room.region)) + ' · código ' + escapeRoomText(code) + (viewers ? ' · ' + viewers + ' assistindo' : '') + '</div></div>' +
-      '<button type="button" onclick="joinActiveRoom(\'' + code + '\')" style="background:#3675ba;border:1px solid rgba(157,208,255,.35);color:#fff;border-radius:7px;padding:.34rem .55rem;font-size:.64rem;font-weight:800;cursor:pointer">Entrar</button></div>';
+    var seat = 'display:flex;flex-direction:column;align-items:center;gap:.2rem;min-width:0;flex:1';
+    return '<button type="button" class="open-table" onclick="joinActiveRoom(\'' + code + '\')" aria-label="Entrar na mesa de ' + host + ', cadeira livre" style="all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:.6rem .5rem;border-radius:11px;background:rgba(255,255,255,.045);margin-bottom:.45rem;border:1px solid rgba(255,255,255,.08)">' +
+      '<div style="display:flex;align-items:center;gap:.5rem">' +
+        '<div style="' + seat + '"><div style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(200,168,75,.18);border:1px solid rgba(200,168,75,.35);font-size:1rem">🤠</div>' +
+          '<div style="color:rgba(255,255,255,.92);font-size:.7rem;font-weight:700;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">' + host + '</div></div>' +
+        '<div style="color:rgba(255,215,0,.65);font-weight:900;font-family:Georgia,serif">×</div>' +
+        '<div style="' + seat + '"><div style="width:34px;height:34px;border-radius:50%;display:grid;place-items:center;border:1.5px dashed rgba(157,208,255,.6);color:rgba(157,208,255,.85);font-size:1rem">＋</div>' +
+          '<div style="color:rgba(157,208,255,.9);font-size:.68rem;font-weight:700">Cadeira livre</div></div>' +
+      '</div>' +
+      '<div style="color:rgba(255,255,255,.42);font-size:.56rem;margin-top:.4rem;text-align:center">' + escapeRoomText(roomModeLabel(room.mode)) + ' · ' + escapeRoomText(roomStakeLabel(room.stakeTier)) + ' · ' + escapeRoomText(roomRegionLabel(room.region)) + ' · código ' + escapeRoomText(code) + (viewers ? ' · ' + viewers + ' assistindo' : '') + ' · toque para sentar</div>' +
+    '</button>';
   }).join('');
 }
 
@@ -8880,6 +8872,7 @@ function refreshActiveRooms() {
     renderActiveRooms(rooms);
     renderHomeActiveRooms(rooms);
   });
+  loadLiveRooms();
 }
 
 function renderHomeActiveRooms(rooms) {
@@ -9719,6 +9712,64 @@ function openPublicTournamentFromUrl() {
 }
 setTimeout(openPublicTournamentFromUrl, 0);
 
+// ── Tela do espectador ──
+var _spectatorLastTable = null;
+var _spectatorTrickTimer = null;
+function clearSpectatorTable() {
+  ['sp-table-p1', 'sp-table-p2'].forEach(function(id) { var e = document.getElementById(id); if (e) e.innerHTML = ''; });
+}
+function resetSpectatorView() {
+  _spectatorLastTable = null;
+  if (_spectatorTrickTimer) { clearTimeout(_spectatorTrickTimer); _spectatorTrickTimer = null; }
+  clearSpectatorTable();
+}
+function spectatorPhaseText(d, names) {
+  var turnName = d.turn && names[d.turn] ? names[d.turn] : '';
+  if (d.phase === 'game_over') return 'Partida encerrada';
+  if (d.phase === 'between_hands') return 'Nova mão';
+  if (d.phase === 'truco_neg') return (names[d.trucoCaller] || 'Alguém') + ' pediu ' + (['', '', 'Truco', 'Retruco', 'Vale 4'][d.trucoLevel] || 'Truco');
+  if (d.phase === 'envido_neg') return 'Envido em negociação';
+  if (d.phase === 'flor_neg') return 'Flor em negociação';
+  return turnName ? 'Vez de ' + turnName : 'Jogando';
+}
+function renderSpectatorState(d) {
+  var names = d.names || {};
+  var set = function(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; };
+  set('sp-name-p1', names.p1 || 'Jogador 1'); set('sp-name-p2', names.p2 || 'Jogador 2');
+  set('sp-score-p1', d.score ? d.score.p1 : 0); set('sp-score-p2', d.score ? d.score.p2 : 0);
+  set('sp-phase', spectatorPhaseText(d, names));
+  set('sp-watchers', '👁️ ' + Number(d.spectators || 1) + ' assistindo' + (d.target ? ' · jogo até ' + d.target : ''));
+  var wins = Array.isArray(d.roundWins) ? d.roundWins : [];
+  ['p1', 'p2'].forEach(function(p) {
+    set('sp-wins-' + p, wins.map(function(w) { return w === p ? '●' : (w === 'draw' ? '◐' : '○'); }).join(' '));
+  });
+  var table = Array.isArray(d.table) ? d.table : [];
+  var shown = table;
+  if (table.length) {
+    _spectatorLastTable = table;
+    if (_spectatorTrickTimer) { clearTimeout(_spectatorTrickTimer); _spectatorTrickTimer = null; }
+  } else if (_spectatorLastTable && wins.length && d.phase !== 'between_hands' && d.phase !== 'game_over') {
+    // A vaza fechou: a mesa fica uns segundos com as cartas dela antes de limpar para a próxima.
+    shown = _spectatorLastTable;
+    if (!_spectatorTrickTimer) _spectatorTrickTimer = setTimeout(() => {
+      _spectatorTrickTimer = null; _spectatorLastTable = null; clearSpectatorTable();
+    }, 2200);
+  } else {
+    _spectatorLastTable = null;
+  }
+  ['p1', 'p2'].forEach(function(p) {
+    var e = document.getElementById('sp-table-' + p);
+    if (!e) return;
+    e.innerHTML = '';
+    shown.filter(function(t) { return t.player === p; }).forEach(function(t) {
+      var c = document.createElement('div');
+      c.className = 'tc';
+      if (t.card) renderReadableCard(c, t.card, true);
+      e.appendChild(c);
+    });
+  });
+}
+
 // ── Live Rooms ──
 function loadLiveRooms() {
   if (!sio || !sioConnected) return;
@@ -9726,20 +9777,27 @@ function loadLiveRooms() {
     if (!res || res.error) return;
     const el = document.getElementById('sio-live-rooms');
     if (!el) return;
-    if (!res.rooms || res.rooms.length === 0) {
-      el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1rem">👁️ Nenhuma partida ao vivo no momento.<br><span style="font-size:.65rem">Convide amigos e inicie uma partida!</span></div>';
+    const count = document.getElementById('live-rooms-count');
+    const rooms = Array.isArray(res.rooms) ? res.rooms : [];
+    if (count) count.textContent = rooms.length ? rooms.length + (rooms.length === 1 ? ' partida acontecendo' : ' partidas acontecendo') : 'Nenhuma partida agora';
+    if (rooms.length === 0) {
+      el.innerHTML = '<div style="padding:1rem .55rem;text-align:center;color:rgba(255,255,255,.48);font-size:.72rem">Nenhuma partida ao vivo no momento.</div>';
       return;
     }
-    el.innerHTML = res.rooms.map(r => {
-      const score = r.score ? `${r.score.p1}×${r.score.p2}` : '0×0';
-      return `
-      <div style="background:var(--surf);border:1.5px solid var(--bdr);border-radius:var(--r2);padding:.7rem;display:flex;justify-content:space-between;align-items:center">
-        <div>
-          <div style="font-weight:700;font-size:.8rem">🔴 ${escapeRoomText(r.hostName)} vs ${escapeRoomText(r.guestName)}</div>
-          <div style="font-size:.6rem;color:var(--txt3)">${r.mode.toUpperCase()} · Placar: ${score} · 👁️ ${r.spectators} assistindo</div>
+    el.innerHTML = rooms.map(r => {
+      const code = String(r.code || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const s1 = r.score ? r.score.p1 : 0, s2 = r.score ? r.score.p2 : 0;
+      const seat = 'display:flex;flex-direction:column;align-items:center;gap:.2rem;min-width:0;flex:1';
+      const dot = 'width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(200,168,75,.18);border:1px solid rgba(200,168,75,.35);font-size:1rem';
+      const nm = 'color:rgba(255,255,255,.92);font-size:.7rem;font-weight:700;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+      return `<button type="button" onclick="spectateRoom('${code}')" aria-label="Assistir ${escapeRoomText(r.hostName)} contra ${escapeRoomText(r.guestName)}" style="all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:.6rem .5rem;border-radius:11px;background:rgba(255,255,255,.045);margin-bottom:.45rem;border:1px solid rgba(255,255,255,.08)">
+        <div style="display:flex;align-items:center;gap:.5rem">
+          <div style="${seat}"><div style="${dot}">🤠</div><div style="${nm}">${escapeRoomText(r.hostName)}</div></div>
+          <div style="text-align:center;color:#f5d77c;font-weight:900;font-family:Georgia,serif;font-size:.95rem">${Number(s1)} × ${Number(s2)}</div>
+          <div style="${seat}"><div style="${dot}">🤠</div><div style="${nm}">${escapeRoomText(r.guestName)}</div></div>
         </div>
-        <button onclick="spectateRoom('${r.code}')" style="background:var(--blue);color:#fff;border:none;padding:.3rem .7rem;border-radius:var(--r);font-size:.65rem;cursor:pointer;font-weight:700">👁️ Assistir</button>
-      </div>`;
+        <div style="color:rgba(255,255,255,.42);font-size:.56rem;margin-top:.4rem;text-align:center">${escapeRoomText(String(r.mode || '').toUpperCase())} · 👁️ ${Number(r.spectators || 0)} assistindo · toque para espiar</div>
+      </button>`;
     }).join('');
   });
 }
@@ -9750,11 +9808,19 @@ function spectateRoom(code) {
   // precisa valer para o portão quando ele chega (senão o estado da segunda mesa assistida cairia).
   const watchedBefore = sioSpectating;
   sioSpectating = String(code).toUpperCase();
+  resetSpectatorView();
   sio.emit('spectate', { code }, (res) => {
-    if (res.error) { sioSpectating = watchedBefore; toast(res.error, 'warn'); return; }
-    toast('Assistindo partida...', 'info');
-    show('online-game');
+    if (!res || res.error) { sioSpectating = watchedBefore; toast((res && res.error) || 'Não foi possível assistir.', 'warn'); return; }
+    show('spectate-scr');
   });
+}
+
+function leaveSpectate() {
+  const code = sioSpectating;
+  sioSpectating = null;
+  resetSpectatorView();
+  if (code && sio && sioConnected) sio.emit('stop_spectate', { code });
+  if (typeof openOnlineLobby === 'function') openOnlineLobby(); else show('home');
 }
 
 // ══════════════════════════════════════════════════════
@@ -11430,6 +11496,13 @@ function dropRetiredSocket() {
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
   trackOnlineNavigation();
+  // Sentar numa mesa encerra a espiada (o servidor deixa de mandar a mesa de fora).
+  if (typeof sioSpectating !== 'undefined' && sioSpectating) {
+    const watched = sioSpectating;
+    sioSpectating = null;
+    if (typeof resetSpectatorView === 'function') resetSpectatorView();
+    if (sio && sioConnected) sio.emit('stop_spectate', { code: watched });
+  }
   if (!awaitingLeftResult) return;
   awaitingLeftResult = null;
   if (awaitingLeftTimer) { clearTimeout(awaitingLeftTimer); awaitingLeftTimer = null; }
