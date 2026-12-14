@@ -131,33 +131,39 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
     expect(bar.labels()).toEqual(["Correr|perde 1"]);
   });
 
-  // P2-059-03 (GPT): quem responde ao Truco vê as respostas e também o Correr, cada um com o seu valor. No primeiro
-  // Truco, antes da primeira carta, Não quero perde 1 e Correr perde 2; nos aumentos os dois valem o mesmo.
-  const answerBar = (level: number, foldPoints: number) => {
+  // P2-059-03 (GPT, rodada de encerramento): em equipes quem responde ao Truco usa só o Não quero, que paga o mesmo
+  // que o Correr pagaria (foldPoints): 2 no primeiro Truco antes da primeira carta com o Envido aberto, 1 depois, e
+  // 2 e 3 com Retruco e Vale Quatro pendentes. Não há segundo botão de Correr para ele.
+  const answerBar = (level: number, foldPoints: number, isTeamGame = true) => {
     const bar = loadBar({}, ["renderOnlineTrucoAnswer"]);
     const trucoCall = { dataset: { level: String(level) } };
     const realGet = bar.store.document.getElementById;
     bar.store.document.getElementById = (id: string) => (id === "m-online-truco" ? trucoCall : realGet(id));
-    bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints, trucoLevel: level }));
+    bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame, participants: [], canFold: true, foldPoints, trucoLevel: level }));
     return bar;
   };
 
-  it("em equipes, quem responde ao Truco vê Quero, Retruco, Não quero e Correr, cada um com o seu valor (P2-059-03)", () => {
-    // Primeiro Truco antes da primeira carta: Não quero perde 1, Correr perde 2 (chance de Envido aberta).
-    expect(answerBar(2, 2).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1", "Correr|perde 2"]);
-    // Primeiro Truco depois da primeira carta (ou com o Envido resolvido): os dois valem 1.
-    expect(answerBar(2, 1).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1", "Correr|perde 1"]);
+  it("em equipes, quem responde ao primeiro Truco vê só Quero, Retruco e Não quero, com o valor do Correr (P2-059-03)", () => {
+    // Antes da primeira carta, Envido aberto: Não quero perde 2 (igual ao Correr dos outros), sem botão de Correr.
+    expect(answerBar(2, 2).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 2"]);
+    // Depois da primeira carta (ou com o Envido resolvido): Não quero perde 1.
+    expect(answerBar(2, 1).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1"]);
   });
 
-  it("em equipes, com Retruco e Vale Quatro pendentes, Não quero e Correr têm o mesmo valor", () => {
-    expect(answerBar(3, 2).labels()).toEqual(["Quero|vale 3", "Vale Quatro|vale 4", "Não quero|perde 2", "Correr|perde 2"]);
-    expect(answerBar(4, 3).labels()).toEqual(["Quero|vale 4", "Não quero|perde 3", "Correr|perde 3"]);
+  it("em equipes, com Retruco e Vale Quatro pendentes, o Não quero perde 2 e 3 e não há Correr para quem responde", () => {
+    expect(answerBar(3, 2).labels()).toEqual(["Quero|vale 3", "Vale Quatro|vale 4", "Não quero|perde 2"]);
+    expect(answerBar(4, 3).labels()).toEqual(["Quero|vale 4", "Não quero|perde 3"]);
   });
 
-  it("em equipes, o valor do Correr de quem responde redesenha a barra quando muda (foldPoints na chave)", () => {
+  it("em equipes, o valor do Não quero redesenha a barra quando muda (foldPoints na chave)", () => {
     const bar = answerBar(2, 2);
     bar.render(state({ phase: "truco_neg", currentPlayer: "p2", isTeamGame: true, participants: [], canFold: true, foldPoints: 1, trucoLevel: 2 }));
-    expect(bar.labels().at(-1)).toBe("Correr|perde 1");
+    expect(bar.labels().at(-1)).toBe("Não quero|perde 1");
+  });
+
+  it("no 1×1 o Não quero ao Truco continua perdendo 1, mesmo com o foldPoints em 2 (a recusa histórica fica como estava)", () => {
+    expect(answerBar(2, 2, false).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1"]);
+    expect(answerBar(3, 2, false).labels()).toEqual(["Quero|vale 3", "Vale Quatro|vale 4", "Não quero|perde 2"]);
   });
 
   it("em equipes, com Envido ou Flor esperando resposta, ninguém vê Correr (o servidor manda canFold falso)", () => {

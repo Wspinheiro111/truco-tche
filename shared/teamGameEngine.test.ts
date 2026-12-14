@@ -216,10 +216,11 @@ describe("team game engine", () => {
       }
     });
 
-    // P2-059-03 (GPT, rodada 2): "Não quero" (recusa do Truco, regra histórica) e Correr (teamFoldPoints) são duas ações
-    // com valores próprios. Só diferem quando o primeiro Truco está pendente com a chance de Envido aberta: Não quero
-    // vale 1, Correr vale 2. Aqui cada ação é conferida pelo valor que a tela mostra e pelo que o motor concede.
-    describe("Não quero x Correr com Truco pendente (P2-059-03)", () => {
+    // P2-059-03 (GPT, rodada de encerramento): em duplas e trios "Não quero" ao Truco pendente paga exatamente o que o
+    // Correr pagaria na mesma situação (teamFoldPoints): o maior entre o último Truco aceito e 2 com a chance de Envido
+    // aberta, nunca a soma. É uma alteração pontual da recusa histórica (1, 2, 3): só muda o primeiro Truco antes da
+    // primeira carta com o Envido aberto, que passa de 1 para 2.
+    describe("Não quero igual ao Correr com Truco pendente (P2-059-03)", () => {
       const noEnvido = (mode: "2v2" | "3v3") => {
         const dealt = freshHand(mode);
         return { ...dealt, hasFlor: Object.fromEntries(dealt.playerOrder.map(player => [player, false])) as typeof dealt.hasFlor };
@@ -237,58 +238,74 @@ describe("team game engine", () => {
         { label: "antes da primeira carta, Envido resolvido", start: mode => { const s = noEnvido(mode); return acceptTeamEnvido(callTeamEnvido(s, "p1", "envido"), "p2").state; }, envidoOpen: false },
         { label: "depois da primeira carta", start: afterFirstCard, envidoOpen: false },
       ];
-      // Nível pendente -> o que "Não quero" concede (regra histórica: 1, 2, 3) e o piso do Truco para correr (1, 2, 3).
-      const refuseTable = { truco: 1, retruco: 2, valeQuatro: 3 } as const;
+      // A recusa de antes desta alteração: 1 no Truco, 2 no Retruco, 3 no Vale Quatro.
+      const historicalRefuse = { truco: 1, retruco: 2, valeQuatro: 3 } as const;
+      type Level = keyof typeof historicalRefuse;
+      const expectedFor = (name: Level, envidoOpen: boolean) => (envidoOpen ? Math.max(historicalRefuse[name], 2) : historicalRefuse[name]);
 
       for (const context of contexts) {
-        it.each(modes)(`%s, ${context.label}: valor de Não quero e de Correr, de cada lado, com Truco, Retruco e Vale Quatro pendentes`, mode => {
+        it.each(modes)(`%s, ${context.label}: Não quero e Correr pagam o mesmo, de cada lado, com Truco, Retruco e Vale Quatro pendentes`, mode => {
           const base = context.start(mode);
           expect(teamEnvidoChanceOpen(base)).toBe(context.envidoOpen);
           const sets = pendings(base);
-          for (const [name, pending] of Object.entries(sets) as Array<[keyof typeof refuseTable, typeof sets.truco]>) {
+          for (const [name, pending] of Object.entries(sets) as Array<[Level, typeof sets.truco]>) {
             const caller = pending.trucoCaller!;
             const callerTeam = pending.teams[caller];
             const responderTeam = otherTeam(callerTeam);
             const responders = pending.playerOrder.filter(player => pending.teams[player] === responderTeam);
             const callers = pending.playerOrder.filter(player => pending.teams[player] === callerTeam);
-            // O valor que a tela mostra no Correr é o do motor; o do Não quero é o da recusa.
-            const refuse = refuseTable[name];
-            const foldValue = context.envidoOpen ? Math.max(refuse, 2) : refuse;
-            for (const player of pending.playerOrder) expect(getTeamPlayerView(pending, player).foldPoints).toBe(foldValue);
-            // Não quero: qualquer integrante da equipe que responde recusa; a equipe que pediu leva o valor da recusa.
+            const value = expectedFor(name, context.envidoOpen);
+            // O valor que a tela mostra (no Não quero de quem responde e no Correr dos outros) é um só: o do motor.
+            for (const player of pending.playerOrder) expect(getTeamPlayerView(pending, player).foldPoints).toBe(value);
             for (const responder of responders) {
+              // Não quero: a equipe que pediu leva o valor da tela.
               const refused = refuseTeamTruco(pending, responder);
               expect(refused.handWinner).toBe(callerTeam);
-              expect(refused.points).toBe(refuse);
-              expect(refused.state.score[callerTeam]).toBe(pending.score[callerTeam] + refuse);
-              // Correr da mesma equipe que responde: o valor é o do motor, que pode passar o da recusa só no primeiro Truco.
+              expect(refused.points).toBe(value);
+              expect(refused.state.score[callerTeam]).toBe(pending.score[callerTeam] + value);
+              expect(refused.state.score[responderTeam]).toBe(pending.score[responderTeam]);
+              // Correr (de quem responde, se o servidor receber, e do parceiro): o mesmo valor, o mesmo lado.
               const folded = teamFold(pending, responder);
               expect(folded.handWinner).toBe(callerTeam);
-              expect(folded.points).toBe(foldValue);
-              expect(folded.state.score[callerTeam]).toBe(pending.score[callerTeam] + foldValue);
-              expect(folded.points >= refused.points).toBe(true);
-              expect(folded.points > refused.points).toBe(name === "truco" && context.envidoOpen);
+              expect(folded.points).toBe(refused.points);
+              expect(folded.state.score).toEqual(refused.state.score);
             }
-            // Quem pediu o Truco também corre pelo mesmo valor do motor (a equipe que responde leva).
+            // Quem pediu o Truco também corre pelo mesmo valor (a equipe que responde leva).
             for (const player of callers) {
               const folded = teamFold(pending, player);
               expect(folded.handWinner).toBe(responderTeam);
-              expect(folded.points).toBe(foldValue);
-              expect(folded.state.score[responderTeam]).toBe(pending.score[responderTeam] + foldValue);
+              expect(folded.points).toBe(value);
+              expect(folded.state.score[responderTeam]).toBe(pending.score[responderTeam] + value);
             }
           }
         });
       }
 
-      it.each(modes)("%s: controle negativo — se Correr usasse o valor da recusa, o primeiro Truco com Envido aberto daria 1 e não 2", mode => {
-        // Reproduz a inconsistência original do GPT: quem responde por "Não quero" perde 1, o parceiro que corre perde 2.
+      it.each(modes)("%s: a alteração da recusa histórica é pontual — só o primeiro Truco com o Envido aberto muda (1 passa a 2)", mode => {
+        for (const context of contexts) {
+          const sets = pendings(context.start(mode));
+          for (const [name, pending] of Object.entries(sets) as Array<[Level, typeof sets.truco]>) {
+            const responder = pending.turn;
+            const points = refuseTeamTruco(pending, responder).points;
+            const changed = points !== historicalRefuse[name];
+            expect(changed).toBe(name === "truco" && context.envidoOpen);
+            if (changed) expect(points).toBe(2);
+          }
+        }
+      });
+
+      it.each(modes)("%s: controle negativo — a recusa de antes (1 no primeiro Truco com Envido aberto) divergia do Correr (2)", mode => {
+        // Reproduz a inconsistência original do GPT com a fórmula antiga: quem responde por Não quero perdia 1 e o
+        // parceiro que corria perdia 2. Com o motor atual os dois pagam 2, então este teste prova que a fórmula
+        // antiga e o motor não coincidem nesse ponto (se o motor voltasse à fórmula antiga, as asserções de cima falham).
         const pending = callTeamTruco(freshHand(mode), "p1");
         const responder = pending.turn;
         const partner = pending.playerOrder.find(player => player !== responder && pending.teams[player] === pending.teams[responder])!;
-        expect(refuseTeamTruco(pending, responder).points).toBe(1);
+        const antigaFormula = pending.trucoLevel === 2 ? 1 : 2;
+        expect(antigaFormula).toBe(1);
         expect(teamFold(pending, partner).points).toBe(2);
-        // Os dois valores têm de estar à vista na tela (cada botão com o seu): a vista traz o valor do Correr.
-        expect(getTeamPlayerView(pending, partner).foldPoints).toBe(2);
+        expect(refuseTeamTruco(pending, responder).points).toBe(2);
+        expect(refuseTeamTruco(pending, responder).points).not.toBe(antigaFormula);
       });
     });
 

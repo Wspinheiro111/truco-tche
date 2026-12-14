@@ -10218,10 +10218,10 @@ function renderOnlineGame(state) {
   const trucoCall = document.getElementById('m-online-truco');
   // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
   // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
-  // achado do Codex). Quem responde ao Truco também ganha o Correr, ao lado do "Não quero": são duas ações com valores
-  // próprios (Não quero = recusa do Truco, refuseTeamTruco; Correr = foldPoints, que vale 2 com a chance de Envido
-  // aberta). P2-059-03 do GPT. Sem canFold (estado antigo), só com a mão em jogo.
-  const teamFoldOpen = Boolean(state.isTeamGame)
+  // achado do Codex). Quem responde ao Truco (o painel Quero / Não quero) usa só o "Não quero", que em equipes paga o
+  // mesmo que o Correr (refuseTeamTruco = teamFoldPoints, P2-059-03 do GPT): sem segundo botão para ele. Sem canFold
+  // (estado antigo), só com a mão em jogo.
+  const teamFoldOpen = Boolean(state.isTeamGame) && !trucoCall
     && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
@@ -10229,6 +10229,7 @@ function renderOnlineGame(state) {
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
   const actionsKey = (trucoCall
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
+      + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts
     : (showActions || teamFoldOpen)
@@ -10241,7 +10242,8 @@ function renderOnlineGame(state) {
   actionsEl.dataset.actionsKey = actionsKey;
   actionsEl.replaceChildren();
   if (trucoCall) {
-    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);
+    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null,
+      state.isTeamGame ? state.foldPoints : null);
   } else if (florOnly) {
     const flor = document.createElement('button');
     flor.type = 'button';
@@ -10303,9 +10305,9 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(foldBtn);
     }
   }
-  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não (para quem
-  // responde ao Truco, depois de Quero / Não quero). A equipe adversária leva state.foldPoints (o servidor manda o
-  // valor). Sem confirmação, como o Correr on-line do 1×1.
+  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não; quem responde
+  // ao Truco não o recebe (tem o "Não quero", que paga o mesmo). A equipe adversária leva state.foldPoints (o servidor
+  // manda o valor). Sem confirmação, como o Correr on-line do 1×1.
   if (teamFoldOpen) {
     const teamFoldBtn = document.createElement('button');
     teamFoldBtn.type = 'button';
@@ -10414,10 +10416,11 @@ function showOnlineTrucoModal(data) {
 }
 
 // Botões da resposta ao Truco na barra do online.
-function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
+function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null) {
   const nextName = TT_TN[level + 1];
-  // Correr do Truco entrega 1; do Retruco e do Vale Quatro, o nível anterior.
-  const refusePoints = level === 2 ? 1 : TT_TP[level - 1];
+  // 1×1: "Não quero" ao Truco entrega 1; ao Retruco e ao Vale Quatro, o nível anterior. Equipes: o servidor manda o
+  // mesmo valor do Correr (foldPoints: o maior entre o Truco aceito e 2 com a chance de Envido aberta; P2-059-03).
+  const refusePoints = teamRefusePoints > 0 ? teamRefusePoints : (level === 2 ? 1 : TT_TP[level - 1]);
   const make = (cls, title, sub, action) => {
     const button = document.createElement('button');
     button.type = 'button';

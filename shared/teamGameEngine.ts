@@ -284,10 +284,19 @@ export function acceptTeamTruco(state: TeamGameState, responder: TeamPlayer): Te
   return { ...state, phase: "playing", turn: state.trucoResumeTurn ?? state.trucoCaller, turnStartedAt: Date.now() };
 }
 
+/**
+ * "Não quero" ao Truco pendente. Em duplas e trios paga exatamente o que o Correr pagaria na mesma situação
+ * (`teamFoldPoints`): o maior entre o último Truco aceito e 2 enquanto a chance de Envido está aberta, nunca a soma.
+ *
+ * Alteração pontual da recusa histórica (PR #59, P2-059-03, pedida na rodada de encerramento do GPT de 14/12): só muda o
+ * primeiro Truco pendente antes da primeira carta, com o Envido ainda possível. Ali "Não quero" valia 1 e agora vale
+ * 2, como o Correr; com o Envido já resolvido, depois da primeira carta, com Retruco ou com Vale Quatro pendentes,
+ * os valores são os de sempre (1, 2 e 3). O 1×1 não passa por aqui e fica como estava.
+ */
 export function refuseTeamTruco(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "truco_neg" || !state.trucoCaller || state.teams[responder] === state.teams[state.trucoCaller]) throw new GameRuleError("No opposing truco to refuse");
   const winner = state.teams[state.trucoCaller];
-  const points = state.trucoLevel === 2 ? 1 : TRUCO_POINTS[state.trucoLevel - 1];
+  const points = teamFoldPoints(state);
   return { ...scoreTeam(state, winner, points, { phase: "between_hands" }), handWinner: winner, points };
 }
 

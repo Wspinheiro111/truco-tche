@@ -258,7 +258,11 @@ describe.skipIf(!mysqlTestUrl)("Correr nas equipes: MySQL real, sockets de verda
     await waitFor(() => players.every(player => player.last().phase === "playing" && player.last().canFold === true), 6000, "a mão de volta");
   });
 
-  // ── P2-059-03 (GPT, rodada 2): "Não quero" e Correr são ações distintas, cada uma com o seu valor ──────────────────
+  // ── P2-059-03 (GPT, rodada de encerramento): em equipes "Não quero" paga o mesmo que o Correr ───────────────────────
+  // A tela de quem responde ao Truco só mostra Quero / aumento / Não quero (o valor do Não quero é o foldPoints); os
+  // outros veem Correr. O servidor ainda aceita o Correr de quem responde (qualquer integrante pode correr) e ele paga
+  // o mesmo que o Não quero. Alteração pontual da recusa histórica: o primeiro Truco antes da primeira carta, com o
+  // Envido aberto, passa de 1 para 2.
   /** Mesa com um Truco (ou Retruco) esperando resposta; devolve quem pediu, quem responde e o parceiro de quem responde. */
   async function pendingTruco(mode: Mode, opts: { afterFirstCard?: boolean; retruco?: boolean } = {}) {
     const table = await openTable(mode);
@@ -286,26 +290,25 @@ describe.skipIf(!mysqlTestUrl)("Correr nas equipes: MySQL real, sockets de verda
   }
 
   const refuseVersusFold = [
-    { name: "antes da primeira carta, Envido aberto", opts: {}, refuse: 1, fold: 2 },
-    { name: "depois da primeira carta", opts: { afterFirstCard: true }, refuse: 1, fold: 1 },
-    { name: "Retruco pendente antes da primeira carta", opts: { retruco: true }, refuse: 2, fold: 2 },
+    { name: "antes da primeira carta, Envido aberto", opts: {}, points: 2 },
+    { name: "depois da primeira carta", opts: { afterFirstCard: true }, points: 1 },
+    { name: "Retruco pendente antes da primeira carta", opts: { retruco: true }, points: 2 },
   ];
   for (const scenario of refuseVersusFold) {
     for (const [type, who] of [["refuse_truco", "responder"], ["fold", "responder"], ["fold", "partner"]] as const) {
-      const expected = type === "fold" ? scenario.fold : scenario.refuse;
       const label = type === "fold" ? `Correr de ${who === "partner" ? "um parceiro de quem responde" : "quem responde"}` : "Não quero de quem responde";
-      it.each(["2v2", "3v3"] as const)(`%s, ${scenario.name}: ${label} dá ${expected} à equipe que pediu`, async mode => {
+      it.each(["2v2", "3v3"] as const)(`%s, ${scenario.name}: ${label} dá ${scenario.points} à equipe que pediu`, async mode => {
         const t = await pendingTruco(mode, scenario.opts);
-        // A tela mostra o valor do Correr (foldPoints) para todos; o do Não quero sai do nível pendente.
+        // A tela mostra um só valor (foldPoints): no Não quero de quem responde e no Correr dos outros.
         for (const player of t.players) {
           expect(player.last().canFold).toBe(true);
-          expect(player.last().foldPoints).toBe(scenario.fold);
+          expect(player.last().foldPoints).toBe(scenario.points);
         }
         const actor = t[who];
         expect((await action(actor, type))?.ok).toBe(true);
-        await waitFor(() => t.players.every(player => scoreOf(player, t.askerTeam) === expected), 6000, `os ${expected} pontos`);
+        await waitFor(() => t.players.every(player => scoreOf(player, t.askerTeam) === scenario.points), 6000, `os ${scenario.points} pontos`);
         await sleep(200);
-        expect(t.players.every(player => scoreOf(player, t.responderTeam) === 0 && scoreOf(player, t.askerTeam) === expected)).toBe(true);
+        expect(t.players.every(player => scoreOf(player, t.responderTeam) === 0 && scoreOf(player, t.askerTeam) === scenario.points)).toBe(true);
       });
     }
   }
