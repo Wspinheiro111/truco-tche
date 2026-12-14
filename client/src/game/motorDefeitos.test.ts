@@ -492,7 +492,7 @@ const ENGINE = [
   "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold", "machineFoldPoints",
   "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
-  "cpuFlorBet", "cpuNextFlor",
+  "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
 ];
 
 /** Gerador determinístico (mulberry32): a mesma semente dá a mesma partida. */
@@ -824,8 +824,9 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
     expect(w.clock.pending()).toBe(0);
   });
 
-  it("correr fora da vez, numa negociação ou com a vaza em apuração não vale", () => {
-    for (const extra of [{ turn: "ai" }, { phase: "truco_neg", truChal: "ai", truLvl: 2 }, { phase: "envido_neg" }, { phase: "flor_neg" },
+  // A vez da máquina não é mais barreira para correr (P2-058-01: o pé corre antes de a mão jogar).
+  it("correr numa negociação ou com a vaza em apuração não vale", () => {
+    for (const extra of [{ phase: "truco_neg", truChal: "ai", truLvl: 2 }, { phase: "envido_neg" }, { phase: "flor_neg" },
       { table: [{ card: card("h9", 9), player: "hu" }, { card: card("a9", 3), player: "ai" }] }, { _ended: true }]) {
       const w = engineWorld(base(extra));
       w.humanFold();
@@ -956,5 +957,97 @@ describe("correr contra a máquina e a chance de Envido (Will, 2026-12-13)", () 
   it("não soma com o Truco aceito: Truco aceito antes da primeira carta continua 2, Retruco aceito 3", () => {
     expect(world({ ai: false, hu: false }, { truLvl: 2 }).machineFoldPoints()).toBe(2);
     expect(world({ ai: false, hu: false }, { truLvl: 3 }).machineFoldPoints()).toBe(3);
+  });
+});
+
+// Rodada 3 do PR #58 (P2-058-01 e P2-058-03): o pé corre antes de a mão jogar, e o Envido segue o mesmo critério
+// do servidor (isBeforeFirstCard: ninguém jogou carta na 1ª rodada).
+describe("pé corre na vez da máquina e Envido só antes da primeira carta (P2-058-01, P2-058-03)", () => {
+  const handWith = (extra: Record<string, unknown> = {}) => hand({
+    char: gauchao(), phase: "playing", turn: "ai", mano: "ai", handMano: "ai", target: 18, score: { hu: 4, ai: 4 }, handNo: 1,
+    envChain: [], envBet: 0, envChal: null, lastEnvChal: null, envRes: false, florChal: null, rw: [],
+    pfirst: { ai: false, hu: false }, pHand: [card("h1", 9), card("h2", 2), card("h3", 4)],
+    aiHand: [card("a1", 6), card("a2", 1), card("a3", 12)], table: [], _gen: Symbol("mao"),
+    ...extra,
+  });
+
+  it("(a) o pé corre antes de a mão jogar: a máquina leva 2 (chance de Envido aberta)", () => {
+    const w = engineWorld(handWith());
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+    expect(w.hist.filter(h => /Você correu/.test(h.msg))).toHaveLength(1);
+  });
+
+  it.each([[1, 1], [3, 3]])("(b) depois da primeira carta da máquina, sem Envido: correr vale o nível aceito (truLvl %i -> %i)", (truLvl, pts) => {
+    const w = engineWorld(handWith({ turn: "hu", truLvl, pfirst: { ai: true, hu: false }, aiHand: [card("a1", 6), card("a2", 1)],
+      table: [{ card: card("a3", 12), player: "ai" }] }));
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 4 + pts });
+  });
+
+  it("(c) a jogada da máquina já agendada não roda depois de o pé ter corrido; a mão seguinte é distribuída uma vez", () => {
+    const w = engineWorld(handWith());
+    w.aiTurn(); // a máquina vai jogar em 1,1 s
+    w.humanFold(); // o pé corre antes
+    w.clock.advance(1_150); // a jogada agendada venceria aqui, antes da distribuição (1,2 s)
+    expect(w.TT_G.table).toEqual([]);
+    expect(w.TT_G.aiHand).toHaveLength(3);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+    w.clock.advance(5_000);
+    expect(w.TT_G.handNo).toBe(2);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+    expect(w.hist.filter(h => /Você correu/.test(h.msg))).toHaveLength(1);
+  });
+
+  it("(d) o Envido some do botão quando a máquina jogou a primeira carta e o jogador ainda não", () => {
+    const w = engineWorld(handWith({ turn: "hu", pfirst: { ai: true, hu: false }, aiHand: [card("a1", 6), card("a2", 1)],
+      table: [{ card: card("a3", 12), player: "ai" }] }));
+    expect(w.canHumanEnvido()).toBe(false);
+    // Controle: antes da primeira carta da máquina, o mesmo estado oferece o Envido.
+    w.TT_G.pfirst = { ai: false, hu: false }; w.TT_G.table = []; w.TT_G.aiHand = [card("a1", 6), card("a2", 1), card("a3", 12)];
+    expect(w.canHumanEnvido()).toBe(true);
+  });
+
+  it.each([
+    ["com a carta do jogador na mesa", { pfirst: { ai: false, hu: true }, table: [{ card: card("h1", 9), player: "hu" }] }],
+    // Estado restaurado sem a carta na mesa: o critério não depende só da mesa.
+    ["sem carta na mesa (estado restaurado)", { pfirst: { ai: false, hu: true }, table: [] }],
+  ])("(e) a máquina não canta Envido depois da primeira carta do jogador (%s)", (_name, extra) => {
+    const w = engineWorld(handWith({ turn: "ai", envPts: { ai: 33, hu: 5 }, ...extra }));
+    w.aiTurn();
+    w.clock.advance(1_200);
+    expect(w.TT_G.envChain).toEqual([]);
+    expect(w.hist.filter(h => /cantou (envido|real envido|falta envido)/.test(h.msg))).toHaveLength(0);
+    expect(w.TT_G.aiHand).toHaveLength(2);
+  });
+});
+
+describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
+  /** Barra da mesa (#sbtns) com as funções reais de renderSideBtns; o que a tela recebe fica em `html.sbtns`. */
+  const sideBar = (state: Record<string, unknown>) => {
+    const html: Record<string, string> = {};
+    const sbtns = { set innerHTML(value: string) { html.sbtns = value; }, get innerHTML() { return html.sbtns ?? ""; } };
+    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "cpuNextEnvido", "stepPending", "hideTrucoCall", "machineFoldPoints"], {
+      TT_G: hand({ char: gauchao(), target: 18, ...state }), TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS,
+      document: { getElementById: (id: string) => (id === "sbtns" ? sbtns : null) },
+    });
+    w.renderSideBtns();
+    return html.sbtns ?? "";
+  };
+
+  it("na vez da máquina, antes de a mão jogar, a barra oferece só Correr (vale 2)", () => {
+    const html = sideBar({ phase: "playing", turn: "ai", pfirst: { ai: false, hu: false }, rw: [], table: [], pHand: [card("h1", 9)], aiHand: [card("a1", 6)] });
+    expect(html).toContain("humanFold()");
+    expect(html).toContain("perde 2");
+    expect(html).not.toContain("humanTruco()");
+    expect(html).not.toContain("openEnvidoPick()");
+    expect(html.match(/class="sb /g)).toHaveLength(1);
+  });
+
+  it("na minha vez, antes da primeira carta, a barra segue com Truco, Envido e Correr", () => {
+    const html = sideBar({ phase: "playing", turn: "hu", pfirst: { ai: false, hu: false }, rw: [], table: [], envChain: [], envBet: 0, envChal: null, lastEnvChal: null, pHand: [card("h1", 9)], aiHand: [card("a1", 6)] });
+    expect(html).toContain("humanTruco()");
+    expect(html).toContain("openEnvidoPick()");
+    expect(html).toContain("humanFold()");
   });
 });
