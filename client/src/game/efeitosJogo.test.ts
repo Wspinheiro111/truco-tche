@@ -17,7 +17,7 @@ function slice(from: string, to: string) {
   return runtime.slice(a, b);
 }
 
-const FX_SOURCE = slice("const FX_FLOR_VERSES", "// AI speed multiplier");
+const FX_SOURCE = slice("// Verso fixo da Flor", "// AI speed multiplier");
 const ENGINE_SOURCE = slice("function makeSfxEngine(", "const SFX = window.SFX");
 
 // Relógio simulado: setTimeout e Date.now são do teste, então o ritmo da distribuição é medido sem esperar.
@@ -48,7 +48,7 @@ function makeClock() {
 type FakeEl = { cls: string; text: string; role: string | null; style: { visibility: string }; removed: boolean };
 function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE, rnd: () => number = () => 0) {
   const clock = makeClock();
-  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], cancels: 0, hushes: 0, notices: [] as FakeEl[] };
+  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], audio: [] as string[], pauses: 0, cancels: 0, hushes: 0, notices: [] as FakeEl[] };
   const live: Record<string, FakeEl> = {};
   const body = { appendChild: (el: FakeEl) => { log.notices.push(el); live[(el as any).id] = el; } };
   const sfx = new Proxy({}, { get: (_t, name: string) => name === "hush" ? () => { log.hushes++; } : () => { log.sounds.push(name); } });
@@ -64,6 +64,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   const screens = Object.fromEntries(Object.keys(classes).map(id => [id, {
     classList: { add: (c: string) => classes[id].add(c), remove: (c: string) => classes[id].delete(c) },
   }]));
+  const audios: Record<string, unknown>[] = [];
   const M = Object.create(Math); M.random = rnd;
   const ctx: Record<string, unknown> = {
     CFG: cfg, SFX: sfx, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now }, Math: M, Array, String, JSON, Number,
@@ -71,6 +72,12 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
     window: {
       matchMedia: () => ({ matches: reduce }),
       speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); }, getVoices: () => [{ lang: "pt-BR" }] },
+      Audio: function (this: Record<string, unknown>, src: string) {
+        this.src = src; this.paused = true; this.ended = false; this.currentTime = 0;
+        this.play = () => { this.paused = false; log.audio.push(src); return Promise.resolve(); };
+        this.pause = () => { this.paused = true; log.pauses++; };
+        audios.push(this);
+      },
     },
     SpeechSynthesisUtterance: function (this: { text: string }, text: string) { this.text = text; },
     document: {
@@ -93,14 +100,14 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   vm.createContext(ctx);
   vm.runInContext(source, ctx);
   const visible = (id: string) => (boxes[id] || seatBoxes[id]).children.map(c => c.style.visibility !== "hidden");
-  return { ctx, log, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
+  return { ctx, log, audios, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
   it("desligado, nada acontece: sem som, vibração, voz nem aviso", () => {
     const w = world({ sfx: false });
     w.run("fxOpponentCall('truco','Bagual');fxFold(false,'Bagual');fxMyFlorVerse();fxEnvidoResult(true);");
-    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], notices: [], cancels: 0, hushes: 0 });
+    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], audio: [], pauses: 0, notices: [], cancels: 0, hushes: 0 });
   });
 
   it("o adversário cantou: som do canto, vibração e o nome de quem cantou", () => {
@@ -125,7 +132,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     w.run("fxOpponentCall('flor','Bagual')");
     expect(w.log.sounds).toEqual(["florRival"]);
     expect(w.log.notices[0].cls).toContain("fx-flor-rival");
-    expect(w.log.notices[0].text).toMatch(/^Bagual: (Três da mesma cor: é flor, tchê!|Flor na mesa, tchê, o jardim chegou!|Bah, tá florido o baralho!)$/);
+    expect(w.log.notices[0].text).toBe("Bagual: Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor");
     // sem nome, o aviso não inventa um
     const semNome = world({ sfx: true });
     semNome.run("fxOpponentCall('truco','')");
@@ -143,18 +150,33 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(dele.log.notices.map(n => n.text)).toEqual(["Bagual correu!"]);
   });
 
-  it("os três versos da Flor, com o sorteio controlado: cada valor traz um verso, na tela e na voz narradora", () => {
-    const versos = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
-    [0, 0.4, 0.99].forEach((r, i) => {
+  it("o verso da Flor é fixo (sem sorteio): o mesmo texto na tela e o mesmo áudio, de quem canta e do adversário", () => {
+    [0, 0.4, 0.99].forEach(r => {
       const w = world({ sfx: true }, false, FX_SOURCE, () => r);
-      expect(w.run("fxMyFlorVerse()")).toBe(versos[i]);
-      expect(w.log.notices.map(n => n.text)).toEqual([versos[i]]);
-      expect(w.log.spoken).toEqual([versos[i]]);
+      expect(w.run("fxMyFlorVerse()")).toBe(VERSO);
+      expect(w.log.notices.map(n => n.text)).toEqual([VERSO]);
+      expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+      expect(w.log.spoken).toEqual([]); // não é mais a voz do navegador
     });
-    // a Flor do adversário sorteia da mesma lista, com o nome
     const rival = world({ sfx: true }, false, FX_SOURCE, () => 0.5);
     rival.run("fxOpponentCall('flor','Bagual')");
-    expect(rival.log.notices[0].text).toBe(`Bagual: ${versos[1]}`);
+    expect(rival.log.notices[0].text).toBe(`Bagual: ${VERSO}`);
+    expect(rival.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+  });
+
+  it("o áudio da Flor não reinicia enquanto toca, volta a tocar depois que acaba e é cortado ao desligar os efeitos", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse();fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(1);
+    (w.audios[0] as { paused: boolean; ended: boolean }).paused = true; (w.audios[0] as { ended: boolean }).ended = true;
+    w.run("fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(2);
+    w.run("fxEffectsOff()");
+    expect(w.log.pauses).toBe(1);
+    // Flor de outro tipo de canto não toca o verso
+    const truco = world({ sfx: true });
+    truco.run("fxOpponentCall('truco','Bagual')");
+    expect(truco.log.audio).toEqual([]);
   });
 
   it("a voz narradora diz se ganhou ou perdeu o Envido", () => {
@@ -200,7 +222,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
 
   it("desligar o interruptor corta o que estava em andamento: voz, vibração, aviso, sons agendados e distribuição", () => {
     const w = world({ sfx: true });
-    w.run("fxMyFlorVerse()");                       // aviso na tela e voz falando
+    w.run("fxMyFlorVerse();fxEnvidoResult(true)");  // aviso na tela, áudio do verso e voz narradora falando
     w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
     expect(w.visible("p-hand")).toEqual([true, true, true]); // ainda nada escondido antes de redesenhar
     w.run("fxDealApply('me');fxDealApply('opp')");
@@ -215,7 +237,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(w.visible("p-hand")).toEqual([true, true, true]); // cartas todas visíveis de volta
     expect(w.classes.game.has("fx-dealing")).toBe(false);
     const cartasAntes = w.log.sounds.filter(n => n === "card").length;
-    w.clock.advance(5000);                          // nenhum passo da distribuição sobrou para tocar depois
+    w.clock.advance(7000);                          // nenhum passo da distribuição sobrou para tocar depois
     expect(w.log.sounds.filter(n => n === "card").length).toBe(cartasAntes);
     expect(w.clock.pending()).toBe(0);
     expect(w.run("fxDealLocked()")).toBe(false);
@@ -705,7 +727,7 @@ describe("efeitos: onde cada um é chamado", () => {
 // P2-060-18: a Flor que vale na hora online (o outro lado não tem flor) chega só como flor_resolved com direct, sem
 // flor_called. Estados e eventos montados como o servidor os manda: motor de verdade (callFlor, callEnvido,
 // callTeamFlor, callTeamEnvido) + o envelope de game_state e o corpo de flor_resolved de server/socketServer.ts.
-const VERSOS = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
+const VERSO = "Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor";
 const NOMES = ["Ana", "Beto", "Caio", "Duda", "Edu", "Fabi"];
 function deal1v1(p1: string[], p2: string[]): GameState {
   const base = makeDeck();
@@ -757,9 +779,10 @@ function receber(estado: unknown, evento: unknown, opts: { sfx?: boolean; handle
 const efeitoDaFlorRival = (w: ReturnType<typeof world>, nome: string) => {
   expect(w.log.sounds).toEqual(["florRival"]);
   expect(w.log.vibrations).toEqual([[40, 30, 40, 30, 90]]);
-  expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([[`${nome}: ${VERSOS[1]}`, "fx-notice fx-flor-rival"]]);
+  expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([[`${nome}: ${VERSO}`, "fx-notice fx-flor-rival"]]);
+  expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
 };
-const nadaDeEfeito = (w: ReturnType<typeof world>) => expect([w.log.sounds, w.log.vibrations, w.log.notices, w.log.spoken]).toEqual([[], [], [], []]);
+const nadaDeEfeito = (w: ReturnType<typeof world>) => expect([w.log.sounds, w.log.vibrations, w.log.notices, w.log.spoken, w.log.audio]).toEqual([[], [], [], [], []]);
 
 describe("efeitos: Flor direta online (P2-060-18)", () => {
   it("1×1: quem canta a Flor contra quem não tem flor; o adversário recebe som, vibração e 'Nome: verso', uma vez só", () => {
@@ -774,8 +797,8 @@ describe("efeitos: Flor direta online (P2-060-18)", () => {
     const quemCantou = receber(estado1v1(s, "p1"), ev);
     nadaDeEfeito(quemCantou);
     quemCantou.run("fxMyFlorVerse()");
-    expect(quemCantou.log.notices.map(n => n.text)).toEqual([VERSOS[1]]);
-    expect(quemCantou.log.spoken).toEqual([VERSOS[1]]);
+    expect(quemCantou.log.notices.map(n => n.text)).toEqual([VERSO]);
+    expect(quemCantou.log.audio).toEqual(["/audio/flor-verso.mp3"]);
   });
 
   it("1×1: a Flor que substitui o Envido (o envido caiu) dispara a Flor do adversário para quem pediu o Envido", () => {

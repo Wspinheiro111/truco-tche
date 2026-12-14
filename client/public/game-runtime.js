@@ -2841,7 +2841,24 @@ Object.keys(SFX).filter(k=>k!=='hush').forEach(k=>SFX[k]=(...a)=>{if(CFG.sfx)_sf
 //  EFEITOS (PR de efeitos): vibração, aviso de quem cantou, voz narradora, versos da Flor
 //  Tudo atrás do interruptor "Efeitos sonoros" de Ajustes (CFG.sfx). Respeita "reduzir movimento".
 // ══════════════════════════════════════════════════════════════
-const FX_FLOR_VERSES=['Três da mesma cor: é flor, tchê!','Flor na mesa, tchê, o jardim chegou!','Bah, tá florido o baralho!'];
+// Verso fixo da Flor (sem sorteio), dito em áudio com violão: mão ou pé, em todas as modalidades.
+const FX_FLOR_VERSE="Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor";
+const FX_FLOR_AUDIO='/audio/flor-verso.mp3';
+const FX_FLOR_NOTICE_MS=6500; // o aviso fica na tela enquanto o áudio toca (uns 6 s)
+let fxFlorAudio=null;
+// Toca o áudio do verso, uma vez por vez (se já está tocando, não reinicia). Vai atrás do interruptor de efeitos sonoros.
+function fxPlayFlorAudio(){
+  if(!(typeof CFG!=='undefined'&&CFG&&CFG.sfx))return;
+  try{
+    const AudioCtor=window.Audio;
+    if(typeof AudioCtor!=='function')return;
+    if(fxFlorAudio&&!fxFlorAudio.paused&&!fxFlorAudio.ended)return;
+    if(!fxFlorAudio)fxFlorAudio=new AudioCtor(FX_FLOR_AUDIO);
+    try{fxFlorAudio.currentTime=0;}catch(e){}
+    const p=fxFlorAudio.play();
+    if(p&&typeof p.catch==='function')p.catch(()=>{});
+  }catch(e){}
+}
 const FX_VIBRATE={truco:[70,40,70],envido:[60],flor:[40,30,40,30,90],fold:[120]};
 function fxOn(){return !!(typeof CFG!=='undefined'&&CFG&&CFG.sfx);}
 function fxReduceMotion(){
@@ -2884,7 +2901,7 @@ function fxNotice(text,tone){
   el.setAttribute('role','status');el.setAttribute('aria-live','polite');
   el.textContent=text;
   document.body.appendChild(el);
-  setTimeout(()=>{if(el.parentNode)el.remove();},2800);
+  setTimeout(()=>{if(el.parentNode)el.remove();},tone==='flor'||tone==='flor-rival'?FX_FLOR_NOTICE_MS:2800);
 }
 const FX_CALL_TEXT={truco:'Truco',envido:'Envido',flor:'Flor'};
 // O adversário cantou (ou subiu) e a resposta é tua: som, vibração e o nome de quem cantou.
@@ -2897,9 +2914,9 @@ function fxOpponentCall(kind,name,opts){
   }
   fxVibrate(kind);
   const label=FX_CALL_TEXT[kind]||'';
-  // Flor do adversário: o mesmo verso sorteado de quem canta, com o nome dele (e o som e o tom de aviso de rival).
-  const verse=FX_FLOR_VERSES[Math.floor(Math.random()*FX_FLOR_VERSES.length)];
-  fxNotice(kind==='flor'?`${who}: ${verse}`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
+  // Flor do adversário: o mesmo verso fixo de quem canta, com o nome dele (e o som e o tom de aviso de rival).
+  fxNotice(kind==='flor'?`${who}: ${FX_FLOR_VERSE}`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
+  if(kind==='flor')fxPlayFlorAudio();
 }
 // Flor que vale na hora online (o outro lado não tem flor): o servidor manda só flor_resolved com direct, sem
 // flor_called (P2-060-18, rodada 3). Quem cantou vem do estado que o servidor manda logo antes do resultado
@@ -2933,13 +2950,12 @@ function fxFold(byMe,name){
     fxNotice(`${who} correu!`,'fold');
   }
 }
-// Quando eu canto a Flor: um verso sorteado (na tela e na voz narradora).
+// Quando eu canto a Flor: o verso fixo (na tela e em áudio).
 function fxMyFlorVerse(){
   if(!fxOn())return null;
-  const verse=FX_FLOR_VERSES[Math.floor(Math.random()*FX_FLOR_VERSES.length)];
-  fxNotice(verse,'flor');
-  fxNarrate(verse);
-  return verse;
+  fxNotice(FX_FLOR_VERSE,'flor');
+  fxPlayFlorAudio();
+  return FX_FLOR_VERSE;
 }
 // O resultado do Envido, dito pela voz narradora (a manchete escrita já existe nas telas).
 function fxEnvidoResult(iWon){
@@ -2952,6 +2968,7 @@ function fxEnvidoResult(iWon){
 function fxEffectsOff(){
   try{if(SFX&&typeof SFX.hush==='function')SFX.hush();}catch(e){}
   try{if(fxUtter&&window.speechSynthesis){window.speechSynthesis.cancel();}fxUtter=null;}catch(e){}
+  try{if(fxFlorAudio&&!fxFlorAudio.paused)fxFlorAudio.pause();}catch(e){}
   try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(0);}catch(e){}
   try{const n=document.getElementById('fx-notice');if(n)n.remove();}catch(e){}
   fxDealCancel();
