@@ -2665,7 +2665,10 @@ function fxVibrate(kind){
 // Política das duas vozes: a narração entra na fila do navegador atrás do que já estiver falando (a voz dos
 // personagens, que tem a sua própria opção) e nunca corta uma fala que não é dela. Só ao desligar os efeitos, com
 // uma fala dela na fila, a fila é esvaziada (o navegador não deixa tirar uma fala só da fila). fxUtter é a última fala dela.
-let fxUtter=null;
+// A narração tem prioridade sobre as frases dos personagens: enquanto ela está na fila ou falando (fxNarrating),
+// speak() põe a frase do personagem atrás dela em vez de esvaziar a fila (P3-060-16, rodada 3).
+let fxUtter=null,fxUtterAt=0;
+const FX_NARRATION_MAX_MS=8000; // teto: um navegador que não avisa o fim da fala não prende a voz dos personagens
 function fxNarrate(text){
   if(!fxOn()||!text)return;
   try{
@@ -2675,11 +2678,12 @@ function fxNarrate(text){
     const voice=voices.find(v=>/^pt/i.test(v.lang||''));
     if(voice)u.voice=voice;
     u.lang='pt-BR';u.rate=.95;u.pitch=.9;u.volume=.9;
-    fxUtter=u;
+    fxUtter=u;fxUtterAt=Date.now();
     u.onend=u.onerror=()=>{if(fxUtter===u)fxUtter=null;};
     window.speechSynthesis.speak(u);
   }catch(e){}
 }
+function fxNarrating(){return !!fxUtter&&Date.now()-fxUtterAt<FX_NARRATION_MAX_MS;}
 // Aviso visual curto no alto da tela (texto vai por textContent, nunca como HTML).
 function fxNotice(text,tone){
   if(!fxOn()||!text||typeof document==='undefined'||!document.body)return;
@@ -2705,6 +2709,28 @@ function fxOpponentCall(kind,name,opts){
   // Flor do adversário: o mesmo verso sorteado de quem canta, com o nome dele (e o som e o tom de aviso de rival).
   const verse=FX_FLOR_VERSES[Math.floor(Math.random()*FX_FLOR_VERSES.length)];
   fxNotice(kind==='flor'?`${who}: ${verse}`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
+}
+// Flor que vale na hora online (o outro lado não tem flor): o servidor manda só flor_resolved com direct, sem
+// flor_called (P2-060-18, rodada 3). Quem cantou vem do estado que o servidor manda logo antes do resultado
+// (florCaller, papel de cada um). Quem cantou pelo botão já ouviu o próprio verso (fxMyFlorVerse na resposta do
+// servidor); o parceiro de equipe não recebe nada, como na Flor negociada. Nas equipes o nome é o da pessoa, nunca o
+// da equipe.
+function fxOnlineDirectFlor(data,state){
+  if(!fxOn()||!data||data.direct!==true||!state)return false;
+  if(data.roomCode&&state.roomCode&&data.roomCode!==state.roomCode)return false;
+  if(Boolean(data.teamGame)!==Boolean(state.isTeamGame))return false;
+  const caller=state.florCaller;
+  if(!caller||!(state.florChain||[]).length||caller===state.myRole)return false;
+  let name='';
+  if(state.isTeamGame){
+    if(!state.teams||!state.team||!state.teams[caller]||state.teams[caller]===state.team)return false;
+    const part=Array.isArray(state.participants)?state.participants.find(p=>p&&p.role===caller):null;
+    name=(state.names&&state.names[caller])||(part&&part.userName)||'';
+  }else{
+    name=data.winnerName||state.opponentName||'';
+  }
+  fxOpponentCall('flor',name);
+  return true;
 }
 // Quem corre: som próprio e, se foi o adversário, o aviso com o nome.
 function fxFold(byMe,name){
@@ -6397,7 +6423,9 @@ function getBestVoice(lang = 'pt-BR') {
 
 function speak(text, charId = 'gauchao') {
   if (!_voiceEnabled || !window.speechSynthesis || !text) return;
-  window.speechSynthesis.cancel();
+  // A narração dos efeitos (resultado do Envido, versos da Flor) tem prioridade: com ela na fila ou falando, a frase
+  // do personagem entra atrás dela; sem ela, como sempre, a frase nova corta a anterior do personagem.
+  if (!(typeof fxNarrating === 'function' && fxNarrating())) window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   const voice = getBestVoice();
   if (voice) utter.voice = voice;
@@ -7994,8 +8022,11 @@ function ensureSocket() {
     closeOnlineModal('m-online-flor');
     // Flor contra quem não tem flor vale na hora (no lugar do envido, se foi o caso).
     if (data.direct || data.auto) closeOnlineModal('m-online-envido');
-    if (data.direct) toast(`${data.winnerName || 'Flor'}: flor! +${data.points}${data.envidoCancelled ? ' (o envido caiu)' : ''}`, 'info');
-    else toast(data.accepted ? `Quero! Flor resolvida. +${data.points}` : `Não quero à Flor. +${data.points}`, 'info');
+    if (data.direct) {
+      toast(`${data.winnerName || 'Flor'}: flor! +${data.points}${data.envidoCancelled ? ' (o envido caiu)' : ''}`, 'info');
+      // Sem flor_called nesse caso: os efeitos da Flor do adversário saem daqui (o estado com florCaller chegou antes).
+      typeof fxOnlineDirectFlor==='function'&&fxOnlineDirectFlor(data, sioGameState);
+    } else toast(data.accepted ? `Quero! Flor resolvida. +${data.points}` : `Não quero à Flor. +${data.points}`, 'info');
   });
 
   sio.on('player_folded', (data) => {
@@ -10156,8 +10187,8 @@ function renderOnlinePlayerAvatar(element, avatar, presence, playerName) {
 }
 
 // Enquanto as cartas chegam à mesa (distribuição lenta), jogar e cantar esperam. Responder a um canto não espera:
-// um canto muda a fase da mesa e isso cancela a distribuição (fxOnlineUntouched). Correr nas duplas e trios
-// (qualquer um, a qualquer hora, PR #59) também não espera.
+// um canto muda a fase da mesa e isso cancela a distribuição (fxOnlineUntouched). Correr também não espera: no 1×1
+// (decisão do Will, 14/12; fold_hand vai direto pelo botão) e nas duplas e trios (qualquer um, a qualquer hora, PR #59).
 const FX_DEAL_LOCKED_ACTIONS = ['play_card', 'call_truco', 'call_envido', 'call_flor'];
 function onlineDealBlocks(type) {
   if (typeof fxDealLocked !== 'function' || !FX_DEAL_LOCKED_ACTIONS.includes(type)) return false;
@@ -10607,8 +10638,8 @@ function renderOnlineGame(state) {
       // Correr na jogada entrega o que a mão já vale (foldPoints no motor): 1, ou o último Truco aceito, ou 2
       // enquanto a chance de Envido estiver aberta (ninguém jogou carta e o Envido não foi resolvido).
       setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (state.foldPoints || TT_TP[state.trucoLevel || 1] || 1));
+      // Correr não espera a distribuição (decisão do Will, 14/12): a mão já é do jogador desde que o servidor a deu.
       foldBtn.onclick = () => {
-        if (typeof fxDealLocked === 'function' && fxDealLocked()) return toast('Espere as cartas chegarem à mesa.', 'warn');
         sio.emit('fold_hand', {}, (r) => {
           if (r?.error) return toast(r.error, 'warn');
           syncOnlineStateNow();

@@ -2752,8 +2752,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 /* Distribuição lenta: enquanto as cartas chegam, a mão e as jogadas não respondem ao toque. */
 #game.fx-dealing #p-hand,#game.fx-dealing #sbtns,#online-game.fx-dealing #og-my-hand{pointer-events:none}
 #game.fx-dealing #sbtns{opacity:.6}
-/* Online: só as jogadas e os cantos esperam; responder a um canto (a distribuição se cancela) e o Correr das duplas e trios não. */
-#online-game.fx-dealing #og-actions .sb-truco,#online-game.fx-dealing #og-actions .sb-envido,#online-game.fx-dealing #og-actions .sb-flor:not(#og-flor-only),#online-game.fx-dealing #og-actions .sb-fold:not(.sb-team-fold){pointer-events:none;opacity:.6}
+/* Online: só as jogadas e os cantos esperam; responder a um canto (a distribuição se cancela) e o Correr (1×1, duplas e trios) não. */
+#online-game.fx-dealing #og-actions .sb-truco,#online-game.fx-dealing #og-actions .sb-envido,#online-game.fx-dealing #og-actions .sb-flor:not(#og-flor-only){pointer-events:none;opacity:.6}
 @keyframes fxNoticeIn{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
 /* Reduzir movimento: sem voo de cartas, sem entradas deslizantes e sem pulsos nas telas do jogo. */
 @media (prefers-reduced-motion:reduce){

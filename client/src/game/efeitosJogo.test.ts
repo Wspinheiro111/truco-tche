@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
+import { callEnvido, callFlor, createGameState, dealHand, getPlayerView, makeDeck, type GameState, type Player } from "@shared/gameEngine";
+import { callTeamEnvido, callTeamFlor, createTeamGameState, dealTeamHand, getTeamPlayerView, type TeamGameState, type TeamMode, type TeamPlayer } from "@shared/teamGameEngine";
 
 // PR de efeitos (14/12): som próprio para Correr, vibração, aviso de quem cantou, versos da Flor, voz narradora
 // do resultado do Envido e distribuição das cartas devagar. Tudo atrás do interruptor "Efeitos sonoros" (CFG.sfx).
@@ -430,10 +432,10 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     expect(w.clock.pending()).toBe(0);
   });
 
-  it("o CSS trava só as jogadas e os cantos: respostas e o Correr das equipes ficam livres", () => {
+  it("o CSS trava só as jogadas e os cantos: respostas e o Correr (1×1, duplas e trios) ficam livres", () => {
     const css = readFileSync(new URL("./game.css", import.meta.url), "utf8");
     const regra = /#online-game\.fx-dealing #og-actions \.sb-truco[^{]*\{[^}]*\}/.exec(css)![0];
-    expect(regra).toContain(".sb-fold:not(.sb-team-fold)");
+    expect(regra).not.toContain(".sb-fold"); // Correr nunca espera a distribuição (decisão do Will, 14/12)
     expect(regra).toContain(".sb-flor:not(#og-flor-only)"); // a Flor como resposta (botão só da Flor) não espera
     expect(css).not.toMatch(/#online-game\.fx-dealing #og-actions\{/);
     expect(css).not.toMatch(/fx-dealing #og-actions,/);
@@ -640,8 +642,212 @@ describe("efeitos: onde cada um é chamado", () => {
     expect(slice("sio.on('envido_resolved'", "});")).toContain("fxTeamEnvidoResult(data)");
   });
 
+  it("no 1×1 online, o Correr vai direto ao servidor, sem esperar a distribuição (decisão do Will)", () => {
+    const botao = slice("const foldBtn = document.createElement('button');", "actionsEl.appendChild(foldBtn);");
+    expect(botao).toContain("sio.emit('fold_hand'");
+    expect(botao).not.toContain("fxDealLocked");
+    expect(slice("const FX_DEAL_LOCKED_ACTIONS", ";")).not.toContain("fold");
+  });
+
   it("Correr toca o som próprio contra a máquina e online", () => {
     expect(slice("function humanFold", "TT_G.score.ai=")).toContain("SFX.fold()");
     expect(slice("sio.on('player_folded'", "});")).toContain("fxFold(");
+  });
+});
+
+// ── Rodada 3 do GPT ──
+// P2-060-18: a Flor que vale na hora online (o outro lado não tem flor) chega só como flor_resolved com direct, sem
+// flor_called. Estados e eventos montados como o servidor os manda: motor de verdade (callFlor, callEnvido,
+// callTeamFlor, callTeamEnvido) + o envelope de game_state e o corpo de flor_resolved de server/socketServer.ts.
+const VERSOS = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
+const NOMES = ["Ana", "Beto", "Caio", "Duda", "Edu", "Fabi"];
+function deal1v1(p1: string[], p2: string[]): GameState {
+  const base = makeDeck();
+  const used = [...p1, ...p2];
+  const deck = [...used.map(id => base.find(c => c.id === id)!), ...base.filter(c => !used.includes(c.id))];
+  return { ...dealHand(createGameState(1), deck), turn: "p1", handMano: "p1", score: { p1: 0, p2: 0 } };
+}
+const COMUM_P1 = ["7-Copas", "6-Copas", "1-Bastos"], COMUM_P2 = ["5-Ouros", "4-Ouros", "12-Espadas"];
+const FLOR_P1 = ["7-Copas", "6-Copas", "1-Copas"], FLOR_P2 = ["5-Ouros", "4-Ouros", "12-Ouros"];
+const nome1v1 = { p1: "Ana", p2: "Bagual" } as const;
+// emitGameState (1×1): visão do jogador + myRole, roomCode e os nomes.
+function estado1v1(s: GameState, eu: Player) {
+  const outro = eu === "p1" ? "p2" : "p1";
+  return { ...getPlayerView(s, eu), myRole: eu, currentPlayer: s.turn, roomCode: "UM1", myName: nome1v1[eu], opponentName: nome1v1[outro] };
+}
+// announceOneVsOneFlor: flor que valeu na hora.
+function florDireta1v1(s: GameState, antes: { p1: number; p2: number }, envidoCancelled = false) {
+  const quem = s.florCaller!;
+  return { roomCode: "UM1", accepted: true, direct: true, winnerName: nome1v1[quem], points: s.score[quem] - antes[quem], ...(envidoCancelled && { envidoCancelled: true }) };
+}
+function mesa(mode: TeamMode, comFlor: TeamPlayer[]): TeamGameState {
+  const s = dealTeamHand(createTeamGameState(mode, 1), makeDeck());
+  for (const p of s.playerOrder) { s.hasFlor[p] = comFlor.includes(p); s.envidoPoints[p] = 20 + s.playerOrder.indexOf(p); }
+  return { ...s, phase: "playing", turn: "p1", handMano: "p1", score: { A: 0, B: 0 } };
+}
+// emitTeamGameState: visão do jogador + o envelope (nomes por papel e participantes).
+function estadoEquipe(s: TeamGameState, eu: TeamPlayer, semNomes = false) {
+  const participants = s.playerOrder.map((r, i) => ({ role: r, userId: i + 1, userName: NOMES[i], seat: i + 1, team: s.teams[r] }));
+  return { ...getTeamPlayerView(s, eu), isTeamGame: true, version: 1, myRole: eu, currentPlayer: s.turn, myName: NOMES[s.playerOrder.indexOf(eu)],
+    ...(!semNomes && { names: Object.fromEntries(participants.map(p => [p.role, p.userName])) }), participants, roomCode: "EQ1" };
+}
+// announceTeamFlor: flor que valeu na hora (o nome que vem no evento é o da equipe).
+function florDiretaEquipe(s: TeamGameState, antes: Record<"A" | "B", number>, envidoCancelled = false) {
+  const time = s.teams[s.florCaller!];
+  return { roomCode: "EQ1", accepted: true, direct: true, winnerName: `Equipe ${time}`, points: s.score[time] - antes[time], teamGame: true,
+    ...(envidoCancelled && { envidoCancelled: true, callerName: NOMES[s.playerOrder.indexOf(s.florCaller!)] }) };
+}
+// O handler de flor_resolved do runtime, de verdade, com o resto do socket de mentira.
+const FLOR_RESOLVED = slice("sio.on('flor_resolved'", "sio.on('player_folded'");
+function receber(estado: unknown, evento: unknown, opts: { sfx?: boolean; handler?: string } = {}) {
+  const w = world({ sfx: opts.sfx ?? true }, false, FX_SOURCE + `
+    var toasts=[];function toast(t){toasts.push(t);}function closeOnlineModal(){}function fromOtherOnlineTable(){return false;}
+    var H={};var sio={on:(e,f)=>{H[e]=f;}};var sioGameState=null;
+    ${opts.handler ?? FLOR_RESOLVED}`, () => 0.4);
+  w.ctx.sioGameState = estado;
+  w.run(`H.flor_resolved(${JSON.stringify(evento)})`);
+  return w;
+}
+const efeitoDaFlorRival = (w: ReturnType<typeof world>, nome: string) => {
+  expect(w.log.sounds).toEqual(["florRival"]);
+  expect(w.log.vibrations).toEqual([[40, 30, 40, 30, 90]]);
+  expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([[`${nome}: ${VERSOS[1]}`, "fx-notice fx-flor-rival"]]);
+};
+const nadaDeEfeito = (w: ReturnType<typeof world>) => expect([w.log.sounds, w.log.vibrations, w.log.notices, w.log.spoken]).toEqual([[], [], [], []]);
+
+describe("efeitos: Flor direta online (P2-060-18)", () => {
+  it("1×1: quem canta a Flor contra quem não tem flor; o adversário recebe som, vibração e 'Nome: verso', uma vez só", () => {
+    const antes = { p1: 0, p2: 0 };
+    const s = callFlor(deal1v1(FLOR_P1, COMUM_P2), "p1", "flor");
+    expect(s).toMatchObject({ phase: "playing", florCaller: "p1", score: { p1: 3, p2: 0 } }); // valeu na hora, sem Quero
+    const ev = florDireta1v1(s, antes);
+    const adversario = receber(estado1v1(s, "p2"), ev);
+    efeitoDaFlorRival(adversario, "Ana");
+    expect(adversario.ctx.toasts).toEqual(["Ana: flor! +3"]); // o aviso escrito que já existia segue igual
+    // Quem cantou: o handler não toca nada; o verso dele vem da resposta do servidor ao botão (fxMyFlorVerse).
+    const quemCantou = receber(estado1v1(s, "p1"), ev);
+    nadaDeEfeito(quemCantou);
+    quemCantou.run("fxMyFlorVerse()");
+    expect(quemCantou.log.notices.map(n => n.text)).toEqual([VERSOS[1]]);
+    expect(quemCantou.log.spoken).toEqual([VERSOS[1]]);
+  });
+
+  it("1×1: a Flor que substitui o Envido (o envido caiu) dispara a Flor do adversário para quem pediu o Envido", () => {
+    const antes = { p1: 0, p2: 0 };
+    const s = callEnvido(deal1v1(COMUM_P1, FLOR_P2), "p1", "envido");
+    expect(s).toMatchObject({ phase: "playing", florCaller: "p2", envidoChain: [], score: { p1: 0, p2: 3 } });
+    const ev = florDireta1v1(s, antes, true);
+    const pediuEnvido = receber(estado1v1(s, "p1"), ev);
+    efeitoDaFlorRival(pediuEnvido, "Bagual");
+    expect(pediuEnvido.ctx.toasts).toEqual(["Bagual: flor! +3 (o envido caiu)"]);
+    nadaDeEfeito(receber(estado1v1(s, "p2"), ev)); // é a flor de quem recebe o evento: nada de "adversário"
+  });
+
+  for (const mode of ["2v2", "3v3"] as TeamMode[]) {
+    it(`${mode}: Flor direta (cantada e no lugar do Envido) — cada adversário vê o nome de quem cantou, nunca o da equipe; parceiros e quem cantou não`, () => {
+      const base = mesa(mode, []);
+      const ultimoB = base.playerOrder.filter(p => base.teams[p] === "B").at(-1)!;
+      const casos = [
+        { s: callTeamFlor(mesa(mode, ["p1"]), "p1", "flor"), envido: false },                // p1 canta, a equipe B não tem flor
+        { s: callTeamEnvido(mesa(mode, [ultimoB]), "p1", "envido"), envido: true },          // o envido de p1 vira a flor do último de B
+      ];
+      for (const { s, envido } of casos) {
+        expect(s.phase).toBe("playing");
+        const quem = s.florCaller!;
+        const nome = NOMES[s.playerOrder.indexOf(quem)];
+        const ev = florDiretaEquipe(s, { A: 0, B: 0 }, envido);
+        expect(ev.winnerName).toMatch(/^Equipe [AB]$/);
+        for (const eu of s.playerOrder) {
+          const w = receber(estadoEquipe(s, eu), ev);
+          if (s.teams[eu] !== s.teams[quem]) efeitoDaFlorRival(w, nome);
+          else nadaDeEfeito(w);
+        }
+      }
+      // Sem o mapa de nomes, vale o participante; sem nenhum dos dois, "O adversário" (nunca "Equipe A").
+      const s = callTeamFlor(mesa(mode, ["p1"]), "p1", "flor");
+      efeitoDaFlorRival(receber(estadoEquipe(s, "p2", true), florDiretaEquipe(s, { A: 0, B: 0 })), "Ana");
+      const anonimo = { ...estadoEquipe(s, "p2", true), participants: [] };
+      efeitoDaFlorRival(receber(anonimo, florDiretaEquipe(s, { A: 0, B: 0 })), "O adversário");
+    });
+  }
+
+  it("interruptor desligado, Flor negociada, estado de outra mesa ou de outro modo: nada", () => {
+    const s = callFlor(deal1v1(FLOR_P1, COMUM_P2), "p1", "flor");
+    const ev = florDireta1v1(s, { p1: 0, p2: 0 });
+    nadaDeEfeito(receber(estado1v1(s, "p2"), ev, { sfx: false }));
+    nadaDeEfeito(receber(estado1v1(s, "p2"), { roomCode: "UM1", accepted: true, points: 3 }));  // Quero na Flor negociada
+    nadaDeEfeito(receber(estado1v1(s, "p2"), { roomCode: "UM1", accepted: false, points: 3 })); // Não quero
+    nadaDeEfeito(receber({ ...estado1v1(s, "p2"), roomCode: "OUTRA" }, ev));
+    nadaDeEfeito(receber({ ...estado1v1(s, "p2"), florCaller: null, florChain: [] }, ev));
+    nadaDeEfeito(receber(estado1v1(s, "p2"), { ...ev, teamGame: true }));
+    nadaDeEfeito(receber(null, ev));
+  });
+
+  it("controle negativo: o handler da rodada 3 (só o aviso escrito) não dava efeito nenhum ao adversário", () => {
+    const antigo = FLOR_RESOLVED.replace(/\n\s*\/\/ Sem flor_called nesse caso[^\n]*\n\s*typeof fxOnlineDirectFlor[^\n]*/, "");
+    expect(antigo).not.toContain("fxOnlineDirectFlor");
+    const s = callFlor(deal1v1(FLOR_P1, COMUM_P2), "p1", "flor");
+    nadaDeEfeito(receber(estado1v1(s, "p2"), florDireta1v1(s, { p1: 0, p2: 0 }), { handler: antigo }));
+  });
+});
+
+// P3-060-16 (resto): a voz do personagem (speak) esvaziava a fila e podia cortar a narração do resultado do Envido.
+const SPEAK = slice("function speak(text, charId = 'gauchao') {", "// Override bubbleSay");
+function vozes(speakSource = SPEAK) {
+  const w = world({ sfx: true, voice: true }, false, FX_SOURCE + `
+    var _voiceEnabled=true;var VOICE_PITCH={},VOICE_RATE={};function getBestVoice(){return null;}
+    var falas=[];var _sp=window.speechSynthesis.speak;window.speechSynthesis.speak=(u)=>{falas.push(u);_sp(u);};
+    ${speakSource}`);
+  return w;
+}
+
+describe("efeitos: a narração do Envido tem prioridade sobre a voz do personagem (P3-060-16)", () => {
+  it("aiRespondEnvido: o resultado é narrado na hora e a frase do personagem, 200 ms depois, entra atrás dela sem cortar", () => {
+    const w = vozes();
+    w.run("fxEnvidoResult(true);setTimeout(()=>speak('Bah, tchê!','gauchao'),200);"); // o mesmo atraso de bubbleSay
+    w.clock.advance(200);
+    expect(w.log.cancels).toBe(0);
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!", "Bah, tchê!"]);
+  });
+
+  it("depois que a narração termina, a voz do personagem volta a cortar a frase anterior dela, como sempre", () => {
+    const w = vozes();
+    w.run("fxEnvidoResult(false);falas[0].onend();speak('Truco, marreco!','gauchao');");
+    expect(w.log.cancels).toBe(1);
+    expect(w.log.spoken).toEqual(["Você perdeu o Envido.", "Truco, marreco!"]);
+  });
+
+  it("um navegador que não avisa o fim da narração não prende a voz do personagem por mais de 8 s", () => {
+    const w = vozes();
+    w.run("fxEnvidoResult(true);");
+    w.clock.advance(7999);
+    w.run("speak('Ainda narrando','gauchao')");
+    expect(w.log.cancels).toBe(0);
+    w.clock.advance(2);
+    w.run("speak('Agora corta','gauchao')");
+    expect(w.log.cancels).toBe(1);
+  });
+
+  it("desligar os efeitos segue esvaziando a fila só com a narração nela (política documentada)", () => {
+    const w = vozes();
+    w.run("fxEnvidoResult(true);setTimeout(()=>speak('Bah!','gauchao'),200);");
+    w.clock.advance(200);
+    w.run("fxEffectsOff()");
+    expect(w.log.cancels).toBe(1);
+  });
+
+  it("controle negativo: com o speak() da rodada 3 (cancel sempre), a frase do personagem cortava a narração", () => {
+    const antigo = SPEAK.replace(/  \/\/ A narração dos efeitos[\s\S]*?window\.speechSynthesis\.cancel\(\);\n/, "  window.speechSynthesis.cancel();\n");
+    expect(antigo).not.toContain("fxNarrating");
+    const w = vozes(antigo);
+    w.run("fxEnvidoResult(true);setTimeout(()=>speak('Bah, tchê!','gauchao'),200);");
+    w.clock.advance(200);
+    expect(w.log.cancels).toBe(1);
+  });
+
+  it("aiRespondEnvido segue chamando bubbleSay (fala em 200 ms) antes de resolver o Envido", () => {
+    const resposta = slice("// IA aceita ou recusa baseado nos pontos", "function aiCallFlor");
+    expect(resposta).toContain("bubbleSay(slang());closeModal('m-envido');");
+    expect(slice("function bubbleSay(", "function humanTruco")).toContain("setTimeout(()=>speak(");
   });
 });
