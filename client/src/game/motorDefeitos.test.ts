@@ -802,7 +802,7 @@ describe("auditoria rodada 3: uma desistência e uma recusa por mão (P2-23-11)"
   });
 
   it("correr fora da vez, numa negociação ou com a vaza em apuração não vale", () => {
-    for (const extra of [{ turn: "ai" }, { phase: "truco_neg", truChal: "ai", truLvl: 2 }, { phase: "envido_neg" }, { phase: "flor_neg" },
+    for (const extra of [{ phase: "truco_neg", truChal: "ai", truLvl: 2 }, { phase: "envido_neg" }, { phase: "flor_neg" },
       { table: [{ card: card("h9", 9), player: "hu" }, { card: card("a9", 3), player: "ai" }] }, { _ended: true }]) {
       const w = engineWorld(base(extra));
       w.humanFold();
@@ -925,6 +925,11 @@ describe("correr contra a máquina e a chance de Envido (Will, 2026-12-13)", () 
     expect(w.machineFoldPoints()).toBe(1);
     w.humanFold();
     expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
+  });
+  it("fora da vez, antes da primeira carta: a máquina (mão) ainda não jogou, e o Correr vale 2", () => {
+    const w = world({ ai: false, hu: false }, { turn: "ai" });
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
   });
   it("Envido já resolvido: a chance passou, correr custa 1", () => {
     const w = world({ ai: false, hu: false }, { envRes: true, envChain: ["envido"] });

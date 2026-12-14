@@ -119,6 +119,8 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
   const T: Step = ["p1", "call_truco"];
   const CASES: { name: string; steps: Step[]; folder: Role; winner: Role; pts: number }[] = [
     { name: "Truco pedido (chance de Envido aberta)", steps: [T], folder: "p2", winner: "p1", pts: 2 },
+    // Antes da primeira carta, quem não tem a vez (o mão ainda não jogou) corre por 2: a chance de Envido está aberta.
+    { name: "sem Truco, antes da primeira carta, fora da vez", steps: [], folder: "p2", winner: "p1", pts: 2 },
     { name: "Truco aceito", steps: [T, ["p2", "accept_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco pedido", steps: [T, ["p2", "raise_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco aceito", steps: [T, ["p2", "raise_truco"], ["p1", "accept_truco"]], folder: "p2", winner: "p1", pts: 3 },

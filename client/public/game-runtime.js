@@ -1929,6 +1929,11 @@ function renderSideBtns(){
   }
   hideTrucoCall();
   // Com um passo automático pendente (vaza sendo apurada, mão encerrada) não há decisão a oferecer.
+  // Fora da vez, só o Correr: a máquina (mão) pode ainda não ter jogado a primeira carta (regra do Will, 2026-12-13).
+  if(TT_G.phase==='playing'&&TT_G.turn==='ai'&&!stepPending()){
+    sa.innerHTML=sideBtn('sb-fold','humanFold()','Correr','perde '+machineFoldPoints());
+    return;
+  }
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   const btns=[];
   if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
@@ -2031,11 +2036,12 @@ function humanFlor(action){
 
 function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  // Correr não depende da vez: antes da primeira carta, a máquina (mão) ainda pode ter a vez, e quem corre perde 2.
+  if(TT_G.phase!=='playing'||stepPending())return;
   const pts=machineFoldPoints();
   if(!confirm('Correr da mão? '+aiName()+' leva '+pts+(pts>1?' pontos.':' ponto.')))return;
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  if(TT_G.phase!=='playing'||stepPending())return;
   TT_G._handEnding=true;markAction('correu');
   stopTimer();SFX.lose();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
@@ -10221,6 +10227,8 @@ function renderOnlineGame(state) {
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
   const showActions = !resolvedTrick && isMyTurn;
+  // Fora da vez, só o Correr: antes da primeira carta, quem corre perde 2 mesmo que o adversário (mão) ainda não tenha jogado.
+  const foldOutOfTurn = !state.isTeamGame && !resolvedTrick && !isMyTurn && state.phase === 'playing';
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
   const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const trucoCall = document.getElementById('m-online-truco');
@@ -10233,7 +10241,9 @@ function renderOnlineGame(state) {
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts
     : showActions
-      ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
+      ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
+      : foldOutOfTurn
+        ? 'foldOnly:' + state.foldPoints + ':' + state.trucoLevel
       : '';
   // Updates with the same actions must preserve focus and the target of a tap.
   if (actionsEl.dataset.actionsKey === actionsKey) return;
@@ -10256,9 +10266,9 @@ function renderOnlineGame(state) {
       });
     };
     actionsEl.append(flor);
-  } else if (showActions) {
+  } else if (showActions || foldOutOfTurn) {
     // Truco button
-    if (state.canTruco) {
+    if (showActions && state.canTruco) {
       const trucoBtn = document.createElement('button');
       trucoBtn.className = 'sb sb-truco';
       const nextLvl = Math.min((state.trucoLevel || 1) + 1, 4);
@@ -10270,7 +10280,7 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(trucoBtn);
     }
     // Envido button
-    if (state.canEnvido) {
+    if (showActions && state.canEnvido) {
       const envidoBtn = document.createElement('button');
       envidoBtn.className = 'sb sb-envido';
       setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
@@ -10278,7 +10288,7 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(envidoBtn);
     }
     // Flor button
-    if (state.canFlor) {
+    if (showActions && state.canFlor) {
       const florBtn = document.createElement('button');
       florBtn.className = 'sb sb-flor';
       setOnlineBtnLabel(florBtn, 'Flor', 'tens ' + myHandPts);
