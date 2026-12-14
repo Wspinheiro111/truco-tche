@@ -7767,6 +7767,8 @@ function ensureSocket() {
     // Authenticate before requesting a reconnection, so identity is verified server-side.
     _sioDoAuth(function() {
       tryRejoinGame();
+      // P2-063-04: quem só assistia volta a receber a mesa (ou é avisado de que ela acabou).
+      resumeSpectatingAfterReconnect();
       // Atualiza o painel inicial pela consulta persistida após toda reconexão.
       refreshHomeActiveRooms();
     });
@@ -8267,10 +8269,18 @@ function ensureSocket() {
   });
   // ── Espectador: a mesa vista de fora (nomes, placar e só as cartas já jogadas) ──
   sio.on('spectator_state', (data) => {
-    // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta).
-    if (!sioSpectating) return;
-    if (data && data.roomCode && String(data.roomCode) !== sioSpectating) return;
-    renderSpectatorState(data || {});
+    // P3-23-08: só a mesa que este cliente está assistindo agora (uma assistida antes não volta), e nunca um estado
+    // mais velho que o último aplicado.
+    if (!acceptSpectatorEvent(data)) return;
+    renderSpectatorState(data);
+  });
+  sio.on('spectator_trick', (data) => {
+    if (!acceptSpectatorEvent(data)) return;
+    renderSpectatorTrick(data);
+  });
+  sio.on('spectator_end', (data) => {
+    if (!sioSpectating || !data || String(data.roomCode) !== sioSpectating) return;
+    renderSpectatorEnd(data);
   });
   // Tournament events
   sio.on('tournament_created', (data) => {
@@ -9713,24 +9723,55 @@ function openPublicTournamentFromUrl() {
 setTimeout(openPublicTournamentFromUrl, 0);
 
 // ── Tela do espectador ──
-var _spectatorLastTable = null;
+// O que chega aqui é só o que o servidor manda a quem assiste (spectator_state, spectator_trick, spectator_end):
+// nomes, placar, vazas, vez e as cartas jogadas. Nada das mãos nem dos pontos de Envido/Flor.
+var _spectatorTrickShown = null;
 var _spectatorTrickTimer = null;
+var _spectatorVersion = -1;
+var _spectatorRequestSeq = 0;
+var SPECTATOR_TRICK_MS = 2200;
 function clearSpectatorTable() {
   ['sp-table-p1', 'sp-table-p2'].forEach(function(id) { var e = document.getElementById(id); if (e) e.innerHTML = ''; });
 }
 function resetSpectatorView() {
-  _spectatorLastTable = null;
+  _spectatorTrickShown = null;
+  _spectatorVersion = -1;
   if (_spectatorTrickTimer) { clearTimeout(_spectatorTrickTimer); _spectatorTrickTimer = null; }
   clearSpectatorTable();
+  var end = document.getElementById('sp-end');
+  if (end) end.style.display = 'none';
 }
 function spectatorPhaseText(d, names) {
   var turnName = d.turn && names[d.turn] ? names[d.turn] : '';
-  if (d.phase === 'game_over') return 'Partida encerrada';
+  if (d.phase === 'game_over') return 'Encerrando a partida...';
   if (d.phase === 'between_hands') return 'Nova mão';
   if (d.phase === 'truco_neg') return (names[d.trucoCaller] || 'Alguém') + ' pediu ' + (['', '', 'Truco', 'Retruco', 'Vale 4'][d.trucoLevel] || 'Truco');
   if (d.phase === 'envido_neg') return 'Envido em negociação';
   if (d.phase === 'flor_neg') return 'Flor em negociação';
   return turnName ? 'Vez de ' + turnName : 'Jogando';
+}
+function drawSpectatorCards(cards) {
+  ['p1', 'p2'].forEach(function(p) {
+    var e = document.getElementById('sp-table-' + p);
+    if (!e) return;
+    e.innerHTML = '';
+    cards.filter(function(t) { return t && t.player === p; }).forEach(function(t) {
+      var c = document.createElement('div');
+      c.className = 'tc';
+      if (t.card) renderReadableCard(c, t.card, true);
+      e.appendChild(c);
+    });
+  });
+}
+/** Um aviso da mesa assistida agora e não mais velho que o último aplicado (a versão do snapshot só cresce). */
+function acceptSpectatorEvent(d) {
+  if (!sioSpectating || !d) return false;
+  if (d.roomCode && String(d.roomCode) !== sioSpectating) return false;
+  if (typeof d.version === 'number') {
+    if (d.version < _spectatorVersion) return false;
+    _spectatorVersion = d.version;
+  }
+  return true;
 }
 function renderSpectatorState(d) {
   var names = d.names || {};
@@ -9744,30 +9785,45 @@ function renderSpectatorState(d) {
     set('sp-wins-' + p, wins.map(function(w) { return w === p ? '●' : (w === 'draw' ? '◐' : '○'); }).join(' '));
   });
   var table = Array.isArray(d.table) ? d.table : [];
-  var shown = table;
   if (table.length) {
-    _spectatorLastTable = table;
+    // Uma carta nova na mesa encerra a mostra da vaza anterior.
     if (_spectatorTrickTimer) { clearTimeout(_spectatorTrickTimer); _spectatorTrickTimer = null; }
-  } else if (_spectatorLastTable && wins.length && d.phase !== 'between_hands' && d.phase !== 'game_over') {
-    // A vaza fechou: a mesa fica uns segundos com as cartas dela antes de limpar para a próxima.
-    shown = _spectatorLastTable;
-    if (!_spectatorTrickTimer) _spectatorTrickTimer = setTimeout(() => {
-      _spectatorTrickTimer = null; _spectatorLastTable = null; clearSpectatorTable();
-    }, 2200);
-  } else {
-    _spectatorLastTable = null;
+    _spectatorTrickShown = null;
+    drawSpectatorCards(table);
+  } else if (!_spectatorTrickShown) {
+    clearSpectatorTable();
   }
-  ['p1', 'p2'].forEach(function(p) {
-    var e = document.getElementById('sp-table-' + p);
-    if (!e) return;
-    e.innerHTML = '';
-    shown.filter(function(t) { return t.player === p; }).forEach(function(t) {
-      var c = document.createElement('div');
-      c.className = 'tc';
-      if (t.card) renderReadableCard(c, t.card, true);
-      e.appendChild(c);
-    });
+}
+/** P2-063-02: a vaza concluída, com as duas cartas, fica na mesa um instante antes de limpar. */
+function renderSpectatorTrick(d) {
+  var cards = Array.isArray(d.cards) ? d.cards : [];
+  _spectatorTrickShown = cards;
+  drawSpectatorCards(cards);
+  var wins = Array.isArray(d.roundWins) ? d.roundWins : null;
+  if (wins) ['p1', 'p2'].forEach(function(p) {
+    var e = document.getElementById('sp-wins-' + p);
+    if (e) e.textContent = wins.map(function(w) { return w === p ? '●' : (w === 'draw' ? '◐' : '○'); }).join(' ');
   });
+  if (_spectatorTrickTimer) clearTimeout(_spectatorTrickTimer);
+  _spectatorTrickTimer = setTimeout(() => {
+    _spectatorTrickTimer = null; _spectatorTrickShown = null; clearSpectatorTable();
+  }, SPECTATOR_TRICK_MS);
+}
+/** P2-063-06: o fim gravado da partida assistida (normal, W.O. ou abandono). Depois dele nada mais chega. */
+function renderSpectatorEnd(d) {
+  var names = d.names || {};
+  var set = function(id, text) { var e = document.getElementById(id); if (e) e.textContent = text; };
+  if (d.score) { set('sp-score-p1', d.score.p1); set('sp-score-p2', d.score.p2); }
+  var who = d.winnerName || names[d.winner] || 'Vencedor';
+  var how = d.isWalkover ? ' (W.O.)' : (d.left ? ' (o adversário saiu)' : '');
+  set('sp-phase', 'Partida encerrada');
+  set('sp-end-text', '🏆 ' + who + ' venceu' + how);
+  var end = document.getElementById('sp-end');
+  if (end) end.style.display = 'block';
+  if (_spectatorTrickTimer) { clearTimeout(_spectatorTrickTimer); _spectatorTrickTimer = null; }
+  // O servidor já tirou este socket da lista; a mesa acabou, então nada mais vale para ela.
+  sioSpectating = null;
+  _spectatorRequestSeq++;
 }
 
 // ── Live Rooms ──
@@ -9790,7 +9846,7 @@ function loadLiveRooms() {
       const seat = 'display:flex;flex-direction:column;align-items:center;gap:.2rem;min-width:0;flex:1';
       const dot = 'width:34px;height:34px;border-radius:50%;display:grid;place-items:center;background:rgba(200,168,75,.18);border:1px solid rgba(200,168,75,.35);font-size:1rem';
       const nm = 'color:rgba(255,255,255,.92);font-size:.7rem;font-weight:700;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
-      return `<button type="button" onclick="spectateRoom('${code}')" aria-label="Assistir ${escapeRoomText(r.hostName)} contra ${escapeRoomText(r.guestName)}" style="all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:.6rem .5rem;border-radius:11px;background:rgba(255,255,255,.045);margin-bottom:.45rem;border:1px solid rgba(255,255,255,.08)">
+      return `<button type="button" class="live-table" onclick="spectateRoom('${code}')" aria-label="Assistir ${escapeRoomText(r.hostName)} contra ${escapeRoomText(r.guestName)}" style="all:unset;box-sizing:border-box;display:block;width:100%;cursor:pointer;padding:.6rem .5rem;border-radius:11px;background:rgba(255,255,255,.045);margin-bottom:.45rem;border:1px solid rgba(255,255,255,.08)">
         <div style="display:flex;align-items:center;gap:.5rem">
           <div style="${seat}"><div style="${dot}">🤠</div><div style="${nm}">${escapeRoomText(r.hostName)}</div></div>
           <div style="text-align:center;color:#f5d77c;font-weight:900;font-family:Georgia,serif;font-size:.95rem">${Number(s1)} × ${Number(s2)}</div>
@@ -9804,20 +9860,59 @@ function loadLiveRooms() {
 
 function spectateRoom(code) {
   if (!sio || !sioConnected) return;
+  // Quem tem mesa própria não sai dela para espiar outra.
+  if (sioRoom) { toast('Termine a sua partida antes de assistir outra.', 'warn'); return; }
   // O servidor manda o primeiro spectator_state ANTES de responder ao pedido: a mesa pedida já
   // precisa valer para o portão quando ele chega (senão o estado da segunda mesa assistida cairia).
   const watchedBefore = sioSpectating;
-  sioSpectating = String(code).toUpperCase();
+  const requested = String(code).toUpperCase();
+  // P2-063-05: só a resposta do pedido mais recente desta navegação vale.
+  const seq = ++_spectatorRequestSeq;
+  sioSpectating = requested;
   resetSpectatorView();
-  sio.emit('spectate', { code }, (res) => {
-    if (!res || res.error) { sioSpectating = watchedBefore; toast((res && res.error) || 'Não foi possível assistir.', 'warn'); return; }
+  sio.emit('spectate', { code: requested }, (res) => {
+    const current = seq === _spectatorRequestSeq && sioSpectating === requested && !sioRoom;
+    if (!res || res.error) {
+      if (!current) return;
+      sioSpectating = watchedBefore;
+      toast((res && res.error) || 'Não foi possível assistir.', 'warn');
+      return;
+    }
+    if (!current) {
+      // A resposta chegou tarde (o jogador já saiu, sentou numa mesa ou pediu outra): desfaz a inscrição aceita.
+      if (sioSpectating !== requested) sio.emit('stop_spectate', { code: requested });
+      return;
+    }
+    // P2-063-03: a mesa assistida antes deixa de ser enviada a este socket.
+    if (watchedBefore && watchedBefore !== requested) sio.emit('stop_spectate', { code: watchedBefore });
     show('spectate-scr');
+  });
+}
+
+/**
+ * P2-063-04: depois de uma reconexão o socket é novo e não assiste nada no servidor. Sem mesa própria, refaz o
+ * pedido da mesa que estava na tela; se ela acabou ou não está nesta instância, avisa e volta ao lobby.
+ */
+function resumeSpectatingAfterReconnect() {
+  if (!sioSpectating || sioRoom || !sio || !sioConnected) return;
+  const requested = sioSpectating;
+  const seq = ++_spectatorRequestSeq;
+  sio.emit('spectate', { code: requested }, (res) => {
+    if (seq !== _spectatorRequestSeq || sioSpectating !== requested || sioRoom) {
+      if (res && !res.error && sioSpectating !== requested) sio.emit('stop_spectate', { code: requested });
+      return;
+    }
+    if (!res || res.error) {
+      toast('A partida que você assistia terminou ou não está mais disponível.', 'warn');
+      leaveSpectate();
+    }
   });
 }
 
 function leaveSpectate() {
   const code = sioSpectating;
   sioSpectating = null;
+  _spectatorRequestSeq++;
   resetSpectatorView();
   if (code && sio && sioConnected) sio.emit('stop_spectate', { code });
   if (typeof openOnlineLobby === 'function') openOnlineLobby(); else show('home');
@@ -11500,6 +11595,8 @@ function noteOnlineTableEntered() {
   if (typeof sioSpectating !== 'undefined' && sioSpectating) {
     const watched = sioSpectating;
     sioSpectating = null;
+    // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05).
+    if (typeof _spectatorRequestSeq === 'number') _spectatorRequestSeq++;
     if (typeof resetSpectatorView === 'function') resetSpectatorView();
     if (sio && sioConnected) sio.emit('stop_spectate', { code: watched });
   }
