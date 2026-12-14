@@ -1939,8 +1939,8 @@ function renderSideBtns(){
     // Flor: só aparece pra quem tem flor e enquanto não foi chamada
     if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
   }
-  // Correr na jogada entrega o que a mão já vale: 1, ou o último Truco aceito (Truco 2, Retruco 3, Vale Quatro 4),
-  // ou 2 enquanto a chance de Envido estiver aberta.
+  // Correr entrega o que a mão já vale: o último Truco aceito (1 sem Truco, 2 no Truco, 3 no Retruco, 4 no Vale Quatro),
+  // ou 2 enquanto a chance de Envido estiver aberta (antes da primeira carta). Vale o maior dos dois, sem somar.
   btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+machineFoldPoints()));
   sa.innerHTML=btns.join('');
 }

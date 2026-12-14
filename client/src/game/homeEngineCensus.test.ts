@@ -983,7 +983,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
-    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 19 }); // uma desestruturação e dezenove leituras (o correr da mão passou a usar machineFoldPoints, 2026-12-13)
+    expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 19 }); // uma desestruturação e dezenove leituras (o correr da mão usa machineFoldPoints)
     expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, PropertyAssignment: 2 }); // startGame e o preview; deal() não a lê mais
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).

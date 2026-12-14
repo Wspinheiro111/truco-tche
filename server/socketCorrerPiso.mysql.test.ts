@@ -119,6 +119,8 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
   const T: Step = ["p1", "call_truco"];
   const CASES: { name: string; steps: Step[]; folder: Role; winner: Role; pts: number }[] = [
     { name: "Truco pedido (chance de Envido aberta)", steps: [T], folder: "p2", winner: "p1", pts: 2 },
+    // Antes da primeira carta, quem não tem a vez (o mão ainda não jogou) corre por 2: a chance de Envido está aberta.
+    { name: "sem Truco, antes da primeira carta, fora da vez", steps: [], folder: "p2", winner: "p1", pts: 2 },
     { name: "Truco aceito", steps: [T, ["p2", "accept_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco pedido", steps: [T, ["p2", "raise_truco"]], folder: "p1", winner: "p2", pts: 2 },
     { name: "Retruco aceito", steps: [T, ["p2", "raise_truco"], ["p1", "accept_truco"]], folder: "p2", winner: "p1", pts: 3 },
@@ -140,6 +142,17 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
       expect((await storedScore(code)).score).toEqual(after.score);
     });
   }
+
+  // Depois da primeira carta (o mão jogou sem pedir Envido), a chance de Envido já passou: correr vale 1, não 2.
+  it("fold_hand depois da primeira carta, sem Truco, vale 1 (a chance de Envido passou)", async () => {
+    const { code, by } = await openMatch();
+    const card = by.p1.last().myHand[0];
+    const played = await by.p1.client.timeout(6000).emitWithAck("play_card", { cardId: card.id });
+    expect(played?.ok, `${played?.error ?? ""}`).toBe(true);
+    expect((await by.p2.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
+    const after = await storedScore(code);
+    expect(after.score).toEqual({ p1: 1, p2: 0 });
+  });
 
   // Tempo esgotado: a última ação do caso nasce com a vez quase vencida (o prazo real é de 30 s). O jogador da vez
   // é quem "corre" pelo tempo; o servidor usa o mesmo fold() do motor.
