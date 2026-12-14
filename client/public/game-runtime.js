@@ -1964,21 +1964,161 @@ function bindPlayableCard(el, playable, onPlay){
     onPlay();
   };
 }
+// Organizar a mão: só muda a ordem em que as TUAS cartas aparecem na tela (nunca a regra nem o que vai ao servidor).
+// Liga pelo botão "Organizar"; toque em duas cartas para trocar de lugar. Sai sozinho quando uma carta é jogada.
+// Uma organização para a mesa contra a máquina e outra para a mesa online (tamanhos de mão independentes).
+// A ordem é só visual (lista de ids); a mão do motor (TT_G.pHand) e a do servidor nunca são reordenadas, então a jogada
+// automática por tempo esgotado e as regras seguem como antes. `ref` identifica a mão/mesa/partida a que a ordem pertence.
+let HAND_ORG={on:false,sel:null,order:[],size:0,ref:null};
+let HAND_ORG_ON={on:false,sel:null,order:[],size:0,ref:null};
+// Ordem de exibição, sem efeito colateral: cartas na ordem escolhida (a original, se a ordem é de outra mão).
+function handOrgView(cards,org,ref){
+  if(org.ref!==ref)return cards.slice();
+  const pos=id=>{const i=org.order.indexOf(id);return i<0?1e9:i;};
+  return cards.map((c,i)=>({c,i})).sort((a,b)=>pos(a.c.id)-pos(b.c.id)||a.i-b.i).map(x=>x.c);
+}
+// Sincroniza a organização com a mão atual: outra mão, mesa ou partida (ref) zera modo, seleção e ordem, mesmo com o
+// mesmo número de cartas; carta jogada sai do modo e mantém a ordem; mão maior (mão nova) zera a ordem.
+function handOrgSorted(cards,org,ref){
+  const ids=cards.map(c=>c.id);
+  if(org.ref!==ref){org.ref=ref;org.on=false;org.sel=null;org.order=[];org.size=ids.length;}
+  else if(org.size!==ids.length){org.on=false;org.sel=null;if(ids.length>org.size)org.order=[];org.size=ids.length;}
+  const kept=org.order.filter(id=>ids.includes(id));
+  ids.forEach(id=>{if(!kept.includes(id))kept.push(id);});
+  org.order=kept;
+  return kept.map(id=>cards.find(c=>c.id===id));
+}
+function handOrgPickId(org,id){
+  if(org.sel===null||org.sel===id){org.sel=org.sel===id?null:id;return;}
+  const list=org.order.map(x=>({id:x}));
+  if(handOrgSwap(list,org.sel,id))org.order=list.map(c=>c.id);
+  org.sel=null;
+}
+// Teclado: o foco fica na mesma carta (pelo id) quando a mão é redesenhada.
+function handOrgFocusId(box){const a=document.activeElement;return a&&box&&box.contains(a)&&a.dataset?(a.dataset.cardId||null):null;}
+function handOrgRestoreFocus(box,id){
+  if(!id||!box)return;
+  const el=Array.from(box.children).find(e=>e.dataset&&e.dataset.cardId===id);
+  if(el&&typeof el.focus==='function')el.focus({preventScroll:true});
+}
+function handOrgSwap(list,idA,idB){
+  const a=list.findIndex(c=>c.id===idA),b=list.findIndex(c=>c.id===idB);
+  if(a<0||b<0)return false;
+  const t=list[a];list[a]=list[b];list[b]=t;
+  return true;
+}
+// Botão ao lado da dica da mão; criado uma vez por tela.
+function handOrgEnsureButton(hintId,onToggle,org){
+  const hint=document.getElementById(hintId);if(!hint)return null;
+  let btn=hint.parentNode.querySelector('.hand-org-btn');
+  if(!btn){
+    btn=document.createElement('button');btn.type='button';btn.className='hand-org-btn';
+    btn.onclick=onToggle;
+    hint.parentNode.appendChild(btn);
+  }
+  btn.textContent=org.on?'Pronto':'↔ Organizar';
+  btn.setAttribute('aria-pressed',org.on?'true':'false');
+  btn.setAttribute('aria-label',org.on?'Terminar de organizar as cartas':'Organizar as cartas da mão: trocar de lugar');
+  btn.hidden=false;
+  return btn;
+}
+// Enquanto as cartas estão sendo dadas, organizar espera (a tela da distribuição não é redesenhada).
+function handOrgOfflineToggle(){
+  if(fxDealLocked())return;
+  HAND_ORG.on=!HAND_ORG.on;HAND_ORG.sel=null;
+  renderHand();
+}
+function handOrgOfflinePick(card){
+  if(fxDealLocked())return;
+  handOrgPickId(HAND_ORG,card.id);
+  renderHand();
+}
+// Online: só a mão é redesenhada (nunca a partida inteira), a partir do último estado já mostrado; assim o relógio, o
+// placar e o resto da tela não são tocados, e a trava de jogada pendente (ONLINE_PLAY_LOCK) continua valendo.
+let ONLINE_HAND_CTX=null;
+let ONLINE_PLAY_LOCK=null;
+function handOrgOnlineRefresh(){
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+  if(ONLINE_HAND_CTX)renderOnlineMyHand(ONLINE_HAND_CTX.state,ONLINE_HAND_CTX.isMyTurn,ONLINE_HAND_CTX.serverState);
+}
+// Reconciliação da jogada pendente com o estado do servidor depois de uma reconexão: a conexão que levou o pedido
+// morreu e a resposta não chega mais. A trava não solta na queda; marca-se como perdida, e só o primeiro estado
+// que o servidor devolve a este cliente DEPOIS de reconectar (reconexão ou sincronização) decide: se a mão encolheu,
+// a jogada valeu; se continua igual, não valeu. Nos dois casos a tela passa a seguir o servidor. Nada é reenviado.
+// Encerramento DEFINITIVO da sessão ou da mesa (fim da partida, saída confirmada, troca de conta): nada da mesa
+// anterior fica para trás. Nunca é chamada numa queda temporária de conexão (aí a trava espera o servidor).
+function onlineHandClear(){
+  ONLINE_PLAY_LOCK=null;
+  ONLINE_HAND_CTX=null;
+  HAND_ORG_ON.on=false;HAND_ORG_ON.sel=null;HAND_ORG_ON.order=[];HAND_ORG_ON.size=0;HAND_ORG_ON.ref=null;
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+  const hint=document.getElementById('og-hhint');
+  if(hint)hint.textContent='';
+}
+function onlinePlayLockLost(){
+  if(ONLINE_PLAY_LOCK)ONLINE_PLAY_LOCK.lost=true;
+}
+function onlinePlayLockReconnected(){
+  if(ONLINE_PLAY_LOCK&&ONLINE_PLAY_LOCK.lost)ONLINE_PLAY_LOCK.resync=true;
+}
+function onlinePlayLockReconcile(data){
+  const lock=ONLINE_PLAY_LOCK;
+  if(!lock||!lock.lost||!lock.resync)return;
+  if(!data||!(data.reconnected||data.synchronized))return;
+  ONLINE_PLAY_LOCK=null;
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+}
+function handOrgOnlineToggle(){
+  if(fxDealLocked()||ONLINE_PLAY_LOCK)return;
+  HAND_ORG_ON.on=!HAND_ORG_ON.on;HAND_ORG_ON.sel=null;
+  handOrgOnlineRefresh();
+}
+function handOrgOnlinePick(card){
+  if(fxDealLocked()||ONLINE_PLAY_LOCK)return;
+  handOrgPickId(HAND_ORG_ON,card.id);
+  handOrgOnlineRefresh();
+}
+function handOrgMark(d,card,org){
+  d.classList.add('org');
+  if(org.sel===card.id)d.classList.add('org-sel');
+  d.setAttribute('aria-label',`${d.getAttribute('aria-label')} — organizando: ${org.sel===card.id?'escolhida, toque em outra para trocar':'toque para escolher'}`);
+}
 function renderHand(){
-  const hand=document.getElementById('p-hand');hand.innerHTML='';
+  const hand=document.getElementById('p-hand');
+  const focusId=handOrgFocusId(hand);
+  hand.innerHTML='';
   const can=TT_G.phase==='playing'&&TT_G.turn==='hu';
-  TT_G.pHand.forEach((card,idx)=>{
+  handOrgSorted(TT_G.pHand,HAND_ORG,TT_G.dealt);
+  const shown=handOrgView(TT_G.pHand,HAND_ORG,TT_G.dealt);
+  const org=HAND_ORG.on&&shown.length>1;
+  shown.forEach(card=>{
     const d=document.createElement('div');
-    d.className='hc'+(can?'':' dis')+(isMan(card.rank,card.suit)?' man':'');
+    d.dataset.cardId=card.id;
+    d.className='hc'+(can||org?'':' dis')+(isMan(card.rank,card.suit)?' man':'');
     const valTxt=CFG&&CFG.showVals?` · valor de truco: ${card.tv}`:'';
     d.title=`${card.rank} de ${card.suit}${valTxt}`;
     d.setAttribute('aria-label',`${card.rank} de ${card.suit}${isMan(card.rank,card.suit)?' (manilha)':''}${valTxt}`);
     renderReadableCard(d, card);
-    bindPlayableCard(d, can, ()=>humanPlay(idx));
+    if(org){handOrgMark(d,card,HAND_ORG);bindPlayableCard(d,true,()=>handOrgOfflinePick(card));}
+    // A jogada usa o índice REAL da carta na mão do motor, achado pelo id da carta mostrada.
+    else bindPlayableCard(d, can, ()=>humanPlay(TT_G.pHand.findIndex(c=>c.id===card.id)));
     hand.appendChild(d);
   });
+  handOrgRestoreFocus(hand,focusId);
   typeof fxDealApply==='function'&&fxDealApply('me');
-  document.getElementById('hhint').textContent=can?'Toque para jogar':'';
+  document.getElementById('hhint').textContent=org?(HAND_ORG.sel?'Toque em outra carta para trocar':can?'Sua vez: toque em Pronto para jogar':'Toque numa carta para escolher'):can?'Toque para jogar':'';
+  const ob=handOrgEnsureButton('hhint',handOrgOfflineToggle,HAND_ORG);
+  if(ob)ob.hidden=TT_G.pHand.length<2;
+}
+// Atalhos 1, 2 e 3: a carta na posição mostrada; parados enquanto o modo Organizar está ligado.
+function humanPlayShown(n){
+  if(TT_G.phase!=='playing'||TT_G.turn!=='hu')return;
+  if(HAND_ORG.on&&HAND_ORG.ref===TT_G.dealt&&TT_G.pHand.length>1)return;
+  const c=handOrgView(TT_G.pHand,HAND_ORG,TT_G.dealt)[n];
+  if(c)humanPlay(TT_G.pHand.findIndex(x=>x.id===c.id));
 }
 // Botão da barra de jogadas: nome em cima e o que vale embaixo.
 function sideBtn(cls,onclick,title,sub){
@@ -3043,9 +3183,9 @@ document.addEventListener('keydown',e=>{
   if(!scr||scr.id!=='game')return;
 
   switch(e.key){
-    case '1': if(TT_G.pHand[0]&&TT_G.phase==='playing'&&TT_G.turn==='hu')humanPlay(0);break;
-    case '2': if(TT_G.pHand[1]&&TT_G.phase==='playing'&&TT_G.turn==='hu')humanPlay(1);break;
-    case '3': if(TT_G.pHand[2]&&TT_G.phase==='playing'&&TT_G.turn==='hu')humanPlay(2);break;
+    case '1': humanPlayShown(0);break;
+    case '2': humanPlayShown(1);break;
+    case '3': humanPlayShown(2);break;
     case 't': case 'T': if(TT_G.phase==='playing'&&TT_G.turn==='hu')humanTruco();break;
     case 'e': case 'E':
       if(TT_G.phase==='playing'&&TT_G.turn==='hu')openEnvidoPick();break;
@@ -8263,6 +8403,7 @@ function resetSocketSession() {
   sioGameState = null;
   sioRoom = null;
   sioRole = null;
+  onlineHandClear();
   trackOnlineNavigation();
   onlineTableRequests.clear();
   expectedOnlineTables.clear();
@@ -8296,6 +8437,7 @@ function ensureSocket() {
     showConnectionBanner('hidden');
     // Authenticate before requesting a reconnection, so identity is verified server-side.
     _sioDoAuth(function() {
+      onlinePlayLockReconnected();
       tryRejoinGame();
       // P2-063-04: quem só assistia volta a receber a mesa (ou é avisado de que ela acabou).
       resumeSpectatingAfterReconnect();
@@ -8311,6 +8453,7 @@ function ensureSocket() {
   sio.on('disconnect', (reason) => {
     sioConnected = false;
     sioAuthenticated = false;
+    onlinePlayLockLost();
     // Os pedidos sem resposta morrem com a conexão: a resposta não chega mais (P3-23-20).
     onlineTableRequests.clear();
     markOnlineTrickGap();
@@ -8445,6 +8588,7 @@ function ensureSocket() {
         && data.teams[data.florCaller] !== data.team;
       if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
+    onlinePlayLockReconcile(data);
     renderOnlineGame(data);
   });
 
@@ -11129,6 +11273,82 @@ function setOnlineBtnLabel(button, title, sub) {
   button.setAttribute('aria-label', `${title}, ${sub}`);
 }
 
+// Identidade da mão online (o protocolo não tem número da mão): mesa, quem é o mão e a vira. O mão alterna a cada mão,
+// então duas mãos seguidas da mesma mesa nunca têm a mesma identidade; outra mesa ou partida também muda.
+function onlineHandRef(serverState) {
+  const s = serverState || {};
+  const vira = s.vira ? (s.vira.id || String(s.vira.rank) + String(s.vira.suit)) : '';
+  return [String(s.roomCode || ''), String(s.handMano || s.mano || ''), vira].join('|');
+}
+// A mão do jogador na mesa online. Também é chamada sozinha pelo botão Organizar, sem redesenhar a partida.
+function renderOnlineMyHand(state, isMyTurn, serverState) {
+  const handEl = document.getElementById('og-my-hand');
+  if (!handEl) return;
+  ONLINE_HAND_CTX = { state, isMyTurn, serverState };
+  const ref = onlineHandRef(serverState || state);
+  // Ordem na tela: a que o jogador escolheu em "Organizar" (só visual; o servidor continua recebendo o id da carta).
+  const shownHand = state.myHand ? handOrgSorted(state.myHand, HAND_ORG_ON, ref) : null;
+  // Jogada enviada e ainda sem resposta: as cartas ficam travadas, aconteça o que acontecer na tela, até a mão mudar
+  // (carta saiu), a mesa/mão mudar ou o servidor recusar.
+  if (ONLINE_PLAY_LOCK && (ONLINE_PLAY_LOCK.ref !== ref || !shownHand || shownHand.length !== ONLINE_PLAY_LOCK.size)) ONLINE_PLAY_LOCK = null;
+  const locked = !!ONLINE_PLAY_LOCK;
+  const orgOn = HAND_ORG_ON.on && !!shownHand && shownHand.length > 1;
+  // Preserve os alvos de toque quando o servidor repete a mesma mão e vez.
+  // A identidade da mão (ref) entra na chave: duas mãos com as mesmas cartas na mesma ordem não reaproveitam os toques da anterior.
+  const handKey = JSON.stringify([ref, isMyTurn, locked, orgOn, orgOn ? HAND_ORG_ON.sel : null, (shownHand || []).map(card => card.id)]);
+  const orgBtn = handOrgEnsureButton('og-hhint', handOrgOnlineToggle, HAND_ORG_ON);
+  if (orgBtn) {
+    orgBtn.hidden = !shownHand || shownHand.length < 2;
+    // Com a jogada esperando a resposta do servidor, organizar fica parado (decisão de produto).
+    orgBtn.disabled = locked;
+  }
+  const orgHint = document.getElementById('og-hhint');
+  if (orgHint) orgHint.textContent = orgOn ? (HAND_ORG_ON.sel ? 'Toque em outra carta para trocar' : isMyTurn ? 'Sua vez: toque em Pronto para jogar' : 'Toque numa carta para escolher') : '';
+  if (handEl.dataset.handKey === handKey) return;
+  const focusId = handOrgFocusId(handEl);
+  handEl.dataset.handKey = handKey;
+  handEl.innerHTML = '';
+  if (shownHand) {
+    shownHand.forEach(card => {
+      const d = document.createElement('div');
+      d.dataset.cardId = card.id;
+      const isManilha = typeof isMan === 'function' ? isMan(card.rank, card.suit) : false;
+      const playable = isMyTurn && !locked;
+      d.className = 'hc' + (playable || orgOn ? '' : ' dis') + (isManilha ? ' man' : '');
+      d.title = card.rank + ' de ' + card.suit;
+      d.setAttribute('aria-label', card.rank + ' de ' + card.suit + (isManilha ? ' (manilha)' : ''));
+      renderReadableCard(d, card);
+      if (orgOn) { handOrgMark(d, card, HAND_ORG_ON); bindPlayableCard(d, true, () => handOrgOnlinePick(card)); handEl.appendChild(d); return; }
+      bindPlayableCard(d, playable, () => {
+        if (ONLINE_PLAY_LOCK) return;
+        // Lock UI: disable all cards until server ACK (a trava vale também se a mão for redesenhada, organizada, etc.)
+        // Cada tentativa tem o próprio objeto de trava: uma resposta antiga só solta a trava que ela mesma criou.
+        const actionLock = { cardId: card.id, size: shownHand.length, ref, lost: false, resync: false };
+        ONLINE_PLAY_LOCK = actionLock;
+        const allCards = handEl.querySelectorAll('.hc');
+        allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
+        emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
+          // Resposta de uma tentativa que já não é a atual (mão nova, trava solta por outro caminho, sessão encerrada):
+          // sem aviso, sem sincronização e sem mexer na trava de agora. O estado do servidor já cuida do resto.
+          if (ONLINE_PLAY_LOCK !== actionLock) return;
+          if (res && res.error) {
+            toast(res.error, 'warn');
+            ONLINE_PLAY_LOCK = null;
+            // Re-render to restore clickability on error
+            delete handEl.dataset.handKey;
+            renderOnlineGame(sioGameState);
+            return;
+          }
+          // On success, server will emit new game_state which re-renders
+          syncOnlineStateNow();
+        });
+        handOrgOnlineRefresh(); // a trava já vale: cartas e botão Organizar desabilitados na hora
+      });
+      handEl.appendChild(d);
+    });
+  }
+  handOrgRestoreFocus(handEl, focusId);
+}
 function renderOnlineGame(state) {
   const serverState = state; // antes da adaptação das duplas (placar A/B virado em p1/p2): a identidade da mão usa este
   // Fim da mão com vencedor: as cartas de quem prova os pontos (uma vez por mão).
@@ -11252,40 +11472,7 @@ function renderOnlineGame(state) {
     manoLabel.style.display = iAmMao ? '' : 'none';
   }
   // ── My hand (using card images like AI game) ──
-  const handEl = document.getElementById('og-my-hand');
-  // Preserve os alvos de toque quando o servidor repete a mesma mão e vez.
-  const handKey = JSON.stringify([isMyTurn, (state.myHand || []).map(card => card.id)]);
-  if (handEl.dataset.handKey !== handKey) {
-    handEl.dataset.handKey = handKey;
-    handEl.innerHTML = '';
-    if (state.myHand) {
-      state.myHand.forEach(card => {
-        const d = document.createElement('div');
-        const isManilha = typeof isMan === 'function' ? isMan(card.rank, card.suit) : false;
-        d.className = 'hc' + (isMyTurn ? '' : ' dis') + (isManilha ? ' man' : '');
-        d.title = card.rank + ' de ' + card.suit;
-        d.setAttribute('aria-label', card.rank + ' de ' + card.suit + (isManilha ? ' (manilha)' : ''));
-        renderReadableCard(d, card);
-        bindPlayableCard(d, isMyTurn, () => {
-            // Lock UI: disable all cards until server ACK
-            const allCards = handEl.querySelectorAll('.hc');
-            allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
-            emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
-              if (res && res.error) {
-                toast(res.error, 'warn');
-                // Re-render to restore clickability on error
-                delete handEl.dataset.handKey;
-                renderOnlineGame(sioGameState);
-                return;
-              }
-              // On success, server will emit new game_state which re-renders
-              syncOnlineStateNow();
-            });
-        });
-        handEl.appendChild(d);
-      });
-    }
-  }
+  renderOnlineMyHand(state, isMyTurn, serverState);
   // ── Opponent hand (face down, using CARD_BACK like AI game) ──
   const oppHandEl = document.getElementById('og-opp-hand');
   oppHandEl.innerHTML = '';
@@ -12254,6 +12441,7 @@ function retireSocketForLeftTable() {
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
 function releaseOnlineTable() {
   sioGameActive = false;
+  onlineHandClear();
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);
   sioRoom = null;

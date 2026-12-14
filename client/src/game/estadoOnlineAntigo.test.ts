@@ -39,6 +39,7 @@ function world(initial: Record<string, unknown> | null) {
     syncOnlineTrickHistory: () => {},
     clearOnlineResolvedTrick: () => {},
     closeOnlineModal: () => {},
+    onlinePlayLockReconcile: () => {},
     renderOnlineGame: (data: Record<string, unknown>) => { rendered.push(data); },
   };
   vm.createContext(ctx);
