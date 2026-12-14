@@ -950,6 +950,11 @@ describe("correr contra a máquina e a chance de Envido (Will, 2026-12-13)", () 
     w.humanFold();
     expect(w.TT_G.score).toEqual({ hu: 4, ai: 5 });
   });
+  it("fora da vez, antes da primeira carta: a máquina (mão) ainda não jogou, e o Correr vale 2", () => {
+    const w = world({ ai: false, hu: false }, { turn: "ai" });
+    w.humanFold();
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 6 });
+  });
   it("Envido já resolvido: a chance passou, correr custa 1", () => {
     const w = world({ ai: false, hu: false }, { envRes: true, envChain: ["envido"] });
     expect(w.machineFoldPoints()).toBe(1);
