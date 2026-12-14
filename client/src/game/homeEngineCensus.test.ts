@@ -1601,6 +1601,7 @@ describe("o resto do cliente e o que ele serve ao navegador: portas que mexeriam
       "client/src/components/ui/sidebar.tsx": 1,
       "client/src/contexts/ThemeContext.tsx": 2,
       "client/src/game/cards.ts": 1,
+      "client/src/game/marcador.ts": 2, // marcador de pontos das cartas reais: guarda só o placar (truco_marcador_v1), não toca no jogo
       "client/src/game/homeLive.ts": 1, // o único `window.localStorage.getItem(key)` da Home: só lê
       "client/src/pwa/installPrompt.ts": 1, // só a chave truco_pwa_install_snooze_until (convite de instalar fechado)
     });

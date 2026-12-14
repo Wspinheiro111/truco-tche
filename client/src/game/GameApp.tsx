@@ -13,6 +13,7 @@ import "./game.css";
 import "./home.css";
 import { installHomeFocusOrder } from "./homeFocusOrder";
 import { installHomeLive } from "./homeLive";
+import { installMarcador } from "./marcador";
 import { bootLegacyRuntime } from "./legacyRuntime";
 
 const offlineGame = {
@@ -47,6 +48,7 @@ export default function GameApp() {
     mountLegacyScreens(hostRef.current);
     const stopHomeLive = installHomeLive(hostRef.current);
     const stopHomeFocusOrder = installHomeFocusOrder(hostRef.current);
+    const stopMarcador = installMarcador(hostRef.current);
     registerPwa();
     window.__trucoEnsureQrLibraries = ensureInPersonQrLibraries;
     prepareSocketIo()
@@ -56,6 +58,7 @@ export default function GameApp() {
     return () => {
       stopHomeLive();
       stopHomeFocusOrder();
+      stopMarcador();
       hostRef.current?.replaceChildren();
     };
   }, []);

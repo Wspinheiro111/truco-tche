@@ -2761,3 +2761,24 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   .deck-pile{animation:none}
   #game *,#online-game *,.modal *{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
+
+/* Marcador de pontos (cartas reais): tela cheia, botões grandes para o dedo. */
+#marcador-scr{--bg:#1a1208;--surf:#2a1c0e;--bdr:#4a3320;--bdr2:#6b4a2a;--txt:#f6ead2;--txt2:#d9c4a0;background:linear-gradient(180deg,#2a1a0c,#150d06);color:var(--txt)}
+#marcador-scr .page-hdr{background:var(--surf)}
+#marcador-scr .mc-top{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.5rem 1rem}
+#marcador-scr .mc-top label{font-size:.78rem;color:var(--txt2)}
+#marcador-scr .mc-top select{font:inherit;padding:.25rem .5rem;border-radius:8px;border:1.5px solid var(--bdr2);background:var(--surf);color:var(--txt)}
+#marcador-scr .mc-board{flex:1;display:grid;grid-template-columns:1fr 1fr;min-height:0}
+#marcador-scr .mc-side{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.6rem;padding:1rem .5rem;border-right:1px solid var(--bdr)}
+#marcador-scr .mc-side:last-child{border-right:0}
+#marcador-scr .mc-name{font-family:Georgia,serif;font-style:italic;font-size:1.5rem;font-weight:700;color:var(--gold-l)}
+#marcador-scr .mc-pts{font-size:clamp(5rem,28vw,9rem);font-weight:900;line-height:1;color:var(--txt);font-variant-numeric:tabular-nums}
+#marcador-scr .mc-tally{min-height:2rem;font-size:1.6rem;letter-spacing:.15em;color:var(--txt2);text-align:center;word-break:break-word}
+#marcador-scr .mc-btns{display:flex;gap:.8rem}
+#marcador-scr .mc-btn{width:4.2rem;height:4.2rem;border-radius:50%;border:2.5px solid var(--gold);background:var(--surf);color:var(--txt);font-size:2.2rem;line-height:1;cursor:pointer;font-family:inherit}
+#marcador-scr .mc-btn:disabled{opacity:.35;cursor:default}
+#marcador-scr .mc-btn:active:not(:disabled){transform:scale(.94)}
+#marcador-scr .mc-aviso{margin:0 1rem;padding:.6rem .8rem;border-radius:10px;border:1.5px solid var(--gold);background:var(--surf);color:var(--txt);text-align:center;font-weight:700}
+#marcador-scr .mc-foot{padding:1rem;display:flex;justify-content:center}
+#marcador-scr .mc-novo{padding:.8rem 2rem;border-radius:14px;border:2px solid var(--gold);background:var(--surf);color:var(--txt);font:inherit;font-size:1.1rem;cursor:pointer}
+#marcador-scr[data-vencedor="nos"] .mc-side:first-child .mc-pts,#marcador-scr[data-vencedor="eles"] .mc-side:last-child .mc-pts{color:var(--gold-l)}

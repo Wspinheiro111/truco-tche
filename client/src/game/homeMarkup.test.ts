@@ -71,6 +71,7 @@ const CLICKS = [
   "openInPersonTableScreen()",
   "openOnlineLobby()",
   "startTournament()",
+  "show('marcador-scr')",
   "openAISelection()",
   "show('tutorial-scr')",
   "show('rules-scr')",
