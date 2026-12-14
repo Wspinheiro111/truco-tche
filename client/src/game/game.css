@@ -2784,6 +2784,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 #marcador-scr .mc-btn:disabled{opacity:.35;cursor:default}
 #marcador-scr .mc-btn:active:not(:disabled){transform:scale(.94)}
 #marcador-scr .mc-aviso:empty{display:none}
+/* Região de anúncio para leitor de tela: sempre na árvore de acessibilidade (nunca display:none), só fora da vista. */
+#marcador-scr .mc-sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 #marcador-scr .mc-aviso{margin:0 1rem;padding:.6rem .8rem;border-radius:10px;border:1.5px solid var(--gold);background:var(--surf);color:var(--txt);text-align:center;font-weight:700}
 #marcador-scr .mc-foot{padding:1rem;display:flex;justify-content:center}
 #marcador-scr .mc-novo{padding:.8rem 2rem;border-radius:14px;border:2px solid var(--gold);background:var(--surf);color:var(--txt);font:inherit;font-size:1.1rem;cursor:pointer}
