@@ -9,6 +9,7 @@ O que prova (cada item imprime OK/FALHA; sai com código 1 se houver falha):
   R3) clique duplo rápido em duas cartas: só UMA jogada sai (trava de ACK), medido no emit real do navegador.
   R4) mão nova (p2 passa a ser o mão): o modo Organizar e a ordem NÃO sobrevivem à mão nova.
   R5) a rede cai e volta no meio da mão (offline/online do contexto): a ordem escolhida é preservada na mesma mão.
+  R9) sair da mesa (definitivo) limpa trava, contexto, organização e chave de renderização.
   R8) jogada pendente + queda de rede: a trava só solta pelo estado do servidor, sem reenvio; depois joga normal.
   R6) recarregar a página volta à ordem do servidor (a ordem só existe na tela; não é gravada).
   R7) sem erros de página nos dois navegadores.
@@ -205,6 +206,102 @@ def main():
                              timeout=30000)
         p2.wait_for_timeout(1000)
         check("R6: depois de recarregar, a tela volta à ordem do servidor", ids(p2) == srv(p2), [ids(p2), srv(p2)])
+
+        # R10 (P3-067-R3-03): o servidor PROCESSA a jogada, mas a resposta e o estado se perdem (ACK perdido de verdade),
+        # a conexão cai e volta. O cliente reconcilia pelo estado do servidor: nada reenviado, a carta entra uma vez só.
+        def my_turn_with(n):
+            for _ in range(12):
+                st = pr64.state(p2)
+                if st["turn"] == "p2" and len(srv(p2)) == n and st["phase"] == "playing":
+                    return True
+                if st["turn"] == "p1" and pr64.state(p1)["phase"] == "playing":
+                    try:
+                        p1.locator("#og-my-hand .hc:not(.dis)").first.click(timeout=3000)
+                    except Exception:
+                        pass
+                p1.wait_for_timeout(900)
+            return False
+        check("R10: chegou a vez do p2 com 2 cartas na mão", my_turn_with(2), pr64.state(p2))
+        p2.wait_for_timeout(1500)
+        victim = ids(p2)[0]
+        p2.evaluate("""() => { window.__sends = []; const o = window.emitOnlineGameplayAction; window.__origEmit3 = o;
+          window.emitOnlineGameplayAction = function (name, payload, cb) {
+            if (name === 'play_card') { window.__sends.push(payload.cardId); sio.onevent = () => {}; sio.onack = () => {}; }
+            return o.apply(this, arguments); }; }""")
+        p2.locator(f'#og-my-hand .hc[data-card-id="{victim}"]').click()
+        p1.wait_for_function("(c) => JSON.stringify(window.sioGameState?.table || []).includes(c) || (window.sioGameState?.myHand || []).length !== 2"
+                             " || JSON.stringify(window.sioGameState?.lastTrick || {}).includes(c)", arg=victim, timeout=15000)
+        p2.wait_for_timeout(1000)
+        check("R10a: o servidor processou a jogada (o p1 viu a carta), mas o p2 nunca recebeu resposta: mão local ainda com 2 e trava ativa",
+              len(srv(p2)) == 2 and p2.evaluate("() => !!ONLINE_PLAY_LOCK") is True, [srv(p2), p2.evaluate("() => !!ONLINE_PLAY_LOCK")])
+        p2.evaluate("() => sio.io.engine.close()")
+        p2.wait_for_function("() => sioConnected === false", timeout=10000)
+        p2.evaluate("() => { delete sio.onevent; delete sio.onack; window.emitOnlineGameplayAction = window.__origEmit3; }")
+        p2.wait_for_function("(c) => (window.sioGameState?.myHand || []).length === 1 && !(window.sioGameState.myHand || []).some(x => x.id === c)",
+                             arg=victim, timeout=30000)
+        p2.wait_for_timeout(1500)
+        check("R10b: depois de reconectar, o estado do servidor mostra a carta jogada (mão com 1) e a trava saiu",
+              p2.evaluate("() => !ONLINE_PLAY_LOCK") is True and victim not in srv(p2), [srv(p2), p2.evaluate("() => !!ONLINE_PLAY_LOCK")])
+        check("R10b: nada foi reenviado (um único play_card saiu do navegador)", p2.evaluate("() => window.__sends.length") == 1,
+              p2.evaluate("() => window.__sends"))
+        tbl = p1.evaluate("() => JSON.stringify([window.sioGameState?.table, window.sioGameState?.lastTrick, window.sioGameState?.roundWins])")
+        check("R10b: a carta jogada não voltou à mão do p2 e o servidor segue com a mão do p1", victim not in srv(p2) and srv(p1) != [], tbl[:200])
+
+        # R11: tentar jogar durante a queda/autenticação. O Socket.IO guarda o envio e entrega ao reconectar; o que
+        # importa é o resultado: no máximo UMA carta jogada, tela sem travar, sem erro de página.
+        check("R11: vez do p2 de novo (1 carta)", my_turn_with(1), pr64.state(p2))
+        p2.wait_for_timeout(1500)
+        last = ids(p2)[0]
+        p2.context.set_offline(True)
+        p2.evaluate("() => sio.io.engine.close()")
+        p2.wait_for_function("() => sioConnected === false", timeout=10000)
+        p2.evaluate("() => { window.__sends2 = []; const o = window.emitOnlineGameplayAction; window.emitOnlineGameplayAction = function (n, p, cb) {"
+                    " window.__sends2.push(n + ':' + (p && p.cardId)); return o.apply(this, arguments); }; }")
+        p2.locator(f'#og-my-hand .hc[data-card-id="{last}"]').click()
+        p2.wait_for_timeout(800)
+        p2.context.set_offline(False)
+        p2.wait_for_function("() => sioConnected === true && sioAuthenticated === true", timeout=40000)
+        p2.wait_for_timeout(3000)
+        sends2 = p2.evaluate("() => window.__sends2")
+        lock = p2.evaluate("() => !!ONLINE_PLAY_LOCK")
+        hand = srv(p2)
+        played_once = (last not in hand)
+        print("INFO R11:", {"sends": sends2, "trava": lock, "mao": hand, "carta": last}, flush=True)
+        check("R11: depois de reconectar, a tela não ficou travada (trava solta ou jogada aceita uma vez)",
+              (not lock) or played_once, {"sends": sends2, "lock": lock, "hand": hand})
+        check("R11: no máximo uma jogada saiu do navegador durante a queda", len(sends2) <= 1, sends2)
+
+        # Mão nova para o R9: o p1 corre (ou joga) até começar outra mão, com 3 cartas.
+        ref0 = p2.evaluate("() => onlineHandRef(sioGameState)")
+        for _ in range(14):
+            if p2.evaluate("(r) => onlineHandRef(sioGameState) !== r && sioGameState.phase === 'playing' && (sioGameState.myHand || []).length === 3", ref0):
+                break
+            st = pr64.state(p1)
+            try:
+                if st["turn"] == "p1" and p1.locator("#og-actions button", has_text="Correr").count():
+                    p1.locator("#og-actions button", has_text="Correr").first.click(timeout=3000)
+                elif st["turn"] == "p1":
+                    p1.locator("#og-my-hand .hc:not(.dis)").first.click(timeout=3000)
+                elif st["turn"] == "p2":
+                    p2.locator("#og-my-hand .hc:not(.dis)").first.click(timeout=3000)
+            except Exception:
+                pass
+            p1.wait_for_timeout(1000)
+        p2.wait_for_function("() => (sioGameState.myHand || []).length === 3 && !fxDealLocked()", timeout=30000)
+
+        # R9 (P3-067-R3-02): saída definitiva da mesa limpa a mão online; recarregar/queda não limpava nada além da tela.
+        p2.wait_for_function("() => !fxDealLocked()", timeout=15000)
+        toggle(p2)
+        pick(p2, ids(p2)[0]); pick(p2, ids(p2)[1])
+        before = p2.evaluate("() => ({on: HAND_ORG_ON.on, ctx: !!ONLINE_HAND_CTX, order: HAND_ORG_ON.order.length})")
+        check("R9: antes de sair, a organização e o contexto da mão existem", before["on"] and before["ctx"] and before["order"] > 0, before)
+        p2.evaluate("() => confirmLeaveOnlineMatch()")
+        p2.locator("#m-leave-online .mb-no").click()
+        p2.wait_for_function("() => !sioGameActive", timeout=20000)
+        after = p2.evaluate("() => ({lock: !!ONLINE_PLAY_LOCK, ctx: !!ONLINE_HAND_CTX, on: HAND_ORG_ON.on, order: HAND_ORG_ON.order.length,"
+                            " key: document.getElementById('og-my-hand').dataset.handKey || null})")
+        check("R9: depois de sair da mesa, trava, contexto, organização e chave de renderização foram limpos",
+              not after["lock"] and not after["ctx"] and after["on"] is False and after["order"] == 0 and after["key"] is None, after)
 
         check("R7: sem erros de página nos dois navegadores", not errors, errors)
         browser.close()

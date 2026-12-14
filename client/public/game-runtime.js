@@ -2020,6 +2020,17 @@ function handOrgOnlineRefresh(){
 // morreu e a resposta não chega mais. A trava não solta na queda; marca-se como perdida, e só o primeiro estado
 // que o servidor devolve a este cliente DEPOIS de reconectar (reconexão ou sincronização) decide: se a mão encolheu,
 // a jogada valeu; se continua igual, não valeu. Nos dois casos a tela passa a seguir o servidor. Nada é reenviado.
+// Encerramento DEFINITIVO da sessão ou da mesa (fim da partida, saída confirmada, troca de conta): nada da mesa
+// anterior fica para trás. Nunca é chamada numa queda temporária de conexão (aí a trava espera o servidor).
+function onlineHandClear(){
+  ONLINE_PLAY_LOCK=null;
+  ONLINE_HAND_CTX=null;
+  HAND_ORG_ON.on=false;HAND_ORG_ON.sel=null;HAND_ORG_ON.order=[];HAND_ORG_ON.size=0;HAND_ORG_ON.ref=null;
+  const handEl=document.getElementById('og-my-hand');
+  if(handEl)delete handEl.dataset.handKey;
+  const hint=document.getElementById('og-hhint');
+  if(hint)hint.textContent='';
+}
 function onlinePlayLockLost(){
   if(ONLINE_PLAY_LOCK)ONLINE_PLAY_LOCK.lost=true;
 }
@@ -7885,6 +7896,7 @@ function resetSocketSession() {
   sioGameState = null;
   sioRoom = null;
   sioRole = null;
+  onlineHandClear();
   trackOnlineNavigation();
   onlineTableRequests.clear();
   expectedOnlineTables.clear();
@@ -10809,10 +10821,11 @@ function renderOnlineMyHand(state, isMyTurn, serverState) {
         const allCards = handEl.querySelectorAll('.hc');
         allCards.forEach(c => { c.classList.add('dis'); bindPlayableCard(c, false); });
         emitOnlineGameplayAction('play_card', { cardId: card.id }, (res) => {
+          // Resposta de uma tentativa que já não é a atual (mão nova, trava solta por outro caminho, sessão encerrada):
+          // sem aviso, sem sincronização e sem mexer na trava de agora. O estado do servidor já cuida do resto.
+          if (ONLINE_PLAY_LOCK !== actionLock) return;
           if (res && res.error) {
             toast(res.error, 'warn');
-            // Resposta atrasada de uma jogada antiga não solta a trava de outra.
-            if (ONLINE_PLAY_LOCK !== actionLock) return; // resposta de uma tentativa antiga: não mexe na trava atual
             ONLINE_PLAY_LOCK = null;
             // Re-render to restore clickability on error
             delete handEl.dataset.handKey;
@@ -11921,6 +11934,7 @@ function retireSocketForLeftTable() {
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
 function releaseOnlineTable() {
   sioGameActive = false;
+  onlineHandClear();
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);
   sioRoom = null;

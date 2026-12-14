@@ -209,12 +209,64 @@ def r3_checks(pg):
 
 
 
+def r4_checks(pg):
+    # Rodada 4: P3-067-R3-01 (efeitos de resposta antiga) e P3-067-R3-02 (limpeza no encerramento definitivo).
+    # Também roda sozinho (NEG_ONLY=1) para o controle negativo isolado.
+    # ---- R3-01: ACK antigo não produz aviso nem sincronização; o da jogada atual sim.
+    render(pg, ids=HAND, mano="p1", vira="2-Ouros", room="Q1", v=20)
+    n0 = pg.evaluate("window.__emits.length")
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)          # jogada na mão A (cbs[n0])
+    render(pg, ids=HAND, mano="p2", vira="6-Ouros", room="Q1", v=21)                 # mão nova: a trava da A sai
+    t0, s0 = pg.evaluate("window.__toasts.length"), pg.evaluate("window.__syncs")
+    pg.evaluate("(i)=>window.__cbs[i]&&window.__cbs[i]({error:'erro velho da mão anterior'})", n0); pg.wait_for_timeout(200)
+    check("R4a erro de ACK antigo não mostra aviso na partida atual", pg.evaluate("window.__toasts.length") == t0, pg.evaluate("window.__toasts"))
+    pg.evaluate("(i)=>window.__cbs[i]&&window.__cbs[i]({ok:true})", n0); pg.wait_for_timeout(200)
+    check("R4b sucesso de ACK antigo não dispara sincronização", pg.evaluate("window.__syncs") == s0, [s0, pg.evaluate("window.__syncs")])
+    pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)          # jogada atual (cbs[n0+1])
+    check("R4c a jogada atual foi enviada e trava as cartas", pg.evaluate("window.__emits.length") == n0 + 2 and all(online_dis(pg)), online_dis(pg))
+    pg.evaluate("(i)=>window.__cbs[i]({ok:true})", n0 + 1); pg.wait_for_timeout(200)
+    check("R4d sucesso do ACK atual sincroniza com o servidor", pg.evaluate("window.__syncs") == s0 + 1, [s0, pg.evaluate("window.__syncs")])
+    pg.evaluate("(i)=>window.__cbs[i]({error:'recusada agora'})", n0 + 1); pg.wait_for_timeout(250)
+    check("R4e erro do ACK atual mostra o aviso e solta a própria trava",
+          pg.evaluate("window.__toasts.length") == t0 + 1 and not any(online_dis(pg)), [pg.evaluate("window.__toasts"), online_dis(pg)])
+
+    # ---- R3-02: queda temporária NÃO limpa; encerramento definitivo (sair da mesa / trocar de conta) limpa tudo.
+    def prepare(tag):
+        render(pg, ids=HAND, mano="p1", vira=tag, room="Q2", v=30)
+        if pg.evaluate("HAND_ORG_ON.on") is False:
+            pg.locator("#online-game .hand-org-btn").click(); pg.wait_for_timeout(150)
+        pg.locator("#og-my-hand .hc").nth(0).click(); pg.locator("#og-my-hand .hc").nth(2).click(); pg.wait_for_timeout(150)
+        pg.locator("#online-game .hand-org-btn").click(); pg.wait_for_timeout(150)   # Pronto
+        pg.locator("#og-my-hand .hc").nth(0).click(); pg.wait_for_timeout(150)       # joga: trava ativa
+    def estado():
+        return pg.evaluate("""()=>({lock:!!ONLINE_PLAY_LOCK, ctx:!!ONLINE_HAND_CTX, on:HAND_ORG_ON.on, order:HAND_ORG_ON.order.length,
+          key:document.getElementById('og-my-hand').dataset.handKey||null})""")
+    prepare("3-Ouros")
+    antes = estado()
+    check("R4f pré-condição: trava, contexto e chave de renderização existem", antes["lock"] and antes["ctx"] and antes["key"], antes)
+    pg.evaluate("onlinePlayLockLost()"); pg.evaluate("onlinePlayLockReconnected()")
+    pos = estado()
+    check("R4g queda temporária de conexão NÃO limpa trava, contexto nem chave", pos["lock"] and pos["ctx"] and pos["key"], pos)
+    pg.evaluate("releaseOnlineTable()")
+    fim = estado()
+    check("R4h sair da mesa (releaseOnlineTable) limpa trava, contexto, organização e chave",
+          not fim["lock"] and not fim["ctx"] and fim["on"] is False and fim["order"] == 0 and fim["key"] is None, fim)
+    prepare("4-Ouros")
+    pg.evaluate("resetSocketSession()")
+    fim = estado()
+    check("R4i trocar de conta / encerrar a sessão (resetSocketSession) limpa tudo",
+          not fim["lock"] and not fim["ctx"] and fim["on"] is False and fim["order"] == 0 and fim["key"] is None, fim)
+    render(pg, ids=HAND, mano="p1", vira="5-Ouros", room="Q3", v=1)
+    check("R4j partida nova depois do encerramento: mão na ordem do servidor, cartas jogáveis",
+          online_shown(pg) == HAND and not any(online_dis(pg)), [online_shown(pg), online_dis(pg)])
+
+
 def run_online(browser):
     pg = open_page(browser)
     pg.evaluate("showOnlineLayoutPreview()"); pg.wait_for_timeout(600)
     pg.evaluate("""()=>{window.__emits=[];window.__cbs=[];
       window.emitOnlineGameplayAction=(a,p,cb)=>{window.__emits.push({a,p});window.__cbs.push(cb);};
-      window.syncOnlineStateNow=()=>{};}""")
+      window.__syncs=0;window.syncOnlineStateNow=()=>{window.__syncs++;};window.__toasts=[];const ot=window.toast;window.toast=(m,t)=>{window.__toasts.push(m);};}""")
     render(pg, ids=HAND)
     ob = pg.locator("#online-game .hand-org-btn")
     ob.click(); pg.wait_for_timeout(200)
@@ -286,6 +338,8 @@ def run_online(browser):
     render(pg, ids=HAND, mano="p1", vira="9-Bastos", room="R2", v=1)
     check("O5 outra mesa (roomCode) zera tudo", online_shown(pg) == HAND and pg.evaluate("HAND_ORG_ON.on") is False, online_shown(pg))
 
+    r4_checks(pg)
+
     # O7
     pg.evaluate("window.__oldLocked=fxDealLocked; window.fxDealLocked=()=>true;")
     pg.locator("#online-game .hand-org-btn").dispatch_event("click"); pg.wait_for_timeout(200)
@@ -301,10 +355,11 @@ with sync_playwright() as p:
         pg.evaluate("showOnlineLayoutPreview()"); pg.wait_for_timeout(600)
         pg.evaluate("""()=>{window.__emits=[];window.__cbs=[];
           window.emitOnlineGameplayAction=(a,p,cb)=>{window.__emits.push({a,p});window.__cbs.push(cb);};
-          window.syncOnlineStateNow=()=>{};}""")
+          window.__syncs=0;window.syncOnlineStateNow=()=>{window.__syncs++;};window.__toasts=[];const ot=window.toast;window.toast=(m,t)=>{window.__toasts.push(m);};}""")
         render(pg, ids=HAND)
         pg.evaluate("window.__emits.push({}); window.__emits.push({}); window.__cbs.push(null); window.__cbs.push(null)")
         r3_checks(pg)
+        r4_checks(pg)
     else:
         run_offline(b)
         run_online(b)
