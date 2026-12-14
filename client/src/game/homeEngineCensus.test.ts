@@ -868,6 +868,8 @@ describe("última partida", () => {
         // inteiro da função é conferido no teste dos temporizadores).
         ["const G=TT_G,hand=G.handNo,gen=G._gen;", 1],
         ["if(TT_G!==G||", 1],
+        // O salvamento grava o jogo inteiro como valor de {G, ts} em truco_save; a retomada lê de volta (checkSavedGame).
+        ["JSON.stringify({G:TT_G,ts:Date.now()})", 1],
       ];
       let rest = game;
       for (const [needle, times] of known) {
@@ -878,9 +880,9 @@ describe("última partida", () => {
 
       // Só estes três Object.assign mexem no jogo de uma vez: a nova mão (um objeto escrito ali, sem `score`), o
       // jogo salvo (`savedG`) e o estado de quem assiste (`data.state`). Os dois últimos dependem de dados de fora do
-      // jogo: o salvamento hoje não grava nada (a função usa um nome que não existe e o erro é engolido), e quem
-      // assiste não joga. Se algum dia o jogo passar a restaurar partida, o placar restaurado teria de passar pela
-      // mesma regra: este teste quebra de propósito para alguém olhar.
+      // jogo: a partida salva no aparelho (truco_save, que o próprio jogo grava com {G:TT_G}) e quem assiste, que não
+      // joga. Restaurar a partida salva é o que esta passagem deixa entrar: o placar que volta vem do que o próprio
+      // aparelho guardou, não da regra do Home. Quem mexer nessa passagem precisa rever essa decisão.
       const assigned = rightSides(game, /Object\.assign\(TT_G,/g);
       expect(assigned.filter(text => !text.startsWith("{"))).toEqual(["data.state", "savedG"]);
       const deal = assigned.filter(text => text.startsWith("{"));
@@ -981,6 +983,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(bare).toEqual({
       BinaryExpression: 6, // `TT_G = {...}` na abertura, três `TT_G && ...`, `TT_G !== prevGame` e (PR #23) `TT_G !== G` em guardedTimeout
       PrefixUnaryExpression: 2, // `!TT_G`
+      PropertyAssignment: 1, // `{G: TT_G, ts}` do salvamento: o jogo inteiro vai para truco_save
       VariableDeclaration: 3, // `let TT_G = {}`, `const prevGame = TT_G` e (PR #23) `const G = TT_G` em guardedTimeout
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
@@ -1205,17 +1208,18 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
   });
 
   it("a partida salva e o estado de quem assiste continuam fora da conta do placar", () => {
-    // Hoje o salvamento grava um `G` que ninguém declara (o erro é engolido), então "truco_save" nunca existe e
-    // `Object.assign(TT_G, savedG)` nunca devolve placar nenhum. Se o salvamento passar a funcionar, o placar
-    // restaurado entraria sem passar pela regra: este teste quebra de propósito para alguém olhar.
+    // O salvamento grava o estado de verdade (TT_G, no formato {G, ts} que checkSavedGame lê). Antes, ele lia um `G`
+    // que ninguém declarava: o erro era engolido e "truco_save" nunca existia. Agora a partida salva é retomada ao
+    // recarregar, e o placar restaurado volta por Object.assign(TT_G, savedG), sem passar pela regra do Home. Este teste
+    // quebra de propósito para alguém olhar essa passagem (decisão do Will no PR do salvamento).
     expect(functionBody(game, "saveGameState")).toBe(
-      "function saveGameState(){if(TT_G.phase==='game_over'||!TT_G.char)return;try{localStorage.setItem('truco_save',JSON.stringify({G,ts:Date.now()}));}catch(e){}}",
+      "function saveGameState(){if(TT_G.phase==='game_over'||!TT_G.char)return;try{localStorage.setItem('truco_save',JSON.stringify({G:TT_G,ts:Date.now()}));}catch(e){}}",
     );
     const savedContexts = contextsOf(engine, ["G", "savedG"]);
-    // a leitura em `{G:savedG}`, o `{G,ts}` do salvamento e `{...G}` num autoteste de administrador; e (PR #23) o apelido local de
+    // a leitura em `{G:savedG}`, o `{G:TT_G,ts}` do salvamento (aqui `G` é só a chave) e `{...G}` num autoteste de administrador; e (PR #23) o apelido local de
     // guardedTimeout: a declaração `const G = TT_G`, `TT_G !== G` e as duas leituras `G.handNo` e `G._gen`. Esta conta junta todo `G`
-    // do arquivo; quem resolve pelo escopo é a lista de nomes sem declaração, que continua com o `G` solto em saveGameState e simHand.
-    expect(savedContexts.G).toEqual({ ".prop": 2, BindingElement: 1, BinaryExpression: 1, ShorthandPropertyAssignment: 1, SpreadAssignment: 1, VariableDeclaration: 1 });
+    // do arquivo; quem resolve pelo escopo é a lista de nomes sem declaração, que continua com o `G` solto só em simHand.
+    expect(savedContexts.G).toEqual({ ".prop": 2, BindingElement: 1, BinaryExpression: 1, PropertyAssignment: 1, SpreadAssignment: 1, VariableDeclaration: 1 });
     expect(savedContexts.savedG).toEqual({ ".prop": 3, BindingElement: 1, VariableDeclaration: 1, "argumento de Object.assign": 1 }); // `{G: savedG}` e o `Object.assign`, mais um `savedG` do mesmo autoteste
     // O estado de quem assiste entra como chegou: `data.state` aparece uma só vez, direto no `Object.assign`.
     const dataState: ts.Node[] = [];
@@ -1436,11 +1440,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(free.get("location")).toEqual(["initLocalAuth", "openPublicTournamentFromUrl"]);
     expect(free.get("loadRulesTestReport")).toEqual(["checkAdminAccess"]);
     expect(game.match(/window\.loadRulesTestReport=loadRulesTestReport;/g)).toHaveLength(2);
-    // Onde o `G` solto é lido: o salvamento da partida (`{G,ts:...}`) e o autoteste de administrador (`{...G}`, em simHand, dentro de
+    // Onde o `G` solto é lido: o autoteste de administrador (`{...G}`, em simHand, dentro de
     // runTests). Um `G` declarado dentro de outra função (um apelido local, por exemplo) não entra aqui nem tira estes dois daqui.
-    expect(free.get("G")).toEqual(["saveGameState", "simHand"]);
+    expect(free.get("G")).toEqual(["simHand"]);
     // `Symbol` entra na lista de globais da linguagem porque o PR #23 dá a cada mão uma geração (`_gen: Symbol('mao')` em deal e
-    // `Symbol('restaurada')` na partida salva). O `G` solto continua listado, nos mesmos dois lugares: o `const G` de guardedTimeout
+    // `Symbol('restaurada')` na partida salva). O `G` solto continua listado, só em simHand: o `const G` de guardedTimeout
     // é local e não o esconde (era o defeito da conta achatada, P3-20-07).
     // Rodada 3 do #23 (P2-23-06): `markAction` renova a geração a cada decisão aceita dentro da mão (`Symbol(kind)`).
     expect(free.get("Symbol")).toEqual(["checkSavedGame", "deal", "markAction"]);

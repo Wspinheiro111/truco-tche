@@ -3095,9 +3095,11 @@ function loadLocalHistory(){try{const h=JSON.parse(localStorage.getItem('truco_h
 //  GAME SAVE / RESTORE
 // ══════════════════════════════════════════════════════════════
 let _gameStart=0;
+// O estado da partida é TT_G. Até a versão anterior o salvamento lia um `G` que ninguém declarava: o ReferenceError
+// era engolido e 'truco_save' nunca era gravado (PR de salvamento, P2). checkSavedGame lê o mesmo formato {G, ts}.
 function saveGameState(){
   if(TT_G.phase==='game_over'||!TT_G.char)return;
-  try{localStorage.setItem('truco_save',JSON.stringify({G,ts:Date.now()}));}catch(e){}
+  try{localStorage.setItem('truco_save',JSON.stringify({G:TT_G,ts:Date.now()}));}catch(e){}
 }
 function clearGameSave(){try{localStorage.removeItem('truco_save');}catch(e){}}
 function checkSavedGame(){
