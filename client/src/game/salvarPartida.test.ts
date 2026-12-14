@@ -348,24 +348,74 @@ describe("falhas do aparelho ao ler e apagar não são silenciosas (P3-062-R2-01
     expect(b.perguntas).toBe(0);
   });
 
-  it("nem apagar nem invalidar: a página para de gravar e registra o erro (não sobra gravação que volte atrás)", async () => {
+  // P2-062-R3-01: com a gravação válida que não pode ser invalidada, a decisão é bloqueada ANTES de qualquer efeito.
+  // A partida para sem contar a jogada; a gravação continua sendo a do momento antes da decisão, e retoma dali.
+  it("nem apagar nem invalidar: a jogada não acontece, a partida para e a gravação de antes continua retomável", async () => {
     const s = loja(); logar(s, 7);
     const a = pagina(s);
     await comecar(a);
     const velha = s.data[chave(7)];
+    const antes = essencia(G(a));
     s.falhaApagar = true; s.falhaGravar = true;
     a.run("humanPlay(0)");
-    a.advance(0);
-    expect(a.run("CPU_SAVE_BROKEN")).toBe(true);
+    // Nada da jogada aconteceu: a carta segue na mão, a mesa vazia, nenhum ponto, nenhuma estatística.
+    expect(ids(G(a).pHand)).toEqual(antes.pHand);
+    expect(G(a).table).toEqual([]);
+    expect(a.stats).toEqual([]);
+    expect(par(G(a).score)).toEqual(antes.score);
+    expect(G(a)._ended).toBe(true);
+    expect(a.toasts).toContain(a.run("CPU_SAVE_MSG_DEVICE"));
+    expect(a.shown).toContain("home");
     expect(a.erros.flat().join(" ")).toMatch(/não deixou apagar/);
-    expect(s.data[chave(7)]).toBe(velha); // a velha ficou: esta aba segura a trava, nenhuma outra a retoma agora
-    expect(await a.run("checkSavedGame()")).toBe(false);
-    // O aparelho volta a deixar: a próxima decisão (a jogada da máquina) tira a velha, e esta página segue sem gravar.
+    expect(s.data[chave(7)]).toBe(velha);
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0); // a trava foi solta na hora
+    // O relógio anda: a máquina não joga, nada termina, nada é gravado nem enviado.
+    a.advance(20000);
+    expect(G(a).table).toEqual([]);
+    expect(a.salvos).toEqual([]);
+    expect(a.servidor).toEqual([]);
+    expect(a.run("stepPending()")).toBe(true);
+    expect(s.data[chave(7)]).toBe(velha);
+    // A página fecha logo em seguida; o aparelho volta a deixar gravar e apagar; a retomada devolve o estado de antes.
     s.falhaApagar = false; s.falhaGravar = false;
-    a.advance(5000);
-    expect(s.data[chave(7)]).toBeUndefined();
-    expect(a.run("saveGameState()")).toBe(false);
-    expect(s.data[chave(7)]).toBeUndefined();
+    const { b, retomou } = await recarregar(s, a);
+    expect(retomou).toBe(true);
+    expect(essencia(G(b))).toEqual({ ...antes });
+    expect(b.stats).toEqual([]);
+    // E segue a partir dali, uma vez só: a jogada conta uma vez.
+    b.run("humanPlay(0)");
+    b.advance(0);
+    expect(G(b).table.filter((t: any) => t.player === "hu")).toHaveLength(1);
+    expect(salvo(s).G.table).toHaveLength(1);
+  });
+
+  it("nem apagar nem invalidar numa decisão da máquina: a máquina não joga e a partida para", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    a.run("humanPlay(0)");
+    a.advance(0);
+    const velha = s.data[chave(7)];
+    const mesa = G(a).table.length;
+    s.falhaApagar = true; s.falhaGravar = true;
+    a.advance(5000); // a vez da máquina
+    expect(G(a).table).toHaveLength(mesa);
+    expect(G(a)._ended).toBe(true);
+    expect(s.data[chave(7)]).toBe(velha);
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("controle: só apagar falha, mas invalidar funciona: a jogada acontece (sem bloqueio indevido)", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    s.falhaApagar = true;
+    a.run("humanPlay(0)");
+    expect(G(a).table).toHaveLength(1);
+    expect(G(a)._ended).toBeFalsy();
+    expect(a.toasts).not.toContain(a.run("CPU_SAVE_MSG_DEVICE"));
   });
 
   it("o aparelho não deixa ler: não grava, não oferece e não apaga (nem 'não há', nem 'há')", async () => {
@@ -601,14 +651,144 @@ describe("sessão confirmada pelo servidor antes de oferecer (P2-062-R2-03)", ()
     expect(salvo(s, 7)).not.toBeNull();
   });
 
-  it("a sessão muda no meio da partida: a partida deixa de ser gravada", async () => {
+  // P2-062-R3-02: a partida da conta anterior para na hora, sem pontuar, e a gravação dela fica para ela.
+  it("a sessão muda no meio da partida: a partida para sem pontuar, solta a trava e a gravação fica para a dona", async () => {
     const s = loja(); logar(s, 7);
     const a = pagina(s);
     await comecar(a);
-    a.run("cpuSaveSessionChecked(null)"); // saiu (nesta aba ou em outra)
     a.run("humanPlay(0)");
     a.advance(0);
-    expect(salvo(s)).toBeNull();
+    const velha = s.data[chave(7)];
+    a.run("cpuSaveSessionChecked(null)"); // saiu (nesta aba ou em outra)
+    expect(G(a)._ended).toBe(true);
+    expect(a.toasts).toContain(a.run("CPU_SAVE_MSG_ACCOUNT"));
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0);
+    a.advance(20000);
+    expect(a.salvos).toEqual([]);
+    expect(a.servidor).toEqual([]);
+    expect(a.perfis).toEqual([]);
+    expect(s.data[chave(7)]).toBe(velha);
+    // A dona volta (nesta ou noutra aba) e retoma de onde parou.
+    const { b, retomou } = await recarregar(s, a);
+    expect(retomou).toBe(true);
+    expect(G(b).table).toHaveLength(1);
+  });
+
+  it("outra conta é confirmada no meio da partida: nada vai para a conta nova, nem a gravação da 7 é tocada", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    const velha = s.data[chave(7)];
+    logar(s, 8);
+    a.run("cpuSaveSessionChecked('8')");
+    expect(G(a)._ended).toBe(true);
+    a.run("humanPlay(0)"); // a tela antiga ainda recebe um toque: não faz nada
+    a.advance(20000);
+    expect(G(a).table).toEqual([]);
+    expect(a.stats).toEqual([]);
+    expect(a.servidor).toEqual([]);
+    expect(s.data[chave(7)]).toBe(velha);
+    expect(salvo(s, 8)).toBeNull();
+  });
+
+  it("a conta do aparelho muda sem o servidor saber ainda: o fim de partida não dá resultado à outra conta", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    logar(s, 8); // trocou em outra aba; esta página ainda não ouviu nada
+    a.run(`TT_G.score.hu=${TARGET_1V1}`);
+    a.run("endGame()");
+    expect(G(a).phase).not.toBe("game_over");
+    expect(G(a)._ended).toBe(true);
+    expect(a.salvos).toEqual([]);
+    expect(a.servidor).toEqual([]);
+    expect(a.perfis).toEqual([]);
+    expect(a.toasts).toContain(a.run("CPU_SAVE_MSG_ACCOUNT"));
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("a conta do aparelho muda sem aviso a esta aba: a próxima decisão não acontece e a partida para", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    const velha = s.data[chave(7)];
+    logar(s, 8);
+    a.run("humanPlay(0)");
+    expect(G(a).table).toEqual([]);
+    expect(G(a)._ended).toBe(true);
+    expect(a.stats).toEqual([]);
+    expect(a.toasts).toContain(a.run("CPU_SAVE_MSG_ACCOUNT"));
+    expect(s.data[chave(7)]).toBe(velha); // a gravação da 7 fica para ela
+    await esperar();
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("aviso de outra aba (evento do armazenamento) não confirma a conta: sem trava e sem retomada até o servidor confirmar", async () => {
+    const { s, at } = await preparar();
+    const b = pagina(s, { inicio: at, sessao: undefined as any });
+    b.run("CPU_SAVE_SESSION=undefined;CPU_SAVE_OFFERED=false;CPU_SAVE_LOADED=true");
+    b.run("cpuSaveSessionLocal('7')");
+    await esperar();
+    expect(b.run("CPU_SAVE_SESSION")).toBeNull();
+    expect(b.perguntas).toBe(0);
+    expect(s.travas.size).toBe(0);
+    b.run("cpuSaveSessionChecked('7')");
+    await esperar();
+    expect(b.perguntas).toBe(1);
+  });
+
+  it("aviso de outra aba com a MESMA conta já confirmada: a partida segue (sem parada falsa)", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    a.run("cpuSaveSessionLocal('7')");
+    expect(G(a)._ended).toBeFalsy();
+    a.run("humanPlay(0)");
+    a.advance(0);
+    expect(salvo(s).G.table).toHaveLength(1);
+  });
+
+  it("aviso de outra aba com outra conta: a partida para e solta a trava", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    logar(s, 8);
+    a.run("cpuSaveSessionLocal('8')");
+    expect(G(a)._ended).toBe(true);
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0);
+    expect(salvo(s, 7)).not.toBeNull();
+  });
+
+  it("partida começada antes de o servidor confirmar a conta: não pega a trava nem apaga nada até a confirmação", async () => {
+    const s = loja(); logar(s, 7);
+    s.data[chave(7)] = JSON.stringify({ v: 2, dead: true });
+    const a = pagina(s, { sessao: undefined as any });
+    a.run("CPU_SAVE_SESSION=undefined");
+    await comecar(a);
+    expect(s.travas.size).toBe(0);
+    expect(salvo(s)).toEqual({ v: 2, dead: true });
+    expect(G(a)._claimWait).toBe(true);
+    a.run("cpuSaveSessionChecked('7')");
+    await esperar();
+    expect(s.travas.get("truco-cpu-save:7")).toBe(a);
+    expect(salvo(s).gid).toBe(G(a)._gid);
+  });
+
+  it("partida começada antes da confirmação e o servidor confirma outra conta: nada é tocado e a partida para", async () => {
+    const s = loja(); logar(s, 7);
+    const dela = JSON.stringify({ v: 2, dead: true });
+    s.data[chave(7)] = dela;
+    const a = pagina(s, { sessao: undefined as any });
+    a.run("CPU_SAVE_SESSION=undefined");
+    await comecar(a);
+    a.run("cpuSaveSessionChecked('8')");
+    await esperar();
+    expect(s.travas.size).toBe(0);
+    expect(s.data[chave(7)]).toBe(dela);
+    expect(G(a)._ended).toBe(true);
   });
 
   it("a sessão muda enquanto a pergunta está aberta: não retoma e solta a trava", async () => {
@@ -776,6 +956,9 @@ describe("abas: exclusão mútua pela trava da conta (P2-062-R2-01)", () => {
     const b = pagina(s, { inicio: a.now() + 1000 });
     c.run(`startGame(CHARS.find(x=>x.id==='${CHAR.id}'))`); // C pede a trava primeiro
     c.advance(0);
+    // P3-062-R3-01: o pedido da trava sai numa microtarefa, logo depois de startGame (antes de qualquer outro evento
+    // do navegador; o torneio marca a partida nesse meio-tempo). Aqui, a microtarefa de C roda antes do pedido de B.
+    await Promise.resolve();
     const rb = b.run("checkSavedGame()");                    // B pede logo depois
     expect(await rb).toBe(false);
     await esperar();
@@ -949,22 +1132,80 @@ describe("validação: só estados que o jogo produz, com as regras do próprio 
     expect((await tenta(r => mao(r, HU, AI, [["3-Copas", "3-Ouros", "ai"]], [], "ai"))).retomou).toBe(false);
   });
 
+  // Envido aceito: o vencedor é o dos pontos das cartas (empate, quem é mão), e só ele mostra as cartas no fim.
+  const PTS = { hu: calcEnvido(MAO_HU.map(carta)).pts, ai: calcEnvido(MAO_AI.map(carta)).pts };
+  const ganhaEnvido = (r: any) => (PTS.hu > PTS.ai ? "hu" : PTS.ai > PTS.hu ? "ai" : r.G.handMano);
+  const perdeEnvido = (r: any) => (ganhaEnvido(r) === "hu" ? "ai" : "hu");
+  const envidoAceito = (r: any, quem = ganhaEnvido(r), mostra = [quem]) => Object.assign(r.G, {
+    envChain: ["envido", "real_envido"], envBet: 5, envChal: "ai", lastEnvChal: "ai", envRes: true, envWinner: quem,
+    showdown: mostra.map(w => ({ who: w, kind: "envido", shown: false, cards: r.G.dealt[w].slice(0, 2) })),
+  });
+  // Flor: mãos com Flor dos dois lados (três cartas do mesmo naipe), sem vaza jogada, vez de quem é mão.
+  const FLOR_HU = ["4-Copas", "5-Copas", "6-Copas"], FLOR_AI = ["4-Ouros", "5-Ouros", "6-Ouros"];
+  const SEM_FLOR_AI = ["4-Ouros", "5-Ouros", "6-Espadas"];
+  const comFlor = (r: any, ai = FLOR_AI) => mao(r, FLOR_HU, ai, [], [], r.G.handMano);
+  const flor = (r: any, campos: Record<string, unknown>, ai = FLOR_AI) => { comFlor(r, ai); Object.assign(r.G, { envRes: true, ...campos }); };
+
+  it("as mãos de teste da Flor são o que dizem ser (Flor dos dois lados; sem Flor na terceira)", () => {
+    expect(calcEnvido(FLOR_HU.map(carta)).hasFlor).toBe(true);
+    expect(calcEnvido(FLOR_AI.map(carta)).hasFlor).toBe(true);
+    expect(calcEnvido(SEM_FLOR_AI.map(carta)).hasFlor).toBe(false);
+    expect(PTS.hu).not.toBe(PTS.ai); // o Envido de teste tem vencedor pelos pontos, não pelo empate
+  });
+
   it("cantos na ordem das regras da casa e com o valor do jogo: retoma (controles de Envido e Flor)", async () => {
-    const env = await tenta(r => Object.assign(r.G, { envChain: ["envido", "real_envido"], envBet: 5, envChal: "ai", lastEnvChal: "ai", envRes: true, envWinner: "hu" }));
+    const env = await tenta(r => envidoAceito(r));
     expect(env.retomou).toBe(true);
-    const flor = await tenta(r => Object.assign(r.G, { florChain: ["flor", "contra_flor"], flBet: 6, florChal: "hu", envRes: true }));
-    expect(flor.retomou).toBe(true);
+    const recusado = await tenta(r => Object.assign(r.G, { envChain: ["envido"], envBet: 2, envChal: "hu", lastEnvChal: "hu", envRes: true, envWinner: null }));
+    expect(recusado.retomou).toBe(true);
+    const fl = await tenta(r => flor(r, { florChain: ["flor", "contra_flor"], flBet: 6, florChal: "ai", florSung: { hu: true, ai: true } }));
+    expect(fl.retomou).toBe(true);
+    const so = await tenta(r => flor(r, { florChain: ["flor"], flBet: 3, florChal: "hu", florSung: { hu: true, ai: false },
+      showdown: [{ who: "hu", kind: "flor", shown: false, cards: FLOR_HU.map(id => ({ id })) }] }, SEM_FLOR_AI));
+    expect(so.retomou).toBe(true);
   });
 
   it("Contra-Flor e o Resto recusada (flBet -1, o valor que o jogo deixa): retoma, sem rejeição falsa", async () => {
-    const r1 = await tenta(r => Object.assign(r.G, { florChain: ["flor", "contra_flor_resto"], flBet: -1, florChal: "ai", envRes: true }));
+    const r1 = await tenta(r => flor(r, { florChain: ["flor", "contra_flor_resto"], flBet: -1, florChal: "ai", florSung: { hu: true, ai: true } }));
     expect(r1.retomou).toBe(true);
     expect(G(r1.b).flBet).toBe(-1);
-    // Aceita: o jogo grava o que faltava a quem ganhou (0 até a meta).
-    const r2 = await tenta(r => Object.assign(r.G, { florChain: ["flor", "contra_flor", "contra_flor_resto"], flBet: 4, florChal: "hu", envRes: true }));
+    const r2 = await tenta(r => flor(r, { florChain: ["flor", "contra_flor", "contra_flor_resto"], flBet: -1, florChal: "hu", florSung: { hu: true, ai: true } }));
     expect(r2.retomou).toBe(true);
-    expect((await tenta(r => Object.assign(r.G, { florChain: ["flor", "contra_flor_resto"], flBet: -2, florChal: "ai", envRes: true }))).retomou).toBe(false);
+    expect((await tenta(r => flor(r, { florChain: ["flor", "contra_flor_resto"], flBet: -2, florChal: "ai", florSung: { hu: true, ai: true } }))).retomou).toBe(false);
   });
+
+  // P2-062-R3-03: o que o jogo nunca produz numa partida em andamento. Cada caso tem o seu controle acima.
+  const florImpossivel: Array<[string, (r: any) => void]> = [
+    // Aceita, a Contra-Flor e o Resto leva quem ganhou à meta: a partida acaba, não fica gravada em andamento.
+    ["Contra-Flor e o Resto ACEITA em partida em andamento (o que faltava a quem ganhou)", r => flor(r, { florChain: ["flor", "contra_flor", "contra_flor_resto"], flBet: 4, florChal: "hu", florSung: { hu: true, ai: true } })],
+    ["Contra-Flor e o Resto aceita com valor 0", r => flor(r, { florChain: ["flor", "contra_flor_resto"], flBet: 0, florChal: "ai", florSung: { hu: true, ai: true } })],
+    ["Flor cantada por quem não tem Flor", r => flor(r, { florChain: ["flor"], flBet: 3, florChal: "ai", florSung: { hu: false, ai: true } }, SEM_FLOR_AI)],
+    ["Contra-Flor de quem não tem Flor", r => flor(r, { florChain: ["flor", "contra_flor"], flBet: 6, florChal: "ai", florSung: { hu: true, ai: true } }, SEM_FLOR_AI)],
+    ["Flor cantada sem ninguém marcado como cantor", r => flor(r, { florChain: ["flor"], flBet: 3, florChal: "hu", florSung: { hu: false, ai: false } })],
+    ["Contra-Flor com só um cantor marcado", r => flor(r, { florChain: ["flor", "contra_flor"], flBet: 6, florChal: "ai", florSung: { hu: false, ai: true } })],
+    ["cantor da Flor marcado sem Flor cantada", r => flor(r, { florChain: [], flBet: 0, florChal: null, florSung: { hu: true, ai: false } })],
+    ["último canto da Flor de quem não cantou", r => flor(r, { florChain: ["flor"], flBet: 3, florChal: "ai", florSung: { hu: true, ai: false } })],
+    ["quem cantou a Flor sem canto nenhum", r => flor(r, { florChain: [], flBet: 0, florChal: "hu", florSung: { hu: false, ai: false } })],
+    ["Flor mostrada no fim sem Flor cantada", r => flor(r, { florChain: [], flBet: 0, florChal: null, florSung: { hu: false, ai: false },
+      showdown: [{ who: "hu", kind: "flor", shown: false, cards: FLOR_HU.map(id => ({ id })) }] })],
+    ["Flor mostrada de quem não tem Flor", r => flor(r, { florChain: ["flor"], flBet: 3, florChal: "hu", florSung: { hu: true, ai: false },
+      showdown: [{ who: "ai", kind: "flor", shown: false, cards: SEM_FLOR_AI.map(id => ({ id })) }] }, SEM_FLOR_AI)],
+    ["vencedor do Envido que perde nos pontos", r => envidoAceito(r, perdeEnvido(r))],
+    ["vencedor do Envido sem Envido cantado", r => { r.G.envWinner = "hu"; }],
+    ["Envido aceito sem as cartas do vencedor mostradas", r => envidoAceito(r, ganhaEnvido(r), [])],
+    ["Envido mostrado de quem perdeu", r => envidoAceito(r, ganhaEnvido(r), [perdeEnvido(r)])],
+    ["Envido mostrado duas vezes", r => envidoAceito(r, ganhaEnvido(r), [ganhaEnvido(r), ganhaEnvido(r)])],
+    ["Envido mostrado sem Envido aceito", r => { r.G.showdown = [{ who: "hu", kind: "envido", shown: false, cards: r.G.dealt.hu.slice(0, 2) }]; }],
+  ];
+  for (const [nome, adulterar] of florImpossivel) {
+    it(`recusa e apaga (R3-03): ${nome}`, async () => {
+      const { s, b, retomou } = await tenta(adulterar);
+      expect(retomou).toBe(false);
+      expect(b.perguntas).toBe(0);
+      expect(salvo(s)).toBeNull();
+      expect(G(b).char).toBeUndefined();
+    });
+  }
 
   it("o que é calculado não vem da gravação: pontos de Envido e Flor são refeitos das cartas", async () => {
     const { s, a, r } = await base();
@@ -1187,4 +1428,112 @@ describe("o motor de verdade só produz estados estáveis que a validação acei
     expect(lista.some(v => v[4] === -1)).toBe(true);           // Contra-Flor e o Resto recusada: flBet -1 em jogo
     expect(lista.some(v => v[3].includes("draw"))).toBe(true); // vaza empatada
   }, 120_000);
+});
+
+describe("torneio, chave e a trava da conta (P3-062-R3-01, P3-062-R3-02)", () => {
+  // A partida salva (abandonada) de uma partida avulsa anterior: o torneio nunca a toca.
+  async function comSalva() {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    fechar(s, a);
+    const b = pagina(s, { inicio: a.now() + 1000 });
+    return { s, b, velha: s.data[chave(7)] };
+  }
+
+  it("partida do torneio (marcada logo depois de startGame, como em playTourneyRound): nem trava nem apaga a avulsa", async () => {
+    const { s, b, velha } = await comSalva();
+    b.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'));TT_G.tourney={uid:1,round:0}`);
+    b.advance(0);
+    await esperar();
+    expect(s.travas.size).toBe(0);
+    expect(s.data[chave(7)]).toBe(velha);
+    b.run("humanPlay(0)");
+    b.advance(5000);
+    expect(s.data[chave(7)]).toBe(velha);
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("partida da chave (BRACKET.currentMatch): nem trava nem apaga a avulsa", async () => {
+    const { s, b, velha } = await comSalva();
+    b.run("BRACKET.currentMatch={id:1}");
+    await comecar(b);
+    expect(s.travas.size).toBe(0);
+    expect(s.data[chave(7)]).toBe(velha);
+    b.run("humanPlay(0)");
+    b.advance(5000);
+    expect(s.data[chave(7)]).toBe(velha);
+  });
+
+  it("controle: a partida avulsa, sim, pega a trava e dá lugar à abandonada", async () => {
+    const { s, b, velha } = await comSalva();
+    await comecar(b);
+    expect(s.travas.get("truco-cpu-save:7")).toBe(b);
+    expect(s.data[chave(7)]).not.toBe(velha);
+    expect(salvo(s).gid).toBe(G(b)._gid);
+  });
+
+  it("um torneio começado depois de uma partida avulsa nesta aba solta a trava dela (startGame), sem apagar a gravação", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    const velha = s.data[chave(7)];
+    a.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'));TT_G.tourney={uid:1,round:0}`);
+    a.advance(0);
+    await esperar();
+    expect(s.travas.size).toBe(0);
+    expect(s.data[chave(7)]).toBe(velha);
+    // Outra aba pode retomar a avulsa enquanto esta joga o torneio.
+    const b = pagina(s, { inicio: a.now() + 1000 });
+    expect(await b.run("checkSavedGame()")).toBe(true);
+  });
+
+  it("sair da tela do jogo no meio da partida avulsa: a partida para aqui, a trava é solta e outra aba retoma", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    a.run("humanPlay(0)");
+    a.advance(0);
+    const velha = s.data[chave(7)];
+    a.run("cpuSaveLeft()"); // show('home') chama cpuSaveLeft (conferido no fonte abaixo)
+    expect(G(a)._ended).toBe(true);
+    await esperar(); // o navegador solta a trava logo depois (a promessa da trava termina)
+    expect(s.travas.size).toBe(0);
+    a.advance(20000);
+    expect(s.data[chave(7)]).toBe(velha);
+    expect(a.salvos).toEqual([]);
+    const b = pagina(s, { inicio: a.now() + 1000 });
+    expect(await b.run("checkSavedGame()")).toBe(true);
+    expect(G(b).table).toHaveLength(1);
+  });
+
+  it("cpuSaveLeft não mexe no que esta aba não segura (torneio em andamento, partida já terminada)", async () => {
+    const { s, b } = await comSalva();
+    b.run(`startGame(CHARS.find(c=>c.id==='${CHAR.id}'));TT_G.tourney={uid:1,round:0}`);
+    b.advance(0);
+    await esperar();
+    b.run("cpuSaveLeft()");
+    expect(G(b)._ended).toBeFalsy();
+    expect(s.travas.size).toBe(0);
+  });
+
+  it("no fonte: show() chama cpuSaveLeft ao sair da tela do jogo; saveMatchToServer confere a dona da partida", () => {
+    const show = runtime.slice(runtime.indexOf("function show(id){"), runtime.indexOf("function openAISelection("));
+    expect(show).toContain("if(id!=='game')cpuSaveLeft();");
+    const envio = runtime.slice(runtime.indexOf("window.saveMatchToServer = async function("));
+    expect(envio.slice(0, 600)).toMatch(/TT_G\._owner === 'string' && String\(localUser\.id\) !== TT_G\._owner\) return;/);
+  });
+
+  it("partida nova na mesma aba: a trava passa para a partida nova (a anterior não fica presa)", async () => {
+    const s = loja(); logar(s, 7);
+    const a = pagina(s);
+    await comecar(a);
+    const g1 = G(a)._gid;
+    await comecar(a);
+    const g2 = G(a)._gid;
+    expect(g2).not.toBe(g1);
+    expect(a.run("CPU_SAVE_LOCK.gid")).toBe(g2);
+    expect(s.travas.get("truco-cpu-save:7")).toBe(a);
+    expect(salvo(s).gid).toBe(g2);
+  });
 });

@@ -70,7 +70,8 @@ function game(over: Record<string, unknown> = {}): Game {
     SFX: new Proxy({}, { get: () => noop }),
     TT_P: { advStats: null }, TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 }, _coachMode: false, CFG: {},
     // A partida salva (markAction apaga e agenda a gravação) tem testes próprios em salvarPartida.test.ts.
-    cpuSaveDrop: noop, cpuSaveSchedule: noop,
+    // Rodada 4 (P2-062-R3-01): cpuSaveDrop diz se a gravação anterior deixou de valer; aqui não há gravação (true).
+    cpuSaveDrop: () => true, cpuSaveSchedule: noop, cpuSaveHalt: noop, cpuSaveOwnerStill: () => true,
     // Rodada 3: a partida nova pede a trava da conta (cpuSaveClaim); aqui não há gravação.
     cpuSaveClaim: noop, cpuSaveRelease: noop,
     trackStat: noop, addHist: (msg: string) => { g.hist.push(String(msg)); }, toast: noop, renderScores: noop, renderAll: noop, renderSideBtns: noop,

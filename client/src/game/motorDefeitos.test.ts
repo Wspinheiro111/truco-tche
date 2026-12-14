@@ -531,7 +531,9 @@ function engineWorld(state: Record<string, unknown>, opts: { random?: () => numb
     // A mostra das cartas de quem corre é só tela; o tempo até a próxima mão (baralho) segue os 1,2 s de antes.
     playMachineFoldReveal: () => 1200,
     // Partida salva (PR #62): testes próprios em salvarPartida.test.ts; aqui o fim da partida só solta a trava.
-    cpuSaveDrop: () => {}, cpuSaveSchedule: () => {}, cpuSaveRelease: () => {},
+    // Rodada 4 (P2-062-R3-01): cpuSaveDrop diz se a gravação anterior deixou de valer (aqui não há gravação).
+    cpuSaveDrop: () => true, cpuSaveSchedule: () => {}, cpuSaveRelease: () => {}, cpuSaveHalt: () => {},
+    cpuSaveOwnerStill: () => true,
   });
   store.w = w;
   return Object.assign(w, { hist, histories, closed, stats });
