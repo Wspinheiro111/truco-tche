@@ -681,9 +681,9 @@ describe("perfil guardado no aparelho", () => {
 describe("última partida", () => {
   const ok = { ts: NOON, charName: "Gauchão", charAv: "🤠", score: "12×8", result: "win" };
 
-  it("aceita toda partida que o jogo grava: meta de 12 ou de 15, com ou sem passar da meta", () => {
+  it("aceita toda partida que o jogo grava: meta de 18 (ou de 12 e 15, das partidas antigas), com ou sem passar da meta", () => {
     const entry = (score: string, result: string) => JSON.stringify([{ ...ok, score, result }]);
-    expect(TARGET_1V1).toBe(12);
+    expect(TARGET_1V1).toBe(18);
     for (const [score, result] of [
       ["12×0", "win"],
       ["12×11", "win"],
@@ -695,11 +695,16 @@ describe("última partida", () => {
       ["10×14", "lose"],
       ["13×15", "lose"],
       ["0×15", "lose"],
+      ["18×0", "win"],
+      ["18×17", "win"],
+      ["23×17", "win"],
+      ["17×18", "lose"],
+      ["0×18", "lose"],
     ] as const) {
       expect(parseLastMatch(entry(score, result)), `${score} ${result}`).not.toBeNull();
     }
     // O jogo só fecha quando alguém chega à meta e o recuo (correr da mão) nunca passa dela.
-    expect(game).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
+    expect(game).not.toContain("const target=TARGET_1v1;");
     expect(game).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);");
     expect(game).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
     expect(game).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
@@ -745,11 +750,11 @@ describe("última partida", () => {
       expect(code).toContain("const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score[winner]+=pts;");
       expect(code).toContain("const winner=TT_G.envChal,pts=envRefusePts();TT_G.score[winner]+=pts;");
       expect(code).toContain("const winner=TT_G.florChal,pts=florRefusePts();TT_G.score[winner]+=pts;");
-      // A tabela do jogo é a do servidor, e a meta de 12 também.
+      // A tabela do jogo é a do servidor, e a meta de 18 também.
       const bridge = squash(readFileSync(resolve(process.cwd(), "client/src/game/GameApp.tsx"), "utf8"));
       expect(bridge).toContain("TARGET_1v1:TARGET_1V1,");
       expect(bridge).toContain("TT_TP:TRUCO_POINTS,");
-      expect(TARGET_1V1).toBe(12);
+      expect(TARGET_1V1).toBe(18);
 
       // 3) Envido aceito: o que se soma é TT_G.envBet, e só estes lugares o escrevem.
       expect(rightSides(code, writeTo(".envBet"))).toEqual(
@@ -795,10 +800,10 @@ describe("última partida", () => {
       // menos de 1 nem mais que a meta. O Resto da Contra-Flor segue valendo a partida.
       expect(code).not.toMatch(/\bmaxSc\b/);
       expect(code).not.toMatch(/(?<![\w$.])(?:falta|resto)=/);
-      // O que a meta é: o deal() a lê da opção, a abertura a fixa em 12, e ninguém mais a escreve.
-      expect(code).toContain("const target=(CFG&&CFG.variant15)?15:TARGET_1v1;");
+      // O que a meta é: o deal() a lê da opção, a abertura a fixa em 18, e ninguém mais a escreve.
+      expect(code).not.toContain("const target=TARGET_1v1;");
       expect(code).toContain("char:ch,target:TARGET_1v1,");
-      expect(code).toContain("Object.assign(TT_G,{target,pHand:ph,");
+      expect(code).toContain("Object.assign(TT_G,{pHand:ph,");
       expect(rightSides(code, writeTo("TT_G.target"))).toEqual([]);
       // Recusas do envido (1 a 5) e da flor (3 a 6): o texto inteiro das contas. No envido, quem recusa perde o que
       // já estava aceito antes do último aumento (regras da casa).
@@ -883,7 +888,7 @@ describe("última partida", () => {
       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
-        "target", "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
+        "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "showdown", "trucoPendEnv", "pfirst", "bluffing", "replay",
       ]); // `dealt`, `envWinner` e `florSung` vêm do PR da Flor online (as cartas dadas, quem ganhou o Envido e quem cantou Flor, só para mostrar ao correr; não mexem no placar).
@@ -979,7 +984,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
     expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 20 }); // uma desestruturação e vinte leituras (3 do correr da mão, 2026-12-13)
-    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, ConditionalExpression: 1, PropertyAssignment: 1 });
+    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, PropertyAssignment: 2 }); // startGame e o preview; deal() não a lê mais
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).
     const scoreUses: Record<string, number> = {};
@@ -1650,7 +1655,7 @@ describe("o resto do cliente e o que ele serve ao navegador: portas que mexeriam
     expect(TRUCO_POINTS).toEqual({ 1: 1, 2: 2, 3: 3, 4: 4 });
     expect(Object.keys(TRUCO_POINTS)).toEqual(["1", "2", "3", "4"]);
     expect(Object.getOwnPropertyNames(TRUCO_POINTS)).toEqual(["1", "2", "3", "4"]);
-    expect(TARGET_1V1).toBe(12);
+    expect(TARGET_1V1).toBe(18);
     // O motor compartilhado dá o mesmo resultado em qualquer ambiente: não consulta janela, documento, navegador nem armazenamento.
     const engineFile = sources.get("shared/gameEngine.ts") as ts.SourceFile;
     const environment: string[] = [];

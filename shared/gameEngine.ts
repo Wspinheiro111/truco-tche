@@ -52,7 +52,7 @@ export interface GameState {
   mano: Player;          // who deals (alternates)
   handMano: Player;      // who is mano this hand
   score: { p1: number; p2: number };
-  target: number;        // 12 for 1v1
+  target: number;        // 18 for 1v1
   hands: { p1: Card[]; p2: Card[] };
   table: TableEntry[];
   roundWins: RoundResult[];
@@ -95,7 +95,7 @@ export interface GameState {
 // ── Constants ──
 export const SUITS = ['Ouros', 'Bastos', 'Espadas', 'Copas'] as const;
 export const RANKS = [1, 2, 3, 4, 5, 6, 7, 10, 11, 12] as const;
-export const TARGET_1V1 = 12;
+export const TARGET_1V1 = 18; // Will, 13/12: o 1x1 vai a 18 (era 12); equipes seguem em 24
 export const TARGET_TEAM = 24;
 export const TRUCO_POINTS: Record<number, number> = { 1: 1, 2: 2, 3: 3, 4: 4 };
 export const TRUCO_NAMES: Record<number, string> = {
