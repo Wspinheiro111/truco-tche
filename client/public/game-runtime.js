@@ -1955,9 +1955,10 @@ function sideBtn(cls,onclick,title,sub){
 // P2-028-R6-01: uma só regra para o Envido do jogador (botão, atalho E, painel e canto). Na vez do jogador
 // ou na resposta a um Truco da máquina, na 1ª rodada, antes da 1ª carta dele, sem Envido resolvido, sem Flor
 // cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
+// Como no servidor (isBeforeFirstCard): só enquanto ninguém jogou carta, nem a máquina nem o jogador.
 function canHumanEnvido(){
   const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu
     &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
 }
 // O adversário cantou Truco (ou subiu) e a resposta é tua.
@@ -1966,6 +1967,13 @@ function trucoAnswerOpen(){
 }
 function hideTrucoCall(){
   const el=document.getElementById('g2-call');if(el){el.classList.add('hidden');el.innerHTML='';}
+}
+// Correr: o último Truco aceito é o piso; com a chance de Envido aberta (ninguém jogou carta, Envido não resolvido)
+// vale 2, e o maior dos dois manda (regra do Will, 2026-12-13). Espelha foldPoints do motor.
+function machineFoldPoints(){
+  const byTruco=TT_TP[TT_G.truLvl]||1;
+  const open=TT_G.phase==='playing'&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
+  return open?Math.max(byTruco,2):byTruco;
 }
 function renderSideBtns(){
   const sa=document.getElementById('sbtns');sa.innerHTML='';
@@ -1983,22 +1991,26 @@ function renderSideBtns(){
   }
   hideTrucoCall();
   // Com um passo automático pendente (vaza sendo apurada, mão encerrada) não há decisão a oferecer.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  if(TT_G.phase!=='playing'||stepPending())return;
   const btns=[];
-  if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
-    const lvl=TT_G.truLvl+1;
-    btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
+  // Na vez da máquina só se oferece Correr: quem é pé corre antes de a mão jogar (regra do Will, 2026-12-13).
+  if(TT_G.turn==='hu'){
+    if(TT_G.lastTruChal!=='hu'&&TT_G.truLvl<4){
+      const lvl=TT_G.truLvl+1;
+      btns.push(sideBtn('sb-truco','humanTruco()',TT_TN[lvl],'vale '+TT_TP[lvl]));
+    }
+    // REGRA: Envido e Flor SÓ na 1ª rodada
+    // A flor substitui o envido: quem tem flor canta flor. Só a própria flor tira o botão de Envido
+    // (regra da casa: privacidade); se a máquina tiver flor, ela a canta quando receber o envido.
+    const isFirstRound=TT_G.rw.length===0;
+    const canEnv=canHumanEnvido();
+    if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
+    // Flor: só aparece pra quem tem flor e enquanto não foi chamada
+    if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
   }
-  // REGRA: Envido e Flor SÓ na 1ª rodada
-  // A flor substitui o envido: quem tem flor canta flor. Só a própria flor tira o botão de Envido
-  // (regra da casa: privacidade); se a máquina tiver flor, ela a canta quando receber o envido.
-  const isFirstRound=TT_G.rw.length===0;
-  const canEnv=canHumanEnvido();
-  if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
-  // Flor: só aparece pra quem tem flor e enquanto não foi chamada
-  if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
-  // Correr na jogada entrega o que a mão já vale: 1, ou o último Truco aceito (Truco 2, Retruco 3, Vale Quatro 4).
-  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+(TT_TP[TT_G.truLvl]||1)));
+  // Correr entrega o que a mão já vale: o último Truco aceito (1 sem Truco, 2 no Truco, 3 no Retruco, 4 no Vale Quatro),
+  // ou 2 enquanto a chance de Envido estiver aberta (antes da primeira carta). Vale o maior dos dois, sem somar.
+  btns.push(sideBtn('sb-fold','humanFold()','Correr','perde '+machineFoldPoints()));
   sa.innerHTML=btns.join('');
 }
 function renderAll(){renderScores();renderPips();renderAICards();renderHand();renderTable();renderWonTricks();renderGameInfo();renderSideBtns();}
@@ -2085,11 +2097,13 @@ function humanFlor(action){
 
 function humanFold(){
   // Uma desistência por mão: clique repetido, tecla e callback atrasado não somam de novo.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
-  const pts=TT_TP[TT_G.truLvl]||1;
+  // Pode correr na vez da máquina (o pé corre antes de a mão jogar): quem corre tira a jogada agendada dela
+  // (markAction muda a geração e _handEnding segura o passo automático).
+  if(TT_G.phase!=='playing'||stepPending())return;
+  const pts=machineFoldPoints();
   if(!confirm('Correr da mão? '+aiName()+' leva '+pts+(pts>1?' pontos.':' ponto.')))return;
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
-  if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
+  if(TT_G.phase!=='playing'||stepPending())return;
   TT_G._handEnding=true;markAction('correu');
   stopTimer();SFX.fold();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
@@ -2424,7 +2438,8 @@ function aiTurn(){
     // REGRA: Envido e Flor SÓ na 1ª rodada
     if(TT_G.rw.length===0){
       if(TT_G.hFlor.ai&&!TT_G.envRes&&TT_G.florChal===null){bubbleSay(slang());aiCallFlor();return;}
-      if(!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
+      // Envido só antes da primeira carta de qualquer um dos dois (como no servidor).
+      if(!TT_G.pfirst.ai&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
         if(TT_G.envPts.ai>=ch.eThr){bubbleSay(slang());aiCallEnvido();return;}
       }
     }
@@ -10442,26 +10457,40 @@ function renderOnlineGame(state) {
   // ── Action buttons (Truco / Envido / Correr bar) ──
   const actionsEl = document.getElementById('og-actions');
   const showActions = !resolvedTrick && isMyTurn;
+  // 1x1: Correr fica disponível na mão inteira (fase de jogada), também na vez do adversário: o pé pode correr antes
+  // de a mão jogar (o servidor já aceita a desistência fora da vez). Equipes têm o próprio botão (teamFoldOpen).
+  const showFoldOnly = !state.isTeamGame && !showActions && !resolvedTrick && state.phase === 'playing';
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
   const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
   const trucoCall = document.getElementById('m-online-truco');
+  // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
+  // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
+  // achado do Codex). Quem responde ao Truco (o painel Quero / Não quero) usa só o "Não quero", que em equipes paga o
+  // mesmo que o Correr (refuseTeamTruco = teamFoldPoints, P2-059-03 do GPT): sem segundo botão para ele. Sem canFold
+  // (estado antigo), só com a mão em jogo.
+  const teamFoldOpen = Boolean(state.isTeamGame) && !trucoCall
+    && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
   const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
-  const actionsKey = trucoCall
+  const actionsKey = (trucoCall
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
+      + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts
-    : showActions
-      ? JSON.stringify([state.isTeamGame, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts])
-      : '';
+    : (showActions || teamFoldOpen)
+      ? JSON.stringify([state.isTeamGame, showActions, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
+    : showFoldOnly
+      ? 'foldOnly:' + state.foldPoints
+      : '') + (teamFoldOpen ? '|teamFold:' + state.foldPoints : '');
   // Updates with the same actions must preserve focus and the target of a tap.
   if (actionsEl.dataset.actionsKey === actionsKey) return;
   actionsEl.dataset.actionsKey = actionsKey;
   actionsEl.replaceChildren();
   if (trucoCall) {
-    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);
+    renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null,
+      state.isTeamGame ? state.foldPoints : null);
   } else if (florOnly) {
     const flor = document.createElement('button');
     flor.type = 'button';
@@ -10477,9 +10506,9 @@ function renderOnlineGame(state) {
       });
     };
     actionsEl.append(flor);
-  } else if (showActions) {
-    // Truco button
-    if (state.canTruco) {
+  } else if (showActions || showFoldOnly) {
+    // Truco, Envido e Flor só na vez de quem joga; Correr (abaixo) também na vez do adversário (1x1).
+    if (showActions && state.canTruco) {
       const trucoBtn = document.createElement('button');
       trucoBtn.className = 'sb sb-truco';
       const nextLvl = Math.min((state.trucoLevel || 1) + 1, 4);
@@ -10491,7 +10520,7 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(trucoBtn);
     }
     // Envido button
-    if (state.canEnvido) {
+    if (showActions && state.canEnvido) {
       const envidoBtn = document.createElement('button');
       envidoBtn.className = 'sb sb-envido';
       setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
@@ -10499,7 +10528,7 @@ function renderOnlineGame(state) {
       actionsEl.appendChild(envidoBtn);
     }
     // Flor button
-    if (state.canFlor) {
+    if (showActions && state.canFlor) {
       const florBtn = document.createElement('button');
       florBtn.className = 'sb sb-flor';
       setOnlineBtnLabel(florBtn, 'Flor', 'tens ' + myHandPts);
@@ -10514,8 +10543,9 @@ function renderOnlineGame(state) {
     if (!state.isTeamGame) {
       const foldBtn = document.createElement('button');
       foldBtn.className = 'sb sb-fold';
-      // Correr na jogada entrega o que a mão já vale (foldPoints no motor): 1, ou o último Truco aceito.
-      setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (TT_TP[state.trucoLevel || 1] || 1));
+      // Correr na jogada entrega o que a mão já vale (foldPoints no motor): 1, ou o último Truco aceito, ou 2
+      // enquanto a chance de Envido estiver aberta (ninguém jogou carta e o Envido não foi resolvido).
+      setOnlineBtnLabel(foldBtn, 'Correr', 'perde ' + (state.foldPoints || TT_TP[state.trucoLevel || 1] || 1));
       foldBtn.onclick = () => {
         if (typeof fxDealLocked === 'function' && fxDealLocked()) return toast('Espere as cartas chegarem à mesa.', 'warn');
         sio.emit('fold_hand', {}, (r) => {
@@ -10525,6 +10555,27 @@ function renderOnlineGame(state) {
       };
       actionsEl.appendChild(foldBtn);
     }
+  }
+  // Equipes: "Correr" para cada integrante com a mão em jogo ou com Truco pendente, na vez dele ou não; quem responde
+  // ao Truco não o recebe (tem o "Não quero", que paga o mesmo). A equipe adversária leva state.foldPoints (o servidor
+  // manda o valor). Sem confirmação, como o Correr on-line do 1×1.
+  if (teamFoldOpen) {
+    const teamFoldBtn = document.createElement('button');
+    teamFoldBtn.type = 'button';
+    teamFoldBtn.className = 'sb sb-fold sb-team-fold';
+    setOnlineBtnLabel(teamFoldBtn, 'Correr', 'perde ' + (state.foldPoints || 1));
+    teamFoldBtn.onclick = () => {
+      teamFoldBtn.disabled = true;
+      emitOnlineGameplayAction('fold', {}, (r) => {
+        if (r?.error) {
+          teamFoldBtn.disabled = false;
+          // Corrida com um Envido ou uma Flor cantados no mesmo instante: o servidor recusa e pede a resposta antes.
+          return toast(/envido or flor/i.test(r.error) ? 'Responda o Envido ou a Flor antes de correr.' : r.error, 'warn');
+        }
+        syncOnlineStateNow();
+      });
+    };
+    actionsEl.appendChild(teamFoldBtn);
   }
 }
 
@@ -10616,10 +10667,11 @@ function showOnlineTrucoModal(data) {
 }
 
 // Botões da resposta ao Truco na barra do online.
-function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null) {
+function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null) {
   const nextName = TT_TN[level + 1];
-  // Correr do Truco entrega 1; do Retruco e do Vale Quatro, o nível anterior.
-  const refusePoints = level === 2 ? 1 : TT_TP[level - 1];
+  // 1×1: "Não quero" ao Truco entrega 1; ao Retruco e ao Vale Quatro, o nível anterior. Equipes: o servidor manda o
+  // mesmo valor do Correr (foldPoints: o maior entre o Truco aceito e 2 com a chance de Envido aberta; P2-059-03).
+  const refusePoints = teamRefusePoints > 0 ? teamRefusePoints : (level === 2 ? 1 : TT_TP[level - 1]);
   const make = (cls, title, sub, action) => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -10789,11 +10841,13 @@ function showOnlineFoldReveal(data) {
   if (!data || !data.reveal || !data.folder) return;
   const me = sioGameState?.myRole || sioRole;
   const mine = data.folder === me;
+  // Nas equipes, quem correu pode ser o companheiro: a mão de origem é a da própria equipe.
+  const myTeammate = Boolean(data.teamGame) && Boolean(sioGameState?.team) && data.folderTeam === sioGameState.team;
   const who = mine ? 'Você' : (data.folderName || sioGameState?.opponentName || 'Adversário');
   playFoldReveal({
     reveal: data.reveal,
     who,
-    fromId: mine ? 'og-my-hand' : 'og-opp-hand',
+    fromId: mine || myTeammate ? 'og-my-hand' : 'og-opp-hand',
     mesaSel: '#online-game .og-mesa',
   });
 }

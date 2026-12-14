@@ -30,7 +30,7 @@ const NAMES = [
   "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "showEnvidoReceived", "showEnvidoChallenge", "showFlorChallenge",
   "clearPtsReveal", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido", "aiCallFlor", "aiRespondFlor",
   "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "cpuFullHand", "cpuProofCards", "cpuShowdownEntry",
-  "cpuCardName", "cpuShowdownReveal", "humanFold", "aiPlay", "humanPlay", "checkRound", "handWinner", "pickCard",
+  "cpuCardName", "cpuShowdownReveal", "humanFold", "machineFoldPoints", "aiPlay", "humanPlay", "checkRound", "handWinner", "pickCard",
   "cpuReplayPublic", "cpuReplayTable", "saveMatchHistory", "loadLocalHistory", "openReplayFromGO",
   "openReplayFromHistory", "renderReplayFrame", "cpuShowdownGameOver",
   // PR #50: o replay marca cada miniatura como arte de carta (para a troca de baralho).

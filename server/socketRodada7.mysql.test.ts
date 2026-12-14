@@ -115,9 +115,9 @@ describe.skipIf(!mysqlTestUrl)("Rodada 7: 1×1 entre instâncias, gravação ver
     expect(finished.status).toBe("finished");
     expect(readOnlineResult(finished.stateJson)?.obligation.winner).toBe("p1");
 
-    // Y, atrasada, esgota o tempo do p1: o adversário ganharia 1 ponto (17×1), outro resultado.
+    // Y, atrasada, esgota o tempo do p1: o adversário ganharia 2 pontos (17×2, chance de Envido aberta), outro resultado.
     y.state = { ...fold(y.state!, "p1").state, phase: "between_hands" } as GameState;
-    expect(y.state!.score).toEqual({ p1: 17, p2: 1 });
+    expect(y.state!.score).toEqual({ p1: 17, p2: 2 });
     await expect(persistRoomState(y, "turn_timeout")).resolves.toBe(false);
 
     // O banco ficou igual: mesma versão, mesmo fim, mesma obrigação do resultado.
