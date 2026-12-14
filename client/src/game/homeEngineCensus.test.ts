@@ -704,7 +704,7 @@ describe("última partida", () => {
       expect(parseLastMatch(entry(score, result)), `${score} ${result}`).not.toBeNull();
     }
     // O jogo só fecha quando alguém chega à meta e o recuo (correr da mão) nunca passa dela.
-    expect(game).toContain("const target=TARGET_1v1;");
+    expect(game).not.toContain("const target=TARGET_1v1;");
     expect(game).toContain("TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);");
     expect(game).toContain("if(TT_G.score[hw]>=TT_G.target){endGame(hw);return;}");
     expect(game).toContain("if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}");
@@ -801,9 +801,9 @@ describe("última partida", () => {
       expect(code).not.toMatch(/\bmaxSc\b/);
       expect(code).not.toMatch(/(?<![\w$.])(?:falta|resto)=/);
       // O que a meta é: o deal() a lê da opção, a abertura a fixa em 18, e ninguém mais a escreve.
-      expect(code).toContain("const target=TARGET_1v1;");
+      expect(code).not.toContain("const target=TARGET_1v1;");
       expect(code).toContain("char:ch,target:TARGET_1v1,");
-      expect(code).toContain("Object.assign(TT_G,{target,pHand:ph,");
+      expect(code).toContain("Object.assign(TT_G,{pHand:ph,");
       expect(rightSides(code, writeTo("TT_G.target"))).toEqual([]);
       // Recusas do envido (1 a 5) e da flor (3 a 6): o texto inteiro das contas. No envido, quem recusa perde o que
       // já estava aceito antes do último aumento (regras da casa).
@@ -888,7 +888,7 @@ describe("última partida", () => {
       const dealKeys = objectEntries(deal[0], 0).map(([key]) => key);
       expect(dealKeys).not.toContain("score");
       expect(dealKeys).toEqual([
-        "target", "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
+        "pHand", "aiHand", "dealt", "envWinner", "florSung", "table", "rw", "done", "handNo", "_trucoAnswered", "turn", "phase", "truLvl",
         "truChal", "lastTruChal", "envChain", "envBet", "envChal", "lastEnvChal", "envRes", "_envResolving", "_florResolving", "_handEnding", "_gen", "envPts", "hFlor",
         "florChain", "flBet", "florChal", "showdown", "trucoPendEnv", "pfirst", "bluffing", "replay",
       ]); // `dealt`, `envWinner` e `florSung` vêm do PR da Flor online (as cartas dadas, quem ganhou o Envido e quem cantou Flor, só para mostrar ao correr; não mexem no placar).
@@ -984,7 +984,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "argumento de Object.assign": 3, // nova mão, partida salva e quem assiste
     });
     expect(contexts.TT_TP).toEqual({ BindingElement: 1, "[chave]": 20 }); // uma desestruturação e vinte leituras (3 do correr da mão, 2026-12-13)
-    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, VariableDeclaration: 1, PropertyAssignment: 1 });
+    expect(contexts.TARGET_1v1).toEqual({ BindingElement: 1, PropertyAssignment: 2 }); // startGame e o preview; deal() não a lê mais
 
     // O objeto do placar, ele mesmo, só é lido por um jogador ou copiado para o replay (`{...TT_G.score}`).
     const scoreUses: Record<string, number> = {};

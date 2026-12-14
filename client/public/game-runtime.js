@@ -939,7 +939,7 @@ function startGame(ch){
   // P3-51-02: os pontos do Envido de uma revelação da partida anterior não ficam na tela da nova.
   clearPtsReveal();
   TT_G={
-    char:ch,target:TARGET_1v1,
+    char:ch,target:TARGET_1v1, // P2-057-01: meta da partida inteira, fixada aqui; deal() não a reatribui
     score:{ai:0,hu:0},
     phase:'playing',turn:'hu',mano:'hu',handMano:'hu',
     pHand:[],aiHand:[],table:[],rw:[],
@@ -958,8 +958,6 @@ function startGame(ch){
   document.getElementById('opp-name').textContent=ch.name;
   document.getElementById('opp-sb').textContent=(ch.loc?ch.loc+' · ':'')+ch.style;
   bubbleSay(ch.catch||'Boa sorte!');
-  // Remove variant badge se existir
-  const vb=document.getElementById('variant-badge');if(vb)vb.remove();
   show('game');SFX.deal();
   // Coach mode
   if(CFG&&CFG.coachMode){
@@ -976,8 +974,6 @@ function startGame(ch){
 function deal(){
   if(TT_G.phase==='game_over')return;
   stopTimer();
-  // Meta única do 1x1: 18 (Will, 13/12). A antiga variante a 15 saiu; CFG.variant15 guardado é ignorado.
-  const target=TARGET_1v1;
   const deck=makeDeck();
   const ph=deck.splice(0,3),ah=deck.splice(0,3);
   const pc=calcEnvido(ph),ac=calcEnvido(ah);
@@ -985,7 +981,7 @@ function deal(){
   TT_G.handMano=thisMano;TT_G.mano=TT_G.mano==='hu'?'ai':'hu';
   TT_G._revealWait=0; // a espera da mostra de quem correu vale só para o fim da mesma mão
   Object.assign(TT_G,{
-    target,pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
+    pHand:ph,aiHand:ah,dealt:{hu:[...ph],ai:[...ah]},envWinner:null,florSung:{hu:false,ai:false},table:[],rw:[],done:[],handNo:(TT_G.handNo||0)+1,_trucoAnswered:true,
     turn:thisMano,phase:'playing',truLvl:1,
     truChal:null,lastTruChal:null,
     envChain:[],envBet:0,envChal:null,lastEnvChal:null,envRes:false,_envResolving:false,_florResolving:false,_handEnding:false,_gen:Symbol('mao'),
@@ -10291,7 +10287,7 @@ function showOnlineLayoutPreview() {
   renderOnlineGame({
     phase: 'playing', turn: 'p1', currentPlayer: 'p1', myRole: 'p1',
     myName: 'Você', opponentName: 'Gaudério', myHand: previewHand,
-    opponentCardCount: 3, table: [], roundWins: [], score: { p1: 4, p2: 3 }, target: 12,
+    opponentCardCount: 3, table: [], roundWins: [], score: { p1: 4, p2: 3 }, target: TARGET_1v1,
     mano: 'p1', handMano: 'p1', trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
     envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false, envidoPoints: { p1: 0, p2: 0 },
     hasFlor: { p1: false, p2: false }, florChain: [], florBet: 0, florCaller: null,
