@@ -504,6 +504,8 @@ const ENGINE = [
   "endGame", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
+  // PR #62 (rodada 3): o vencedor da vaza sai de cpuRoundWinner, a mesma regra que a validação da partida salva usa.
+  "cpuRoundWinner",
 ];
 
 /** Gerador determinístico (mulberry32): a mesma semente dá a mesma partida. */
@@ -539,6 +541,10 @@ function engineWorld(state: Record<string, unknown>, opts: { random?: () => numb
     aiName: () => "Gauchão", aiNameHtml: () => "Gauchão", escapeRoomText: (text: unknown) => String(text),
     // A mostra das cartas de quem corre é só tela; o tempo até a próxima mão (baralho) segue os 1,2 s de antes.
     playMachineFoldReveal: () => 1200,
+    // Partida salva (PR #62): testes próprios em salvarPartida.test.ts; aqui o fim da partida só solta a trava.
+    // Rodada 4 (P2-062-R3-01): cpuSaveDrop diz se a gravação anterior deixou de valer (aqui não há gravação).
+    cpuSaveDrop: () => true, cpuSaveSchedule: () => {}, cpuSaveRelease: () => {}, cpuSaveHalt: () => {},
+    cpuSaveOwnerStill: () => true,
   });
   store.w = w;
   return Object.assign(w, { hist, histories, closed, stats });

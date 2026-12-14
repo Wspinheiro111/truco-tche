@@ -35,6 +35,8 @@ const NAMES = [
   "openReplayFromHistory", "renderReplayFrame", "cpuShowdownGameOver",
   // PR #50: o replay marca cada miniatura como arte de carta (para a troca de baralho).
   "attachCardArt",
+  // PR #62 (rodada 3): vencedor da vaza (cpuRoundWinner) e o replay com texto escapado e placar só numérico.
+  "cpuRoundWinner", "replayEsc", "replayNum",
 ];
 
 // Uma tela mínima: elementos criados na hora, com filhos, classes, atributos e texto.
@@ -107,6 +109,8 @@ function partida(over: Record<string, unknown> = {}) {
     isMan: () => false, aiName: () => "Bagual", aiNameHtml: () => "Bagual", escapeRoomText: (t: string) => t,
     closeModal: noop, openModal: noop, showTrucoModal: noop, aiRespondTruco: noop, aiDelay: (n: number) => n,
     showCoachTip: noop, saveGameState: noop, analyzeAndCoach: noop, renderReplay: noop, confirm: () => true,
+    // partida salva: testes próprios em salvarPartida.test.ts; cpuSaveDrop diz se a gravação anterior deixou de valer (rodada 4)
+    cpuSaveDrop: () => true, cpuSaveSchedule: noop, cpuSaveHalt: noop, cpuSaveOwnerStill: () => true,
     show: (id: string) => { shown.push(id); }, cimg: (c: Card) => `/cartas/${c.rank}-${c.suit}.png`,
     renderReadableCard: (d: El, c: Card) => { d.textContent = `${c.rank} ${c.suit}`; },
     endGame: (w: string) => { st.ended = w; },
@@ -344,7 +348,9 @@ describe("P2-028-R5-02: nenhuma tela mostra a mão da máquina antes do fim da m
       readers.add(before.slice(before.lastIndexOf("\nfunction ") + 10).split("(")[0]);
     }
     expect([...readers].sort()).toEqual(
-      ["aiPlay", "aiRespondTruco", "aiTurn", "animateDeal", "applyNetMove", "cpuFullHand", "deal", "machineFoldReveal", "pickCard", "renderAICards", "startGame"].sort(),
+      // cpuSaveSnapshot e cpuSaveValidate (PR #62): a partida salva no aparelho guarda e confere a mão da máquina para
+      // retomar (a limitação de nascença do jogo contra o computador, descrita no runtime); não mostram nada na tela.
+      ["aiPlay", "aiRespondTruco", "aiTurn", "animateDeal", "applyNetMove", "cpuFullHand", "cpuSaveSnapshot", "cpuSaveValidate", "deal", "machineFoldReveal", "pickCard", "renderAICards", "startGame"].sort(),
     );
   });
 });
