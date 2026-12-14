@@ -1089,7 +1089,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // (`setTimeout(proceed, 4000)`, a505aae, P2-17-18). Nenhum recebe texto e nenhum toca no jogo.
     // O 61º ArrowFunction é o fechamento do painel dos pontos do Envido contra a máquina (resolveEnvido, P3-51-02, PR #51): esconde e
     // esvazia o painel daquela revelação; recebe função, não texto, e não toca no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 61, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
+    expect(timerKinds).toEqual({ ArrowFunction: 69, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
+    // PR de efeitos (14/12): +8 ArrowFunction e -1 Identifier. Os sons do motor de som (notas em sequência, `setTimeout(() => tone(…), i*gap)`), a distribuição
+    // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
     // sendBracketResult, prêmio da chave no saldo, decisão do Will de 07/12); recebe a função `r`, não texto, e não toca no jogo.
     // O 60º Arrow é a espera da tela de fim online pela mostra das cartas (`setTimeout(() => showOnlineGameOver(...), 200)`, rodada 2 do PR da Flor, P3-FLOR-06); não recebe texto nem toca no jogo.
@@ -1099,9 +1101,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo,gen=G._gen;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;fn();},ms);}");
     expect([...timerFunctions].sort()).toEqual([
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
-      "bird", "checkAchievements", "checkAdminAccess", "deal", "dealNext", "done", "ensureSocket", "loadAdminMonitoring",
+      "bird", "checkAchievements", "checkAdminAccess", "deal", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
-      "refreshHomeActiveRooms", "saveGameState", "showOnlineLayoutPreview", "startOnboarding", "sync", "tick",
+      "refreshHomeActiveRooms", "saveGameState", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
     ]);
     // Os únicos textos do jogo que citam o fim da partida, o histórico ou o jogo salvo: mensagens de erro e as chaves do
     // armazenamento. Um botão com `onclick="endGame('ai')"` dentro de um texto de modelo apareceria aqui.

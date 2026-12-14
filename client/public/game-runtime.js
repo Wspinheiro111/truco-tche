@@ -1,5 +1,57 @@
-const SFX = window.SFX || { click(){}, card(){}, truco(){}, reveal(){}, win(){}, lose(){}, unlock(){}, deal(){}, envido(){}, flor(){} };
+// Motor de sons (Web Audio, sem arquivos). O interruptor "Efeitos sonoros" de Ajustes (CFG.sfx) liga e desliga tudo
+// mais abaixo (o proxy que embrulha cada som). Uma janela que já traga o seu SFX continua valendo.
+function makeSfxEngine(){
+  let ctx=null;
+  const get=()=>{
+    if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
+    if(ctx.state==='suspended'&&ctx.resume)ctx.resume();
+    return ctx;
+  };
+  const tone=(freq,dur,type='sine',vol=.18,attack=.01,decay=.1)=>{
+    try{
+      const c=get(),o=c.createOscillator(),g=c.createGain();
+      o.connect(g);g.connect(c.destination);
+      o.type=type;o.frequency.value=freq;
+      const t=c.currentTime;
+      g.gain.setValueAtTime(0,t);
+      g.gain.linearRampToValueAtTime(vol,t+attack);
+      g.gain.exponentialRampToValueAtTime(.001,t+attack+decay+dur);
+      o.start(t);o.stop(t+attack+decay+dur+.05);
+    }catch(e){}
+  };
+  const noise=(dur,vol=.08)=>{
+    try{
+      const c=get(),buf=c.createBuffer(1,c.sampleRate*dur,c.sampleRate);
+      const d=buf.getChannelData(0);
+      for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
+      const src=c.createBufferSource(),g=c.createGain();
+      src.buffer=buf;src.connect(g);g.connect(c.destination);
+      g.gain.setValueAtTime(vol,c.currentTime);
+      g.gain.exponentialRampToValueAtTime(.001,c.currentTime+dur);
+      src.start();
+    }catch(e){}
+  };
+  const seq=(notes,gap,type,vol,dur)=>notes.forEach((f,i)=>setTimeout(()=>tone(f,dur,type,vol),i*gap));
+  return {
+    card:()=>{noise(.08,.12);tone(440,.04,'square',.06);},
+    truco:()=>seq([523,659,784],120,'sawtooth',.2,.08),
+    envido:()=>{tone(392,.06,'triangle',.18);setTimeout(()=>tone(523,.1,'triangle',.2),100);},
+    flor:()=>seq([523,659,784,1047],80,'sine',.18,.1),
+    // Flor do adversário: outro tom (menor, mais grave), para não confundir com a tua.
+    florRival:()=>seq([392,466,587,523],110,'triangle',.2,.12),
+    // Correr: um "uuuh" descendente com um tapa de baralho no fim.
+    fold:()=>{seq([330,294,262,196],110,'triangle',.2,.12);setTimeout(()=>noise(.1,.1),460);},
+    win:()=>seq([523,659,784,1047,1319],70,'sine',.2,.15),
+    lose:()=>seq([392,349,311,277],90,'sawtooth',.12,.12),
+    click:()=>tone(880,.03,'sine',.08),
+    deal:()=>{tone(600,.04,'sine',.1);setTimeout(()=>tone(700,.04,'sine',.1),60);setTimeout(()=>tone(800,.04,'sine',.1),120);},
+    reveal:()=>{tone(440,.06,'sine',.12);setTimeout(()=>tone(660,.1,'sine',.16),80);},
+    unlock:()=>seq([523,659,784,880,1047],60,'triangle',.22,.12),
+  };
+}
+const SFX = window.SFX || makeSfxEngine();
 window.SFX = SFX;
+['fold','florRival'].forEach(k=>{if(typeof SFX[k]!=='function')SFX[k]=()=>{};});
 
 // ═══════════════════════════════════════════════════════════════════════════════
 // CONSOLIDATED SCRIPT - All game logic in one place to avoid redeclaration errors
@@ -467,6 +519,7 @@ function resolveEnvido(accept){
     (winner==='hu'?huBox:aiBox).classList.add('win');(winner==='hu'?aiBox:huBox).classList.add('lose');
     head.classList.add(winner==='hu'?'win':'lose');
     head.textContent=winner==='hu'?'🎯 Você ganhou o Envido!':'😕 Você perdeu o Envido';
+    typeof fxEnvidoResult==='function'&&fxEnvidoResult(winner==='hu');
     document.getElementById('pr-sub').textContent='+'+gain+(gain===1?' ponto para ':' pontos para ')+(winner==='hu'?'você':aiName());
     document.getElementById('pr-tab').textContent='Placar: Você '+(TT_G.score.hu+(winner==='hu'?gain:0))+' × '+(TT_G.score.ai+(winner==='ai'?gain:0))+' '+aiName();
     document.getElementById('pr-note').textContent=TT_G.envPts.hu===TT_G.envPts.ai?'Empate nos pontos: ganha quem é mão.':'';
@@ -993,16 +1046,14 @@ function deal(){
     replay:TT_G.replay||[],
   });
   SFX.deal();cpuShowdownSync();
+  // Distribuição devagar, uma carta de cada vez (as cartas nascem escondidas e chegam no ritmo). A vez só
+  // começa quando a última chega (protegido: uma mão posterior não herda estes passos).
+  const gameEl=document.getElementById('game');
+  const dealMs=(gameEl&&gameEl.classList.contains('on')?Number(animateDeal()):0)||0;
   renderAll();updateManoIndicator();
   setPh(thisMano==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',thisMano==='hu'?'ph-play':'ph-wait');
-  if(thisMano==='hu')startTimer();
-  // Card deal animation then trigger AI if needed (protegido: uma mão posterior não herda este passo)
-  guardedTimeout(()=>{
-    if(document.getElementById('game').classList.contains('on')){
-      animateDeal(()=>{renderHand();renderAICards();});
-    }
-    if(thisMano==='ai')guardedTimeout(aiTurn,aiDelay(1100));
-  },100);
+  if(thisMano==='hu'){if(dealMs)guardedTimeout(startTimer,dealMs);else startTimer();}
+  else guardedTimeout(aiTurn,dealMs+aiDelay(900));
   // Save state + coach
   setTimeout(saveGameState,200);
   setTimeout(analyzeAndCoach,1800);
@@ -1779,6 +1830,7 @@ function renderAICards(){
     const img=document.createElement('img');img.src=CARD_BACK;img.alt='';
     d.appendChild(img);row.appendChild(d);
   }
+  typeof fxDealApply==='function'&&fxDealApply('opp');
 }
 function renderReadableCard(element, card, compact = false) {
   element.classList.add('readable-card');
@@ -1877,6 +1929,7 @@ function renderHand(){
     bindPlayableCard(d, can, ()=>humanPlay(idx));
     hand.appendChild(d);
   });
+  typeof fxDealApply==='function'&&fxDealApply('me');
   document.getElementById('hhint').textContent=can?'Toque para jogar':'';
 }
 // Botão da barra de jogadas: nome em cima e o que vale embaixo.
@@ -2007,7 +2060,7 @@ function humanFlor(action){
   TT_G.florChain.push(action);
   (TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).hu=true;
   TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='hu';TT_G.turn='ai';TT_G.phase='flor_neg';
-  addHist(action==='flor'?'Você cantou Flor!':`Você subiu para ${CPU_CANTO[action]}!`);SFX.flor();
+  addHist(action==='flor'?'Você cantou Flor!':`Você subiu para ${CPU_CANTO[action]}!`);SFX.flor();if(action==='flor')typeof fxMyFlorVerse==='function'&&fxMyFlorVerse();
   // Regra da casa de 06/12 (flor do jogo real): flor contra quem não tem flor vale 3 na hora, sem Quero nem
   // Não quero (callFlor do motor online). A resposta da máquina só existe com flor dos dois lados.
   if(action==='flor'&&!TT_G.hFlor.ai){resolveFlor(true);return;}
@@ -2022,7 +2075,7 @@ function humanFold(){
   // O confirm segura a tela: confere de novo, a mão pode ter mudado enquanto ele estava aberto.
   if(TT_G.phase!=='playing'||TT_G.turn!=='hu'||stepPending())return;
   TT_G._handEnding=true;markAction('correu');
-  stopTimer();SFX.lose();
+  stopTimer();SFX.fold();
   TT_G.score.ai=Math.min(TT_G.target,TT_G.score.ai+pts);
   addHist('Você correu. '+aiNameHtml()+' +'+pts+'pt.');toast('Você correu! '+aiName()+' +'+pts+' 🏳','lose');
   // A mostra das cartas acontece também na última mão: a tela de fim espera por ela (TT_G._revealWait).
@@ -2035,7 +2088,7 @@ function humanFold(){
 //  TRUCO MODAL (human receives)
 // ══════════════════════════════════════════════════════════════
 function showTrucoModal(){
-  SFX.truco();
+  SFX.truco();typeof fxOpponentCall==='function'&&fxOpponentCall('truco',aiName(),{sound:false});
   const lvl=TT_G.truLvl;
   TT_G._trucoAnswered=false;
   const call=document.getElementById('g2-call');
@@ -2097,7 +2150,7 @@ function showEnvidoReceived(action,bet){
 }
 
 function showEnvidoChallenge(action,bet){
-  SFX.envido();
+  SFX.envido();typeof fxOpponentCall==='function'&&fxOpponentCall('envido',aiName(),{sound:false});
   document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   const refPts=envRefusePts();
   const chain=TT_G.envChain;
@@ -2182,7 +2235,7 @@ function afterEnvido(nextPhase,nextTurn){
 //  FLOR
 // ══════════════════════════════════════════════════════════════
 function showFlorChallenge(){
-  SFX.flor();
+  SFX.florRival();typeof fxOpponentCall==='function'&&fxOpponentCall('flor',aiName(),{sound:false});
   const chain=TT_G.florChain,last=chain[chain.length-1]||'flor';
   document.getElementById('mf-ttl').textContent=CPU_CANTO[last]+'!';
   document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou ${CPU_CANTO[last]}!`;
@@ -2479,7 +2532,7 @@ function aiCallFlor(){
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
   // Regra da casa de 06/12 (flor do jogo real): contra quem não tem flor, a flor vale 3 na hora; não há painel de
   // Quero nem de Não quero. É a regra do jogo (quem tem flor), não uma decisão da máquina.
-  if(!TT_G.hFlor.hu){SFX.flor();resolveFlor(true);return;}
+  if(!TT_G.hFlor.hu){SFX.florRival();typeof fxOpponentCall==='function'&&fxOpponentCall('flor',aiName(),{sound:false});resolveFlor(true);return;}
   showFlorChallenge();
 }
 
@@ -2556,6 +2609,142 @@ const _sfx_orig={...SFX};
 function sfx(fn){if(CFG.sfx&&_sfx_orig[fn])_sfx_orig[fn]();}
 // Patch all SFX calls via proxy
 Object.keys(SFX).forEach(k=>SFX[k]=(...a)=>{if(CFG.sfx)_sfx_orig[k](...a);});
+
+// ══════════════════════════════════════════════════════════════
+//  EFEITOS (PR de efeitos): vibração, aviso de quem cantou, voz narradora, versos da Flor
+//  Tudo atrás do interruptor "Efeitos sonoros" de Ajustes (CFG.sfx). Respeita "reduzir movimento".
+// ══════════════════════════════════════════════════════════════
+const FX_FLOR_VERSES=['Três da mesma cor: é flor, tchê!','Flor na mesa, tchê, o jardim chegou!','Bah, tá florido o baralho!'];
+const FX_VIBRATE={truco:[70,40,70],envido:[60],flor:[40,30,40,30,90],fold:[120]};
+function fxOn(){return !!(typeof CFG!=='undefined'&&CFG&&CFG.sfx);}
+function fxReduceMotion(){
+  try{return !!(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches);}catch(e){return false;}
+}
+// Vibração curta no celular. Quem não tem (iPhone, computador) simplesmente não vibra.
+function fxVibrate(kind){
+  if(!fxOn())return;
+  try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(FX_VIBRATE[kind]||FX_VIBRATE.envido);}catch(e){}
+}
+// Voz narradora (o navegador fala; sem voz disponível, fica só o texto na tela).
+function fxNarrate(text){
+  if(!fxOn()||!text)return;
+  try{
+    if(!window.speechSynthesis||typeof SpeechSynthesisUtterance!=='function')return;
+    window.speechSynthesis.cancel();
+    const u=new SpeechSynthesisUtterance(String(text));
+    const voices=window.speechSynthesis.getVoices?window.speechSynthesis.getVoices():[];
+    const voice=voices.find(v=>/^pt/i.test(v.lang||''));
+    if(voice)u.voice=voice;
+    u.lang='pt-BR';u.rate=.95;u.pitch=.9;u.volume=.9;
+    window.speechSynthesis.speak(u);
+  }catch(e){}
+}
+// Aviso visual curto no alto da tela (texto vai por textContent, nunca como HTML).
+function fxNotice(text,tone){
+  if(!fxOn()||!text||typeof document==='undefined'||!document.body)return;
+  document.getElementById('fx-notice')?.remove();
+  const el=document.createElement('div');
+  el.id='fx-notice';el.className='fx-notice fx-'+(tone||'call');
+  el.setAttribute('role','status');el.setAttribute('aria-live','polite');
+  el.textContent=text;
+  document.body.appendChild(el);
+  setTimeout(()=>{if(el.parentNode)el.remove();},2800);
+}
+const FX_CALL_TEXT={truco:'Truco',envido:'Envido',flor:'Flor'};
+// O adversário cantou (ou subiu) e a resposta é tua: som, vibração e o nome de quem cantou.
+// opts.sound = false quando o ponto de chamada já toca o som do canto (contra a máquina).
+function fxOpponentCall(kind,name,opts){
+  if(!fxOn())return;
+  const who=(typeof name==='string'&&name.trim())?name.trim():'O adversário';
+  if(!opts||opts.sound!==false){
+    try{if(kind==='flor')SFX.florRival();else if(SFX[kind])SFX[kind]();}catch(e){}
+  }
+  fxVibrate(kind);
+  const label=FX_CALL_TEXT[kind]||'';
+  fxNotice(kind==='flor'?`${who} cantou Flor! Cuidado, tchê.`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
+}
+// Quem corre: som próprio e, se foi o adversário, o aviso com o nome.
+function fxFold(byMe,name){
+  if(!fxOn())return;
+  try{SFX.fold();}catch(e){}
+  if(!byMe){
+    fxVibrate('fold');
+    const who=(typeof name==='string'&&name.trim())?name.trim():'O adversário';
+    fxNotice(`${who} correu!`,'fold');
+  }
+}
+// Quando eu canto a Flor: um verso sorteado (na tela e na voz narradora).
+function fxMyFlorVerse(){
+  if(!fxOn())return null;
+  const verse=FX_FLOR_VERSES[Math.floor(Math.random()*FX_FLOR_VERSES.length)];
+  fxNotice(verse,'flor');
+  fxNarrate(verse);
+  return verse;
+}
+// O resultado do Envido, dito pela voz narradora (a manchete escrita já existe nas telas).
+function fxEnvidoResult(iWon){
+  if(!fxOn()||typeof iWon!=='boolean')return;
+  fxNarrate(iWon?'Você ganhou o Envido!':'Você perdeu o Envido.');
+}
+
+// Duplas e trios: o resultado do Envido do ponto de vista da minha equipe (o servidor manda "Equipe A" ou "Equipe B").
+function fxTeamEnvidoResult(data){
+  const team=sioGameState&&sioGameState.team;
+  if(!team||!data||typeof data.winnerName!=='string')return;
+  fxEnvidoResult(data.winnerName===`Equipe ${team}`);
+}
+
+// Distribuição das cartas, uma a uma, em todas as modalidades (contra a máquina, 1×1, duplas e trios online).
+// Cada carta aparece no seu tempo (a do adversário, a minha, a do adversário...); uma tela redesenhada no meio
+// da distribuição esconde de novo só as que ainda não chegaram.
+const FX_DEAL_STEP_MS=600;
+let FX_DEAL=null;
+function fxDealTime(side,i){return FX_DEAL.t0+150+(side==='opp'?2*i:2*i+1)*FX_DEAL_STEP_MS;}
+function fxDealContainer(side){return document.getElementById(FX_DEAL.ids[side]);}
+function fxDealApply(side){
+  if(!FX_DEAL)return;
+  if(Date.now()>FX_DEAL.t0+150+6*FX_DEAL_STEP_MS){FX_DEAL=null;return;}
+  const box=fxDealContainer(side);if(!box)return;
+  const now=Date.now();
+  Array.from(box.children).forEach((el,i)=>{if(now<fxDealTime(side,i))el.style.visibility='hidden';});
+}
+function fxDealReveal(token,side,i){
+  if(!FX_DEAL||FX_DEAL.token!==token)return;
+  const box=fxDealContainer(side);const el=box&&box.children[i];
+  if(!el)return;
+  el.style.visibility='';
+  try{SFX.card();}catch(e){}
+  if(fxReduceMotion()||typeof el.animate!=='function')return;
+  const from=document.querySelector(FX_DEAL.origin);
+  if(!from)return;
+  const a=from.getBoundingClientRect(),b=el.getBoundingClientRect();
+  const dx=(a.left+a.width/2)-(b.left+b.width/2),dy=(a.top+a.height/2)-(b.top+b.height/2);
+  el.animate([{transform:`translate(${dx}px,${dy}px) scale(.55) rotate(-10deg)`,opacity:.15},{transform:'none',opacity:1}],{duration:380,easing:'cubic-bezier(.2,.8,.3,1)'});
+}
+// ids: {me: id da mão do jogador, opp: id da mão do adversário}; devolve quanto dura (ms) até a última carta chegar.
+function fxDealBegin(ids,origin,count){
+  try{
+    const token=(FX_DEAL&&FX_DEAL.token||0)+1;
+    FX_DEAL={token,t0:Date.now(),ids:{me:ids.me,opp:ids.opp},origin,count};
+    for(let i=0;i<count;i++)for(const side of ['opp','me']){
+      setTimeout(()=>fxDealReveal(token,side,i),Math.max(0,fxDealTime(side,i)-Date.now()));
+    }
+    return 150+count*2*FX_DEAL_STEP_MS;
+  }catch(e){FX_DEAL=null;return 0;}
+}
+// Online: uma mão nova (cartas ainda não dadas nesta mesa) dispara a distribuição uma vez.
+let fxOnlineDealt=null;
+function fxOnlineDealCheck(state){
+  try{
+    const hand=state&&state.myHand;
+    if(!hand||hand.length!==3||state.phase!=='playing')return;
+    if((state.table||[]).length>1||(state.roundWins||[]).length)return;
+    const key=String(state.roomCode||'')+'|'+hand.map(c=>c.id).sort().join(',');
+    if(fxOnlineDealt===key)return;
+    fxOnlineDealt=key;
+    fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'},'#online-game .og-mesa',3);
+  }catch(e){}
+}
 
 // AI speed multiplier
 function aiDelay(base){const spd=(CFG&&CFG.speed)||2;return base*[0.5,1,1.6][spd-1];}
@@ -4294,74 +4483,18 @@ function joinAsSpectator(roomCode) {
 // ══════════════════════════════════════════════════════════════════════
 //  CARD DEAL ANIMATION
 // ══════════════════════════════════════════════════════════════════════
-function animateDeal(callback) {
-  const handEl = document.getElementById('p-hand');
-  const aiEl = document.getElementById('ai-bks');
-  if(!handEl || !TT_G.pHand) { callback(); return; }
-  
-  // Show deck pile in center of felt
+function animateDeal() {
+  // Distribuição devagar, uma carta de cada vez (fxDealBegin: ritmo, som e voo de cada carta). Contra a máquina
+  // as cartas já nascem escondidas em renderHand/renderAICards. Devolve quanto falta até a última chegar.
   const felt = document.querySelector('.felt');
-  if(!felt) { callback(); return; }
-  const feltRect = felt.getBoundingClientRect();
-  
+  if(!felt || !TT_G.pHand) return 0;
+  const count = Math.max(TT_G.pHand.length, TT_G.aiHand.length);
+  const ms = fxDealBegin({me:'p-hand', opp:'ai-bks'}, '.felt', count);
   const pile = document.createElement('div');
   pile.className = 'deck-pile';
   felt.appendChild(pile);
-  
-  let dealCount = 0;
-  const totalCards = TT_G.pHand.length + TT_G.aiHand.length;
-  const dealOrder = [];
-  
-  // Interleave: ai,hu,ai,hu,ai,hu
-  for(let i=0;i<3;i++) {
-    dealOrder.push({target:'ai', idx:i});
-    dealOrder.push({target:'hu', idx:i});
-  }
-  
-  function dealNext() {
-    if(dealCount >= dealOrder.length) {
-      pile.remove();
-      renderHand();
-      renderAICards();
-      callback();
-      return;
-    }
-    const {target, idx} = dealOrder[dealCount];
-    dealCount++;
-    
-    // Create flying card
-    const fly = document.createElement('div');
-    fly.className = 'card-flying';
-    fly.style.cssText = `width:var(--cw);height:var(--ch);left:${feltRect.left+feltRect.width/2-36}px;top:${feltRect.top+feltRect.height/2-57}px;`;
-    
-    const img = document.createElement('img');
-    img.src = CARD_BACK;
-    img.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:6px;';
-    fly.appendChild(img);
-    document.body.appendChild(fly);
-    
-    // Target position
-    let targetEl = target === 'hu' ? handEl : aiEl;
-    const targetRect = targetEl.getBoundingClientRect();
-    const targetX = targetRect.left + (idx * 80) - feltRect.left - feltRect.width/2 + 36;
-    const targetY = targetRect.top - feltRect.top - feltRect.height/2 + 57;
-    
-    fly.style.setProperty('--fx', '0px');
-    fly.style.setProperty('--fy', '0px');
-    fly.style.setProperty('--fr', `${(Math.random()-0.5)*10}deg`);
-    
-    fly.animate([
-      {transform:'translate(0,0) rotate(0) scale(1)', opacity:0.9},
-      {transform:`translate(${targetX}px,${targetY}px) rotate(${(Math.random()-0.5)*15}deg) scale(0.85)`, opacity:1},
-    ], {duration:280, easing:'cubic-bezier(0.34,1.2,0.64,1)', fill:'forwards'}).onfinish = () => {
-      fly.remove();
-      SFX.card();
-      setTimeout(dealNext, 80);
-    };
-  }
-  
-  // Start dealing after brief pause
-  setTimeout(dealNext, 200);
+  setTimeout(() => pile.remove(), ms);
+  return ms;
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7640,6 +7773,7 @@ function ensureSocket() {
 
   sio.on('truco_called', (data) => {
     if (fromOtherOnlineTable(data)) return;
+    typeof fxOpponentCall==='function'&&fxOpponentCall('truco', data && data.callerName);
     showOnlineTrucoModal(data);
   });
 
@@ -7658,6 +7792,7 @@ function ensureSocket() {
 
   sio.on('envido_called', (data) => {
     if (fromOtherOnlineTable(data)) return;
+    typeof fxOpponentCall==='function'&&fxOpponentCall('envido', data && data.callerName);
     showOnlineEnvidoModal(data);
   });
 
@@ -7673,6 +7808,7 @@ function ensureSocket() {
       const pair = onlineEnvidoPair(data.envidoPoints, 'A', 'B');
       const both = pair ? `Envido: Equipe A ${pair[0]} × Equipe B ${pair[1]}. ` : 'Envido resolvido! ';
       toast(`${both}${data.winnerName} ganhou ${data.points} pts`, 'info');
+      typeof fxTeamEnvidoResult==='function'&&fxTeamEnvidoResult(data);
     } else {
       toast(`Não quero ao Envido. +${data.points} pts`, 'info');
     }
@@ -7682,6 +7818,7 @@ function ensureSocket() {
     if (fromOtherOnlineTable(data)) return;
     // Flor obrigatória: o envido pedido caiu porque o adversário tinha flor e a cantou.
     if (data.envidoCancelled) toast(`${data.callerName || 'O adversário'} tem flor: o envido caiu`, 'info');
+    typeof fxOpponentCall==='function'&&fxOpponentCall('flor', data && data.callerName);
     showOnlineFlorModal(data);
   });
 
@@ -7700,6 +7837,8 @@ function ensureSocket() {
       toast(`⏰ ${data.folderName} estourou o tempo! ${data.winnerName} ganhou a mão`, 'warn');
     } else {
       toast(`${data.folderName} correu! ${data.winnerName} ganhou a mão`, 'info');
+      const myFoldRole = sioGameState?.myRole || sioRole;
+      typeof fxFold==='function'&&fxFold(Boolean(data.folder && data.folder === myFoldRole), data.folderName);
     }
     showOnlineFoldReveal(data);
   });
@@ -10163,6 +10302,10 @@ function renderOnlineGame(state) {
     d.appendChild(img);
     oppHandEl.appendChild(d);
   }
+  // Distribuição devagar, uma carta de cada vez (a mão nova dispara; a tela redesenhada mantém o ritmo).
+  typeof fxOnlineDealCheck==='function'&&fxOnlineDealCheck(state);
+  typeof fxDealApply==='function'&&fxDealApply('me');
+  typeof fxDealApply==='function'&&fxDealApply('opp');
   // ── Table cards (using card images like AI game) ──
   const tableMeEl = document.getElementById('og-table-me');
   const tableOppEl = document.getElementById('og-table-opp');
@@ -10224,7 +10367,7 @@ function renderOnlineGame(state) {
     flor.onclick = () => {
       flor.disabled = true;
       emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
-        if (result?.ok) { syncOnlineStateNow(); return; }
+        if (result?.ok) { typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(); syncOnlineStateNow(); return; }
         flor.disabled = false;
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
@@ -10258,6 +10401,7 @@ function renderOnlineGame(state) {
       setOnlineBtnLabel(florBtn, 'Flor', 'tens ' + myHandPts);
       florBtn.onclick = () => emitOnlineGameplayAction('call_flor', { action: 'flor' }, (r) => {
         if (r?.error) return toast(r.error, 'warn');
+        typeof fxMyFlorVerse==='function'&&fxMyFlorVerse();
         syncOnlineStateNow();
       });
       actionsEl.appendChild(florBtn);
@@ -10412,6 +10556,7 @@ function answerOnlineWithFlor(modalId) {
   buttons.forEach(button => { button.disabled = true; });
   emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
     if (result?.ok) {
+      typeof fxMyFlorVerse==='function'&&fxMyFlorVerse();
       // O painel do Envido some (a Flor encobre o Envido). A faixa do Truco fica: volta a pergunta.
       if (modalId !== 'm-online-truco') modal.remove();
       syncOnlineStateNow();
@@ -10694,6 +10839,7 @@ function showOnlineEnvidoResult(data) {
   const winner = escapeRoomText(data.winnerName || '');
   const both = onlineEnvidoBoth(data, sioGameState);
   const iWon = onlineEnvidoIWon(data, both, sioGameState);
+  if (iWon !== null) typeof fxEnvidoResult==='function'&&fxEnvidoResult(iWon);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;
