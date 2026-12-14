@@ -41,6 +41,13 @@ async function entra(page) {
   await page.fill('#li-password', 'senha-segura-1');
   await page.click('#li-submit');
 }
+/** Placar guardado "na mão" (estado estranho, de outra versão): apaga o banco IndexedDB e põe o registro na chave do
+ * localStorage, que é de onde o marcador parte quando o banco está vazio. */
+const guardaBruto = (page, obj) => page.evaluate(o => new Promise(ok => {
+  localStorage.setItem('truco_marcador_v1', JSON.stringify(o));
+  if (typeof indexedDB === 'undefined') return ok();
+  const q = indexedDB.deleteDatabase('truco_marcador'); q.onsuccess = q.onerror = q.onblocked = () => ok();
+}), obj);
 const placar = page => page.evaluate(() => [document.querySelector('[data-pts="nos"]').textContent, document.querySelector('[data-pts="eles"]').textContent].join('x'));
 
 (async () => {
@@ -145,6 +152,100 @@ const placar = page => page.evaluate(() => [document.querySelector('[data-pts="n
     check('P3-061-04b rajadas nas duas abas ao mesmo tempo: nenhum ponto perdido (26×13)', (await placar(a)) === '26x13' && (await placar(b)) === '26x13', `${await placar(a)} / ${await placar(b)}`);
     await ctx.close(); }
 
+  // ── Rodada 4 (P2-061-05/06): uma transação readwrite do IndexedDB presa de propósito na aba A põe em fila as mudanças
+  // das duas abas (o navegador só roda uma transação readwrite por vez sobre o mesmo registro); soltando, todas entram.
+  { const { ctx } = await contexto(browser, { logado: true }); const a = await aba(ctx); const b = await aba(ctx);
+    a.on('dialog', d => d.accept()); b.on('dialog', d => d.accept());
+    await a.evaluate(() => openMarcador()); await b.evaluate(() => openMarcador());
+    check('R4 o navegador tem IndexedDB e BroadcastChannel', await a.evaluate(() => typeof indexedDB !== 'undefined' && typeof BroadcastChannel === 'function'));
+    const segura = p => p.evaluate(() => new Promise((ok, erro) => {
+      const r = indexedDB.open('truco_marcador');
+      r.onerror = () => ok(false);
+      r.onsuccess = () => {
+        // sem o banco do marcador (código anterior, que não usa IndexedDB) não há o que prender: segue sem fila
+        let tx, loja; const d = r.result;
+        try { tx = d.transaction('placar', 'readwrite'); loja = tx.objectStore('placar'); } catch (e) { d.close(); window.__solta = () => {}; return ok(false); }
+        window.__soltar = false;
+        const gira = () => { if (!window.__soltar) loja.get('nada').onsuccess = gira; };
+        tx.oncomplete = () => d.close();
+        gira(); window.__solta = () => { window.__soltar = true; }; ok(true);
+      };
+    }));
+    const solta = async p => { await p.evaluate(() => window.__solta()); await a.waitForTimeout(600); };
+    for (let i = 0; i < 10; i++) await a.click('[data-mc="nos:1"]');
+    for (let i = 0; i < 5; i++) await a.click('[data-mc="eles:1"]');
+    await b.waitForTimeout(400);
+    // P2-061-05: 3 toques em Nós na aba A e 4 na aba B entram na fila enquanto a transação está presa
+    await segura(a);
+    for (let i = 0; i < 3; i++) await a.evaluate(() => document.querySelector('[data-mc="nos:1"]').click());
+    for (let i = 0; i < 4; i++) await b.evaluate(() => document.querySelector('[data-mc="nos:1"]').click());
+    await a.waitForTimeout(300);
+    const preso = `${await placar(a)} / ${await placar(b)}`;
+    await solta(a);
+    check('P2-061-05a com a transação presa, os toques das duas abas esperam (nada muda no meio)', preso === '10x5 / 10x5', preso);
+    check('P2-061-05b solta: 10×5 + 3 (A) + 4 (B), mesmo lado = 17×5 nas duas abas', (await placar(a)) === '17x5' && (await placar(b)) === '17x5', `${await placar(a)} / ${await placar(b)}`);
+    // P2-061-06: Nova partida (A) na fila antes de um ponto tocado em B com a partida velha na tela
+    await segura(a);
+    await a.evaluate(() => document.querySelector('[data-mc-novo]').click());
+    await b.evaluate(() => document.querySelector('[data-mc="eles:1"]').click());
+    await solta(a);
+    check('P2-061-06a ponto tocado na partida velha, que chega depois da Nova partida, é descartado: 0×0 nas duas', (await placar(a)) === '0x0' && (await placar(b)) === '0x0', `${await placar(a)} / ${await placar(b)}`);
+    await b.click('[data-mc="eles:1"]'); await a.waitForTimeout(500);
+    check('P2-061-06b ponto já na partida nova fica: 0×1 nas duas', (await placar(a)) === '0x1' && (await placar(b)) === '0x1', `${await placar(a)} / ${await placar(b)}`);
+    // dois Nova partida concorrentes e depois um ponto
+    await segura(a);
+    await a.evaluate(() => document.querySelector('[data-mc-novo]').click());
+    await b.evaluate(() => document.querySelector('[data-mc-novo]').click());
+    await solta(a);
+    await a.click('[data-mc="nos:1"]'); await b.waitForTimeout(500);
+    check('P2-061-06c dois Nova partida juntos viram um só e o ponto seguinte fica: 1×0', (await placar(a)) === '1x0' && (await placar(b)) === '1x0', `${await placar(a)} / ${await placar(b)}`);
+    // troca de meta concorrente com ponto da outra aba
+    await segura(a);
+    await a.selectOption('#mc-meta', '24');
+    await b.evaluate(() => document.querySelector('[data-mc="eles:1"]').click());
+    await solta(a);
+    const metas = [await a.inputValue('#mc-meta'), await b.inputValue('#mc-meta')].join('/');
+    check('P2-061-06d troca de meta (A) com ponto da partida velha (B) na fila: 0×0 na meta 24 nas duas', (await placar(a)) === '0x0' && (await placar(b)) === '0x0' && metas === '24/24', `${await placar(a)} / ${await placar(b)} metas ${metas}`);
+    // rajadas sem trava presa, 5 rodadas seguidas: nenhuma perda
+    let falhas = [];
+    for (let r = 0; r < 5; r++) {
+      await a.evaluate(() => document.querySelector('[data-mc-novo]').click()); await a.waitForTimeout(400);
+      await Promise.all([a.evaluate(() => { for (let i = 0; i < 9; i++) document.querySelector('[data-mc="nos:1"]').click(); }), b.evaluate(() => { for (let i = 0; i < 8; i++) document.querySelector('[data-mc="nos:1"]').click(); for (let i = 0; i < 6; i++) document.querySelector('[data-mc="eles:1"]').click(); })]);
+      await a.waitForTimeout(700);
+      const x = `${await placar(a)} / ${await placar(b)}`; if (x !== '17x6 / 17x6') falhas.push(x);
+    }
+    check('P2-061-05c rajadas nas duas abas ao mesmo tempo, 5 rodadas (meta 24): sempre 17×6', falhas.length === 0, falhas.join('; '));
+    await ctx.close(); }
+
+  // ── P3-061-07: o placar veio da outra aba e o armazenamento desta cai no meio da partida
+  { const { ctx } = await contexto(browser, { logado: true }); const a = await aba(ctx); const b = await aba(ctx);
+    await a.evaluate(() => openMarcador()); await b.evaluate(() => openMarcador());
+    for (let i = 0; i < 5; i++) await b.click('[data-mc="nos:1"]');
+    for (let i = 0; i < 2; i++) await b.click('[data-mc="eles:1"]');
+    await a.waitForTimeout(600);
+    const visto = await placar(a);
+    await a.evaluate(() => {
+      const s = Storage.prototype.setItem, g = Storage.prototype.getItem;
+      Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('truco_marcador_v1')) throw new DOMException('cota', 'QuotaExceededError'); return s.call(this, k, v); };
+      Storage.prototype.getItem = function (k) { if (String(k).startsWith('truco_marcador_v1')) throw new DOMException('bloqueado', 'SecurityError'); return g.call(this, k); };
+      if (typeof IDBDatabase !== 'undefined') IDBDatabase.prototype.transaction = function () { throw new DOMException('caiu', 'InvalidStateError'); };
+    });
+    await a.click('[data-mc="nos:1"]'); await a.click('[data-mc="eles:1"]'); await a.waitForTimeout(400);
+    check('P3-061-07 placar 5×2 feito na outra aba; o armazenamento desta cai: continua do último (6×3), não do zero', visto === '5x2' && (await placar(a)) === '6x3', `visto ${visto}, depois ${await placar(a)}`);
+    await ctx.close(); }
+
+  // ── P3-061-08: voltou do Google sem sessão, fechou o pedido e entrou depois por outro motivo
+  { const { ctx } = await contexto(browser); const page = await aba(ctx);
+    await page.evaluate(() => sessionStorage.setItem('truco_marcador_pendente', '1'));
+    await page.reload(); await pronta(page); await page.waitForTimeout(300);
+    await page.evaluate(() => { openModal('m-auth'); laShowScreen('la-login'); });
+    await page.waitForTimeout(100);
+    await page.evaluate(() => closeModal('m-auth')); await page.waitForTimeout(100);
+    await page.evaluate(() => { openModal('m-auth'); laShowScreen('la-login'); }); // "Entrar" da Home
+    await entra(page); await page.waitForTimeout(1500);
+    check('P3-061-08 pedido cancelado durante a espera do Google: login depois não abre o marcador', (await tela(page)) !== 'marcador-scr', await tela(page));
+    await ctx.close(); }
+
   // ── P3-061-03, P3-061-05, P3-061-01, armazenamento indisponível
   { const { ctx } = await contexto(browser, { logado: true }); const page = await aba(ctx);
     await page.evaluate(() => openMarcador());
@@ -153,12 +254,13 @@ const placar = page => page.evaluate(() => [document.querySelector('[data-pts="n
     page.on('dialog', d => d.accept());
     await page.selectOption('#mc-meta', '12');
     for (let i = 0; i < 12; i++) await page.click('[data-mc="nos:1"]');
+    await page.waitForTimeout(300); // a última operação sai da fila da trava logo depois do clique
     const depois = await page.evaluate(() => (document.querySelector('[data-mc-anuncio]') || {}).textContent || '');
     check('P3-061-03c a vitória é escrita na mesma região de anúncio', /Nós ganhamos/.test(depois), depois);
-    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('truco_marcador_v1')) localStorage.removeItem(k); localStorage.setItem('truco_marcador_v1', JSON.stringify({ nos: 10, eles: 8, meta: 7 })); });
+    await guardaBruto(page, { nos: 10, eles: 8, meta: 7 });
     await page.reload(); await pronta(page); await page.evaluate(() => openMarcador());
     check('P3-061-05 meta inválida com pontos válidos zera na meta padrão', (await placar(page)) === '0x0' && (await page.inputValue('#mc-meta')) === '18', `${await placar(page)} meta ${await page.inputValue('#mc-meta')}`);
-    await page.evaluate(() => { for (const k of Object.keys(localStorage)) if (k.startsWith('truco_marcador_v1')) localStorage.removeItem(k); localStorage.setItem('truco_marcador_v1', JSON.stringify({ nos: 18, eles: 18, meta: 18 })); });
+    await guardaBruto(page, { nos: 18, eles: 18, meta: 18 });
     await page.reload(); await pronta(page); await page.evaluate(() => openMarcador());
     check('P3-061-01 estado com dois vencedores volta a zero', (await placar(page)) === '0x0');
     await ctx.close(); }
@@ -166,6 +268,7 @@ const placar = page => page.evaluate(() => [document.querySelector('[data-pts="n
       const s = Storage.prototype.setItem, g = Storage.prototype.getItem;
       Storage.prototype.setItem = function (k, v) { if (String(k).startsWith('truco_marcador')) throw new DOMException('cota', 'QuotaExceededError'); return s.call(this, k, v); };
       Storage.prototype.getItem = function (k) { if (String(k).startsWith('truco_marcador')) throw new DOMException('bloqueado', 'SecurityError'); return g.call(this, k); };
+      if (typeof IDBFactory !== 'undefined') IDBFactory.prototype.open = function () { throw new DOMException('bloqueado', 'SecurityError'); };
     } });
     const page = await aba(ctx); await page.evaluate(() => openMarcador());
     for (let i = 0; i < 3; i++) await page.click('[data-mc="nos:1"]');

@@ -4,31 +4,13 @@ import { resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { legacyMarkup } from "./legacyMarkup";
 import {
-  abreMarcador, ajusta, CHAVE_MARCADOR, CHAVE_PENDENTE, criaAba, criaGuarda, installMarcador, leEstado, palitos,
-  placarAtual, placarInicial, PREFIXO_ABA, vencedor, type Guarda,
+  abreMarcador, ajusta, CHAVE_MARCADOR, CHAVE_PENDENTE, criaAba, criaBancoLocal, installMarcador, leEstado, palitos,
+  placarInicial, vencedor,
 } from "./marcador";
 
 const W = window as unknown as Record<string, unknown>;
 const espera = (ms = 0) => new Promise(r => setTimeout(r, ms));
-const agora = () => placarAtual(criaGuarda());
-
-/** Duas abas de verdade não veem na hora o que a outra gravou: cada uma tem sua cópia, sincronizada quando o teste manda. */
-function discoComAtraso() {
-  const disco = new Map<string, string>();
-  const aba = (): Guarda & { sincroniza(): void; publica(): void } => {
-    const copia = new Map(disco);
-    const pendentes = new Map<string, string | null>();
-    return {
-      get: k => copia.get(k) ?? null,
-      set: (k, v) => { copia.set(k, v); pendentes.set(k, v); },
-      remove: k => { copia.delete(k); pendentes.set(k, null); },
-      keys: () => Array.from(copia.keys()),
-      publica() { for (const [k, v] of pendentes) v === null ? disco.delete(k) : disco.set(k, v); pendentes.clear(); },
-      sincroniza() { copia.clear(); for (const [k, v] of disco) copia.set(k, v); },
-    };
-  };
-  return { disco, aba };
-}
+const agora = () => criaBancoLocal().le() as ReturnType<ReturnType<typeof criaBancoLocal>["le"]>;
 
 describe("lógica do marcador", () => {
   it("soma e tira pontos sem passar de 0 nem da meta", () => {
@@ -62,72 +44,12 @@ describe("lógica do marcador", () => {
   });
 });
 
-describe("P3-061-04: duas abas ao mesmo tempo", () => {
-  it("10×5: A soma Nós e B soma Eles sem ver uma à outra; depois de sincronizar, as duas mostram 11×6", () => {
-    const { aba } = discoComAtraso();
-    const ga = aba(), gb = aba();
-    const A = criaAba(ga, "A"), B = criaAba(gb, "B");
-    A.zera(18); ga.publica(); gb.sincroniza();
-    for (let i = 0; i < 10; i++) A.pontua("nos", 1);
-    for (let i = 0; i < 5; i++) A.pontua("eles", 1);
-    ga.publica(); gb.sincroniza();
-    expect(placarAtual(gb)).toMatchObject({ nos: 10, eles: 5 });
-    // ao mesmo tempo: nenhuma vê o clique da outra
-    expect(A.pontua("nos", 1)).toMatchObject({ nos: 11, eles: 5 });
-    expect(B.pontua("eles", 1)).toMatchObject({ nos: 10, eles: 6 });
-    ga.publica(); gb.publica(); ga.sincroniza(); gb.sincroniza();
-    expect(placarAtual(ga)).toMatchObject({ nos: 11, eles: 6 });
-    expect(placarAtual(gb)).toMatchObject({ nos: 11, eles: 6 });
-  });
-  it("muitos cliques intercalados nas duas abas: nenhum se perde", () => {
-    const { aba } = discoComAtraso();
-    const ga = aba(), gb = aba();
-    const A = criaAba(ga, "A"), B = criaAba(gb, "B");
-    A.zera(30); ga.publica(); gb.sincroniza();
-    for (let i = 0; i < 7; i++) { A.pontua("nos", 1); B.pontua("nos", 1); if (i % 3 === 0) { ga.publica(); gb.publica(); ga.sincroniza(); gb.sincroniza(); } }
-    ga.publica(); gb.publica(); ga.sincroniza(); gb.sincroniza();
-    expect(placarAtual(ga).nos).toBe(14);
-  });
-  it("Nova partida numa aba zera também o que a outra tinha somado (época nova)", () => {
-    const { aba } = discoComAtraso();
-    const ga = aba(), gb = aba();
-    const A = criaAba(ga, "A"), B = criaAba(gb, "B");
-    A.zera(18); ga.publica(); gb.sincroniza();
-    B.pontua("eles", 1); B.pontua("eles", 1); gb.publica(); ga.sincroniza();
-    A.zera(24); ga.publica(); gb.sincroniza();
-    expect(placarAtual(gb)).toMatchObject({ nos: 0, eles: 0, meta: 24 });
-  });
-  it("o − simultâneo nas duas abas não deixa o placar negativo e o próximo + conta", () => {
-    const { aba } = discoComAtraso();
-    const ga = aba(), gb = aba();
-    const A = criaAba(ga, "A"), B = criaAba(gb, "B");
-    A.zera(18); A.pontua("nos", 1); ga.publica(); gb.sincroniza();
-    A.pontua("nos", -1); B.pontua("nos", -1);
-    ga.publica(); gb.publica(); ga.sincroniza(); gb.sincroniza();
-    expect(placarAtual(ga).nos).toBe(0);
-    expect(A.pontua("nos", 1).nos).toBe(1);
-  });
-  it("os dois chegam na meta ao mesmo tempo: ninguém ganha, o + trava e o − corrige", () => {
-    const { aba } = discoComAtraso();
-    const ga = aba(), gb = aba();
-    const A = criaAba(ga, "A"), B = criaAba(gb, "B");
-    A.zera(12);
-    for (let i = 0; i < 11; i++) { A.pontua("nos", 1); A.pontua("eles", 1); }
-    ga.publica(); gb.sincroniza();
-    A.pontua("nos", 1); B.pontua("eles", 1);
-    ga.publica(); gb.publica(); ga.sincroniza();
-    const e = placarAtual(ga);
-    expect(e).toMatchObject({ nos: 12, eles: 12 });
-    expect(vencedor(e)).toBeNull();
-    expect(A.pontua("nos", 1)).toMatchObject({ nos: 12, eles: 12 });
-    expect(vencedor(A.pontua("eles", -1))).toBe("nos");
-  });
-  it("lê o placar da primeira versão (uma chave só) e continua dele", () => {
-    localStorage.clear();
-    localStorage.setItem(CHAVE_MARCADOR, JSON.stringify({ nos: 7, eles: 3, meta: 24 }));
-    const A = criaAba(criaGuarda(), "A");
-    expect(A.pontua("nos", 1)).toMatchObject({ nos: 8, eles: 3, meta: 24 });
-  });
+// A concorrência entre abas (P3-061-04, P2-061-05, P2-061-06) e a falha tardia do armazenamento (P3-061-07) estão em
+// marcadorCorrida.test.ts, com intercalações determinísticas.
+it("lê o placar da primeira versão (sem época) e continua dele", () => {
+  localStorage.setItem(CHAVE_MARCADOR, JSON.stringify({ nos: 7, eles: 3, meta: 24 }));
+  expect(criaAba(criaBancoLocal()).pontua("nos", 1)).toMatchObject({ nos: 8, eles: 3, meta: 24 });
+  localStorage.clear();
 });
 
 describe("a tela do marcador, de verdade", () => {
@@ -242,12 +164,12 @@ describe("a tela do marcador, de verdade", () => {
     expect(texto('[data-pts="nos"]')).toBe("3");
   });
 
-  it("outra aba (chave própria) somou: esta tela acompanha pelo evento storage", () => {
+  it("outra aba somou: esta tela acompanha pelo evento storage", () => {
     abreMarcador();
     clica('[data-mc="nos:1"]');
-    const outra = criaAba(criaGuarda(), "outra");
+    const outra = criaAba(criaBancoLocal());
     outra.pontua("eles", 1); outra.pontua("eles", 1);
-    window.dispatchEvent(new StorageEvent("storage", { key: PREFIXO_ABA + "outra" }));
+    window.dispatchEvent(new StorageEvent("storage", { key: CHAVE_MARCADOR }));
     expect(texto('[data-pts="eles"]')).toBe("2");
     clica('[data-mc="nos:1"]');
     expect(agora()).toMatchObject({ nos: 2, eles: 2 });

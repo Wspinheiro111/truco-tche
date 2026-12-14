@@ -2,23 +2,31 @@
 // Não fala com o servidor e não mexe no placar do jogo: só conta pontos de "Nós" e "Eles" no aparelho e avisa quando
 // alguém chega na meta. Só quem tem conta usa (regra do Will); a trava é no cliente, como as outras telas.
 //
-// Como o placar fica guardado (rodada 3, P3-061-04: duas abas ao mesmo tempo não podem perder ponto):
-// - chave principal `truco_marcador_v1` = { meta, epoca, nos, eles }: a meta e a "época" da partida, mais a base de pontos
-//   (0 numa partida nova; o placar antigo de quem já usava a versão de uma chave só);
-// - cada aba escreve SÓ na sua chave `truco_marcador_v1:aba:<id>` = { epoca, nos, eles }: o quanto ela somou ou tirou;
-// - o placar é base + soma das abas da mesma época, limitado a 0..meta. Como nenhuma aba grava por cima da chave de outra,
-//   dois cliques ao mesmo tempo em abas diferentes somam os dois, mesmo que o aviso entre abas (evento storage) atrase;
-// - Nova partida e troca de meta abrem outra época (zera) e apagam as chaves das abas antigas.
-// O evento storage nunca é usado como valor: ao chegar, a tela relê tudo do armazenamento (evento atrasado não volta atrás).
-// Sem localStorage (modo privado, cota cheia), tudo continua funcionando só na memória desta aba.
-
+// Como o placar fica guardado (rodada 4, P2-061-05 e P2-061-06: nenhuma operação de uma aba pode apagar a de outra):
+// - um registro só, { meta, epoca, nos, eles }; a "época" identifica a partida (muda na Nova partida e na troca de meta);
+// - toda mudança (ponto, Nova partida, troca de meta) é ler → calcular → gravar dentro de UMA transação readwrite do
+//   IndexedDB (banco BANCO_MARCADOR). O navegador executa em série as transações readwrite de todas as abas sobre o mesmo
+//   registro e cada uma lê o que a anterior gravou: é a garantia de atomicidade, dada pelo próprio navegador.
+//   Avaliamos a Web Locks API (pedido do GPT) com o placar no localStorage: medido no navegador, Firefox e WebKit ainda
+//   perdiam ponto, porque o localStorage de uma aba pode demorar a enxergar o que outra gravou, mesmo depois de a trava
+//   passar. Por isso a trava não guarda o placar; a transação do IndexedDB guarda;
+// - cada operação leva a época que a pessoa estava vendo: se a partida mudou antes de ela rodar (Nova partida em outra
+//   aba), o toque é descartado e a tela mostra a partida nova. Dois "Nova partida" juntos viram um só;
+// - as outras abas ficam sabendo por BroadcastChannel (CANAL_MARCADOR), e só releem: a mensagem nunca traz valor, então
+//   uma mensagem atrasada não volta o placar atrás;
+// - compatibilidade: sem IndexedDB (ou se ele falhar), o placar fica no localStorage (chave CHAVE_MARCADOR, que também é
+//   lida uma vez para trazer o placar das versões anteriores), sem garantia entre abas; sem localStorage, só na memória
+//   desta aba. A memória sempre guarda o último placar lido ou gravado, para continuar dele se o armazenamento cair no
+//   meio da partida (P3-061-07).
 export type Lado = "nos" | "eles";
 export interface EstadoMarcador { nos: number; eles: number; meta: number; }
 
 export const METAS = [12, 18, 24, 30] as const;
 export const META_PADRAO = 18;
 export const CHAVE_MARCADOR = "truco_marcador_v1";
-export const PREFIXO_ABA = `${CHAVE_MARCADOR}:aba:`;
+export const BANCO_MARCADOR = "truco_marcador";
+const LOJA = "placar";
+export const CANAL_MARCADOR = "truco_marcador";
 /** Pedido de abrir o marcador que precisa sobreviver a uma ida e volta inteira de página (login com Google). */
 export const CHAVE_PENDENTE = "truco_marcador_pendente";
 
@@ -70,97 +78,159 @@ export function palitos(pontos: number): string {
   return [...Array(grupos).fill("𝍸"), resto ? "|".repeat(resto) : ""].filter(Boolean).join(" ");
 }
 
-// ── Armazenamento: localStorage quando dá; se ele falhar, a memória desta aba ──
-export interface Guarda {
-  get(k: string): string | null;
-  set(k: string, v: string): void;
-  remove(k: string): void;
-  keys(): string[];
-}
-export function criaGuarda(): Guarda {
-  const mem = new Map<string, string>();
-  let usaMemoria = false;
-  const tenta = <T>(f: () => T, g: () => T): T => {
-    if (usaMemoria) return g();
-    try { return f(); } catch { usaMemoria = true; return g(); }
-  };
-  return {
-    get: k => tenta(() => localStorage.getItem(k), () => mem.get(k) ?? null),
-    set: (k, v) => tenta(() => { localStorage.setItem(k, v); mem.set(k, v); }, () => { mem.set(k, v); }),
-    remove: k => tenta(() => { localStorage.removeItem(k); mem.delete(k); }, () => { mem.delete(k); }),
-    keys: () => tenta(() => Array.from({ length: localStorage.length }, (_, i) => localStorage.key(i) ?? ""), () => Array.from(mem.keys())),
-  };
-}
+// ── Armazenamento ──
+export type Placar = EstadoMarcador & { epoca: string };
+export const novaEpoca = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
 
-interface Principal { meta: number; epoca: string; nos: number; eles: number; }
-interface DaAba { epoca: string; nos: number; eles: number; }
-const novaEpoca = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
-
-/** A chave principal; a da primeira versão ({nos, eles, meta}, sem época) vira a base da época "v1". */
-function lePrincipal(g: Guarda): Principal {
-  const bruto = g.get(CHAVE_MARCADOR);
-  let o: Partial<Principal> | null = null;
-  try { o = JSON.parse(bruto ?? "null"); } catch { o = null; }
-  const base = leEstado(bruto);
+/** Um placar guardado (texto ou objeto) passando pela política do leEstado; sem época, vale a época "v1". */
+export function lePlacar(bruto: unknown): Placar {
+  const texto = typeof bruto === "string" || bruto === null || bruto === undefined ? (bruto ?? null) : JSON.stringify(bruto);
+  let o: { epoca?: unknown } | null = null;
+  try { o = JSON.parse(texto ?? "null"); } catch { o = null; }
   const epoca = o && typeof o.epoca === "string" && o.epoca ? o.epoca : "v1";
-  return { ...base, epoca };
+  return { ...leEstado(texto), epoca };
 }
-function leAba(bruto: string | null): DaAba | null {
-  try {
-    const o = JSON.parse(bruto ?? "null");
-    if (!o || typeof o.epoca !== "string" || !Number.isInteger(o.nos) || !Number.isInteger(o.eles)) return null;
-    return { epoca: o.epoca, nos: o.nos, eles: o.eles };
-  } catch { return null; }
+const registro = (p: Placar) => ({ meta: p.meta, epoca: p.epoca, nos: p.nos, eles: p.eles });
+
+export type Operacao =
+  | { tipo: "ponto"; lado: Lado; delta: number; epoca?: string }
+  | { tipo: "zera"; meta: number; epoca?: string; nova?: string };
+
+/**
+ * O cálculo de uma operação sobre o placar lido NA MESMA transação. `epoca` é a partida que a pessoa via: se já é outra,
+ * nada muda (sem `epoca`, vale a de agora). Devolve null quando não há o que gravar.
+ */
+export function aplica(atual: Placar, op: Operacao): Placar | null {
+  if (op.epoca !== undefined && op.epoca !== atual.epoca) return null;
+  if (op.tipo === "zera") return { ...placarInicial(op.meta), epoca: op.nova ?? novaEpoca() };
+  if (op.delta > 0 && vencedor(atual)) return null;
+  const novo = { ...ajusta(atual, op.lado, op.delta), epoca: atual.epoca };
+  return novo[op.lado] === atual[op.lado] ? null : novo;
 }
 
-/** O placar de agora: base + o que cada aba da mesma época somou, limitado a 0..meta. */
-export function placarAtual(g: Guarda): EstadoMarcador & { epoca: string } {
-  const p = lePrincipal(g);
-  const bruto = somaBruta(g, p);
-  const lim = (n: number) => Math.max(0, Math.min(p.meta, n));
-  return { nos: lim(bruto.nos), eles: lim(bruto.eles), meta: p.meta, epoca: p.epoca };
-}
-/** Base + abas da mesma época, sem limite (pode sair de 0..meta com cliques simultâneos). */
-function somaBruta(g: Guarda, p: Principal = lePrincipal(g)): { nos: number; eles: number } {
-  let nos = p.nos, eles = p.eles;
-  for (const k of g.keys()) {
-    if (!k.startsWith(PREFIXO_ABA)) continue;
-    const a = leAba(g.get(k));
-    if (a && a.epoca === p.epoca) { nos += a.nos; eles += a.eles; }
-  }
-  return { nos, eles };
+/** Onde o placar mora. Síncrono (localStorage/memória) ou assíncrono (IndexedDB): quem usa aceita os dois. */
+export interface Banco {
+  le(): Placar | Promise<Placar>;
+  /** Lê, calcula e grava como uma coisa só; devolve o placar que ficou. */
+  muda(f: (atual: Placar) => Placar | null): Placar | Promise<Placar>;
+  /** Outra aba mudou o placar: chama f (só para reler). Devolve o desligar. */
+  ouve(f: () => void): () => void;
+  emMemoria(): boolean;
 }
 
-/** Uma aba do marcador: só escreve na própria chave (e na principal quando abre partida nova). */
-export function criaAba(g: Guarda, id: string = novaEpoca()) {
-  const chave = PREFIXO_ABA + id;
+function legado(): string | null {
+  try { return localStorage.getItem(CHAVE_MARCADOR); } catch { return null; }
+}
+
+/**
+ * localStorage (sem IndexedDB). Ler e gravar acontecem no mesmo trecho síncrono, mas entre abas não há garantia.
+ * Tudo o que é lido ou gravado com sucesso fica também na memória: se o localStorage falhar depois, segue dali.
+ */
+export function criaBancoLocal(): Banco {
+  let ultimo: Placar | null = null;
+  let memoria = false;
+  const le = (): Placar => {
+    if (!memoria) {
+      try { ultimo = lePlacar(localStorage.getItem(CHAVE_MARCADOR)); return ultimo; } catch { memoria = true; }
+    }
+    return ultimo ?? lePlacar(null);
+  };
   return {
-    chave,
-    /** Soma/tira um ponto a partir do placar de agora (relido na hora); devolve o placar novo. */
-    pontua(lado: Lado, delta: number): EstadoMarcador {
-      const atual = placarAtual(g);
-      if (delta > 0 && (vencedor(atual) || empateNaMeta(atual))) return atual;
-      const alvo = ajusta(atual, lado, delta);
-      const passo = alvo[lado] - atual[lado];
-      if (passo === 0) return atual;
-      const minha = leAba(g.get(chave));
-      const base = minha && minha.epoca === atual.epoca ? minha : { epoca: atual.epoca, nos: 0, eles: 0 };
-      // O que esta aba já somou pode estar "para fora" do limite (cliques simultâneos): o passo é aplicado sobre o
-      // número que aparece na tela, então desconta antes o que sobrou fora de 0..meta.
-      const bruto = somaBruta(g)[lado];
-      const sobra = bruto - atual[lado];
-      g.set(chave, JSON.stringify({ ...base, [lado]: base[lado] - sobra + passo }));
-      return placarAtual(g);
+    le,
+    muda(f) {
+      const atual = le();
+      const novo = f(atual);
+      if (!novo) return atual;
+      ultimo = novo;
+      if (!memoria) {
+        try { localStorage.setItem(CHAVE_MARCADOR, JSON.stringify(registro(novo))); } catch { memoria = true; }
+      }
+      return novo;
     },
-    /** Partida nova (ou meta nova): outra época, base zero; as chaves das abas antigas saem. */
-    zera(meta: number): EstadoMarcador {
-      const epoca = novaEpoca();
-      g.set(CHAVE_MARCADOR, JSON.stringify({ meta: normalizaMeta(meta), epoca, nos: 0, eles: 0 }));
-      for (const k of g.keys()) if (k.startsWith(PREFIXO_ABA)) g.remove(k);
-      return placarAtual(g);
+    ouve(f) {
+      const h = (ev: StorageEvent) => { if (!memoria && (ev.key === null || ev.key === CHAVE_MARCADOR)) f(); };
+      window.addEventListener("storage", h);
+      return () => window.removeEventListener("storage", h);
     },
+    emMemoria: () => memoria,
   };
 }
+
+/**
+ * IndexedDB: cada mudança numa transação readwrite (o navegador põe em fila as de todas as abas). Se o IndexedDB não
+ * abrir ou falhar no meio, o placar continua na memória desta aba a partir do último que ela conhecia.
+ */
+export function criaBancoIDB(fabrica: IDBFactory = indexedDB): Banco {
+  let ultimo: Placar | null = null;
+  let memoria = false;
+  let abrindo: Promise<IDBDatabase> | null = null;
+  const canal = typeof BroadcastChannel === "function" ? new BroadcastChannel(CANAL_MARCADOR) : null;
+  const abre = () => abrindo ??= new Promise<IDBDatabase>((ok, erro) => {
+    const r = fabrica.open(BANCO_MARCADOR, 1);
+    r.onupgradeneeded = () => { r.result.createObjectStore(LOJA); };
+    r.onsuccess = () => {
+      const d = r.result;
+      d.onversionchange = () => { d.close(); abrindo = null; };
+      ok(d);
+    };
+    r.onerror = () => erro(r.error);
+    r.onblocked = () => erro(new Error("IndexedDB bloqueado"));
+  });
+  const naMemoria = (f: (atual: Placar) => Placar | null): Placar => {
+    const atual = ultimo ?? lePlacar(legado());
+    ultimo = f(atual) ?? atual;
+    return ultimo;
+  };
+  function transacao(modo: IDBTransactionMode, f: (atual: Placar) => Placar | null): Promise<Placar> {
+    if (memoria) return Promise.resolve(naMemoria(f));
+    return abre().then(d => new Promise<Placar>((ok, erro) => {
+      const tx = d.transaction(LOJA, modo);
+      const loja = tx.objectStore(LOJA);
+      let fica: Placar | null = null, gravou = false;
+      const pedido = loja.get(CHAVE_MARCADOR);
+      pedido.onsuccess = () => {
+        // Registro ainda não existe: começa do placar das versões anteriores (localStorage), se houver.
+        const atual = pedido.result === undefined ? lePlacar(legado()) : lePlacar(pedido.result);
+        const novo = f(atual);
+        fica = novo ?? atual;
+        if (novo && modo === "readwrite") { loja.put(registro(novo), CHAVE_MARCADOR); gravou = true; }
+      };
+      tx.oncomplete = () => {
+        ultimo = fica;
+        if (gravou) canal?.postMessage("mudou");
+        ok(fica!);
+      };
+      tx.onerror = tx.onabort = () => erro(tx.error ?? new Error("transação abortada"));
+    })).catch(() => { memoria = true; canal?.close(); return naMemoria(f); });
+  }
+  return {
+    le: () => transacao("readonly", () => null),
+    muda: f => transacao("readwrite", f),
+    ouve(f) {
+      if (!canal) return () => undefined;
+      const h = () => { if (!memoria) f(); };
+      canal.addEventListener("message", h);
+      return () => canal.removeEventListener("message", h);
+    },
+    emMemoria: () => memoria,
+  };
+}
+
+/** O banco deste navegador: IndexedDB quando existe; senão localStorage (e memória). */
+export function criaBanco(): Banco {
+  return typeof indexedDB !== "undefined" && indexedDB ? criaBancoIDB(indexedDB) : criaBancoLocal();
+}
+
+/** As operações desta aba sobre um banco. */
+export function criaAba(banco: Banco) {
+  const executa = (op: Operacao) => banco.muda(atual => aplica(atual, op));
+  return {
+    executa,
+    pontua: (lado: Lado, delta: number, epoca?: string) => executa({ tipo: "ponto", lado, delta, epoca }),
+    zera: (meta: number, epoca?: string) => executa({ tipo: "zera", meta, epoca }),
+  };
+}
+
 // ── Conta ──
 type W = Record<string, unknown>;
 const w = () => window as unknown as W;
@@ -204,16 +274,18 @@ export function abreMarcador(): void {
   document.getElementById("marcador-titulo")?.focus();
 }
 
-export interface OpcoesMarcador { guarda?: Guarda; idAba?: string; intervaloConta?: number; esperaGoogle?: number; }
+export interface OpcoesMarcador { banco?: Banco; intervaloConta?: number; esperaGoogle?: number; }
 
 export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}): () => void {
   const el = root.querySelector<HTMLElement>("#marcador-scr");
   if (!el) return () => undefined;
   w().openMarcador = abreMarcador;
-  const g = opcoes.guarda ?? criaGuarda();
-  const aba = criaAba(g, opcoes.idAba);
+  const banco = opcoes.banco ?? criaBanco();
+  const aba = criaAba(banco);
   const por = <T extends HTMLElement>(sel: string) => el.querySelector<T>(sel);
-  let estado: EstadoMarcador = placarAtual(g);
+  // Até a primeira leitura chegar (IndexedDB é assíncrono), a tela mostra 0×0 e o toque vale na partida que estiver lá.
+  let estado: Placar = { ...placarInicial(), epoca: "" };
+  let carregado = false;
   const aberto = () => el.classList.contains("on");
 
   function pinta() {
@@ -238,7 +310,12 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     if (anuncio && anuncio.textContent !== frase) anuncio.textContent = frase;
     el!.dataset.vencedor = v ?? "";
   }
-  const relê = () => { estado = placarAtual(g); pinta(); };
+  /** Lê o banco e pinta (na hora ou quando a leitura chegar). */
+  function relê() {
+    const r = banco.le();
+    const fim = (p: Placar) => { if (naFila === 0) { estado = p; carregado = true; pinta(); } };
+    if (r instanceof Promise) r.then(fim, () => undefined); else fim(r);
+  }
   const emAndamento = () => (estado.nos > 0 || estado.eles > 0) && !vencedor(estado);
 
   /** Sessão caiu (saída nesta aba ou em outra): sai do marcador e pede a conta de novo; o placar fica guardado. */
@@ -249,6 +326,23 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     return true;
   }
 
+  // A partida em que o próximo toque desta aba vale. Com operações desta aba ainda na fila, é a que elas vão deixar:
+  // a Nova partida já nasce com a época escolhida aqui, então um toque logo depois dela (antes de a fila andar) vale
+  // na partida nova; se aquela Nova partida for descartada (outra aba zerou antes), o toque seguinte também é.
+  let naFila = 0;
+  let epocaSeguinte: string | undefined;
+  /** Manda a operação (com a partida que está na tela) e pinta o resultado quando ela terminar, na hora ou na fila. */
+  function faz(op: Operacao) {
+    const epoca = naFila > 0 ? epocaSeguinte : carregado ? estado.epoca : undefined;
+    const envio: Operacao = op.tipo === "zera" ? { ...op, epoca, nova: novaEpoca() } : { ...op, epoca };
+    epocaSeguinte = envio.tipo === "zera" ? envio.nova : epoca;
+    naFila++;
+    const r = aba.executa(envio);
+    const fim = (p: Placar) => { naFila--; estado = p; carregado = true; pinta(); };
+    if (r instanceof Promise) r.then(fim, () => { naFila--; relê(); });
+    else fim(r);
+  }
+
   function onClick(ev: Event) {
     const alvo = (ev.target as HTMLElement).closest<HTMLElement>("[data-mc],[data-mc-novo]");
     if (!alvo || !el!.contains(alvo)) return;
@@ -257,13 +351,12 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
     if (alvo.dataset.mcNovo !== undefined) {
       if (emAndamento() && !window.confirm("Zerar o placar e começar outra partida?")) return;
       if (semConta()) return;
-      estado = aba.zera(estado.meta);
+      faz({ tipo: "zera", meta: estado.meta });
     } else {
       const [lado, delta] = (alvo.dataset.mc ?? "").split(":");
       if (lado !== "nos" && lado !== "eles") return;
-      estado = aba.pontua(lado, Number(delta));
+      faz({ tipo: "ponto", lado, delta: Number(delta) });
     }
-    pinta();
   }
   function onMeta(ev: Event) {
     const t = ev.target as HTMLSelectElement;
@@ -276,15 +369,18 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
       return;
     }
     if (semConta()) { t.value = String(estado.meta); return; }
-    estado = aba.zera(Number(t.value));
-    pinta();
+    faz({ tipo: "zera", meta: Number(t.value) });
   }
-  function relêSilencioso() { estado = placarAtual(g); }
+  /** Com banco síncrono, confere o armazenamento antes de decidir (o assíncrono já vem atualizado pelo aviso). */
+  function relêSilencioso() {
+    if (naFila > 0) return;
+    const r = banco.le();
+    if (!(r instanceof Promise)) { estado = r; carregado = true; }
+  }
 
   // Outra aba mexeu: relê tudo (o valor do evento não é usado, então um evento atrasado não desfaz nada).
   // A conta saiu em outra aba: o runtime atualiza a conta desta aba no mesmo evento; confere logo depois.
   function onStorage(ev: StorageEvent) {
-    if (ev.key === null || ev.key === CHAVE_MARCADOR || ev.key.startsWith(PREFIXO_ABA)) relê();
     if (ev.key === null || ev.key === "truco_local_user") setTimeout(() => { if (aberto()) semConta(); }, 0);
   }
   // Saída nesta mesma aba (sessão expirada pelo servidor, botão Sair) não gera evento: confere de tempos em tempos,
@@ -297,17 +393,21 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
   const obs = modal ? new MutationObserver(() => {
     if (!modal.classList.contains("hidden")) return;
     if (w()._pendingGameChar === "marcador") w()._pendingGameChar = null;
-    if (!temConta()) guardaPendente(false);
+    if (!temConta()) { guardaPendente(false); paraEsperaGoogle(); }
   }) : null;
   obs?.observe(modal!, { attributes: true, attributeFilter: ["class"] });
 
   // Volta do login com Google (a página recarrega inteira): se o pedido do marcador ficou guardado nesta aba, espera a
   // conferência da sessão do runtime e abre o marcador. Sem conta até o limite, o pedido é esquecido.
+  // O pedido fechado (ou apagado) durante a espera cancela a espera, e cada volta confere de novo se ele ainda vale
+  // antes de abrir (P3-061-08): um login depois, por outro motivo, não cai no marcador.
   let esperaGoogle = 0;
+  function paraEsperaGoogle() { window.clearInterval(esperaGoogle); esperaGoogle = 0; }
   if (temPendente()) {
     const limite = Date.now() + (opcoes.esperaGoogle ?? 15000);
     esperaGoogle = window.setInterval(() => {
-      if (temConta() && typeof w().show === "function") {
+      if (!temPendente()) paraEsperaGoogle();
+      else if (temConta() && typeof w().show === "function") {
         window.clearInterval(esperaGoogle);
         abreMarcador();
       } else if (Date.now() > limite) {
@@ -320,12 +420,15 @@ export function installMarcador(root: HTMLElement, opcoes: OpcoesMarcador = {}):
   el.addEventListener("click", onClick);
   el.addEventListener("change", onMeta);
   window.addEventListener("storage", onStorage);
+  const paraDeOuvir = banco.ouve(relê);
   pinta();
+  relê();
   return () => {
     delete w().openMarcador;
     el.removeEventListener("click", onClick);
     el.removeEventListener("change", onMeta);
     window.removeEventListener("storage", onStorage);
+    paraDeOuvir();
     window.clearInterval(vigia);
     window.clearInterval(esperaGoogle);
     obs?.disconnect();
