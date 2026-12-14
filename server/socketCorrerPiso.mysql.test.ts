@@ -143,6 +143,17 @@ describe.skipIf(!mysqlTestUrl)("correr pelo servidor respeita o último Truco ac
     });
   }
 
+  // Depois da primeira carta (o mão jogou sem pedir Envido), a chance de Envido já passou: correr vale 1, não 2.
+  it("fold_hand depois da primeira carta, sem Truco, vale 1 (a chance de Envido passou)", async () => {
+    const { code, by } = await openMatch();
+    const card = by.p1.last().myHand[0];
+    const played = await by.p1.client.timeout(6000).emitWithAck("play_card", { cardId: card.id });
+    expect(played?.ok, `${played?.error ?? ""}`).toBe(true);
+    expect((await by.p2.client.timeout(6000).emitWithAck("fold_hand", {}))?.ok).toBe(true);
+    const after = await storedScore(code);
+    expect(after.score).toEqual({ p1: 1, p2: 0 });
+  });
+
   // Tempo esgotado: a última ação do caso nasce com a vez quase vencida (o prazo real é de 30 s). O jogador da vez
   // é quem "corre" pelo tempo; o servidor usa o mesmo fold() do motor.
   const TIMEOUT_CASES: { name: string; steps: Step[]; timedOut: Role; winner: Role; pts: number }[] = [
