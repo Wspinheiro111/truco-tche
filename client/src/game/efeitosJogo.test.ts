@@ -50,10 +50,13 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   const body = { appendChild: (el: FakeEl) => { log.notices.push(el); live[(el as any).id] = el; } };
   const sfx = new Proxy({}, { get: (_t, name: string) => name === "hush" ? () => { log.hushes++; } : () => { log.sounds.push(name); } });
   // Duas mãos de três cartas (id da mão do jogador e do adversário) e as telas, para a distribuição.
-  const makeBox = () => ({ children: [0, 1, 2].map(() => ({ style: { visibility: "" } })) });
-  const boxes: Record<string, { children: { style: { visibility: string } }[] }> = {
+  const makeCard = () => ({ style: { visibility: "" }, getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }), animate: undefined as unknown });
+  const makeBox = () => ({ children: [0, 1, 2].map(makeCard) });
+  const boxes: Record<string, { children: ReturnType<typeof makeCard>[] }> = {
     "p-hand": makeBox(), "ai-bks": makeBox(), "og-my-hand": makeBox(), "og-opp-hand": makeBox(),
   };
+  // Duplas e trios: os versos de cada outro assento (.og-seat-backs dentro do assento)
+  const seatBoxes: Record<string, ReturnType<typeof makeBox>> = { p2: makeBox(), p3: makeBox(), p4: makeBox() };
   const classes: Record<string, Set<string>> = { game: new Set(), "online-game": new Set() };
   const screens = Object.fromEntries(Object.keys(classes).map(id => [id, {
     classList: { add: (c: string) => classes[id].add(c), remove: (c: string) => classes[id].delete(c) },
@@ -70,7 +73,11 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
     document: {
       body,
       getElementById: (id: string) => (id === "fx-notice" ? (live["fx-notice"] && !live["fx-notice"].removed ? { remove() { live["fx-notice"].removed = true; } } : null) : (boxes[id] || screens[id] || null)),
-      querySelector: () => null,
+      querySelector: (sel: string) => {
+        const m = /data-seat="(p\d)"/.exec(sel);
+        if (m) return seatBoxes[m[1]] || null;
+        return sel === ".felt" ? { getBoundingClientRect: () => ({ left: 0, top: 0, width: 10, height: 10 }) } : null;
+      },
       querySelectorAll: () => [],
       createElement: () => {
         const el: any = { cls: "", text: "", role: null, id: "", removed: false, style: { visibility: "" }, parentNode: {}, setAttribute(k: string, v: string) { if (k === "role") el.role = v; }, remove() { el.removed = true; } };
@@ -82,8 +89,8 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   };
   vm.createContext(ctx);
   vm.runInContext(source, ctx);
-  const visible = (id: string) => boxes[id].children.map(c => c.style.visibility !== "hidden");
-  return { ctx, log, clock, boxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
+  const visible = (id: string) => (boxes[id] || seatBoxes[id]).children.map(c => c.style.visibility !== "hidden");
+  return { ctx, log, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
@@ -159,6 +166,17 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(indefinido.log.spoken).toEqual([]);
   });
 
+  it("a narração não corta a fala dos personagens; só ao desligar os efeitos, e só com fala dela na fila", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse();fxEnvidoResult(true)");
+    expect(w.log.cancels).toBe(0);                 // entra na fila, não interrompe ninguém
+    const semFala = world({ sfx: true });
+    semFala.run("fxEffectsOff()");
+    expect(semFala.log.cancels).toBe(0);           // nada dela para cortar: a voz dos personagens segue
+    w.run("fxEffectsOff()");
+    expect(w.log.cancels).toBe(1);
+  });
+
   it("sem suporte a vibração ou a voz, nada quebra", () => {
     const w = world({ sfx: true });
     w.run("navigator.vibrate=undefined;window.speechSynthesis=undefined;fxOpponentCall('truco','X');fxMyFlorVerse();fxEnvidoResult(true);");
@@ -203,7 +221,15 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
 
 const fresh = (over: Record<string, unknown> = {}) => ({
   roomCode: "ABC", phase: "playing", myHand: [{ id: "a" }, { id: "b" }, { id: "c" }], table: [], roundWins: [], score: { p1: 0, p2: 0 },
-  handMano: "p1", turnTimeoutMs: 30000, turnTimeLeftMs: 29900, trucoLevel: 1, envidoChain: [], florChain: [], ...over,
+  handMano: "p1", turnTimeoutMs: 30000, turnTimeLeftMs: 29900, trucoLevel: 1, envidoChain: [], florChain: [], opponentCardCount: 3, ...over,
+});
+// O estado de uma dupla como o servidor o manda: placar A/B, assentos, contagem de cartas e quem jogou primeiro.
+const teamFresh = (over: Record<string, unknown> = {}) => ({
+  isTeamGame: true, roomCode: "EQ1", phase: "playing", myRole: "p1", team: "A", myHand: [{ id: "a" }, { id: "b" }, { id: "c" }],
+  table: [], roundWins: [], score: { A: 0, B: 0 }, handMano: "p1", turnTimeoutMs: 30000, turnTimeLeftMs: 29950, trucoLevel: 1,
+  envidoChain: [], florChain: [], playedFirst: { p1: false, p2: false, p3: false, p4: false },
+  participants: [1, 2, 3, 4].map(n => ({ role: `p${n}`, seat: n, team: n % 2 ? "A" : "B" })),
+  cardCounts: { p1: 3, p2: 3, p3: 3, p4: 3 }, ...over,
 });
 
 describe("efeitos: distribuição das cartas e reduzir movimento", () => {
@@ -292,7 +318,12 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
 
   it("online, voltar à mesa com a mão já começada (reconexão) mostra a situação de agora, sem refazer a distribuição", () => {
     for (const estado of [fresh({ turnTimeLeftMs: 20000 }), fresh({ turnTimeLeftMs: 28900 }), fresh({ trucoLevel: 2 }), fresh({ envidoChain: ["envido"] }),
-      fresh({ roundWins: ["p1"] }), fresh({ table: [{ player: "p1" }, { player: "p2" }] }), fresh({ phase: "truco_neg" }), fresh({ myHand: [{ id: "a" }] })]) {
+      fresh({ roundWins: ["p1"] }), fresh({ table: [{ player: "p1" }, { player: "p2" }] }), fresh({ phase: "truco_neg" }), fresh({ myHand: [{ id: "a" }] }),
+      // uma carta já na mesa com o relógio recém-reiniciado (o adversário jogou e a mesa voltou agora)
+      fresh({ table: [{ player: "p2", card: { id: "z" } }], turnTimeLeftMs: 29900 }), fresh({ playedFirst: { p1: false, p2: true } }),
+      // dados do relógio ausentes ou inválidos: sem dado confiável, sem distribuição
+      fresh({ turnTimeLeftMs: undefined }), fresh({ turnTimeoutMs: undefined }), fresh({ turnTimeLeftMs: 31000 }), fresh({ turnTimeLeftMs: -5 }), fresh({ turnTimeLeftMs: "x" }),
+      fresh({ table: undefined }), fresh({ opponentCardCount: 2 })]) {
       const w = world({ sfx: true });
       w.run("var sioGameState=null;");
       w.ctx.__s = estado;
@@ -333,10 +364,110 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
     w.run("sioGameState={...__s,canFlorAnswer:true}");        // Flor como resposta a um canto também não
     tenta("call_flor");
     expect(emitidos).toEqual(["accept_truco", "call_flor"]);
+    tenta("play_card");                                       // mas com Flor para responder, as outras jogadas continuam travadas
+    tenta("call_truco");
+    expect(emitidos).toEqual(["accept_truco", "call_flor"]);
+    tenta("fold");                                            // Correr das equipes (PR #59) nunca espera
+    expect(emitidos).toEqual(["accept_truco", "call_flor", "fold"]);
     w.run("sioGameState=__s");
     w.clock.advance(150 + 5 * 400 + 400);                     // a distribuição acabou
     tenta("play_card");
     expect(emitidos.at(-1)).toBe("play_card");
+  });
+
+  it("duplas e trios: o estado real (placar A/B) não cancela a distribuição e cada assento recebe uma carta por vez", () => {
+    const w = world({ sfx: true });
+    w.run("var sioGameState=null;");
+    w.ctx.__t = teamFresh();
+    w.run("sioGameState=__t;fxOnlineDealCheck(__t)");
+    expect(w.run("FX_DEAL&&FX_DEAL.token")).toBe(1);
+    expect(w.run("FX_DEAL.order.length")).toBe(12);                       // 4 jogadores x 3 cartas
+    expect(w.run("FX_DEAL.step")).toBe(166);                              // cabe em cerca de 2 s
+    w.run("fxDealApply()");
+    expect(w.run("fxDealLocked()")).toBe(true);
+    for (const seat of ["p2", "p3", "p4"]) expect(w.visible(seat)).toEqual([false, false, false]);
+    expect(w.visible("og-my-hand")).toEqual([false, false, false]);
+    // a primeira rodada de cartas chega assento por assento: p1 (eu), p2, p3, p4
+    w.clock.advance(150 + 166 * 3 + 1);
+    expect([w.visible("og-my-hand")[0], w.visible("p2")[0], w.visible("p3")[0], w.visible("p4")[0]]).toEqual([true, true, true, true]);
+    expect([w.visible("p2")[1], w.visible("p3")[1]]).toEqual([false, false]);
+    w.clock.advance(3000);
+    expect(["og-my-hand", "p2", "p3", "p4"].map(id => w.visible(id).every(Boolean))).toEqual([true, true, true, true]);
+    expect(w.run("fxDealLocked()")).toBe(false);
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  it("controle negativo: a chave calculada do estado já adaptado para a tela (placar p1/p2) cancelaria a distribuição das equipes", () => {
+    const w = world({ sfx: true });
+    w.ctx.__t = teamFresh();
+    w.run("var sioGameState=__t;fxOnlineDealCheck(__t)");
+    expect(w.run("fxDealLocked()")).toBe(true);
+    w.run("sioGameState={...__t,score:{p1:0,p2:0}}");   // o estado adaptado tem outro placar
+    expect(w.run("fxDealLocked()")).toBe(false);
+  });
+
+  it("duplas: com a mão já começada ou sem dados do relógio, não há distribuição", () => {
+    for (const over of [{ table: [{ player: "p2" }] }, { playedFirst: { p1: false, p2: true, p3: false, p4: false } }, { turnTimeLeftMs: 28000 },
+      { turnTimeLeftMs: undefined }, { cardCounts: { p1: 3, p2: 3, p3: 2, p4: 3 } }, { roundWins: ["A"] }, { lastTrick: { result: "A" } }]) {
+      const w = world({ sfx: true });
+      w.ctx.__t = teamFresh(over);
+      w.run("var sioGameState=__t;fxOnlineDealCheck(__t)");
+      expect(w.run("FX_DEAL"), JSON.stringify(over)).toBeNull();
+    }
+  });
+
+  it("um canto que pede resposta cancela a distribuição: as cartas aparecem e responder fica livre", () => {
+    const w = world({ sfx: true });
+    w.ctx.sio = { emit: () => {} };
+    w.run("var sioGameState=null;");
+    w.ctx.__s = fresh(); w.ctx.__c = fresh({ phase: "truco_neg", trucoLevel: 2 });
+    w.run("sioGameState=__s;fxOnlineDealCheck(__s);fxDealApply()");
+    expect(w.run("fxDealLocked()")).toBe(true);
+    w.run("sioGameState=__c;fxDealApply()");        // chega o Truco do adversário: a tela redesenha
+    expect(w.run("fxDealLocked()")).toBe(false);
+    expect(w.visible("og-my-hand")).toEqual([true, true, true]);
+    expect(w.classes["online-game"].has("fx-dealing")).toBe(false);
+    expect(w.clock.pending()).toBe(0);
+  });
+
+  it("o CSS trava só as jogadas e os cantos: respostas e o Correr das equipes ficam livres", () => {
+    const css = readFileSync(new URL("./game.css", import.meta.url), "utf8");
+    const regra = /#online-game\.fx-dealing #og-actions \.sb-truco[^{]*\{[^}]*\}/.exec(css)![0];
+    expect(regra).toContain(".sb-fold:not(.sb-team-fold)");
+    expect(regra).toContain(".sb-flor:not(#og-flor-only)"); // a Flor como resposta (botão só da Flor) não espera
+    expect(css).not.toMatch(/#online-game\.fx-dealing #og-actions\{/);
+    expect(css).not.toMatch(/fx-dealing #og-actions,/);
+  });
+
+  it("uma carta já voando para quando a distribuição é cancelada", () => {
+    const w = world({ sfx: true });
+    let canceladas = 0;
+    w.boxes["p-hand"].children.forEach(c => { c.animate = () => ({ cancel: () => { canceladas++; } }); });
+    w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
+    w.clock.advance(800);                       // chegaram a do adversário e a minha primeira (voando)
+    expect(canceladas).toBe(0);
+    w.run("fxEffectsOff()");
+    expect(canceladas).toBe(1);
+  });
+
+  it("restaurar uma partida salva no meio da distribuição solta a trava e agenda a vez da máquina", () => {
+    const agendados: string[] = [];
+    const w = world({ sfx: true });
+    w.ctx.localStorage = { getItem: () => JSON.stringify({ G: { char: { id: "x", name: "Bagual" }, turn: "ai", table: [], _dealUntil: 1_000_000 + 5000 }, ts: 1_000_000 }), removeItem: () => {} };
+    Object.assign(w.ctx, {
+      confirm: () => true, CHARS: [], charAvatarHTML: () => "", show: () => {}, renderAll: () => {}, updateManoIndicator: () => {}, setPh: () => {},
+      aiName: () => "Bagual", checkRound: () => {}, startTimer: () => {}, aiTurn: () => {}, aiDelay: (n: number) => n, cpuFaltaEnvidoValue: () => 0, clearGameSave: () => {},
+      guardedTimeout: (fn: { name: string }) => { agendados.push(fn.name); },
+    });
+    const el = () => ({ textContent: "", innerHTML: "" });
+    (w.ctx.document as any).getElementById = () => el();
+    w.run("var TT_G={table:[]};");
+    w.run(slice("function stepPending(){", "// P3-51-02"));
+    w.run(slice("function checkSavedGame(){", "// ══"));
+    expect(w.run("checkSavedGame()")).toBe(true);
+    expect(w.run("TT_G._dealUntil")).toBe(0);
+    expect(w.run("stepPending()")).toBe(false);
+    expect(agendados).toEqual(["aiTurn"]);
   });
 
   it("contra a máquina, a mão não aceita jogada nem canto enquanto as cartas chegam (stepPending)", () => {
@@ -358,7 +489,7 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
 
   it("todas as modalidades distribuem devagar: contra a máquina, 1×1 e equipes online (mesmo desenho online)", () => {
     expect(slice("function animateDeal", "// ═══")).toContain("fxDealBegin({me:'p-hand', opp:'ai-bks'}");
-    expect(slice("function renderOnlineGame", "// ── Table cards")).toContain("fxOnlineDealCheck(state)");
+    expect(slice("function renderOnlineGame", "// ── Table cards")).toContain("fxOnlineDealCheck(serverState)");
     expect(runtime).toContain("fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'}");
   });
 
@@ -403,10 +534,10 @@ describe("efeitos: distribuição das cartas e reduzir movimento", () => {
 describe("efeitos: motor de sons e interruptor", () => {
   function engineWorld(isOn: (() => boolean) | null) {
     const clock = makeClock();
-    const out = { oscillators: 0, suspended: 0 };
+    const out = { oscillators: 0, suspended: 0, stops: 0, disconnects: 0 };
     class FakeCtx {
       state = "running"; currentTime = 0; destination = {}; sampleRate = 100;
-      createOscillator() { return { connect() {}, type: "", frequency: { value: 0 }, start() { out.oscillators++; }, stop() {} }; }
+      createOscillator() { return { connect() {}, disconnect() { out.disconnects++; }, type: "", frequency: { value: 0 }, start() { out.oscillators++; }, stop() { out.stops++; }, onended: null }; }
       createGain() { return { connect() {}, gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} } }; }
       createBuffer() { return { getChannelData: () => new Float32Array(4) }; }
       createBufferSource() { return { connect() {}, start() { out.oscillators++; } }; }
@@ -445,6 +576,15 @@ describe("efeitos: motor de sons e interruptor", () => {
     expect(out.oscillators).toBe(antes);
     expect(out.suspended).toBe(1);
     expect(Object.keys(engine)).toEqual(expect.arrayContaining(["card", "fold", "florRival", "truco"]));
+  });
+
+  it("hush encerra os osciladores que já estavam tocando (não só suspende o áudio)", () => {
+    const { engine, out } = engineWorld(() => true);
+    engine.click();
+    const antes = out.stops;
+    (engine as any).hush();
+    expect(out.stops).toBe(antes + 1);
+    expect(out.disconnects).toBe(1);
   });
 
   it("controle negativo: sem o interruptor no motor, a sequência tocaria inteira", () => {

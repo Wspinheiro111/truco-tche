@@ -4,6 +4,7 @@ function makeSfxEngine(isOn){
   const on=typeof isOn==='function'?isOn:()=>true;
   let ctx=null;
   const timers=new Set();
+  const live=new Set(); // osciladores e fontes tocando agora (hush os encerra)
   const get=()=>{
     if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)();
     if(ctx.state==='suspended'&&ctx.resume)ctx.resume();
@@ -20,6 +21,7 @@ function makeSfxEngine(isOn){
       g.gain.setValueAtTime(0,t);
       g.gain.linearRampToValueAtTime(vol,t+attack);
       g.gain.exponentialRampToValueAtTime(.001,t+attack+decay+dur);
+      live.add(o);o.onended=()=>live.delete(o);
       o.start(t);o.stop(t+attack+decay+dur+.05);
     }catch(e){}
   };
@@ -33,6 +35,7 @@ function makeSfxEngine(isOn){
       src.buffer=buf;src.connect(g);g.connect(c.destination);
       g.gain.setValueAtTime(vol,c.currentTime);
       g.gain.exponentialRampToValueAtTime(.001,c.currentTime+dur);
+      live.add(src);src.onended=()=>live.delete(src);
       src.start();
     }catch(e){}
   };
@@ -59,6 +62,7 @@ function makeSfxEngine(isOn){
   // Não é um som: o proxy do interruptor (mais abaixo) a deixa de fora, para ela rodar também com os efeitos desligados.
   api.hush=()=>{
     timers.forEach(id=>clearTimeout(id));timers.clear();
+    live.forEach(n=>{try{n.stop();}catch(e){}try{n.disconnect();}catch(e){}});live.clear();
     try{if(ctx&&ctx.state==='running'&&typeof ctx.suspend==='function')ctx.suspend();}catch(e){}
   };
   return api;
@@ -2658,14 +2662,14 @@ function fxVibrate(kind){
   try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(FX_VIBRATE[kind]||FX_VIBRATE.envido);}catch(e){}
 }
 // Voz narradora (o navegador fala; sem voz disponível, fica só o texto na tela).
-// fxUtter é a fala que esta narração começou: só ela é cortada quando o interruptor desliga (a voz dos personagens
-// tem a sua própria opção e não é tocada aqui).
+// Política das duas vozes: a narração entra na fila do navegador atrás do que já estiver falando (a voz dos
+// personagens, que tem a sua própria opção) e nunca corta uma fala que não é dela. Só ao desligar os efeitos, com
+// uma fala dela na fila, a fila é esvaziada (o navegador não deixa tirar uma fala só da fila). fxUtter é a última fala dela.
 let fxUtter=null;
 function fxNarrate(text){
   if(!fxOn()||!text)return;
   try{
     if(!window.speechSynthesis||typeof SpeechSynthesisUtterance!=='function')return;
-    window.speechSynthesis.cancel();
     const u=new SpeechSynthesisUtterance(String(text));
     const voices=window.speechSynthesis.getVoices?window.speechSynthesis.getVoices():[];
     const voice=voices.find(v=>/^pt/i.test(v.lang||''));
@@ -2757,38 +2761,48 @@ function fxTeamEnvidoResult(data){
 const FX_DEAL_STEP_MS=600;        // contra a máquina: o relógio da jogada só começa depois da última carta
 const FX_DEAL_STEP_ONLINE_MS=400; // online: o relógio é do servidor e não espera; ritmo menor para custar pouco do prazo
 const FX_DEAL_TAIL_MS=400;        // a última carta ainda voa um pouco depois de aparecer
+const FX_DEAL_FRESH_MS=1000;      // online: só se o servidor deu a mão há no máximo isto (depois, as cartas aparecem de uma vez)
 let FX_DEAL=null;
 let FX_DEAL_SEQ=0;
-function fxDealTime(side,i){return FX_DEAL.t0+150+(side==='opp'?2*i:2*i+1)*FX_DEAL.step;}
-function fxDealEnd(){return FX_DEAL.t0+150+(2*FX_DEAL.count-1)*FX_DEAL.step+FX_DEAL_TAIL_MS;}
-function fxDealContainer(side){return document.getElementById(FX_DEAL.ids[side]);}
+// Uma distribuição é um plano: boxes {lado: () => elemento com as cartas} e order [[lado, índice], ...] na ordem em que
+// chegam. Contra a máquina e no 1×1 os lados são 'me' e 'opp'; nas duplas e trios, 'me' e um lado por assento ('seat:p3').
+function fxDealTime(side,i){return FX_DEAL.t0+150+FX_DEAL.slot[side+':'+i]*FX_DEAL.step;}
+function fxDealEnd(){return FX_DEAL.t0+150+(FX_DEAL.order.length-1)*FX_DEAL.step+FX_DEAL_TAIL_MS;}
+function fxDealBox(side){const get=FX_DEAL&&FX_DEAL.boxes[side];return get?get():null;}
 function fxDealAlive(){try{return !!FX_DEAL&&!!FX_DEAL.same();}catch(e){return false;}}
-// Online: enquanto as cartas chegam, os cantos e as jogadas esperam (devolve true).
+// Enquanto as cartas chegam, jogar e cantar esperam (devolve true).
 function fxDealLocked(){return !!FX_DEAL&&Date.now()<fxDealEnd()&&fxDealAlive();}
 function fxDealCancel(){
   const d=FX_DEAL;FX_DEAL=null;
   if(!d)return;
   try{
     d.timers.forEach(id=>clearTimeout(id));
-    for(const side of ['me','opp']){
-      const box=document.getElementById(d.ids[side]);
+    d.anims.forEach(a=>{try{a.cancel();}catch(e){}}); // carta que já estava voando para na hora
+    for(const side of Object.keys(d.boxes)){
+      const box=d.boxes[side]();
       if(box)Array.from(box.children).forEach(el=>{el.style.visibility='';});
     }
     document.querySelectorAll('.deck-pile').forEach(el=>el.remove());
     ['game','online-game'].forEach(id=>{const e=document.getElementById(id);if(e)e.classList.remove('fx-dealing');});
   }catch(e){}
 }
+// side omitido: todos os lados da distribuição (a tela das duplas e trios tem um lado por assento).
 function fxDealApply(side){
   if(!FX_DEAL)return;
   if(Date.now()>=fxDealEnd()||!fxDealAlive()){fxDealCancel();return;}
-  const box=fxDealContainer(side);if(!box)return;
   const now=Date.now();
-  Array.from(box.children).forEach((el,i)=>{el.style.visibility=now<fxDealTime(side,i)?'hidden':'';});
+  for(const sd of (side?[side]:Object.keys(FX_DEAL.boxes))){
+    const box=fxDealBox(sd);if(!box)continue;
+    Array.from(box.children).forEach((el,i)=>{
+      if(FX_DEAL.slot[sd+':'+i]===undefined)return;
+      el.style.visibility=now<fxDealTime(sd,i)?'hidden':'';
+    });
+  }
 }
 function fxDealReveal(token,side,i){
   if(!FX_DEAL||FX_DEAL.token!==token)return;
   if(!fxDealAlive()){fxDealCancel();return;}
-  const box=fxDealContainer(side);const el=box&&box.children[i];
+  const box=fxDealBox(side);const el=box&&box.children[i];
   if(!el)return;
   el.style.visibility='';
   try{SFX.card();}catch(e){}
@@ -2797,26 +2811,36 @@ function fxDealReveal(token,side,i){
   if(!from)return;
   const a=from.getBoundingClientRect(),b=el.getBoundingClientRect();
   const dx=(a.left+a.width/2)-(b.left+b.width/2),dy=(a.top+a.height/2)-(b.top+b.height/2);
-  el.animate([{transform:`translate(${dx}px,${dy}px) scale(.55) rotate(-10deg)`,opacity:.15},{transform:'none',opacity:1}],{duration:380,easing:'cubic-bezier(.2,.8,.3,1)'});
+  const anim=el.animate([{transform:`translate(${dx}px,${dy}px) scale(.55) rotate(-10deg)`,opacity:.15},{transform:'none',opacity:1}],{duration:380,easing:'cubic-bezier(.2,.8,.3,1)'});
+  if(anim)FX_DEAL.anims.push(anim);
 }
 function fxDealFinish(token){
   if(!FX_DEAL||FX_DEAL.token!==token)return;
   fxDealCancel();
 }
-// ids: {me: id da mão do jogador, opp: id da mão do adversário}; same(): ainda é a mesma partida e mão;
-// opts: {step, screen}. Devolve quanto dura (ms) até a última carta chegar (0 com os efeitos desligados).
+// ids: {me, opp} (ids das duas mãos) e count cartas cada, intercaladas (adversário, eu, adversário...); ou opts.plan
+// ({boxes, order}) para outro desenho. same(): ainda é a mesma partida e mão. opts: {step, screen}.
+// Devolve quanto dura (ms) até a última carta chegar (0 com os efeitos desligados).
 function fxDealBegin(ids,origin,count,same,opts){
   fxDealCancel();
   if(!fxOn())return 0;
   try{
     const o=opts||{};
-    const token=++FX_DEAL_SEQ;
-    const d={token,t0:Date.now(),ids:{me:ids.me,opp:ids.opp},origin,count,step:o.step||FX_DEAL_STEP_MS,
-      same:typeof same==='function'?same:()=>true,timers:[]};
-    FX_DEAL=d;
-    for(let i=0;i<count;i++)for(const side of ['opp','me']){
-      d.timers.push(setTimeout(()=>fxDealReveal(token,side,i),Math.max(0,fxDealTime(side,i)-Date.now())));
+    let plan=o.plan;
+    if(!plan){
+      plan={boxes:{me:()=>document.getElementById(ids.me),opp:()=>document.getElementById(ids.opp)},order:[]};
+      for(let i=0;i<count;i++)plan.order.push(['opp',i],['me',i]);
     }
+    if(!plan.order.length)return 0;
+    const token=++FX_DEAL_SEQ;
+    const slot={};
+    plan.order.forEach(([sd,i],k)=>{slot[sd+':'+i]=k;});
+    const d={token,t0:Date.now(),boxes:plan.boxes,order:plan.order,slot,origin,step:o.step||FX_DEAL_STEP_MS,
+      same:typeof same==='function'?same:()=>true,timers:[],anims:[]};
+    FX_DEAL=d;
+    plan.order.forEach(([sd,i])=>{
+      d.timers.push(setTimeout(()=>fxDealReveal(token,sd,i),Math.max(0,fxDealTime(sd,i)-Date.now())));
+    });
     const end=fxDealEnd();
     d.timers.push(setTimeout(()=>fxDealFinish(token),Math.max(0,end-Date.now())));
     const scr=o.screen&&document.getElementById(o.screen);
@@ -2825,29 +2849,64 @@ function fxDealBegin(ids,origin,count,same,opts){
   }catch(e){fxDealCancel();return 0;}
 }
 // Online: a identidade da mão, vinda só do que o servidor já manda (não há número da mão no protocolo): a mesa,
-// o placar, quem é o mão, a vira e as três cartas. Duas mãos seguidas com as mesmas cartas diferem pelo mão e pelo placar.
+// o placar, quem é o mão, a vira e as três cartas. Sempre calculada do estado como o servidor o manda (sioGameState),
+// nunca do estado já adaptado para a tela das duplas (placar A/B virado em p1/p2).
 function fxOnlineHandKey(state){
   const ids=((state&&state.myHand)||[]).map(c=>c.id).sort().join(',');
   const vira=state&&state.vira?(state.vira.id||String(state.vira.rank)+String(state.vira.suit)):'';
   return [String(state&&state.roomCode||''),JSON.stringify(state&&state.score||null),String(state&&(state.handMano||state.mano)||''),vira,ids].join('|');
 }
-// Uma mão que acabou de ser dada (nada jogado nem cantado, e o relógio do servidor ainda no começo, até 1 s) dispara a distribuição
-// uma vez. Voltar à mesa depois (reconexão, outra aba) mostra a situação de agora, sem refazer a distribuição.
+// A mão ainda não começou: ninguém jogou nem cantou (mesa vazia, nenhuma vaza, ninguém jogou a primeira carta).
+function fxOnlineUntouched(state){
+  if(!state||state.phase!=='playing')return false;
+  if(!Array.isArray(state.table)||state.table.length!==0)return false;
+  if(!Array.isArray(state.roundWins)||state.roundWins.length||state.lastTrick)return false;
+  if(state.playedFirst&&Object.values(state.playedFirst).some(Boolean))return false;
+  if((state.trucoLevel||1)>1||(state.envidoChain||[]).length||(state.florChain||[]).length||state.envidoResolved)return false;
+  return true;
+}
+// Mão recém-dada: três cartas para cada um e o relógio do servidor no começo (dado ausente ou inválido = não é).
+function fxOnlineFresh(state){
+  if(!fxOnlineUntouched(state))return false;
+  if(!Array.isArray(state.myHand)||state.myHand.length!==3)return false;
+  const total=Number(state.turnTimeoutMs),left=Number(state.turnTimeLeftMs);
+  if(!(total>0)||!Number.isFinite(left)||left<0||left>total||total-left>FX_DEAL_FRESH_MS)return false;
+  if(state.isTeamGame){
+    const counts=state.cardCounts,ps=state.participants;
+    if(!counts||!Array.isArray(ps)||!ps.length)return false;
+    return ps.every(p=>Number(counts[p.role])===3);
+  }
+  return Number(state.opponentCardCount)===3;
+}
+// Duplas e trios: as cartas de cada assento (uma carta por vez, de assento em assento) e as minhas. Os versos dos
+// outros assentos moram em .og-seat-backs, dentro do assento.
+function fxTeamDealPlan(state){
+  const ps=state.participants.slice().sort((a,b)=>a.seat-b.seat);
+  const boxes={me:()=>document.getElementById('og-my-hand')},order=[];
+  for(let i=0;i<3;i++)for(const p of ps){
+    const mine=p.role===state.myRole,side=mine?'me':'seat:'+p.role;
+    if(!mine&&!boxes[side])boxes[side]=()=>document.querySelector('#og-team-seats .og-seat[data-seat="'+p.role+'"] .og-seat-backs');
+    order.push([side,i]);
+  }
+  return {boxes,order};
+}
+// state: o estado como o servidor manda. Uma mão que acabou de ser dada dispara a distribuição uma vez; voltar à mesa
+// depois (reconexão, outra aba) mostra a situação de agora, sem refazer a distribuição.
 let fxOnlineDealt=null;
 function fxOnlineDealCheck(state){
   try{
-    const hand=state&&state.myHand;
-    if(!hand||hand.length!==3||state.phase!=='playing')return;
-    if((state.table||[]).length>1||(state.roundWins||[]).length)return;
-    if((state.trucoLevel||1)>1||(state.envidoChain||[]).length||(state.florChain||[]).length||state.envidoResolved)return;
+    if(!fxOnlineFresh(state))return;
     const key=fxOnlineHandKey(state);
     if(fxOnlineDealt===key)return;
     fxOnlineDealt=key;
-    const total=Number(state.turnTimeoutMs)||0;
-    const left=state.turnTimeLeftMs==null?total:Number(state.turnTimeLeftMs);
-    if(total&&total-left>1000)return;
-    fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'},'#online-game .og-mesa',3,
-      ()=>!!sioGameState&&fxOnlineHandKey(sioGameState)===key,{step:FX_DEAL_STEP_ONLINE_MS,screen:'online-game'});
+    const same=()=>!!sioGameState&&fxOnlineUntouched(sioGameState)&&fxOnlineHandKey(sioGameState)===key;
+    if(state.isTeamGame){
+      const plan=fxTeamDealPlan(state);
+      const step=Math.max(100,Math.min(FX_DEAL_STEP_ONLINE_MS,Math.floor(2000/plan.order.length)));
+      fxDealBegin(null,'#online-game .og-mesa',3,same,{plan,step,screen:'online-game'});
+    }else{
+      fxDealBegin({me:'og-my-hand',opp:'og-opp-hand'},'#online-game .og-mesa',3,same,{step:FX_DEAL_STEP_ONLINE_MS,screen:'online-game'});
+    }
   }catch(e){}
 }
 
@@ -3023,7 +3082,7 @@ function checkSavedGame(){
     if(Date.now()-ts>3600000){clearGameSave();return false;} // expire after 1h
     if(confirm(`Partida inacabada encontrada contra ${savedG.char?.name||'adversário'}. Continuar?`)){
       Object.assign(TT_G,savedG);
-      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._gen=Symbol('restaurada');
+      TT_G._ended=false;TT_G._envResolving=false;TT_G._florResolving=false;TT_G._handEnding=false;TT_G._dealUntil=0;TT_G._gen=Symbol('restaurada');
       // Falta Envido pendente salva por uma versão anterior (que guardava -1, "vale a partida"): o valor passa a
       // ser o do placar salvo, o mesmo que o aceite concede (P2-055-01).
       if(Array.isArray(TT_G.envChain)&&TT_G.envChain.includes('falta_envido')&&!TT_G.envRes)TT_G.envBet=cpuFaltaEnvidoValue();
@@ -10096,11 +10155,13 @@ function renderOnlinePlayerAvatar(element, avatar, presence, playerName) {
   element.innerHTML = `<img class="og-avatar-media" src="${avatar.src}" alt="Avatar ${avatar.label}"><span class="og-presence ${normalizedPresence}" aria-hidden="true"></span>`;
 }
 
-// Enquanto as cartas chegam à mesa (distribuição lenta), jogar e cantar esperam; responder a um canto não.
+// Enquanto as cartas chegam à mesa (distribuição lenta), jogar e cantar esperam. Responder a um canto não espera:
+// um canto muda a fase da mesa e isso cancela a distribuição (fxOnlineUntouched). Correr nas duplas e trios
+// (qualquer um, a qualquer hora, PR #59) também não espera.
 const FX_DEAL_LOCKED_ACTIONS = ['play_card', 'call_truco', 'call_envido', 'call_flor'];
 function onlineDealBlocks(type) {
   if (typeof fxDealLocked !== 'function' || !FX_DEAL_LOCKED_ACTIONS.includes(type)) return false;
-  if (sioGameState?.canFlorAnswer === true) return false;
+  if (type === 'call_flor' && sioGameState?.canFlorAnswer === true) return false; // Flor como resposta
   return fxDealLocked();
 }
 function emitOnlineGameplayAction(type, payload, callback) {
@@ -10254,6 +10315,7 @@ function setOnlineBtnLabel(button, title, sub) {
 }
 
 function renderOnlineGame(state) {
+  const serverState = state; // antes da adaptação das duplas (placar A/B virado em p1/p2): a identidade da mão usa este
   // Fim da mão com vencedor: as cartas de quem prova os pontos (uma vez por mão).
   showOnlineShowdown(state);
   const teamState = state.isTeamGame ? state : null;
@@ -10422,9 +10484,8 @@ function renderOnlineGame(state) {
     oppHandEl.appendChild(d);
   }
   // Distribuição devagar, uma carta de cada vez (a mão nova dispara; a tela redesenhada mantém o ritmo).
-  typeof fxOnlineDealCheck==='function'&&fxOnlineDealCheck(state);
-  typeof fxDealApply==='function'&&fxDealApply('me');
-  typeof fxDealApply==='function'&&fxDealApply('opp');
+  typeof fxOnlineDealCheck==='function'&&fxOnlineDealCheck(serverState);
+  typeof fxDealApply==='function'&&fxDealApply();
   // ── Table cards (using card images like AI game) ──
   const tableMeEl = document.getElementById('og-table-me');
   const tableOppEl = document.getElementById('og-table-opp');
