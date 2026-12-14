@@ -267,7 +267,8 @@ describe("contra a máquina: quem corre mostra só o que cantou", () => {
 
 describe("ligações no jogo (texto do runtime)", () => {
   it("online: a Flor é aceita como resposta, a faixa do Truco volta e os eventos de correr mostram as cartas", () => {
-    expect(runtime).toContain("renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null);");
+    // O quarto argumento é o valor do Não quero em equipes: o servidor manda o foldPoints (igual ao Correr; P2-059-03).
+    expect(runtime).toContain("renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null,\n      state.isTeamGame ? state.foldPoints : null);");
     expect(runtime).toMatch(/backFromFlor[\s\S]{0,400}showOnlineTrucoModal\(/);
     expect(runtime.match(/showOnlineFoldReveal\(data\);/g)?.length).toBe(2); // player_folded e truco_refused
     expect(runtime).toContain("if (data.direct || data.auto) closeOnlineModal('m-online-envido');"); // flor_resolved direta (PR #28: `direct`)
