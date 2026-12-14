@@ -1959,10 +1959,11 @@ function sideBtn(cls,onclick,title,sub){
 // P2-028-R6-01: uma só regra para o Envido do jogador (botão, atalho E, painel e canto). Na vez do jogador
 // ou na resposta a um Truco da máquina, na 1ª rodada, antes da 1ª carta dele, sem Envido resolvido, sem Flor
 // cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
-// Como no servidor (isBeforeFirstCard): só enquanto ninguém jogou carta, nem a máquina nem o jogador.
+// Pedido de 2026-12-14 ("funcionava até ontem"): quando a máquina é mão e já jogou a primeira carta, o jogador
+// (pé) ainda pede Envido antes da própria carta. Só a carta do próprio jogador fecha o Envido dele.
 function canHumanEnvido(){
   const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
     &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
 }
 // O adversário cantou Truco (ou subiu) e a resposta é tua.
@@ -10319,7 +10320,8 @@ function normalizeTeamStateForTable(state) {
   // Cada um só sabe da própria flor (W9, 06/12): o Envido só some para quem tem flor.
   const hasOwnFlor = Boolean(state.hasFlor?.[state.myRole]);
   const isMyTurn = state.turn === state.myRole && state.phase === 'playing';
-  const anyPlayedFirst = Object.values(state.playedFirst || {}).some(Boolean);
+  // Envido e Flor até a PRÓPRIA primeira carta (pedido de 2026-12-14), como canTeamPlayerSing no servidor.
+  const ownSingOpen = !(state.roundWins || []).length && !state.playedFirst?.[state.myRole];
   return {
     ...state,
     score: { p1: state.score?.[myTeam] || 0, p2: state.score?.[opponentTeam] || 0 },
@@ -10331,8 +10333,8 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
     // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
-    canEnvido: isMyTurn && !state.envidoResolved && !anyPlayedFirst && !hasOwnFlor,
-    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && !anyPlayedFirst && !(state.florChain || []).length,
+    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor,
+    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && ownSingOpen && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };
 }

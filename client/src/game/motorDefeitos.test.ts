@@ -1004,13 +1004,14 @@ describe("pé corre na vez da máquina e Envido só antes da primeira carta (P2-
     expect(w.hist.filter(h => /Você correu/.test(h.msg))).toHaveLength(1);
   });
 
-  it("(d) o Envido some do botão quando a máquina jogou a primeira carta e o jogador ainda não", () => {
+  // Pedido de 2026-12-14 ("funcionava até ontem"): o pé pede Envido depois da carta da máquina (mão), até a própria.
+  it("(d) o Envido continua no botão quando a máquina jogou a primeira carta e o jogador ainda não", () => {
     const w = engineWorld(handWith({ turn: "hu", pfirst: { ai: true, hu: false }, aiHand: [card("a1", 6), card("a2", 1)],
       table: [{ card: card("a3", 12), player: "ai" }] }));
-    expect(w.canHumanEnvido()).toBe(false);
-    // Controle: antes da primeira carta da máquina, o mesmo estado oferece o Envido.
-    w.TT_G.pfirst = { ai: false, hu: false }; w.TT_G.table = []; w.TT_G.aiHand = [card("a1", 6), card("a2", 1), card("a3", 12)];
     expect(w.canHumanEnvido()).toBe(true);
+    // Controle: depois da própria primeira carta, o Envido some.
+    w.TT_G.pfirst = { ai: true, hu: true };
+    expect(w.canHumanEnvido()).toBe(false);
   });
 
   it.each([
