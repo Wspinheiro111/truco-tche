@@ -592,7 +592,7 @@ function aiCallEnvido(){
   // própria mão.
   if(TT_G.hFlor.hu){
     addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! Você tem flor: o envido caiu.`);
-    TT_G.turn='hu';humanFlor('flor');
+    TT_G.turn='hu';humanFlor('flor',true);
     return;
   }
   TT_G.envChain.push(action);TT_G.envBet=bet;
@@ -1959,11 +1959,20 @@ function sideBtn(cls,onclick,title,sub){
 // P2-028-R6-01: uma só regra para o Envido do jogador (botão, atalho E, painel e canto). Na vez do jogador
 // ou na resposta a um Truco da máquina, na 1ª rodada, antes da 1ª carta dele, sem Envido resolvido, sem Flor
 // cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
-// Como no servidor (isBeforeFirstCard): só enquanto ninguém jogou carta, nem a máquina nem o jogador.
+// Pedido de 2026-12-14 ("funcionava até ontem"): quando a máquina é mão e já jogou a primeira carta, o jogador
+// (pé) ainda pede Envido antes da própria carta. Só a carta do próprio jogador fecha o Envido dele.
 function canHumanEnvido(){
   const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
     &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
+}
+// P3-064-01: a mesma condição para o botão Flor, a tecla F e a execução de humanFlor. A Flor por conta própria
+// (abrir, ou responder ao Truco da máquina) só na 1ª rodada e antes da PRÓPRIA primeira carta, como
+// canSingBeforeOwnCard do motor online. A flor obrigatória de quem recebe o Envido (decisão do Will, 14/12:
+// "Canta a Flor na hora") não passa por aqui: vale mesmo depois da carta.
+function canHumanOpenFlor(){
+  const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
+  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!!TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null;
 }
 // O adversário cantou Truco (ou subiu) e a resposta é tua.
 function trucoAnswerOpen(){
@@ -2006,11 +2015,10 @@ function renderSideBtns(){
     // REGRA: Envido e Flor SÓ na 1ª rodada
     // A flor substitui o envido: quem tem flor canta flor. Só a própria flor tira o botão de Envido
     // (regra da casa: privacidade); se a máquina tiver flor, ela a canta quando receber o envido.
-    const isFirstRound=TT_G.rw.length===0;
     const canEnv=canHumanEnvido();
     if(canEnv)btns.push(sideBtn('sb-envido','openEnvidoPick()','Envido','tens '+TT_G.envPts.hu));
-    // Flor: só aparece pra quem tem flor e enquanto não foi chamada
-    if(isFirstRound&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
+    // Flor: só aparece pra quem tem flor, enquanto não foi chamada e antes da própria primeira carta
+    if(canHumanOpenFlor())btns.push(sideBtn('sb-flor',"humanFlor('flor')",'Flor','tens '+TT_G.envPts.hu));
   }
   // Correr entrega o que a mão já vale: o último Truco aceito (1 sem Truco, 2 no Truco, 3 no Retruco, 4 no Vale Quatro),
   // ou 2 enquanto a chance de Envido estiver aberta (antes da primeira carta). Vale o maior dos dois, sem somar.
@@ -2054,12 +2062,14 @@ function humanEnvido(action){
   closeModal('m-env-pick');
   const pending=TT_G.phase==='truco_neg';
   // Regra da casa (W9, flor obrigatória): a máquina tem flor e recebe o envido, então canta a flor na
-  // hora; o envido cai e começa a negociação da flor, com a vez do jogador.
+  // hora; o envido cai e começa a negociação da flor, com a vez do jogador. Vale mesmo que a máquina já
+  // tenha jogado a carta dela (decisão do Will, 14/12: "Canta a Flor na hora"; P3-064-01, sem !pfirst.ai de
+  // propósito, igual a singFlor do motor online).
   if(TT_G.hFlor.ai&&TT_G.envChain.length===0){
     if(pending)closeModal('m-truco');
     TT_G.trucoPendEnv=pending;
     addHist(`Você cantou ${CPU_CANTO[action]}! ${escapeRoomText(TT_G.char.name)} tem flor: o envido caiu.`);
-    bubbleSay(slang());aiCallFlor();renderSideBtns();
+    bubbleSay(slang());aiCallFlor(true);renderSideBtns();
     return;
   }
   TT_G.envChain.push(action);
@@ -2073,7 +2083,7 @@ function humanEnvido(action){
 
 function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=true;humanEnvido(action);}
 
-function humanFlor(action){
+function humanFlor(action,obligatory){
   // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
   // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; os
   // aumentos só em resposta à Flor (ou ao aumento) da máquina. A Flor também vale como resposta ao
@@ -2082,7 +2092,11 @@ function humanFlor(action){
   // e segue a ordem das regras da casa (cpuNextFlor): flor, contra flor, contra flor e o resto.
   if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
   if(!cpuNextFlor(TT_G.florChain).includes(action))return;
-  const sing=action==='flor'&&(TT_G.phase==='playing'||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.florChal===null;
+  // P3-064-01: abrir a Flor por conta própria segue canHumanOpenFlor (antes da própria carta). `obligatory===true` só
+  // vem de aiCallEnvido: a flor obrigatória de quem recebe o Envido da máquina, que vale mesmo depois da carta.
+  const sing=action==='flor'&&(obligatory===true
+    ?TT_G.phase==='playing'&&TT_G.rw.length===0&&TT_G.florChal===null
+    :canHumanOpenFlor());
   const counter=action!=='flor'&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
   if(!sing&&!counter)return;
   markAction('flor');
@@ -2334,8 +2348,10 @@ function resolveFlor(accept){
     else{bubbleSay('',true);guardedTimeout(aiRespondTruco,1100);}
     return;
   }
-  // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
+  // Se o turno iria para quem já jogou nesta rodada, passa para o outro (a Flor pode vir depois da carta do mão:
+  // a do pé, ou a obrigatória de quem recebe o Envido, 2026-12-14).
   if(nextTurn==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nextTurn='hu';
+  else if(nextTurn==='hu'&&TT_G.table&&TT_G.table.some(t=>t.player==='hu'))nextTurn='ai';
   TT_G.phase='playing';TT_G.turn=nextTurn;
   renderAll();setPh(nextTurn==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nextTurn==='hu'?'ph-play':'ph-wait');
   if(nextTurn==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
@@ -2433,19 +2449,19 @@ function aiTurn(){
   guardedTimeout(()=>{
     if(TT_G.phase!=='playing'||TT_G.turn!=='ai'||stepPending())return;
     const ch=TT_G.char;
-    // REGRA: Se o jogador já jogou carta nesta rodada, IA DEVE jogar também (sem cantar)
     const huAlreadyPlayed=TT_G.table.some(t=>t.player==='hu');
-    if(huAlreadyPlayed){
-      bubbleSay(slang());aiPlay(pickCard());return;
-    }
-    // IA é mano (joga primeiro) — pode cantar antes de jogar
-    // REGRA: Envido e Flor SÓ na 1ª rodada
-    if(TT_G.rw.length===0){
+    // REGRA: Envido e Flor SÓ na 1ª rodada, até a própria primeira carta. Vale também quando a máquina é pé e o
+    // jogador (mão) já jogou: ela ainda canta a Flor ou pede o Envido antes da carta dela (pedido de 2026-12-14,
+    // em todos os modos; antes ela jogava direto e a flor dela se perdia).
+    if(TT_G.rw.length===0&&!TT_G.pfirst.ai){
       if(TT_G.hFlor.ai&&!TT_G.envRes&&TT_G.florChal===null){bubbleSay(slang());aiCallFlor();return;}
-      // Envido só antes da primeira carta de qualquer um dos dois (como no servidor).
-      if(!TT_G.pfirst.ai&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
+      if(!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
         if(TT_G.envPts.ai>=ch.eThr){bubbleSay(slang());aiCallEnvido();return;}
       }
+    }
+    // REGRA: Se o jogador já jogou carta nesta rodada, IA DEVE jogar também (sem pedir Truco)
+    if(huAlreadyPlayed){
+      bubbleSay(slang());aiPlay(pickCard());return;
     }
     const canTru=TT_G.lastTruChal!=='ai'&&TT_G.truLvl<4;
     const strong=TT_G.aiHand.filter(c=>c.tv>=ch.tThr).length;
@@ -2560,8 +2576,11 @@ function aiRespondEnvido(){
   if(pts>=ch.eThr){resolveEnvido(true);}else{resolveEnvido(false);}
 }
 
-function aiCallFlor(){
-  if(TT_G.envRes||TT_G.florChain.length)return;
+// P3-064-01: a máquina abre a Flor por conta própria só na 1ª rodada e antes da própria carta (aiTurn já confere).
+// `obligatory` vem de humanEnvido: a flor obrigatória de quem recebe o Envido (decisão do Will, 14/12), que vale
+// mesmo depois da carta da máquina, como singFlor do motor online. A estratégia da máquina não muda.
+function aiCallFlor(obligatory){
+  if(TT_G.envRes||TT_G.florChain.length||TT_G.rw.length>0||(obligatory!==true&&TT_G.pfirst.ai))return;
   markAction('flor-ia');
   TT_G.florChain=['flor'];TT_G.flBet=cpuFlorBet(TT_G.florChain);TT_G.florChal='ai';(TT_G.florSung=TT_G.florSung||{hu:false,ai:false}).ai=true;TT_G.turn='hu';TT_G.phase='flor_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou Flor!`);
@@ -2999,7 +3018,7 @@ document.addEventListener('keydown',e=>{
     case 'e': case 'E':
       if(TT_G.phase==='playing'&&TT_G.turn==='hu')openEnvidoPick();break;
     case 'f': case 'F':
-      if(((TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen())&&TT_G.rw.length===0&&TT_G.hFlor.hu&&!TT_G.envRes&&TT_G.florChal===null)humanFlor('flor');break;
+      if(canHumanOpenFlor())humanFlor('flor');break;
     case 'Enter':
       // Accept current negotiation
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')acceptTruco();
@@ -10319,7 +10338,8 @@ function normalizeTeamStateForTable(state) {
   // Cada um só sabe da própria flor (W9, 06/12): o Envido só some para quem tem flor.
   const hasOwnFlor = Boolean(state.hasFlor?.[state.myRole]);
   const isMyTurn = state.turn === state.myRole && state.phase === 'playing';
-  const anyPlayedFirst = Object.values(state.playedFirst || {}).some(Boolean);
+  // Envido e Flor até a PRÓPRIA primeira carta (pedido de 2026-12-14), como canTeamPlayerSing no servidor.
+  const ownSingOpen = !(state.roundWins || []).length && !state.playedFirst?.[state.myRole];
   return {
     ...state,
     score: { p1: state.score?.[myTeam] || 0, p2: state.score?.[opponentTeam] || 0 },
@@ -10331,8 +10351,8 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
     // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
-    canEnvido: isMyTurn && !state.envidoResolved && !anyPlayedFirst && !hasOwnFlor,
-    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && !anyPlayedFirst && !(state.florChain || []).length,
+    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor,
+    canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && ownSingOpen && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };
 }

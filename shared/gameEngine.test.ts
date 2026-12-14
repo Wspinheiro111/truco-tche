@@ -251,11 +251,13 @@ describe("Game Engine", () => {
     expect(() => playCard(expired, expired.turn, expired.hands[expired.turn][0].id)).toThrow("Turn timed out");
   });
 
-  it("blocks Envido after the first card is played", () => {
-    const dealt = dealHand(createGameState());
+  // Pedido de 2026-12-14: o pé ainda pede Envido depois da carta do mão; quem já jogou, não.
+  it("blocks Envido for the player who already played the first card, not for the other", () => {
+    const dealt = { ...dealHand(createGameState()), hasFlor: { p1: false, p2: false } };
     const firstPlayer = dealt.turn;
     const played = playCard(dealt, firstPlayer, dealt.hands[firstPlayer][0].id).state;
-    expect(() => callEnvido(played, played.turn, "envido")).toThrow("after the first card");
+    expect(() => callEnvido({ ...played, turn: firstPlayer }, firstPlayer, "envido")).toThrow("after the first card");
+    expect(callEnvido(played, played.turn, "envido").phase).toBe("envido_neg");
   });
 
   it("keeps Envido and Flor unavailable when the next trick starts", () => {

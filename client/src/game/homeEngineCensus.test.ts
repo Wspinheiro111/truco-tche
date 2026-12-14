@@ -785,7 +785,7 @@ describe("última partida", () => {
       // P2-028-R6-01: botão, atalho E, painel e canto usam a mesma regra, inclusive a própria flor.
       expect(functionBody(code, "canHumanEnvido")).toBe(
         "function canHumanEnvido(){const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();" +
-          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&!TT_G.hFlor.hu" +
+          "return!!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu" +
           "&&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;}",
       );
       expect(code).toContain(

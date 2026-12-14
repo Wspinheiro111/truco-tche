@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, isBeforeFirstCard,
+  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -3464,15 +3464,16 @@ function computeCanActions(state: GameState, player: Player) {
   const canTruco = isPlaying && isMyTurn &&
     state.trucoLevel < 4 &&
     state.lastTrucoCaller !== player;
+  // Até a própria primeira carta (pedido de 2026-12-14): o pé ainda canta depois de o mão ter jogado.
   const canBidBeforeFirstCard = isPlaying && isMyTurn &&
-    !state.envidoResolved && isBeforeFirstCard(state);
+    !state.envidoResolved && canSingBeforeOwnCard(state, player);
   // Quem tem Flor canta Flor, não Envido. Só a própria flor tira o Envido: a flor do adversário não pode aparecer
   // pelo botão (privacidade); se só o adversário tem Flor, o Envido pode ser pedido.
   const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player];
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   // A Flor vale como resposta ao Truco e ao Envido do adversário (a vez é de quem responde).
   const canFlorAnswer = (state.phase === 'truco_neg' || state.phase === 'envido_neg') && isMyTurn &&
-    !state.envidoResolved && isBeforeFirstCard(state) && state.hasFlor[player] && state.florChain.length === 0;
+    !state.envidoResolved && canSingBeforeOwnCard(state, player) && state.hasFlor[player] && state.florChain.length === 0;
   return { canTruco, canEnvido, canFlor, canFlorAnswer };
 }
 
