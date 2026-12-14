@@ -25,7 +25,7 @@ const NAMES = [
   "cpuFaltaEnvidoValue", "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
   "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "canHumanOpenFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
-  "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen",
+  "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
   "cpuFullHand", "cpuProofCards", "cpuShowdownEntry", "cpuCardName", "cpuShowdownReveal", "humanFold", "machineFoldPoints",
   // P3-51-02: a limpeza do painel dos pontos do Envido e a partida nova (startGame), que a chama.
