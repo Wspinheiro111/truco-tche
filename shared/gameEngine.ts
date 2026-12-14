@@ -250,6 +250,14 @@ export function envidoProofCards(hand: Card[]): Card[] {
   return top ? [top] : [];
 }
 
+/**
+ * P2-064-01/02: a mão original de um jogador na 1ª vaza, que é onde o Envido e a Flor se resolvem: as cartas que ele
+ * ainda tem mais a que já jogou na mesa. Com o Envido até a própria carta, quem já jogou também comprova os pontos.
+ */
+export function originalHandForProof<P extends string>(hand: Card[], table: { player: P; card: Card }[], player: P): Card[] {
+  return [...hand, ...table.filter(t => t.player === player).map(t => t.card)];
+}
+
 // ── Hand Winner Logic (best of 3 rounds) ──
 export function determineHandWinner(roundWins: RoundResult[]): Player | null {
   const len = roundWins.length;
@@ -266,7 +274,9 @@ export function determineHandWinner(roundWins: RoundResult[]): Player | null {
   if (len >= 3) {
     if (p1w > p2w) return 'p1';
     if (p2w > p1w) return 'p2';
-    // All draws or tied: mano wins
+    // 1 a 1 com a 3ª empatada: vence quem ganhou a 1ª (preferência)
+    if (roundWins[0] === 'p1' || roundWins[0] === 'p2') return roundWins[0];
+    // Tudo empatado: mano ganha
     return null; // caller should use handMano
   }
 
@@ -643,6 +653,21 @@ export function isBeforeFirstCard(state: GameState): boolean {
   return state.roundWins.length === 0 && !state.playedFirst.p1 && !state.playedFirst.p2;
 }
 
+/**
+ * Envido e Flor de um jogador (pedido de 2026-12-14, em todos os modos): na 1ª rodada, até ele jogar a PRÓPRIA
+ * primeira carta. O pé ainda canta depois de o mão ter jogado. Quem já jogou não abre canto, mas responde ao que
+ * já foi cantado (subir o Envido, Contra-Flor).
+ */
+export function canSingBeforeOwnCard(state: GameState, player: Player): boolean {
+  return state.roundWins.length === 0 && !state.playedFirst[player];
+}
+
+/** Depois de resolvido um Envido ou uma Flor na 1ª rodada, joga quem ainda não jogou (o pé, se o mão já jogou). */
+export function turnAfterSong(state: GameState): Player {
+  if (state.roundWins.length === 0 && state.table.length === 1) return state.table[0].player === 'p1' ? 'p2' : 'p1';
+  return state.handMano;
+}
+
 export function callEnvido(
   state: GameState,
   caller: Player,
@@ -656,23 +681,24 @@ export function callEnvido(
   if (raising && caller === state.envidoCaller) {
     throw new GameRuleError('Caller cannot raise own envido');
   }
-  if (state.envidoResolved || !isBeforeFirstCard(state)) {
+  if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
     throw new GameRuleError('Envido is no longer available after the first card');
   }
   // Quem tem Flor canta Flor, não Envido. Só a própria Flor conta aqui: o botão de Envido não pode sumir por causa da
   // Flor do adversário (privacidade). Se só o adversário tem Flor, o Envido pode ser pedido e a Flor dele é cantada na
   // hora (flor obrigatória, abaixo), o que encobre o Envido.
-  if (state.hasFlor[caller]) {
+  if (!raising && state.hasFlor[caller]) {
     throw new GameRuleError('Flor has priority over envido');
   }
   if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) {
     throw new GameRuleError('Invalid envido action');
   }
   // Regra da casa (W9, flor obrigatória): quem recebe o envido e tem flor canta a flor na hora; o
-  // envido cai e começa a negociação da flor, com a vez de quem pediu o envido.
+  // envido cai e começa a negociação da flor, com a vez de quem pediu o envido. Vale mesmo que quem recebe já tenha
+  // jogado a primeira carta (o pé pede o Envido depois da carta do mão, 2026-12-14): a flor encobre o Envido.
   const responder: Player = caller === 'p1' ? 'p2' : 'p1';
   if (!raising && state.hasFlor[responder]) {
-    return callFlor({ ...state, turn: responder }, responder, 'flor');
+    return singFlor({ ...state, turn: responder }, responder, 'flor', true);
   }
   const newChain = [...state.envidoChain, action];
   const bet = getEnvidoBet(newChain);
@@ -708,7 +734,7 @@ export function acceptEnvido(
   const newScore = { ...state.score };
   newScore[winner] += actualBet;
   // Só quem ganhou mostra as cartas do envido, e só no fim da mão.
-  const showdown: ShowdownEntry[] = [{ player: winner, kind: 'envido', points: state.envidoPoints[winner], cards: envidoProofCards(state.hands[winner]) }];
+  const showdown: ShowdownEntry[] = [{ player: winner, kind: 'envido', points: state.envidoPoints[winner], cards: envidoProofCards(originalHandForProof(state.hands[winner], state.table, winner)) }];
 
   if (newScore[winner] >= state.target) {
     return {
@@ -729,7 +755,7 @@ export function acceptEnvido(
       envidoWinner: winner,
       showdown,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
-      turn: state.handMano,
+      turn: turnAfterSong(state),
       turnStartedAt: Date.now(),
     },
     envidoWinner: winner,
@@ -766,7 +792,7 @@ export function refuseEnvido(
       score: newScore,
       envidoResolved: true,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
-      turn: state.handMano,
+      turn: turnAfterSong(state),
       turnStartedAt: Date.now(),
     },
     points: pts,
@@ -782,6 +808,14 @@ export function refuseEnvido(
  *    sozinhos para quem cantou: nada de Quero / Não quero. Só a Contra-Flor depende de resposta.
  */
 export function callFlor(state: GameState, caller: Player, action: string): GameState {
+  return singFlor(state, caller, action, false);
+}
+
+/**
+ * `obligatory`: a flor obrigatória de quem recebe um Envido (callEnvido). Só ela vale depois da própria primeira
+ * carta; quem canta por conta própria (abrir, responder ao Truco ou ao Envido) precisa ainda não ter jogado.
+ */
+function singFlor(state: GameState, caller: Player, action: string, obligatory: boolean): GameState {
   const other: Player = caller === 'p1' ? 'p2' : 'p1';
   const isInitialCall = state.phase === 'playing';
   const isCounterCall = state.phase === 'flor_neg';
@@ -791,7 +825,7 @@ export function callFlor(state: GameState, caller: Player, action: string): Game
     throw new GameRuleError(`Not ${caller}'s turn`);
   }
   if (!state.hasFlor[caller]) throw new GameRuleError('Player does not have flor');
-  if (state.envidoResolved || !isBeforeFirstCard(state)) {
+  if (state.envidoResolved || (isCounterCall || obligatory ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
     throw new GameRuleError('Flor is no longer available after the first card');
   }
   if (isCounterCall) {
@@ -850,7 +884,7 @@ export function acceptFlor(
   newScore[winner] += actualBet;
   // Flor aceita (ou que vale direto): todos os que têm flor mostram as 3 cartas no fim da mão.
   const showdown: ShowdownEntry[] = (['p1', 'p2'] as Player[]).filter(p => state.hasFlor[p])
-    .map(p => ({ player: p, kind: 'flor' as const, points: state.envidoPoints[p], cards: envidoProofCards(state.hands[p]) }));
+    .map(p => ({ player: p, kind: 'flor' as const, points: state.envidoPoints[p], cards: envidoProofCards(originalHandForProof(state.hands[p], state.table, p)) }));
 
   if (newScore[winner] >= state.target) {
     return {
@@ -868,7 +902,7 @@ export function acceptFlor(
       envidoResolved: true,
       showdown,
       phase: state.florResumeTurn ? 'truco_neg' : 'playing',
-      turn: state.florResumeTurn ?? state.handMano,
+      turn: state.florResumeTurn ?? turnAfterSong(state),
       florResumeTurn: null,
       turnStartedAt: Date.now(),
     },
@@ -908,7 +942,7 @@ export function refuseFlor(
       score: newScore,
       envidoResolved: true,
       phase: state.florResumeTurn ? 'truco_neg' : 'playing',
-      turn: state.florResumeTurn ?? state.handMano,
+      turn: state.florResumeTurn ?? turnAfterSong(state),
       florResumeTurn: null,
       turnStartedAt: Date.now(),
     },

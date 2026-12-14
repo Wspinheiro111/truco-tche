@@ -13,7 +13,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
-import { calcEnvido, makeDeckSeeded, TRUCO_NAMES, TRUCO_POINTS } from "@shared/gameEngine";
+import { calcEnvido, makeDeck, makeDeckSeeded, TRUCO_NAMES, TRUCO_POINTS } from "@shared/gameEngine";
 import { CHARS } from "./characters";
 
 // MOTOR_RUNTIME aponta outro arquivo do motor (por exemplo, a versão anterior a uma correção) para
@@ -185,14 +185,16 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     const listeners: Array<(event: { key: string }) => void> = [];
     const fake = { addEventListener: (_type: string, fn: (event: { key: string }) => void) => listeners.push(fn), activeElement: { tagName: "BODY" }, querySelector: () => ({ id: "game" }) };
     const names = new Set(Object.keys(world));
+    // As condições do atalho são as funções reais do runtime (declaradas logo abaixo), não mudos. P3-064-01: a tecla F
+    // usa canHumanOpenFlor, a mesma condição do botão e da execução.
+    const real = ["trucoAnswerOpen", "canHumanOpenFlor", "stepPending"];
     const proxy = new Proxy({ document: fake, CFG: { kbd: true }, ...world } as Record<string, any>, {
-      // `trucoAnswerOpen` é a função real do runtime (declarada logo abaixo), não um mudo.
-      has: (_t, key) => typeof key === "string" && key !== "e" && key !== "trucoAnswerOpen",
+      has: (_t, key) => typeof key === "string" && key !== "e" && !real.includes(key),
       get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" || names.has(String(key)) ? undefined : mute()),
     });
-    const answerOpen = topLevelFunction("trucoAnswerOpen");
-    expect(answerOpen).toBeTruthy();
-    new Function("__world", `with (__world) { ${answerOpen}\n${runtime.slice(start, end)} }`)(proxy);
+    const sources = real.map(name => topLevelFunction(name));
+    for (const source of sources) expect(source).toBeTruthy();
+    new Function("__world", `with (__world) { ${sources.join("\n")}\n${runtime.slice(start, end)} }`)(proxy);
     expect(listeners).toHaveLength(1);
     return (key: string) => listeners[0]({ key });
   }
@@ -238,7 +240,16 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     }
   });
 
-  const FLOR = ["humanFlor", "resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
+  it("P3-064-01: F depois da própria primeira carta não abre a Flor (nem na vez, nem na resposta ao Truco)", () => {
+    const humanFlor = () => { humanFlor.called += 1; };
+    humanFlor.called = 0;
+    const played = { pfirst: { ai: false, hu: true }, table: [{ player: "hu", card: { rank: 7, suit: "copas", ev: 7, tv: 5 } }] };
+    loadKeyboard({ TT_G: hand({ phase: "playing", turn: "hu", hFlor: { ai: false, hu: true }, ...played }), humanFlor })("f");
+    loadKeyboard({ TT_G: hand({ phase: "truco_neg", turn: "hu", truChal: "ai", hFlor: { ai: false, hu: true }, ...played }), humanFlor })("F");
+    expect(humanFlor.called).toBe(0);
+  });
+
+  const FLOR = ["humanFlor", "canHumanOpenFlor", "resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
   const florWorld = (state: Record<string, unknown>) => {
     const histories: unknown[] = [];
     const world = loadWorld(FLOR, {
@@ -489,7 +500,7 @@ const ENGINE = [
   "deal", "humanPlay", "aiPlay", "checkRound", "handWinner", "aiTurn", "pickCard", "aiAdaptiveAggression",
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
-  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "resolveFlor", "humanFold", "machineFoldPoints",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "canHumanOpenFlor", "resolveFlor", "humanFold", "machineFoldPoints",
   "endGame", "guardedTimeout", "markAction", "stepPending", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
@@ -511,7 +522,7 @@ function seeded(seed: number) {
 
 type HistEntry = { hand: number; msg: string };
 
-function engineWorld(state: Record<string, unknown>, opts: { random?: () => number; deckSeed?: number } = {}) {
+function engineWorld(state: Record<string, unknown>, opts: { random?: () => number; deckSeed?: number; extra?: string[] } = {}) {
   const hist: HistEntry[] = [];
   const histories: unknown[] = [];
   const closed: string[] = [];
@@ -520,7 +531,7 @@ function engineWorld(state: Record<string, unknown>, opts: { random?: () => numb
   const random = opts.random ?? (() => 0.5);
   const fakeMath = Object.create(Math, { random: { value: random } });
   const store: Record<string, any> = {};
-  const w = loadWorld(ENGINE, {
+  const w = loadWorld([...ENGINE, ...(opts.extra ?? [])], {
     TT_G: state, TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS, TARGET_1v1: 18, CFG: { speed: 2 },
     Math: fakeMath, makeDeck: () => makeDeckSeeded(deckSeed++), calcEnvido, confirm: () => true, _coachMode: false,
     addHist: (msg: unknown) => hist.push({ hand: Number(store.w?.TT_G?.handNo), msg: String(msg) }),
@@ -1010,26 +1021,176 @@ describe("pé corre na vez da máquina e Envido só antes da primeira carta (P2-
     expect(w.hist.filter(h => /Você correu/.test(h.msg))).toHaveLength(1);
   });
 
-  it("(d) o Envido some do botão quando a máquina jogou a primeira carta e o jogador ainda não", () => {
+  // Pedido de 2026-12-14 ("funcionava até ontem"): o pé pede Envido depois da carta da máquina (mão), até a própria.
+  it("(d) o Envido continua no botão quando a máquina jogou a primeira carta e o jogador ainda não", () => {
     const w = engineWorld(handWith({ turn: "hu", pfirst: { ai: true, hu: false }, aiHand: [card("a1", 6), card("a2", 1)],
       table: [{ card: card("a3", 12), player: "ai" }] }));
-    expect(w.canHumanEnvido()).toBe(false);
-    // Controle: antes da primeira carta da máquina, o mesmo estado oferece o Envido.
-    w.TT_G.pfirst = { ai: false, hu: false }; w.TT_G.table = []; w.TT_G.aiHand = [card("a1", 6), card("a2", 1), card("a3", 12)];
     expect(w.canHumanEnvido()).toBe(true);
+    // Controle: depois da própria primeira carta, o Envido some.
+    w.TT_G.pfirst = { ai: true, hu: true };
+    expect(w.canHumanEnvido()).toBe(false);
   });
 
-  it.each([
-    ["com a carta do jogador na mesa", { pfirst: { ai: false, hu: true }, table: [{ card: card("h1", 9), player: "hu" }] }],
-    // Estado restaurado sem a carta na mesa: o critério não depende só da mesa.
-    ["sem carta na mesa (estado restaurado)", { pfirst: { ai: false, hu: true }, table: [] }],
-  ])("(e) a máquina não canta Envido depois da primeira carta do jogador (%s)", (_name, extra) => {
-    const w = engineWorld(handWith({ turn: "ai", envPts: { ai: 33, hu: 5 }, ...extra }));
+  // Pedido de 2026-12-14 (em todos os modos): a máquina como pé também pede Envido depois da carta do jogador (mão),
+  // antes da própria carta. Resolvido o Envido, a vez volta para ela, que ainda precisa jogar.
+  it("(e) a máquina (pé) pede Envido depois da primeira carta do jogador; resolvido, ela joga a carta", () => {
+    const w = engineWorld(handWith({ turn: "ai", mano: "hu", handMano: "hu", envPts: { ai: 33, hu: 5 },
+      pfirst: { ai: false, hu: true }, pHand: [card("h2", 2), card("h3", 4)], table: [{ card: card("h1", 9), player: "hu" }] }));
+    w.aiTurn();
+    w.clock.advance(1_200);
+    expect(w.TT_G.phase).toBe("envido_neg");
+    expect(w.TT_G.envChain).toEqual(["real_envido"]);
+    expect(w.TT_G.turn).toBe("hu");
+    expect(w.TT_G.aiHand).toHaveLength(3);
+    w.resolveEnvido(false);
+    expect(w.TT_G.envRes).toBe(true);
+    expect(w.TT_G.turn).toBe("ai");
+    w.clock.advance(5_000);
+    expect(w.TT_G.aiHand).toHaveLength(2);
+    // As duas cartas fecharam a 1ª vaza (o jogador não jogou de novo).
+    expect(w.TT_G.rw).toHaveLength(1);
+    expect(w.TT_G.pHand).toHaveLength(2);
+  });
+
+  it("(e2) a máquina (pé) com envido baixo não pede e joga a carta direto", () => {
+    const w = engineWorld(handWith({ turn: "ai", mano: "hu", handMano: "hu", envPts: { ai: 4, hu: 5 },
+      pfirst: { ai: false, hu: true }, pHand: [card("h2", 2), card("h3", 4)], table: [{ card: card("h1", 9), player: "hu" }] }));
     w.aiTurn();
     w.clock.advance(1_200);
     expect(w.TT_G.envChain).toEqual([]);
-    expect(w.hist.filter(h => /cantou (envido|real envido|falta envido)/.test(h.msg))).toHaveLength(0);
     expect(w.TT_G.aiHand).toHaveLength(2);
+  });
+
+  it("(e3) a máquina (pé) com flor canta a Flor depois da carta do jogador; vale 3 e a vez volta para ela", () => {
+    const w = engineWorld(handWith({ turn: "ai", mano: "hu", handMano: "hu", envPts: { ai: 31, hu: 5 }, hFlor: { ai: true, hu: false },
+      florChain: [], flBet: 0, pfirst: { ai: false, hu: true }, pHand: [card("h2", 2), card("h3", 4)],
+      table: [{ card: card("h1", 9), player: "hu" }] }));
+    w.aiTurn();
+    w.clock.advance(1_200);
+    expect(w.TT_G.envRes).toBe(true);
+    expect(w.TT_G.score.ai).toBe(4 + 3);
+    expect(w.TT_G.phase).toBe("playing");
+    expect(w.TT_G.turn).toBe("ai");
+    w.clock.advance(5_000);
+    expect(w.TT_G.aiHand).toHaveLength(2);
+  });
+
+  it("(e4) depois da própria primeira carta a máquina não canta mais", () => {
+    const w = engineWorld(handWith({ turn: "ai", envPts: { ai: 33, hu: 5 }, pfirst: { ai: true, hu: false }, table: [] }));
+    w.aiTurn();
+    w.clock.advance(1_200);
+    expect(w.TT_G.envChain).toEqual([]);
+  });
+});
+
+// PR #64, rodada 2 do GPT (P3-064-01 e P3-064-02): o fluxo completo contra a máquina com o Envido depois da carta
+// adversária (aceito, recusado, aumentado e Falta Envido que fecha a partida), a comprovação com a mão original e as
+// travas da Flor (abrir só antes da própria carta; a flor obrigatória de quem recebe o Envido vale mesmo depois dela,
+// decisão do Will de 14/12). Cartas de verdade (naipe e valor de envido) para a comprovação.
+describe("PR #64, rodada 2: contra a máquina, Envido e Flor depois da carta adversária", () => {
+  const DECK = makeDeck();
+  const K = (id: string) => ({ ...DECK.find(c => c.id === id)! });
+  const ids = (cards: Array<{ id: string }> | undefined) => (cards ?? []).map(c => c.id).sort();
+  const PROOF = ["cpuShowdownEntry", "cpuFullHand", "cpuProofCards", "cpuFaltaEnvidoValue", "cpuEnvidoBet"];
+  /** A máquina é a mão e jogou o 7 de Copas (ficou com o 6 de Copas e o Ás de Ouros: 33); o jogador (pé) ainda não jogou. */
+  const afterAiCard = (extra: Record<string, unknown> = {}) => hand({
+    char: gauchao(), phase: "playing", turn: "hu", mano: "hu", handMano: "ai", target: 18, score: { hu: 4, ai: 4 }, handNo: 1,
+    envChain: [], envBet: 0, envChal: null, lastEnvChal: null, envRes: false, florChain: [], flBet: 0, florChal: null, rw: [],
+    pfirst: { ai: true, hu: false }, pHand: [K("5-Espadas"), K("4-Espadas"), K("12-Bastos")],
+    aiHand: [K("6-Copas"), K("1-Ouros")], table: [{ card: K("7-Copas"), player: "ai" }],
+    envPts: { ai: 33, hu: 29 }, hFlor: { ai: false, hu: false }, showdown: [], _gen: Symbol("mao"),
+    ...extra,
+  });
+
+  it("Envido aceito: a máquina ganha com 33 e comprova com o 7 (na mesa) e o 6 de Copas; a vez volta ao jogador", () => {
+    const w = engineWorld(afterAiCard(), { random: () => 0.99, extra: PROOF });
+    expect(w.canHumanEnvido()).toBe(true);
+    w.humanEnvido("envido");
+    expect(w.TT_G).toMatchObject({ phase: "envido_neg", turn: "ai", envChain: ["envido"] });
+    w.clock.advance(1_800); // resposta da máquina: Quero (33, sem subir com o sorteio alto)
+    w.clock.advance(5_000); // revelação dos pontos
+    expect(w.TT_G).toMatchObject({ envRes: true, phase: "playing", turn: "hu", score: { hu: 4, ai: 6 } });
+    expect(w.TT_G.showdown).toHaveLength(1);
+    expect(w.TT_G.showdown[0]).toMatchObject({ who: "ai", kind: "envido", points: 33 });
+    expect(ids(w.TT_G.showdown[0].cards)).toEqual(["6-Copas", "7-Copas"]);
+    // A carta do jogador fecha a 1ª vaza.
+    w.humanPlay(0);
+    w.clock.advance(3_000);
+    expect(w.TT_G.rw).toHaveLength(1);
+  });
+
+  it("Envido recusado: 1 para o jogador e a vez volta a ele", () => {
+    const w = engineWorld(afterAiCard({ envPts: { ai: 10, hu: 29 } }), { random: () => 0.99, extra: PROOF });
+    w.humanEnvido("envido");
+    w.clock.advance(1_800);
+    expect(w.TT_G).toMatchObject({ envRes: true, phase: "playing", turn: "hu", score: { hu: 5, ai: 4 } });
+    expect(w.TT_G.showdown).toEqual([]);
+  });
+
+  it("Envido aumentado pela máquina (Real Envido) e aceito pelo jogador: 5 para ela e a vez volta ao jogador", () => {
+    const w = engineWorld(afterAiCard(), { random: () => 0, extra: PROOF });
+    w.humanEnvido("envido");
+    w.clock.advance(1_800);
+    expect(w.TT_G).toMatchObject({ phase: "envido_neg", turn: "hu", envChain: ["envido", "real_envido"] });
+    w.resolveEnvido(true);
+    w.clock.advance(5_000);
+    expect(w.TT_G).toMatchObject({ envRes: true, phase: "playing", turn: "hu", score: { hu: 4, ai: 9 } });
+    expect(ids(w.TT_G.showdown[0].cards)).toEqual(["6-Copas", "7-Copas"]);
+  });
+
+  it("Falta Envido depois da carta da máquina fecha a partida: 16 + 2 = 18, uma vez só", () => {
+    const w = engineWorld(afterAiCard({ score: { hu: 4, ai: 16 } }), { random: () => 0.99, extra: PROOF });
+    w.humanEnvido("falta_envido");
+    w.clock.advance(1_800);
+    w.clock.advance(5_000);
+    expect(w.TT_G.score).toEqual({ hu: 4, ai: 18 });
+    expect(w.TT_G.phase).toBe("game_over");
+    expect(w.histories).toHaveLength(1);
+    expect(ids(w.TT_G.showdown[0].cards)).toEqual(["6-Copas", "7-Copas"]);
+  });
+
+  it("flor obrigatória da máquina que já jogou (decisão do Will): o Envido do jogador vira a Flor dela, 3 cartas na comprovação", () => {
+    const w = engineWorld(afterAiCard({ aiHand: [K("6-Copas"), K("5-Copas")], hFlor: { ai: true, hu: false }, envPts: { ai: 38, hu: 29 } }),
+      { random: () => 0.99, extra: PROOF });
+    w.humanEnvido("envido");
+    expect(w.TT_G).toMatchObject({ envRes: true, envChain: [], score: { hu: 4, ai: 7 }, phase: "playing", turn: "hu" });
+    expect(w.TT_G.showdown[0]).toMatchObject({ who: "ai", kind: "flor", points: 38 });
+    expect(ids(w.TT_G.showdown[0].cards)).toEqual(["5-Copas", "6-Copas", "7-Copas"]);
+  });
+
+  it("P3-064-01: a máquina não abre a Flor por conta própria depois da carta dela", () => {
+    const w = engineWorld(afterAiCard({ turn: "ai", aiHand: [K("6-Copas"), K("5-Copas")], hFlor: { ai: true, hu: false } }), { extra: PROOF });
+    w.aiCallFlor();
+    expect(w.TT_G).toMatchObject({ florChain: [], florChal: null, score: { hu: 4, ai: 4 }, phase: "playing" });
+  });
+
+  /** O jogador é a mão e jogou o 7 de Copas (ficou com o 6 e o 5 de Copas: flor de 38); a máquina (pé) ainda não jogou. */
+  const afterHumanCard = (extra: Record<string, unknown> = {}) => afterAiCard({
+    turn: "ai", handMano: "hu", mano: "ai", pfirst: { ai: false, hu: true },
+    pHand: [K("6-Copas"), K("5-Copas")], aiHand: [K("5-Espadas"), K("4-Espadas"), K("12-Bastos")],
+    table: [{ card: K("7-Copas"), player: "hu" }], envPts: { ai: 29, hu: 38 }, hFlor: { ai: false, hu: true },
+    ...extra,
+  });
+
+  it("P3-064-01: o jogador não abre a Flor depois da própria carta (execução direta), mas a obrigatória vale", () => {
+    const w = engineWorld(afterHumanCard({ turn: "hu" }), { extra: PROOF });
+    w.humanFlor("flor");
+    expect(w.TT_G).toMatchObject({ florChain: [], florChal: null, score: { hu: 4, ai: 4 } });
+    w.humanFlor("flor", true);
+    expect(w.TT_G).toMatchObject({ envRes: true, score: { hu: 7, ai: 4 } });
+  });
+
+  it("flor obrigatória do jogador que já jogou: a máquina (pé) pede Envido, a flor dele vale 3 e a vez volta à máquina", () => {
+    const w = engineWorld(afterHumanCard(), { random: () => 0.99, extra: PROOF });
+    w.aiTurn();
+    w.clock.advance(1_200); // a máquina (29 pontos, acima do limiar dela) pede Envido; a flor do jogador cai na hora
+    expect(w.TT_G).toMatchObject({ envRes: true, envChain: [], score: { hu: 7, ai: 4 } });
+    expect(w.TT_G.showdown[0]).toMatchObject({ who: "hu", kind: "flor", points: 38 });
+    expect(ids(w.TT_G.showdown[0].cards)).toEqual(["5-Copas", "6-Copas", "7-Copas"]);
+    expect(w.TT_G.turn).toBe("ai");
+    w.clock.advance(5_000);
+    expect(w.TT_G.aiHand).toHaveLength(2);
+    expect(w.TT_G.rw).toHaveLength(1);
   });
 });
 
@@ -1038,7 +1199,7 @@ describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
   const sideBar = (state: Record<string, unknown>) => {
     const html: Record<string, string> = {};
     const sbtns = { set innerHTML(value: string) { html.sbtns = value; }, get innerHTML() { return html.sbtns ?? ""; } };
-    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "cpuNextEnvido", "stepPending", "hideTrucoCall", "machineFoldPoints"], {
+    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "canHumanOpenFlor", "cpuNextEnvido", "stepPending", "hideTrucoCall", "machineFoldPoints"], {
       TT_G: hand({ char: gauchao(), target: 18, ...state }), TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS,
       document: { getElementById: (id: string) => (id === "sbtns" ? sbtns : null) },
     });
@@ -1053,6 +1214,13 @@ describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
     expect(html).not.toContain("humanTruco()");
     expect(html).not.toContain("openEnvidoPick()");
     expect(html.match(/class="sb /g)).toHaveLength(1);
+  });
+
+  it("P3-064-01: o botão Flor some depois da própria primeira carta (aparece antes dela)", () => {
+    const base = { phase: "playing", turn: "hu", rw: [], envChain: [], envBet: 0, envChal: null, lastEnvChal: null, hFlor: { ai: false, hu: true },
+      pHand: [card("h1", 9)], aiHand: [card("a1", 6)] };
+    expect(sideBar({ ...base, pfirst: { ai: false, hu: false }, table: [] })).toContain("humanFlor('flor')");
+    expect(sideBar({ ...base, pfirst: { ai: false, hu: true }, table: [{ card: card("h0", 4), player: "hu" }] })).not.toContain("humanFlor('flor')");
   });
 
   it("na minha vez, antes da primeira carta, a barra segue com Truco, Envido e Correr", () => {

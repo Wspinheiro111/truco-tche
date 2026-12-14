@@ -40,7 +40,7 @@ const MOTOR = [
   "startGame", "deal", "humanPlay", "aiTurn", "aiPlay", "pickCard", "checkRound", "cpuRoundWinner", "handWinner", "aiAdaptiveAggression",
   "humanTruco", "aiCallTruco", "aiRespondTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "trucoAnswerOpen", "humanFold", "machineFoldPoints",
   "canHumanEnvido", "humanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
-  "humanFlor", "resolveFlor", "aiCallFlor", "aiRespondFlor", "envRefusePts", "florRefusePts",
+  "canHumanOpenFlor", "humanFlor", "resolveFlor", "aiCallFlor", "aiRespondFlor", "envRefusePts", "florRefusePts",
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuFaltaEnvidoValue", "cpuBetText",
   "showEnvidoReceived", "showEnvidoChallenge", "showFlorChallenge",
   "markAction", "guardedTimeout", "stepPending", "clearPtsReveal", "aiName", "aiNameHtml",

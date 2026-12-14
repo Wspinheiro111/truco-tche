@@ -3,7 +3,7 @@ import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido, callFlor, acceptFlor,
   fold, getPlayerView, TRUCO_POINTS, TURN_TIMEOUT_MS, isTurnExpired,
-  makeDeck, makeDeckSecure, makeDeckSeeded, secureRandomInt,
+  makeDeck, makeDeckSecure, makeDeckSeeded, secureRandomInt, determineHandWinner,
 } from "./gameEngine";
 
 describe("Game Engine", () => {
@@ -251,11 +251,13 @@ describe("Game Engine", () => {
     expect(() => playCard(expired, expired.turn, expired.hands[expired.turn][0].id)).toThrow("Turn timed out");
   });
 
-  it("blocks Envido after the first card is played", () => {
-    const dealt = dealHand(createGameState());
+  // Pedido de 2026-12-14: o pé ainda pede Envido depois da carta do mão; quem já jogou, não.
+  it("blocks Envido for the player who already played the first card, not for the other", () => {
+    const dealt = { ...dealHand(createGameState()), hasFlor: { p1: false, p2: false } };
     const firstPlayer = dealt.turn;
     const played = playCard(dealt, firstPlayer, dealt.hands[firstPlayer][0].id).state;
-    expect(() => callEnvido(played, played.turn, "envido")).toThrow("after the first card");
+    expect(() => callEnvido({ ...played, turn: firstPlayer }, firstPlayer, "envido")).toThrow("after the first card");
+    expect(callEnvido(played, played.turn, "envido").phase).toBe("envido_neg");
   });
 
   it("keeps Envido and Flor unavailable when the next trick starts", () => {
@@ -296,5 +298,20 @@ describe("Game Engine", () => {
     expect(raised.florChain).toEqual(["flor", "contra_flor"]);
     const accepted = acceptFlor(raised, raised.turn);
     expect(accepted.points).toBeGreaterThan(0);
+  });
+});
+
+describe("desempate da mão por preferência", () => {
+  it("1x1: ganhou a 1ª, perdeu a 2ª, empatou a 3ª: vence quem ganhou a 1ª", () => {
+    expect(determineHandWinner(['p1', 'p2', 'draw'])).toBe('p1');
+    expect(determineHandWinner(['p2', 'p1', 'draw'])).toBe('p2');
+  });
+  it("1x1: tudo empatado segue indo para o mão (null)", () => {
+    expect(determineHandWinner(['draw', 'draw', 'draw'])).toBeNull();
+  });
+  it("1x1: regras antigas intactas", () => {
+    expect(determineHandWinner(['p1', 'p2', 'p2'])).toBe('p2');
+    expect(determineHandWinner(['draw', 'p2'])).toBe('p2');
+    expect(determineHandWinner(['p1', 'p2'])).toBeNull();
   });
 });
