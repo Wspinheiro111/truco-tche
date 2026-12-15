@@ -17,7 +17,7 @@ arquivos.tar.gz
 truco.sql.gz"
 
 manifesto_valido() {
-  local dir="$1" f atual esperado
+  local dir="$1" f atual esperado tam_atual tam_esperado hex_atual hex_esperado
   CONJUNTO_MOTIVO=""
   if [ -L "$dir" ] || [ ! -d "$dir" ]; then CONJUNTO_MOTIVO="não é uma pasta (ou é link simbólico)"; return 1; fi
   for f in truco.sql.gz arquivos.tar.gz COMPLETO; do
@@ -25,10 +25,19 @@ manifesto_valido() {
   done
   atual="$(cd "$dir" && LC_ALL=C ls -A)" || { CONJUNTO_MOTIVO="não leu a pasta"; return 1; }
   if [ "$atual" != "$CONJUNTO_ARQUIVOS_ESPERADOS" ]; then CONJUNTO_MOTIVO="a pasta tem itens além de truco.sql.gz, arquivos.tar.gz e COMPLETO"; return 1; fi
-  # o "x" no fim preserva quebras de linha finais na comparação (texto sobrando depois das duas linhas também reprova)
+  # O esperado vem do sha256sum (nomes fixos e hashes em hexadecimal: nunca tem byte NUL) e pode ficar numa variável; o
+  # "x" no fim preserva as quebras de linha finais. O MANIFESTO nunca é lido para uma variável do bash, porque o $()
+  # descarta bytes NUL (P3-073-R5-01): compara-se primeiro o tamanho em bytes e depois todos os bytes em hexadecimal (od).
   esperado="$(cd "$dir" && sha256sum truco.sql.gz arquivos.tar.gz && echo x)" || { CONJUNTO_MOTIVO="não calculou o SHA-256"; return 1; }
-  atual="$(cat "$dir/COMPLETO" && echo x)" || { CONJUNTO_MOTIVO="não leu o manifesto"; return 1; }
-  if [ "$atual" != "$esperado" ]; then
+  esperado="${esperado%x}"
+  tam_atual="$(wc -c < "$dir/COMPLETO")" || { CONJUNTO_MOTIVO="não leu o manifesto"; return 1; }
+  tam_esperado="$(printf '%s' "$esperado" | wc -c)" || { CONJUNTO_MOTIVO="não mediu o manifesto esperado"; return 1; }
+  hex_atual=""; hex_esperado=""
+  if [ "$tam_atual" -eq "$tam_esperado" ]; then
+    hex_atual="$(od -An -v -tx1 < "$dir/COMPLETO")" || { CONJUNTO_MOTIVO="não leu o manifesto"; return 1; }
+    hex_esperado="$(printf '%s' "$esperado" | od -An -v -tx1)" || { CONJUNTO_MOTIVO="não converteu o manifesto esperado"; return 1; }
+  fi
+  if [ "$tam_atual" -ne "$tam_esperado" ] || [ "$hex_atual" != "$hex_esperado" ]; then
     CONJUNTO_MOTIVO="manifesto COMPLETO não é exatamente o SHA-256 de truco.sql.gz e arquivos.tar.gz (entrada faltando, duplicada, inesperada ou SHA diferente)"
     return 1
   fi

@@ -286,18 +286,21 @@ ok "retenção por conjunto: 3 completos (B e C antigos protegidos pelo mínimo 
 docker volume rm "${RUN}-ret" >/dev/null
 # P2-073-R4-01: retenção com manifestos que o sha256sum -c aceitaria, num volume novo. Todos com 30 dias:
 #   V1, V2 válidos (os mais antigos); X1 manifesto só com o hash do dump e TAR corrompido; X2 manifesto com entrada duplicada;
-#   X3 TAR corrompido e a quarentena dele FALHA (incompleto-<X3> já existe e não está vazia, o mv -T não consegue).
-# Esperado: X1, X2, X3 não contam; V1, V2 e o novo são os 3 conjuntos recuperáveis e ficam (mínimo 3); nada válido apagado.
+#   X3 TAR corrompido e a quarentena dele FALHA (incompleto-<X3> já existe e não está vazia, o mv -T não consegue);
+#   X4 manifesto certo + um byte NUL no fim (P3-073-R5-01: o $() do bash descartaria o NUL).
+# Esperado: X1, X2, X3, X4 não contam; V1, V2 e o novo são os 3 conjuntos recuperáveis e ficam (mínimo 3); nada válido apagado.
 docker volume create "${RUN}-ret2" >/dev/null
 V1="conjunto-$(date -u -d '40 days ago' +%Y%m%d-%H%M%S)-v1"; V2="conjunto-$(date -u -d '39 days ago' +%Y%m%d-%H%M%S)-v2"
 X1="conjunto-$(date -u -d '38 days ago' +%Y%m%d-%H%M%S)-x1"; X2="conjunto-$(date -u -d '37 days ago' +%Y%m%d-%H%M%S)-x2"
 X3="conjunto-$(date -u -d '36 days ago' +%Y%m%d-%H%M%S)-x3"; Q3="incompleto-${X3#conjunto-}"
+X4="conjunto-$(date -u -d '35 days ago' +%Y%m%d-%H%M%S)-x4"
 docker run --rm --entrypoint /bin/bash -v "${RUN}-bkp":/origem:ro -v "${RUN}-ret2":/b "$BKP" -c "set -e; o=/origem/$SET1
-  for n in $V1 $V2 $X1 $X2 $X3; do cp -a \"\$o\" /b/\$n; done
+  for n in $V1 $V2 $X1 $X2 $X3 $X4; do cp -a \"\$o\" /b/\$n; done
   cd /b/$X1; head -n 1 COMPLETO > m; mv m COMPLETO; head -c \$((\$(stat -c%s arquivos.tar.gz) / 2)) arquivos.tar.gz > t; mv t arquivos.tar.gz; if gzip -t arquivos.tar.gz 2>/dev/null; then echo TAR-nao-corrompido; exit 9; fi
   cd /b/$X2; { cat COMPLETO; head -n 1 COMPLETO; } > m; mv m COMPLETO
   cd /b/$X3; head -c \$((\$(stat -c%s arquivos.tar.gz) / 2)) arquivos.tar.gz > t; mv t arquivos.tar.gz; if gzip -t arquivos.tar.gz 2>/dev/null; then echo TAR-nao-corrompido; exit 9; fi
-  for n in $V1 $V2 $X1 $X2 $X3; do touch -d '30 days ago' /b/\$n/* /b/\$n; done
+  printf '\\0' >> /b/$X4/COMPLETO; [ \$(wc -c < /b/$X4/COMPLETO) -eq \$((\$(wc -c < /b/$V1/COMPLETO) + 1)) ]
+  for n in $V1 $V2 $X1 $X2 $X3 $X4; do touch -d '30 days ago' /b/\$n/* /b/\$n; done
   mkdir /b/$Q3; echo ocupado > /b/$Q3/ocupado
   cd /b/$X1; sha256sum --quiet --strict -c COMPLETO; cd /b/$X2; sha256sum --quiet --strict -c COMPLETO" || bad "não preparou o volume da retenção com manifestos forjados (X1 e X2 têm de passar no sha256sum -c)"
 [ "$(completos "${RUN}-ret2" | tr '\n' ' ')" = "$V1 $V2 " ] || bad "preparo da retenção 2: esperava só V1 e V2 válidos"
@@ -307,14 +310,14 @@ NOVO2="$(grep -vx -e "$V1" -e "$V2" <<<"$CR2")"
 [ "$(grep -c . <<<"$CR2")" = 3 ] && [ "$(tr '\n' ' ' <<<"$CR2")" = "$V1 $V2 $NOVO2 " ] || { echo "$RET2"; bad "retenção 2: esperava V1, V2 e o novo como os 3 conjuntos recuperáveis (veio '$CR2')"; }
 grep -q "removido (antigo)" <<<"$RET2" && { echo "$RET2"; bad "retenção 2: apagou conjunto válido contando inválidos"; }
 grep -q "retenção: 3 conjunto(s) válido(s) antes da limpeza; 3 protegido(s) pelo mínimo de 3" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: a contagem não foi de 3 válidos"; }
-for x in "$X1" "$X2"; do
+for x in "$X1" "$X2" "$X4"; do
   grep -q "AVISO: $x não confere (manifesto COMPLETO não é exatamente o SHA-256" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: $x não foi recusado pelo manifesto"; }
   grep -qx -- "incompleto-${x#conjunto-}" <<<"$LR2" && ! grep -qx -- "$x" <<<"$LR2" || { echo "$LR2"; bad "retenção 2: $x não foi para a quarentena"; }
 done
-ok "retenção com manifesto só do dump + TAR corrompido (X1) e com entrada duplicada (X2): nenhum dos dois conta, ambos em quarentena; V1, V2 e o novo são os 3 recuperáveis e ficam"
+ok "retenção com manifesto só do dump + TAR corrompido (X1), com entrada duplicada (X2) e com byte NUL (X4): nenhum conta, todos em quarentena; V1, V2 e o novo são os 3 recuperáveis e ficam"
 grep -q "ERRO: $X3 não confere (manifesto COMPLETO não é exatamente o SHA-256 .*) e não foi para a quarentena; NÃO conta como backup" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: faltou o ERRO da quarentena que falhou"; }
 grep -qx -- "$X3" <<<"$LR2" && [ "$(docker run --rm -v "${RUN}-ret2":/b:ro alpine ls -A "/b/$Q3")" = "ocupado" ] || { echo "$LR2"; bad "retenção 2: X3 sumiu ou a quarentena ocupada foi mexida"; }
-[ "$(grep -c . <<<"$LR2")" = 7 ] || { echo "$LR2"; bad "retenção 2: itens inesperados na pasta"; }
+[ "$(grep -c . <<<"$LR2")" = 8 ] || { echo "$LR2"; bad "retenção 2: itens inesperados na pasta"; }
 ok "quarentena falhando (incompleto-* ocupado): X3 fica onde está com ERRO no log, NÃO conta para o mínimo e não é apagado"
 docker volume rm "${RUN}-ret2" >/dev/null
 # restauração em outro MySQL descartável
@@ -339,6 +342,10 @@ docker run --rm --entrypoint /bin/bash -v "${RUN}-bkp":/origem:ro -v "${RUN}-r5"
   cd /b/conjunto-inesperado; { cat COMPLETO; head -n 1 COMPLETO | sed 's#  truco.sql.gz\$#  ./truco.sql.gz#'; } > m; mv m COMPLETO
   cd /b/conjunto-item-a-mais; echo nota > nota.txt; sha256sum truco.sql.gz arquivos.tar.gz nota.txt > COMPLETO
   ln -s .parcial-integra /b/conjunto-link
+  for n in conjunto-nul-no-fim conjunto-nul-no-meio; do cp -a \"\$o\" /b/\$n; done
+  printf '\\0' >> /b/conjunto-nul-no-fim/COMPLETO
+  cd /b/conjunto-nul-no-meio; { head -n 1 COMPLETO | tr -d '\\n'; printf '\\0\\n'; tail -n 1 COMPLETO; } > m; mv m COMPLETO
+  [ \$(wc -c < /b/conjunto-nul-no-fim/COMPLETO) -eq \$((\$(wc -c < \"\$o/COMPLETO\") + 1)) ] && [ \$(wc -c < /b/conjunto-nul-no-meio/COMPLETO) -eq \$((\$(wc -c < \"\$o/COMPLETO\") + 1)) ]
   for n in conjunto-so-dump conjunto-duplicado conjunto-inesperado conjunto-item-a-mais .parcial-integra incompleto-integro; do (cd /b/\$n && sha256sum --quiet --strict -c COMPLETO); done" || bad "não preparou os conjuntos forjados (todos têm de passar no sha256sum -c)"
 R5=(docker run --rm --network host -v "${RUN}-r5":/r5:ro -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 --entrypoint /usr/local/bin/restaurar-teste.sh "$BKP")
 vazio_rest() { [ "$(docker exec "${RUN}-rest" mysql -h 127.0.0.1 -P 48503 -uroot -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys')")" = 0 ]; }
@@ -352,6 +359,12 @@ espera 2 "RECUSADO: manifesto COMPLETO não é exatamente o SHA-256" "${R5[@]}" 
 espera 2 "RECUSADO: a pasta tem itens além de truco.sql.gz, arquivos.tar.gz e COMPLETO" "${R5[@]}" /r5/conjunto-item-a-mais "$TABLES" || bad "restauração aceitou pasta com arquivo a mais no manifesto"
 vazio_rest || bad "restauração recusada (inesperado) escreveu no MySQL descartável"
 ok "restauração recusa entrada inesperada (./truco.sql.gz) e arquivo a mais listado no manifesto (código 2, motivos exatos; MySQL descartável vazio)"
+# P3-073-R5-01: manifesto certo + 1 byte NUL (no fim ou no meio de uma linha); o $() do bash descartaria o NUL
+for n in conjunto-nul-no-fim conjunto-nul-no-meio; do
+  espera 2 "RECUSADO: manifesto COMPLETO não é exatamente o SHA-256" "${R5[@]}" "/r5/$n" "$TABLES" || bad "restauração aceitou $n"
+done
+vazio_rest || bad "restauração recusada (byte NUL) escreveu no MySQL descartável"
+ok "restauração recusa manifesto certo com 1 byte NUL a mais, no fim e no meio de uma linha (código 2; MySQL descartável vazio)"
 espera 2 "RECUSADO: .parcial-integra não é um conjunto publicado" "${R5[@]}" /r5/.parcial-integra "$TABLES" || bad "restauração aceitou montagem .parcial-* íntegra"
 espera 2 "RECUSADO: incompleto-integro não é um conjunto publicado" "${R5[@]}" /r5/incompleto-integro "$TABLES" || bad "restauração aceitou quarentena incompleto-* íntegra"
 espera 2 "RECUSADO: /r5/conjunto-link é link simbólico" "${R5[@]}" /r5/conjunto-link "$TABLES" || bad "restauração aceitou link conjunto-* apontando para a montagem"
