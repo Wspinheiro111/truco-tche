@@ -2854,14 +2854,17 @@ const FX_FLOR_NARRATION_STALE_MS=12000; // narração que esperou o verso e fico
 // Estado do verso: fxFlorToken é a geração (cada início e cada parada mudam; um callback antigo não mexe em nada novo);
 // fxFlorPlaying = tocando; fxFlorWaiting = esperando a narração acabar; fxFlorUnlockState = none | pending | done.
 let fxFlorAudio=null,fxFlorToken=0,fxFlorPlaying=false,fxFlorWaiting=false,fxFlorTimer=null,fxFlorWaitTimer=null,
-  fxFlorUnlockState='none',fxFlorUnlockHandler=null,fxFlorPendingNarration=null;
+  fxFlorUnlockState='none',fxFlorUnlockGen=0,fxFlorUnlockHandler=null,fxFlorPendingNarration=null;
 function fxFlorAudioEl(){
   if(fxFlorAudio)return fxFlorAudio;
   const AudioCtor=typeof window!=='undefined'?window.Audio:null;
   if(typeof AudioCtor!=='function')return null;
   const a=new AudioCtor(FX_FLOR_AUDIO);
   try{a.preload='auto';}catch(e){}
-  a.onended=a.onerror=()=>{if(fxFlorPlaying)fxFlorEnd();};
+  // Eventos de mídia só encerram um verso que está de fato tocando e cujo elemento realmente terminou (ended) ou falhou
+  // (error): um evento antigo, entregue já com um verso novo tocando (currentTime zerado, sem erro), não libera nada.
+  a.onended=()=>{if(fxFlorPlaying&&a.ended===true)fxFlorEnd();};
+  a.onerror=()=>{if(fxFlorPlaying&&a.error)fxFlorEnd();};
   fxFlorAudio=a;
   return a;
 }
@@ -2896,21 +2899,24 @@ function fxFlorAudioMarkUnlocked(){
   }catch(e){}
   fxFlorUnlockHandler=null;
 }
+// Propriedade do elemento: o destravamento só começa com o elemento livre (nenhum verso tocando nem esperando) e perde
+// a posse assim que um verso começa ou é parado (fxFlorUnlockGen muda): dali em diante a resposta dele, de sucesso ou de
+// recusa, não faz mais nada (não muda mudo, não pausa, não mexe no estado confirmado por quem veio depois).
 function fxFlorAudioUnlock(){
   if(fxFlorUnlockState!=='none')return; // pendente (aguardando o navegador) ou já destravado
+  if(fxFlorPlaying||fxFlorWaiting)return; // há um verso de verdade: ele mesmo destrava quando o navegador deixar
   const a=fxFlorAudioEl();
   if(!a)return;
   fxFlorUnlockState='pending';
-  const token=fxFlorToken;
+  const mine=++fxFlorUnlockGen;
   const settle=ok=>{
+    if(mine!==fxFlorUnlockGen)return; // perdeu a posse do elemento
     if(!ok){
       fxFlorUnlockState='none';
-      if(token===fxFlorToken){try{a.pause();}catch(e){}try{a.muted=false;}catch(e){}}
+      try{a.pause();}catch(e){}try{a.muted=false;}catch(e){}
       return;
     }
     fxFlorAudioMarkUnlocked();
-    // Se o verso de verdade assumiu o elemento (o mesmo toque cantou a Flor) ou houve parada, não mexe em nada.
-    if(token!==fxFlorToken)return;
     try{a.pause();a.currentTime=0;}catch(e){}
     try{a.muted=false;}catch(e){}
   };
@@ -2931,6 +2937,9 @@ function fxFlorStart(a){
   const token=++fxFlorToken;
   fxFlorClearTimers();
   fxFlorWaiting=false;
+  // O verso toma a posse do elemento: um destravamento pendente fica sem efeito (o play() de verdade confirma por ele).
+  fxFlorUnlockGen++;
+  if(fxFlorUnlockState==='pending')fxFlorUnlockState='none';
   try{a.muted=false;a.currentTime=0;}catch(e){}
   fxFlorPlaying=true;
   fxFlorTimer=setTimeout(()=>{if(token===fxFlorToken)fxFlorCut();},FX_FLOR_AUDIO_MAX_MS);
@@ -2976,6 +2985,8 @@ function fxFlorResumeWaiting(){
 // os temporizadores e a narração que esperava, e some o aviso dele.
 function fxFlorAudioStop(){
   fxFlorToken++;
+  fxFlorUnlockGen++;
+  if(fxFlorUnlockState==='pending')fxFlorUnlockState='none';
   fxFlorClearTimers();
   fxFlorWaiting=false;
   fxFlorPendingNarration=null;
@@ -2988,6 +2999,16 @@ function fxFlorCtxNow(){
   try{
     return String(typeof onlineNavigationGen!=='undefined'?onlineNavigationGen:0)+'|'+(typeof sioRoom!=='undefined'?sioRoom:'')+'|'+(typeof sioGameActive!=='undefined'&&sioGameActive?1:0);
   }catch(e){return '';}
+}
+// Evento do adversário que chega tarde, depois da saída da mesa (ou de outra mesa): não dispara o verso nem o aviso da Flor.
+// Só vale com a partida online ativa e, se o evento traz a sala, a sala dele ser a mesa atual (o resto do tratamento do
+// evento, toast e painel, segue como sempre).
+function fxFlorOnlineLive(data){
+  try{
+    if(typeof sioGameActive!=='undefined'&&!sioGameActive)return false;
+    if(data&&data.roomCode&&typeof sioRoom!=='undefined'&&sioRoom&&String(data.roomCode)!==String(sioRoom))return false;
+    return true;
+  }catch(e){return true;}
 }
 fxFlorAudioInstallUnlock();
 const FX_VIBRATE={truco:[70,40,70],envido:[60],flor:[40,30,40,30,90],fold:[120]};
@@ -3061,6 +3082,7 @@ function fxOpponentCall(kind,name,opts){
 // da equipe.
 function fxOnlineDirectFlor(data,state){
   if(!fxOn()||!data||data.direct!==true||!state)return false;
+  if(!fxFlorOnlineLive(data))return false; // evento tardio, depois da saída da mesa
   if(data.roomCode&&state.roomCode&&data.roomCode!==state.roomCode)return false;
   if(Boolean(data.teamGame)!==Boolean(state.isTeamGame))return false;
   const caller=state.florCaller;
@@ -8850,7 +8872,7 @@ function ensureSocket() {
     if (data.envidoCancelled) toast(`${data.callerName || 'O adversário'} tem flor: o envido caiu`, 'info');
     // O verso só abre a Flor; os aumentos (Contra-Flor, Contra-Flor e o Resto) têm o aviso comum, sem o verso.
     const florRaise = data && data.action === 'contra_flor' ? 'Contra-Flor' : data && data.action === 'contra_flor_resto' ? 'Contra-Flor e o Resto' : '';
-    typeof fxOpponentCall==='function'&&fxOpponentCall('flor', data && data.callerName, florRaise ? { raise: florRaise } : undefined);
+    typeof fxOpponentCall==='function'&&(typeof fxFlorOnlineLive!=='function'||fxFlorOnlineLive(data))&&fxOpponentCall('flor', data && data.callerName, florRaise ? { raise: florRaise } : undefined);
     showOnlineFlorModal(data);
   });
 
