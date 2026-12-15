@@ -8494,6 +8494,15 @@ async function renderOnlineHistory() {
   window.stopRulesFailureMonitor = stopRulesFailureMonitor;
   window.localUser = localUser;
   window.saveLocalUser = function(u, origem) {
+    // P3-072-R4-01: mudança efetiva de identidade (revogação remota da sessão, login, saída): a fala e a narração da conta
+    // anterior param aqui também. Atualizar os dados da MESMA conta (mesmo id) não corta nada.
+    const prevId = localUser && localUser.id != null ? String(localUser.id) : null;
+    const nextId = u && u.id != null ? String(u.id) : null;
+    if (prevId !== nextId) {
+      if (typeof fxVoiceCtxKey !== 'undefined') fxVoiceCtxKey = null;
+      if (typeof fxVoiceStop === 'function') fxVoiceStop();
+      if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+    }
     localUser = u;
     window.localUser = u;
     if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));

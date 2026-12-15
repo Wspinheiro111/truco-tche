@@ -629,6 +629,8 @@ describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2
   const GAME_STATE = slice("sio.on('game_state', (data) => {", "sio.on('round_result'");
   const GAME_OVER = slice("const onGameOver = (data) => {", "sio.on('game_over', onGameOver);");
   const FROM_OTHER = slice("function fromOtherOnlineTable(data) {", "/**\n * P3-23-20.");
+  const SAVE_USER = slice("window.saveLocalUser = function(u, origem) {", "\n  };\n\n})();");
+  const SESSION_REVOKED = slice("sio.on('session_revoked', (data) => {", "sio.on('game_error'");
   const RESET = slice("function resetSocketSession() {", "function ensureSocket() {");
   const WAIT_AUTH = slice("function waitForAuth(cb) {", "function resetSocketSession() {");
   const STORAGE = slice("window.addEventListener('storage',e=>{", "function onHistoryAccountChanged(");
@@ -641,7 +643,7 @@ describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2
     const el = { style: { removeProperty() {} }, classList: { add() {}, remove() {}, contains: () => true }, remove() {}, hidden: false, setAttribute() {}, addEventListener() {} };
     Object.assign((w.ctx as any).document, { getElementById: () => el, querySelectorAll: () => [], body: { appendChild() {}, insertAdjacentHTML() {} } });
     let stored: unknown = uid === null ? null : { id: uid };
-    (w.ctx as any).localStorage = { getItem: () => JSON.stringify(stored) };
+    (w.ctx as any).localStorage = { getItem: () => JSON.stringify(stored), setItem() {}, removeItem() {} };
     (w.ctx as any).window.localUser = uid === null ? null : { id: uid };
     vm.runInContext(`
       var UID0 = ${JSON.stringify(uid)};
@@ -652,7 +654,7 @@ describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2
       var sioReconnectTimer = null, sioConnected = true, sioAuthenticated = true, sioAuthUserId = UID0, _sioAuthCallbacks = [];
       var onlineTableRequests = new Map(), expectedOnlineTables = new Map(), lastOnlineEnvidoReveal = null, ensured = 0;
       const ONLINE_ENVIDO_BACKDROP = '', ONLINE_ENVIDO_SHEET = '';
-      function toast() {} function escapeRoomText(t) { return String(t); } function ensureSocket() { ensured++; }
+      function toast() {} function cpuSaveSessionLocal() {} function cpuSaveSessionChecked() {} function updateHomeCTA() {} function updateLoggedScreen() {} function escapeRoomText(t) { return String(t); } function ensureSocket() { ensured++; }
       const TT_P = { name: 'Will' }, sessionStorage = { removeItem() {} }, console = { warn() {}, error() {}, log() {} };
       function cpuSaveLeft() {} function renderHome() {} function renderProfile() {}
       function onlineHandClear() {} function forgetExpectedOnlineTable() {} function stopOnlineStateSync() {}
@@ -664,7 +666,7 @@ describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2
       function onlinePlayLockReconcile() {} function renderOnlineGame() {}
       function showOnlineGameOver(isMe, data) { gameOverShown.push(data.winner); }
     `, w.ctx as vm.Context);
-    vm.runInContext(`${NAV}\n${UID}\n${SHOW}\n${RELEASE}\n${ENTERED}\n${FROM_OTHER}\n${GAME_STATE}\n${GAME_OVER}\nsio.on('game_over', onGameOver);\n${RESET}\n${WAIT_AUTH}\n${ENVIDO_UI}\n${FORGET_REVEAL}\n${ENVIDO_RESOLVED}\n${STORAGE}`, w.ctx as vm.Context);
+    vm.runInContext(`${NAV}\n${UID}\n${SHOW}\n${RELEASE}\n${ENTERED}\n${FROM_OTHER}\n${GAME_STATE}\n${GAME_OVER}\nsio.on('game_over', onGameOver);\n${RESET}\n${WAIT_AUTH}\n${ENVIDO_UI}\n${FORGET_REVEAL}\n${ENVIDO_RESOLVED}\n${STORAGE}\n${SESSION_REVOKED}\nvar localUser = window.localUser; ${SAVE_USER}\n};`, w.ctx as vm.Context);
     vm.runInContext(ONLINE_SOURCE, w.ctx as vm.Context);
     vm.runInContext("const onlineVoiceVersions = new Map(); let onlineVoiceEnabled = false;", w.ctx as vm.Context);
     const state = (room: string, version: number, extra: Record<string, unknown> = {}) =>
@@ -902,6 +904,41 @@ describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2
       expect(t.playing()).toBe(true);
       t.w.finish(t.w.voice());
       expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+  });
+
+  describe("P3-072-R4-01: revogação remota da sessão e mudança efetiva de identidade em saveLocalUser", () => {
+    const save = (t: ReturnType<typeof table>, u: unknown) => t.w.run(`window.saveLocalUser(${JSON.stringify(u)})`);
+    it("session_revoked (evento real) durante uma fala: a fala e a narração pendente são cortadas", () => {
+      const t = table(1); t.sit(); t.talk();
+      (t.w.ctx as any).handlers.session_revoked({ message: "Sessão encerrada" });
+      expect(t.w.run("window.localUser")).toBe(null);
+      silent(t.w);
+    });
+    it("saveLocalUser(null) (saída) e login com outra conta cortam a fala", () => {
+      const a = table(1); a.sit(); a.talk(); save(a, null); silent(a.w);
+      const b = table(1); b.sit(); b.talk(); save(b, { id: 2 }); silent(b.w);
+    });
+    it("a narração na espera da Flor também é descartada na mudança de identidade", () => {
+      const t = table(1); t.sit(); t.talk();
+      t.w.run("fxMyFlorVerse()");
+      save(t, null);
+      t.w.finish(t.w.flor());
+      t.w.advance(20_000);
+      expect(t.w.log.spoken).toEqual([]);
+    });
+    it("atualizar os dados da MESMA conta (mesmo id) não corta a fala nem a narração", () => {
+      const t = table(1); t.sit(); t.talk();
+      save(t, { id: 1, name: "Outro nome", coins: 10 });
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("a revogação durante o prazo de rotação de sessão (troca normal de cookie) é ignorada e a fala segue", () => {
+      const t = table(1); t.sit(); t.talk();
+      (t.w.ctx as any).window.__sessionRotationUntil = Date.now() + 10_000;
+      (t.w.ctx as any).handlers.session_revoked({});
+      expect(t.playing()).toBe(true);
     });
   });
 

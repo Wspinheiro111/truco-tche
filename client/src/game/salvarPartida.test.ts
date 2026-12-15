@@ -1709,7 +1709,7 @@ describe("troca de conta em outra aba: o servidor é consultado de verdade, uma 
     const ouvinte = runtime.slice(runtime.indexOf("window.addEventListener('storage',e=>{"), runtime.indexOf("function onHistoryAccountChanged()"));
     expect(ouvinte).toContain("window.saveLocalUser(u,'outra-aba')");
     const salvar = runtime.slice(runtime.indexOf("window.saveLocalUser = function(u, origem)"));
-    expect(salvar.slice(0, 900)).toContain("if (origem === 'outra-aba') cpuSaveSessionLocal(id); else cpuSaveSessionChecked(id);");
+    expect(salvar.slice(0, 1500)).toContain("if (origem === 'outra-aba') cpuSaveSessionLocal(id); else cpuSaveSessionChecked(id);");
     expect(fn("cpuSaveSessionLocal")).toContain("cpuSaveRevalidate()");
     const check = runtime.slice(runtime.indexOf("async function checkSession()"), runtime.indexOf("function initLocalAuth()"));
     expect(check).toContain("const req = cpuSaveCheckBegin();");
