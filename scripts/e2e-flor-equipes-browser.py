@@ -113,6 +113,24 @@ def run(browser, count, kind, contexts, errors):
     expect(flor_page.locator("#og-flor-only")).to_be_visible(timeout=TIMEOUT)
     print(f"{label} — depois de recarregar, o botão Flor voltou no {flor_seat}", flush=True)
     before = host.evaluate(VIEW)["score"]
+    refuse = flor_page.locator("#og-envido-refuse-only")
+    if kind == "truco":
+        assert refuse.count() == 0, f"{label}: Não quero do Envido apareceu na resposta ao Truco"
+    else:
+        # P2-070-02: quem tem Flor fora da vez escolhe Flor ou Não quero; nunca Quero nem aumentos.
+        expect(refuse).to_be_visible(timeout=TIMEOUT)
+        expect(refuse).to_contain_text("Não quero")
+        assert flor_page.locator("#og-actions .sb-yes, #og-actions .sb-envido, #og-actions .sb-truco, #m-online-envido").count() == 0, f"{label}: Quero/aumento para quem tem Flor"
+        print(f"{label} — {flor_seat} vê Flor e Não quero (e só eles), também depois de recarregar", flush=True)
+    if kind == "envido-recusa":
+        refuse.click()
+        host.wait_for_function("s => sioGameState.score.A === s", arg=before["A"] + 1, timeout=TIMEOUT)
+        after = host.evaluate(VIEW)
+        assert after["phase"] == "playing" and after["envidoResolved"], f"{label}: recusa do Envido: {after}"
+        assert after["score"]["B"] == before["B"], f"{label}: quem recusou não pontua: {after}"
+        expect(flor_page.locator("#og-flor-only")).to_have_count(0, timeout=TIMEOUT)
+        print(f"{label} — Não quero clicado pela interface por quem tem Flor: equipe A {before['A']} → {after['score']['A']}", flush=True)
+        return
     flor_page.locator("#og-flor-only").click()
     # A equipe de quem pediu não tem Flor: 3 pontos automáticos para a equipe B; a pergunta continua pendente.
     host.wait_for_function("s => sioGameState.score.B === s", arg=before["B"] + 3, timeout=TIMEOUT)
@@ -131,7 +149,7 @@ if __name__ == "__main__":
     failed = False
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_PATH"))
-        for count, kind in ((4, "truco"), (4, "envido"), (6, "truco"), (6, "envido")):
+        for count, kind in ((4, "truco"), (4, "envido"), (4, "envido-recusa"), (6, "truco"), (6, "envido"), (6, "envido-recusa")):
             contexts, errors = [], set()
             try:
                 run(browser, count, kind, contexts, errors)

@@ -105,16 +105,15 @@ function firstOpponent(state: TeamGameState, player: TeamPlayer): TeamPlayer {
 }
 
 // O melhor envido de uma equipe (o servidor manda os das duas equipes no Quero).
-// Os pontos de flor nunca decidem um Envido: quem tem flor fica de fora da conta (um companheiro com flor não pode
-// reforçar o Envido da equipe, que a flor dele não cantou). Se todos da equipe têm flor, vale a conta de sempre.
+// Os pontos de flor nunca entram na apuração do Envido (P3-070-03): quem tem flor fica sempre de fora, sem exceção
+// nem retorno ao "todos". Equipe sem ninguém sem flor não tem Envido (-1); aceitar nesse estado é recusado.
 function envidoPlayers(state: TeamGameState, team: Team): TeamPlayer[] {
-  const members = state.playerOrder.filter(player => state.teams[player] === team);
-  const plain = members.filter(player => !state.hasFlor[player]);
-  return plain.length ? plain : members;
+  return state.playerOrder.filter(player => state.teams[player] === team && !state.hasFlor[player]);
 }
 
 export function bestTeamPoint(state: TeamGameState, team: Team): number {
-  return Math.max(...envidoPlayers(state, team).map(player => state.envidoPoints[player]));
+  const players = envidoPlayers(state, team);
+  return players.length ? Math.max(...players.map(player => state.envidoPoints[player])) : -1;
 }
 
 function bestTeamFlorPoint(state: TeamGameState, team: Team): number {
@@ -340,8 +339,11 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
 
 export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "envido_neg" || !state.envidoCaller || state.teams[responder] === state.teams[state.envidoCaller]) throw new GameRuleError("No opposing envido to accept");
-  // A equipe que tem flor não aceita o envido: responde com a flor (que o encobre) ou recusa.
-  if (teamHasFlor(state, state.teams[responder])) throw new GameRuleError("Flor has priority over envido: answer with flor");
+  // Regra individual (Will): quem tem flor não aceita o envido (responde com a flor, que o encobre, ou recusa). Vale só
+  // para quem tem a flor: o aceite de um companheiro sem flor é dele e não revela nada sobre a mão dos outros (P2-070-01).
+  if (state.hasFlor[responder]) throw new GameRuleError("Flor has priority over envido: answer with flor");
+  // Os pontos de flor jamais entram no Envido: sem ninguém sem flor numa das equipes não há Envido a apurar.
+  if (envidoPlayers(state, "A").length === 0 || envidoPlayers(state, "B").length === 0) throw new GameRuleError("Envido unavailable");
   const aPoints = bestTeamPoint(state, "A"); const bPoints = bestTeamPoint(state, "B");
   const winner: Team = aPoints === bPoints ? teamOfHandMano(state) : aPoints > bPoints ? "A" : "B";
   // Falta envido: vale o que falta ao placar mais alto para a meta, não importa qual equipe ganhe.
@@ -367,8 +369,8 @@ export function refuseTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
  * Quem pode responder ao Truco ou ao Envido com Flor (rodada 2, P2-FLOR-01). Uma só regra, usada pelo
  * motor e mandada pronta ao jogador (`canFlorAnswer`): com o Truco ou o Envido da equipe adversária na mesa,
  * QUALQUER integrante da equipe que responde e tem Flor pode cantá-la (como qualquer integrante dela já
- * pode aceitar ou recusar). Quando só um companheiro tem Flor, é ele quem responde; os demais seguem
- * sem aceitar o Envido (a equipe tem Flor) e podem recusar. Não vale com o Envido resolvido, com a primeira
+ * pode aceitar ou recusar). Quem tem Flor não aceita nem sobe o Envido, só canta a Flor ou recusa; o companheiro sem Flor
+ * decide por si (aceitar ou subir encerra o Envido e a Flor do outro fica sem uso, sem nada a revelar). Não vale com o Envido resolvido, com a primeira
  * carta jogada ou com uma Flor já cantada na mão.
  */
 export function canTeamFlorAnswer(state: TeamGameState, player: TeamPlayer): boolean {

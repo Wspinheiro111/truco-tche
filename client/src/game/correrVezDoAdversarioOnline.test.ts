@@ -61,6 +61,8 @@ function loadBar(extra: Record<string, unknown> = {}, real: string[] = []) {
     TT_TN: { 2: "Truco", 3: "Retruco", 4: "Vale Quatro" },
     TT_TP: { 1: 1, 2: 2, 3: 3, 4: 4 },
     onlineCanAnswerFlor: () => false,
+    // Pontos da mão inteira (P3-070-01): aqui a mão não tem carta na mesa, então é o envido da própria mão.
+    onlineMyEnvidoPoints: (s: { myHand?: unknown[] }) => (s.myHand?.length ? calcEnvido(s.myHand as never).pts : null),
     // Equipes: a mesa normalizada é a própria (o teste só confere a barra).
     normalizeTeamStateForTable: (s: unknown) => s,
     // Rótulo do botão: "título|subtítulo", para a asserção ler o que a tela mostra.

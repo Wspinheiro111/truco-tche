@@ -15,6 +15,7 @@ Execute com BASE_URL (padrão localhost:3000), CHROMIUM_PATH e SCENARIO.
 """
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -112,14 +113,14 @@ def main():
             private_ok(guest, p1_hand)  # durante: quem responde vê só os próprios pontos
             assert "33" not in guest.locator("#m-online-envido").inner_text()
             guest.locator("#m-online-envido").get_by_role("button", name="Quero", exact=True).click()
-            # Flor nunca é automática: o Envido espera e p2 (com Flor) clica no botão Flor.
-            guest.wait_for_function("window.sioGameState?.phase === 'envido_neg' && window.sioGameState.canFlorAnswer === true", timeout=TIMEOUT)
-            guest.locator("#og-flor-only").click()
             for page in pages:
                 page.wait_for_function("window.sioGameState?.envidoResolved && window.sioGameState.phase === 'playing'")
                 expect(page.locator("#m-online-envido-result")).to_have_count(1)
                 text = page.locator("#m-online-envido-result").inner_text()
-                assert "ganhou 2 pontos" in text and "33" not in text and "29" not in text, f"aviso: {text}"
+                # Desde o PR #51 o aviso mostra os pontos dos dois (33 e 29) depois do Quero; as CARTAS continuam privadas
+                # (conferido por private_ok e pela ausência de cartas no aviso).
+                assert "ganhou 2 pontos" in text and "33" in text and "29" in text, f"aviso: {text}"
+                assert page.locator("#m-online-envido-result .tc, #m-online-envido-result .hc").count() == 0, "cartas no aviso do Envido"
             private_ok(host, p2_hand)
             private_ok(guest, p1_hand)
             assert host.evaluate(STATE)["score"] == {"p1": 2, "p2": 0}
@@ -131,6 +132,18 @@ def main():
             print("envido: p2 recarregou no meio da mão e não recebeu nada privado", flush=True)
             expected_shown = [("p1", "envido", ["6-Copas", "7-Copas"])]
         else:
+            # Flor nunca é automática (Will, 15/12): o Envido fica pendente em envido_neg, nada é cantado sozinho e
+            # p2 (com Flor) vê o botão Flor no lugar de Quero; só o clique canta a Flor.
+            guest.wait_for_function("window.sioGameState?.phase === 'envido_neg' && window.sioGameState.canFlorAnswer === true", timeout=TIMEOUT)
+            pending = guest.evaluate(STATE)
+            assert pending["score"] == {"p1": 0, "p2": 0} and pending["florChain"] == [], f"nada sai sozinho: {pending}"
+            panel = guest.locator("#m-online-envido")
+            expect(panel).to_be_visible()
+            expect(panel.get_by_role("button", name="Flor")).to_be_visible()
+            assert panel.get_by_role("button", name="Quero", exact=True).count() == 0, "Quero para quem tem Flor"
+            expect(host.locator("#m-online-flor")).to_have_count(0)
+            private_ok(host, p2_hand)
+            panel.get_by_role("button", name=re.compile(r"^Flor")).click()
             for page in pages:
                 page.wait_for_function("window.sioGameState?.envidoResolved && window.sioGameState.phase === 'playing'")
             expect(host.locator("#m-online-flor")).to_have_count(0)

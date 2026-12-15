@@ -11714,7 +11714,8 @@ function renderOnlineGame(state) {
   // de a mão jogar (o servidor já aceita a desistência fora da vez). Equipes têm o próprio botão (teamFoldOpen).
   const showFoldOnly = !state.isTeamGame && !showActions && !resolvedTrick && state.phase === 'playing';
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
-  const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
+  // (a mão original: as cartas na mão mais a que já está na mesa; depois da 1ª carta a mão tem só duas).
+  const myHandPts = onlineMyEnvidoPoints(state) ?? 0;
   const trucoCall = document.getElementById('m-online-truco');
   // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
   // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
@@ -11760,6 +11761,24 @@ function renderOnlineGame(state) {
       });
     };
     actionsEl.append(flor);
+    // Envido (equipes): quem tem Flor fora da vez também pode recusar o Envido (o motor permite; recusar perde a Flor).
+    // Quero e aumentos nunca aparecem para ele. A resposta ao Truco segue como estava.
+    if (state.phase === 'envido_neg') {
+      const refuse = document.createElement('button');
+      refuse.type = 'button';
+      refuse.className = 'sb sb-fold';
+      refuse.id = 'og-envido-refuse-only';
+      setOnlineBtnLabel(refuse, 'Não quero', '');
+      refuse.onclick = () => {
+        actionsEl.querySelectorAll('button').forEach(button => { button.disabled = true; });
+        emitOnlineGameplayAction('refuse_envido', {}, result => {
+          if (result?.ok) { syncOnlineStateNow(); return; }
+          actionsEl.querySelectorAll('button').forEach(button => { button.disabled = false; });
+          toast(result?.error || 'Não foi possível recusar. Tente novamente.', 'warn');
+        });
+      };
+      actionsEl.append(refuse);
+    }
   } else if (showActions || showFoldOnly) {
     // Truco, Envido e Flor só na vez de quem joga; Correr (abaixo) também na vez do adversário (1x1).
     if (showActions && state.canTruco) {
@@ -12166,7 +12185,7 @@ function showOnlineEnvidoModal(data, state = sioGameState) {
     real_envido: [['falta_envido', 'Falta Envido']],
   }[data.action] || []).map(([action, label]) => ({ event: 'call_envido', action, label }));
   // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
-  const florAnswer = onlineCanAnswerFlor(state) && Array.isArray(state?.myHand) && state.myHand.length ? { points: calcEnvido(state.myHand).pts } : null;
+  const florAnswer = onlineCanAnswerFlor(state) && Number.isFinite(onlineMyEnvidoPoints(state)) ? { points: onlineMyEnvidoPoints(state) } : null;
   if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, raises, null, florAnswer);
   showOnlineSideBid('envido', title, data, raises, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) }, florAnswer);
 }
