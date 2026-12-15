@@ -1,0 +1,94 @@
+# Truco Meu Galo na VPS Hostinger, atrás do Traefik que já roda lá (rede do host, entrada websecure, resolvedor letsencrypt).
+# Mesmo padrão do projeto avaliacao-sistema: processos em network_mode: host ouvindo SÓ em 127.0.0.1, portas próprias:
+#   app 38501, MySQL 38502. Nada fica exposto na internet, a não ser pelo Traefik (80/443).
+# O jogo recebe BIND_HOST=127.0.0.1 e STRICT_PORT=1: escuta só em loopback e FALHA se a porta estiver ocupada.
+# O MySQL usa --bind-address=127.0.0.1. O jogo conecta com o usuário truco_app (sem permissão de alterar tabelas);
+# o administrador (root) só é usado pelos passos manuais (criar-esquema.compose.yml) e pelo backup.
+# Não toca em traefik nem nos outros projetos da VPS.
+# Variáveis do projeto (preenchidas no servidor, nunca no repositório): ver deploy/vps/README.md.
+name: truco-meu-galo
+services:
+  db:
+    image: mysql:8.4
+    network_mode: host
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
+      MYSQL_DATABASE: truco
+    command:
+      - --bind-address=127.0.0.1
+      - --port=38502
+      - --mysqlx=OFF
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --innodb-buffer-pool-size=512M
+      - --max-connections=60
+    volumes:
+      - dadosdb:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P 38502 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 40
+    mem_limit: 1g
+  app:
+    image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina, ex.: sha-<commit>}
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      BIND_HOST: 127.0.0.1
+      STRICT_PORT: "1"
+      PORT: "38501"
+      DATABASE_URL: mysql://truco_app:${MYSQL_APP_PASSWORD:?defina}@127.0.0.1:38502/truco
+      DATABASE_SSL: "off"
+      STORAGE_DIR: /dados/arquivos
+      JWT_SECRET: ${JWT_SECRET:?defina}
+      PUBLIC_APP_URL: https://${TRUCO_HOST:?defina}
+      OAUTH_ALLOWED_ORIGINS: https://${TRUCO_HOST}
+      SOCKET_ALLOWED_ORIGINS: https://${TRUCO_HOST}
+      TRUSTED_PROXY_HOPS: "1"
+      # O Traefik reescreve X-Forwarded-Host/Proto com o endereço que ele atendeu (conferir no teste, ver README).
+      SOCKET_TRUST_FORWARDED_HEADERS: "1"
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      EMAIL_FROM: ${EMAIL_FROM:-}
+      LEGAL_CONTROLLER_NAME: ${LEGAL_CONTROLLER_NAME:-}
+      LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Pix (Mercado Pago): vazio = Pix desligado na homologação (limitação registrada no README).
+      MERCADO_PAGO_ACCESS_TOKEN: ${MERCADO_PAGO_ACCESS_TOKEN:-}
+      MERCADO_PAGO_WEBHOOK_SECRET: ${MERCADO_PAGO_WEBHOOK_SECRET:-}
+      MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS: ${MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS:-}
+    volumes:
+      - arquivos:/dados/arquivos
+    mem_limit: 1g
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.truco-meu-galo.rule=Host(`${TRUCO_HOST}`)
+      - traefik.http.routers.truco-meu-galo.entrypoints=websecure
+      - traefik.http.routers.truco-meu-galo.tls.certresolver=letsencrypt
+      - traefik.http.services.truco-meu-galo.loadbalancer.server.port=38501
+  backup:
+    image: ghcr.io/wspinheiro111/truco-tche-backup:${IMAGEM_TAG}
+    network_mode: host
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: "38502"
+    volumes:
+      - backups:/backups
+      - arquivos:/dados/arquivos:ro
+    mem_limit: 256m
+volumes:
+  dadosdb:
+  arquivos:
+  backups:

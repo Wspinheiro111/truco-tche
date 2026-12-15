@@ -1,0 +1,23 @@
+# Passos MANUAIS de preparação do banco (P2-073-01). Nada disto roda na subida do jogo.
+# Rode UM destes, com `docker compose -f criar-esquema.compose.yml run --rm <serviço>`; use as mesmas variáveis do compose.yml.
+#   esquema : banco VAZIO -> cria as tabelas e o usuário truco_app. O script RECUSA (código 1) se o banco já tem tabelas,
+#             e exige INICIALIZAR_BANCO_VAZIO=sim.
+#   usuario : depois de restaurar o dump da Manus -> só cria/atualiza o usuário truco_app (SELECT/INSERT/UPDATE/DELETE).
+name: truco-meu-galo-banco
+x-comum: &comum
+  image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}
+  network_mode: host
+  restart: "no"
+  environment:
+    MYSQL_HOST: 127.0.0.1
+    MYSQL_PORT: "38502"
+    MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
+    MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?defina}
+    INICIALIZAR_BANCO_VAZIO: ${INICIALIZAR_BANCO_VAZIO:-nao}
+services:
+  esquema:
+    <<: *comum
+    command: ["node", "dist/scripts/vps-banco.mjs", "esquema"]
+  usuario:
+    <<: *comum
+    command: ["node", "dist/scripts/vps-banco.mjs", "usuario"]

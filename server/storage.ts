@@ -2,6 +2,7 @@
 // Uses the Biz-provided storage proxy (Authorization: Bearer <token>)
 
 import { ENV } from './_core/env';
+import { localStorageEnabled, localStoragePut } from './storageLocal';
 
 type StorageConfig = { baseUrl: string; apiKey: string };
 
@@ -72,6 +73,7 @@ export async function storagePut(
   data: Buffer | Uint8Array | string,
   contentType = "application/octet-stream"
 ): Promise<{ key: string; url: string }> {
+  if (localStorageEnabled()) return localStoragePut(normalizeKey(relKey), data);
   const { baseUrl, apiKey } = getStorageConfig();
   const key = normalizeKey(relKey);
   const uploadUrl = buildUploadUrl(baseUrl, key);
@@ -93,6 +95,10 @@ export async function storagePut(
 }
 
 export async function storageGet(relKey: string): Promise<{ key: string; url: string; }> {
+  if (localStorageEnabled()) {
+    const key = normalizeKey(relKey);
+    return { key, url: `/manus-storage/${key}` };
+  }
   const { baseUrl, apiKey } = getStorageConfig();
   const key = normalizeKey(relKey);
   return {

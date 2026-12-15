@@ -16,20 +16,23 @@ import { pushConfigHandler } from "../pushConfig";
 import { tournamentRemindersHandler } from "../tournamentReminders";
 import { logEmailConfigStatus } from "../email";
 import { registerHealthRoutes } from "../healthCheck";
+import { listenOptions } from "../listenOptions";
 
-function isPortAvailable(port: number): Promise<boolean> {
+function isPortAvailable(port: number, host?: string): Promise<boolean> {
   return new Promise(resolve => {
     const server = net.createServer();
-    server.listen(port, () => {
+    const onListening = () => {
       server.close(() => resolve(true));
-    });
+    };
+    if (host) server.listen(port, host, onListening);
+    else server.listen(port, onListening);
     server.on("error", () => resolve(false));
   });
 }
 
-async function findAvailablePort(startPort: number = 3000): Promise<number> {
+async function findAvailablePort(startPort: number = 3000, host?: string): Promise<number> {
   for (let port = startPort; port < startPort + 20; port++) {
-    if (await isPortAvailable(port)) {
+    if (await isPortAvailable(port, host)) {
       return port;
     }
   }
@@ -80,15 +83,29 @@ async function startServer() {
   }
 
   const preferredPort = parseInt(process.env.PORT || "3000");
-  const port = await findAvailablePort(preferredPort);
-
-  if (port !== preferredPort) {
-    console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
+  const { host, strictPort } = listenOptions();
+  let port = preferredPort;
+  if (strictPort) {
+    if (!(await isPortAvailable(preferredPort, host))) {
+      console.error(`[Server] STRICT_PORT: a porta ${host ?? "*"}:${preferredPort} está ocupada; encerrando.`);
+      process.exit(1);
+    }
+  } else {
+    port = await findAvailablePort(preferredPort, host);
+    if (port !== preferredPort) {
+      console.log(`Port ${preferredPort} is busy, using port ${port} instead`);
+    }
   }
 
-  server.listen(port, () => {
-    console.log(`Server running on http://localhost:${port}/`);
+  server.on("error", err => {
+    console.error("[Server] Falha ao escutar:", err);
+    process.exit(1);
   });
+  const onListening = () => {
+    console.log(`Server running on http://${host ?? "localhost"}:${port}/`);
+  };
+  if (host) server.listen(port, host, onListening);
+  else server.listen(port, onListening);
 }
 
 // Uma promessa rejeitada sem tratamento (por exemplo uma falha do banco num timer
