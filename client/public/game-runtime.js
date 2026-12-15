@@ -11470,6 +11470,13 @@ function onlineHandRef(serverState) {
   const vira = s.vira ? (s.vira.id || String(s.vira.rank) + String(s.vira.suit)) : '';
   return [String(s.roomCode || ''), String(s.handMano || s.mano || ''), vira].join('|');
 }
+// Identidade da negociação em andamento: a mão (mesa, mão e vira) mais o que está pedido (fase, quem pediu, cadeia).
+// O retorno atrasado de uma resposta só mexe na tela se a negociação ainda for a mesma (P3-070-R2-02).
+function onlineNegotiationKey(serverState) {
+  const s = serverState || {};
+  return JSON.stringify([onlineHandRef(s), s.phase || '', s.trucoCaller || null, s.trucoLevel || null,
+    s.envidoCaller || null, s.envidoChain || [], s.florCaller || null, s.florChain || []]);
+}
 // A mão do jogador na mesa online. Também é chamada sozinha pelo botão Organizar, sem redesenhar a partida.
 function renderOnlineMyHand(state, isMyTurn, serverState) {
   const handEl = document.getElementById('og-my-hand');
@@ -11715,7 +11722,8 @@ function renderOnlineGame(state) {
   const showFoldOnly = !state.isTeamGame && !showActions && !resolvedTrick && state.phase === 'playing';
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
   // (a mão original: as cartas na mão mais a que já está na mesa; depois da 1ª carta a mão tem só duas).
-  const myHandPts = onlineMyEnvidoPoints(state) ?? 0;
+  // Do estado do servidor, antes de as duplas serem normalizadas (lá o assento vira p1 e a carta de outro entraria na conta).
+  const myHandPts = onlineMyEnvidoPoints(serverState) ?? 0;
   const trucoCall = document.getElementById('m-online-truco');
   // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
   // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
@@ -11751,12 +11759,20 @@ function renderOnlineGame(state) {
     flor.className = 'sb sb-flor';
     flor.id = 'og-flor-only';
     setOnlineBtnLabel(flor, 'Flor', 'tens ' + myHandPts);
+    // Flor e Não quero (Envido) travam juntos enquanto uma das respostas está a caminho, e o retorno fica preso à
+    // negociação que originou o clique: um ACK atrasado não reabilita botões nem mostra erro numa negociação nova.
+    const negotiation = onlineNegotiationKey(serverState);
+    const answerBtns = [flor];
+    const lockAnswers = locked => answerBtns.forEach(button => { button.disabled = locked; });
+    const sameNegotiation = () => onlineNegotiationKey(sioGameState) === negotiation;
     flor.onclick = () => {
-      flor.disabled = true;
+      if (flor.disabled) return;
+      lockAnswers(true);
       const florCtx = typeof fxFlorCtxNow==='function' ? fxFlorCtxNow() : undefined;
       emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
         if (result?.ok) { typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(florCtx); syncOnlineStateNow(); return; }
-        flor.disabled = false;
+        if (!sameNegotiation()) return;
+        lockAnswers(false);
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
     };
@@ -11769,11 +11785,14 @@ function renderOnlineGame(state) {
       refuse.className = 'sb sb-fold';
       refuse.id = 'og-envido-refuse-only';
       setOnlineBtnLabel(refuse, 'Não quero', '');
+      answerBtns.push(refuse);
       refuse.onclick = () => {
-        actionsEl.querySelectorAll('button').forEach(button => { button.disabled = true; });
+        if (refuse.disabled) return;
+        lockAnswers(true);
         emitOnlineGameplayAction('refuse_envido', {}, result => {
           if (result?.ok) { syncOnlineStateNow(); return; }
-          actionsEl.querySelectorAll('button').forEach(button => { button.disabled = false; });
+          if (!sameNegotiation()) return;
+          lockAnswers(false);
           toast(result?.error || 'Não foi possível recusar. Tente novamente.', 'warn');
         });
       };

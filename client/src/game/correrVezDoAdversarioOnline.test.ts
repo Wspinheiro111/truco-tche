@@ -31,7 +31,7 @@ type Button = { textContent: string; className: string; onclick: unknown; type: 
 
 /** Elemento novo: guarda o que a tela escreve (texto, classe, clique) e aceita qualquer outra chamada. */
 function element(): any {
-  const own: Record<string, unknown> = { textContent: "", className: "", onclick: null, type: "" };
+  const own: Record<string, unknown> = { textContent: "", className: "", onclick: null, type: "", disabled: false };
   return new Proxy(own, {
     get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" ? undefined : mute()),
     set: (target, key, value) => { target[key as string] = value; return true; },
@@ -166,6 +166,74 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
   it("no 1×1 o Não quero ao Truco continua perdendo 1, mesmo com o foldPoints em 2 (a recusa histórica fica como estava)", () => {
     expect(answerBar(2, 2, false).labels()).toEqual(["Quero|vale 2", "Retruco|vale 3", "Não quero|perde 1"]);
     expect(answerBar(3, 2, false).labels()).toEqual(["Quero|vale 3", "Vale Quatro|vale 4", "Não quero|perde 2"]);
+  });
+
+  it("P3-070-R2-01: em equipes, o botão Flor fora da vez usa as cartas do próprio assento (p2 a p6), nunca a carta de p1", () => {
+    const own = [{ id: "7-Ouros", rank: 7, suit: "Ouros", tv: 12, ev: 7 }, { id: "6-Ouros", rank: 6, suit: "Ouros", tv: 3, ev: 6 }, { id: "5-Ouros", rank: 5, suit: "Ouros", tv: 2, ev: 5 }];
+    const wrong = { id: "7-Copas", rank: 7, suit: "Copas", tv: 11, ev: 7 }; // carta de outro jogador (a de p1 antes da normalização)
+    const expected = calcEnvido(own as never).pts;
+    for (const seat of ["p2", "p3", "p4", "p5", "p6"]) {
+      const bar = loadBar({ sioGameState: null }, ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "normalizeTeamStateForTable", "onlineCanAnswerFlor"]);
+      bar.render(state({
+        phase: "envido_neg", isTeamGame: true, participants: [], myRole: seat, team: Number(seat.slice(1)) % 2 ? "A" : "B",
+        turn: "p1", currentPlayer: "p1", canFlorAnswer: true, canFold: false, hasFlor: { [seat]: true },
+        myHand: own.slice(1), roundWins: [],
+        // A carta de p1 é de outro jogador e vem primeiro; a minha (7 de Ouros) já está na mesa.
+        table: [{ player: "p1", card: wrong }, { player: seat, card: own[0] }],
+        envidoCaller: "p1", envidoChain: ["envido"], envidoBet: 2, trucoLevel: 1, roomCode: "SALA1", handMano: "p1",
+      }));
+      expect(bar.labels()).toEqual([`Flor|tens ${expected}`, "Não quero|"]);
+    }
+  });
+
+  describe("P3-070-R2-02: Flor e Não quero fora da vez travam juntos e o retorno atrasado não mexe em outra negociação", () => {
+    const REAL = ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "normalizeTeamStateForTable", "onlineCanAnswerFlor"];
+    const raw = (chain: string[], caller: string) => state({
+      phase: "envido_neg", isTeamGame: true, participants: [], myRole: "p4", team: "B", turn: "p2", currentPlayer: "p2", canFlorAnswer: true,
+      canFold: false, hasFlor: { p4: true }, myHand: cards, roundWins: [], table: [], envidoCaller: caller, envidoChain: chain,
+      envidoBet: 2, trucoLevel: 1, roomCode: "SALA1", handMano: "p1",
+    });
+    function open() {
+      const calls: Array<{ type: string; cb: (r: { ok?: boolean; error?: string }) => void }> = [];
+      const toasts: string[] = [];
+      const first = raw(["envido"], "p1");
+      const bar = loadBar({
+        sioGameState: first, toast: (m: string) => toasts.push(m), syncOnlineStateNow: () => undefined,
+        emitOnlineGameplayAction: (type: string, _p: unknown, cb: (r: { ok?: boolean; error?: string }) => void) => calls.push({ type, cb }),
+      }, REAL);
+      bar.render(first);
+      const [flor, refuse] = bar.actions.children as unknown as Array<{ onclick: () => void; disabled: boolean }>;
+      return { bar, calls, toasts, flor, refuse };
+    }
+
+    it("clicar em Flor trava Flor e Não quero; um segundo clique em qualquer um não manda nada", () => {
+      const { calls, flor, refuse } = open();
+      flor.onclick();
+      expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
+      flor.onclick(); refuse.onclick();
+      expect(calls.map(c => c.type)).toEqual(["call_flor"]);
+    });
+
+    it("clicar em Não quero trava os dois; erro da MESMA negociação libera e avisa", () => {
+      const { calls, toasts, flor, refuse } = open();
+      refuse.onclick();
+      expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
+      calls[0].cb({ error: "falhou" });
+      expect(flor.disabled).toBe(false); expect(refuse.disabled).toBe(false);
+      expect(toasts).toEqual(["falhou"]);
+    });
+
+    it("ACK atrasado com erro, depois de a negociação mudar (Envido subido), não reabilita nem mostra erro", () => {
+      for (const which of ["flor", "refuse"] as const) {
+        const { bar, calls, toasts, flor, refuse } = open();
+        (which === "flor" ? flor : refuse).onclick();
+        // A negociação seguiu: o adversário subiu o Envido (cadeia e quem pediu mudaram).
+        bar.store.sioGameState = raw(["envido", "real_envido"], "p2");
+        calls[0].cb({ error: "Flor unavailable" });
+        expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
+        expect(toasts).toEqual([]);
+      }
+    });
   });
 
   it("em equipes, com Envido ou Flor esperando resposta, ninguém vê Correr (o servidor manda canFold falso)", () => {
