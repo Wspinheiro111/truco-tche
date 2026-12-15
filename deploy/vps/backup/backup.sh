@@ -3,10 +3,10 @@
 # manifesto com SHA-256 dos dois. O conjunto é montado numa pasta temporária, validado e publicado com UMA renomeação
 # (rename de pasta no mesmo sistema de arquivos é atômico): ou o conjunto inteiro aparece, ou nada aparece.
 #
-#   BACKUP_DIR/conjunto-<AAAAMMDD-HHMMSS>/truco.sql.gz      dump validado (gzip -t, "Dump completed", CREATE TABLE)
+#   BACKUP_DIR/conjunto-<AAAAMMDD-HHMMSS>-<aleatório>/truco.sql.gz      dump validado (gzip -t, "Dump completed", CREATE TABLE)
 #                                        /arquivos.tar.gz   tar validado (tar -tzf)
 #                                        /COMPLETO          manifesto: sha256 dos dois arquivos (escrito por último)
-#   BACKUP_DIR/.parcial-<...>/   conjunto em montagem. Nunca conta como backup. Se sobrar de uma rodada interrompida, é
+#   BACKUP_DIR/.parcial-<data>-<aleatório>/ conjunto em montagem. Nunca conta como backup. Se sobrar de uma rodada interrompida, é
 #                                apagado por uma rodada seguinte quando tem mais de BACKUP_PARCIAL_HORAS (6) horas; um mais
 #                                novo pode ser de outro backup rodando agora e fica (só aviso)
 #   BACKUP_DIR/incompleto-<...>/ quarentena: conjunto publicado que deixou de conferir (arquivo faltando ou SHA diferente)
@@ -87,8 +87,6 @@ retencao() {
 backup_once() {
   local ts parcial final n
   ts="$(date -u +%Y%m%d-%H%M%S)"
-  parcial="$BACKUP_DIR/.parcial-$ts"
-  final="$BACKUP_DIR/conjunto-$ts"
   mkdir -p "$BACKUP_DIR" || { log "ERRO: não criou $BACKUP_DIR"; return 1; }
 
   # restos de rodadas interrompidas nunca foram publicados: apaga os antigos; um recente pode ser de outro backup em curso
@@ -107,8 +105,10 @@ backup_once() {
     log "ERRO: FILES_DIR ($FILES_DIR) não existe; um backup sem certificados e mídias não é válido. Nada publicado"
     return 1
   fi
-  [ -e "$final" ] && { log "ERRO: $final já existe"; return 1; }
-  mkdir "$parcial" || { log "ERRO: não criou $parcial"; return 1; }
+  # nome único (data + sufixo aleatório): rodadas no mesmo segundo, ou depois de uma interrompida, não colidem.
+  # O conjunto publicado herda o mesmo nome; se mesmo assim já existir, o mv -T falha e nada é publicado.
+  parcial="$(mktemp -d "$BACKUP_DIR/.parcial-$ts-XXXXXX")" || { log "ERRO: não criou a pasta de montagem em $BACKUP_DIR"; return 1; }
+  final="$BACKUP_DIR/conjunto-${parcial##*/.parcial-}"
   falha() { log "ERRO: $*; nada publicado, conjuntos antigos mantidos"; rm -rf -- "$parcial"; return 1; }
 
   # 1) banco; o pipefail faz o status refletir o mysqldump, não só o gzip

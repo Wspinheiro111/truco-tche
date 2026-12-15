@@ -33,7 +33,7 @@ docker run -d --name "${RUN}-db" --network host -e MYSQL_ROOT_PASSWORD="$ROOTPW"
 for i in $(seq 1 90); do
   docker exec -e MYSQL_PWD="$ROOTPW" "${RUN}-db" mysqladmin ping -h 127.0.0.1 -P $DBP -uroot --silent >/dev/null 2>&1 && break; sleep 2
 done
-docker exec -e MYSQL_PWD="$ROOTPW" "${RUN}-db" mysqladmin ping -h 127.0.0.1 -P $DBP -uroot --silent >/dev/null 2>&1 || bad "MySQL não subiu"
+docker exec -e MYSQL_PWD="$ROOTPW" "${RUN}-db" mysqladmin ping -h 127.0.0.1 -P $DBP -uroot --silent >/dev/null 2>&1 || { docker logs "${RUN}-db" 2>&1 | tail -20; bad "MySQL não subiu"; }
 ok "MySQL 8.4 descartável no ar (127.0.0.1:$DBP)"
 
 DBENV=(-e MYSQL_HOST=127.0.0.1 -e MYSQL_PORT=$DBP -e MYSQL_ROOT_PASSWORD="$ROOTPW" -e MYSQL_APP_PASSWORD="$APPPW")
@@ -246,6 +246,14 @@ C3="$(completos "${RUN}-bkp")"; L3="$(lista "${RUN}-bkp")"
 [ "$(grep -c . <<<"$C3")" = 2 ] && grep -qx -- "$SET1" <<<"$C3" || bad "esperava $SET1 + 1 conjunto novo: '$C3'"
 [ "$(LC_ALL=C sort <<<"$L3")" = "$(printf '%s\n' "$PARC2" $C3 | LC_ALL=C sort)" ] || bad "pasta de backup com itens inesperados: '$L3'"
 ok "rodada seguinte: montagem antiga apagada, recente mantida com aviso, novo conjunto completo publicado"
+# duas rodadas AO MESMO TEMPO (mesmo segundo): nomes únicos, nenhuma apaga a montagem da outra, as duas publicam
+"${BK[@]}" "$BKP" > "/tmp/${RUN}-par1.log" 2>&1 & PB1=$!
+"${BK[@]}" "$BKP" > "/tmp/${RUN}-par2.log" 2>&1 & PB2=$!
+wait $PB1; RB1=$?; wait $PB2; RB2=$?
+[ "$RB1" = 0 ] && [ "$RB2" = 0 ] || { cat "/tmp/${RUN}-par1.log" "/tmp/${RUN}-par2.log"; bad "duas rodadas simultâneas: códigos $RB1 e $RB2 (esperava 0 e 0)"; }
+C4="$(completos "${RUN}-bkp")"
+[ "$(grep -c . <<<"$C4")" = 4 ] && [ "$(grep -c '^\.parcial-' <<<"$(lista "${RUN}-bkp")")" = 1 ] || { lista "${RUN}-bkp"; bad "duas rodadas simultâneas: esperava 4 conjuntos completos e só a montagem antiga"; }
+ok "duas rodadas simultâneas: as duas publicam conjunto completo, sem colisão de nome nem montagem apagada"
 # R3-01: retenção por CONJUNTO, num volume novo: A, B, C completos e antigos (30 dias); D só com o tar (TAR órfão em pasta de
 # conjunto); E um tar.gz solto na pasta (órfão fora de conjunto). Mínimo 3, retenção 14 dias.
 docker volume create "${RUN}-ret" >/dev/null
