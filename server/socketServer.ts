@@ -14,7 +14,7 @@ import {
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
-import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
+import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, redactRemovedPlayersInBracket, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
 import { isSessionCurrent, sdk } from "./_core/sdk";
@@ -4505,7 +4505,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
     if (closed && closed.winners.length === 1) {
       // Fim do torneio. O certificado é gerado depois da gravação.
       await tx.update(onlineTournaments)
-        .set({ status: "completed", bracketData: JSON.stringify(bracketData), completedAt: new Date() })
+        .set({ status: "completed", bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)), completedAt: new Date() })
         .where(eq(onlineTournaments.id, tournamentId));
       champion = { ...closed.winners[0], tournamentName: tournament.name, bracketData };
     } else if (closed) {
@@ -4526,7 +4526,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       bracketData.currentRound = nextRoundIndex;
       await prepareTournamentRound(tx, tournamentId, nextRound);
       await tx.update(onlineTournaments)
-        .set({ bracketData: JSON.stringify(bracketData), currentRound: nextRoundIndex })
+        .set({ bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)), currentRound: nextRoundIndex })
         .where(eq(onlineTournaments.id, tournamentId));
       notices.push(() => {
         io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", { tournamentId, round: nextRoundIndex, matches: nextRound });
@@ -4534,7 +4534,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       });
     } else {
       await tx.update(onlineTournaments)
-        .set({ bracketData: JSON.stringify(bracketData) })
+        .set({ bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)) })
         .where(eq(onlineTournaments.id, tournamentId));
     }
     // A chave inteira vai no aviso, para o cliente não precisar buscar de novo.

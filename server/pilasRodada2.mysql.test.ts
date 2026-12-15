@@ -891,6 +891,80 @@ describe.skipIf(!url)("PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado
     });
   });
 
+  describe("R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias", () => {
+    const DAYS = 24 * 60;
+    it("creditado há 40 dias, estornado no MP sem aviso: a conciliação debita exatamente uma vez", async () => {
+      const uid = await newUser("hist40");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 100, 100, 0)", [uid]);
+      const p = fake.add({ ref: null, status: "refunded" });
+      p.ref = `${TAG}-l${p.id}`;
+      const id = await seedLinked(uid, p.id, 40 * DAYS, "approved", 1);
+      const first = await reconcileAll();
+      expect(first.refunded).toBeGreaterThanOrEqual(1);
+      expect(await balanceOf(uid)).toBe(0);
+      expect((await one("SELECT status FROM pixPayments WHERE id = ?", [id])).status).toBe("refunded");
+      await reconcileAll(); // de novo: nada a debitar
+      expect(await balanceOf(uid)).toBe(0);
+      expect(await count("pilasTransactions", "userId = ? AND type = 'refund'", [uid])).toBe(1);
+    });
+    it("a reconferência histórica é espaçada e em lote: não consulta de novo antes do prazo", async () => {
+      const uid = await newUser("hist7");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 100, 100, 0)", [uid]);
+      const p = fake.add({ ref: null, status: "approved" });
+      p.ref = `${TAG}-l${p.id}`;
+      const id = await seedLinked(uid, p.id, 90 * DAYS, "approved", 1);
+      await reconcileAll();
+      const next = (await one("SELECT nextReconcileAt FROM pixPayments WHERE id = ?", [id])).nextReconcileAt as Date;
+      expect(next.getTime() - Date.now()).toBeGreaterThan(6 * 24 * 3600_000);
+      expect(await db.listPixReconcileBatch("credited-historic", { olderThanMs: 60_000, limit: 100 }).then(rows => rows.some(r => r.id === id))).toBe(false);
+      // controle: com o MP já estornado depois do prazo, a próxima rodada pega
+      p.status = "refunded";
+      await conn.query("UPDATE pixPayments SET nextReconcileAt = NULL WHERE id = ?", [id]);
+      await reconcileAll();
+      expect(await balanceOf(uid)).toBe(0);
+    });
+    it("passado o teto de 365 dias o pagamento sai da fila automática (limite declarado)", async () => {
+      const uid = await newUser("hist400");
+      const p = fake.add({ ref: null, status: "approved" });
+      p.ref = `${TAG}-l${p.id}`;
+      const id = await seedLinked(uid, p.id, 400 * DAYS, "approved", 1);
+      const rows = await db.listPixReconcileBatch("credited-historic", { olderThanMs: 60_000, limit: 500 });
+      expect(rows.some(r => r.id === id)).toBe(false);
+    });
+  });
+
+  describe("R3-01 — o campeonato não reintroduz o nome de conta removida", () => {
+    it("JSON carregado antes da exclusão e gravado depois: o nome removido não reaparece (tournaments)", async () => {
+      const uid = await newUser("bkt1");
+      const other = await newUser("bkt1o");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 10, 10, 0)", [uid]);
+      const original = { type: "bracket", rounds: [[{ round: 0, matchIndex: 0, p1UserId: uid, p1Name: "Jogador bkt1", p2UserId: other, p2Name: "Jogador outro" }]], currentRound: 0, totalRounds: 1 };
+      const [t] = await conn.execute("INSERT INTO tournaments (userId, name, type, status, totalRounds, currentRound, wins, losses, prizeCoins, bracketData) VALUES (?, ?, 'bracket', 'active', 1, 0, 0, 0, 0, ?)", [other, `Piquete R4 ${TAG}`, JSON.stringify(original)]);
+      const tid = (t as mysql.ResultSetHeader).insertId;
+      const loaded = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData); // carregado ANTES
+      await db.deleteUserById(uid);
+      loaded.currentRound = 1; // atualização legítima baseada no JSON antigo
+      const td = await import("./tournamentDb");
+      await td.updateTournamentProgress(tid, { bracketData: loaded, currentRound: 1 });
+      const after = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData);
+      expect(after.currentRound).toBe(1); // a atualização legítima foi gravada
+      expect(after.rounds[0][0]).toMatchObject({ p1UserId: uid, p1Name: "Conta removida", p2Name: "Jogador outro" });
+      expect(JSON.stringify(after)).not.toContain("Jogador bkt1");
+      await conn.query("DELETE FROM tournaments WHERE id = ?", [tid]);
+    });
+    it("redactRemovedPlayersInBracket só mexe em contas removidas", async () => {
+      const live = await newUser("bkt2");
+      const gone = await newUser("bkt2g");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 10, 10, 0)", [gone]);
+      await db.deleteUserById(gone);
+      const json = JSON.stringify({ rounds: [[{ p1UserId: live, p1Name: "Viva", p2UserId: gone, p2Name: "Nome antigo", winnerId: live, winnerName: "Viva" }]], currentRound: 0 });
+      const dbConn = await (await import("./db")).getDb();
+      const out = await dbConn!.transaction(tx => db.redactRemovedPlayersInBracket(tx, json));
+      expect(JSON.parse(out).rounds[0][0]).toMatchObject({ p1Name: "Viva", p2Name: "Conta removida", winnerName: "Viva" });
+      expect(await db.redactRemovedPlayersInBracket(dbConn as any, JSON.stringify({ rounds: [] }))).toBe(JSON.stringify({ rounds: [] }));
+    });
+  });
+
   describe("R2-04 — recuperação ambígua não recria o Pix", () => {
     async function oldOpenIntent(uid: number) {
       const key = `${TAG}-amb${Math.random().toString(36).slice(2, 8)}`;

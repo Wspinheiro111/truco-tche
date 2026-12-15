@@ -1955,6 +1955,23 @@ async function pseudonymizeUserRecords(tx: any, userId: number) {
 }
 
 /**
+ * Chave de torneio pronta para gravar, sem o nome de contas já removidas. Quem grava a chave a
+ * partir de um JSON carregado ANTES de uma exclusão de conta passa por aqui, dentro da própria
+ * transação: o nome pseudonimizado já persistido não volta. Só mexe em nomes ligados a
+ * identificadores de contas desativadas; resultados, pontos e a estrutura da chave ficam como estão.
+ */
+export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string): Promise<string> {
+  const ids = new Set<number>();
+  for (const m of Array.from(bracketJson.matchAll(/"(?:p1UserId|p2UserId|winnerId|userId)":\s*(\d+)/g))) ids.add(Number(m[1]));
+  if (ids.size === 0) return bracketJson;
+  const removed: Array<{ id: number }> = await tx.select({ id: users.id }).from(users)
+    .where(and(inArray(users.id, Array.from(ids)), eq(users.loginMethod, REMOVED_ACCOUNT_LOGIN_METHOD)));
+  let out = bracketJson;
+  for (const { id } of removed) out = pseudonymizeBracketJson(out, id, REMOVED_ACCOUNT_NAME) ?? out;
+  return out;
+}
+
+/**
  * Exclui a conta de um usuário (admin), numa transação só: ou tudo é feito, ou nada.
  *
  * - Sem histórico financeiro: apaga a conta e os dados dela.
@@ -2994,7 +3011,7 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
 // ─── Fila da conciliação ─────────────────────────────────────────────────────────────────────
 
 /** Tipos de intenção que a conciliação confere. */
-export type PixReconcileKind = 'orphan' | 'linked-pending' | 'credited-recent' | 'inconsistent';
+export type PixReconcileKind = 'orphan' | 'linked-pending' | 'credited-recent' | 'credited-historic' | 'inconsistent';
 
 /** Janela, em que a conciliação ainda procura um pagamento de uma intenção sem identificador. */
 export const PIX_RECONCILE_WINDOW_MS = 30 * 24 * 60 * 60_000;
@@ -3011,6 +3028,15 @@ export function pixReconcileBackoffMs(attempts: number): number {
 export const PIX_CREDITED_RECHECK_MS = 24 * 60 * 60_000;
 
 /**
+ * Conciliação histórica: o mecanismo de recuperação de estorno não acaba aos 30 dias. Pagamentos
+ * creditados mais antigos que a janela são reconferidos devagar (uma vez a cada 7 dias) até o teto
+ * de `PIX_HISTORIC_WINDOW_MS` (365 dias, ajustável depois da homologação comercial), em lotes
+ * pequenos: cada execução paga só o lote vencido, sem varrer todo o histórico.
+ */
+export const PIX_HISTORIC_RECHECK_MS = 7 * 24 * 60 * 60_000;
+export const PIX_HISTORIC_WINDOW_MS = 365 * 24 * 60 * 60_000;
+
+/**
  * Lote da conciliação. Só entram as intenções cuja próxima conferência já chegou (ou que nunca
  * foram conferidas), das mais atrasadas para as mais novas: uma intenção sem resposta é adiada
  * por `scheduleNextPixReconcile` e deixa de ocupar o começo da fila.
@@ -3021,12 +3047,14 @@ export async function listPixReconcileBatch(kind: PixReconcileKind, options: { o
   const now = options.now ?? Date.now();
   const due = or(isNull(pixPayments.nextReconcileAt), lt(pixPayments.nextReconcileAt, new Date(now + 1)));
   const old = lt(pixPayments.createdAt, new Date(now - options.olderThanMs));
-  const recent = gt(pixPayments.createdAt, new Date(now - PIX_RECONCILE_WINDOW_MS));
+  const recent = kind === 'credited-historic'
+    ? and(lt(pixPayments.createdAt, new Date(now - PIX_RECONCILE_WINDOW_MS)), gt(pixPayments.createdAt, new Date(now - PIX_HISTORIC_WINDOW_MS)))
+    : gt(pixPayments.createdAt, new Date(now - PIX_RECONCILE_WINDOW_MS));
   const shape = kind === 'orphan'
     ? and(isNull(pixPayments.mpPaymentId), isNotNull(pixPayments.intentKey))
     : kind === 'linked-pending'
       ? and(isNotNull(pixPayments.mpPaymentId), eq(pixPayments.status, 'pending'))
-      : kind === 'credited-recent'
+      : kind === 'credited-recent' || kind === 'credited-historic'
         ? and(isNotNull(pixPayments.mpPaymentId), eq(pixPayments.status, 'approved'), eq(pixPayments.credited, true))
         // Estados que não deveriam existir sozinhos: aprovado sem crédito, ou encerrado (recusado,
         // cancelado) que o Mercado Pago pode contradizer depois. Só conferidos, nunca mudados por regra nova.

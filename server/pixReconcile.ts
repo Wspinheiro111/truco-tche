@@ -14,6 +14,8 @@ export type ReconcileDeps = {
   schedule: (intentId: number, params: { attempts: number; delayMs: number | null }) => Promise<void>;
   backoffMs: (attempts: number) => number;
   recheckCreditedMs: number;
+  /** Espera entre reconferências de pagamento creditado com mais de 30 dias (conciliação histórica). */
+  recheckHistoricMs: number;
   /** Marca para revisão do admin as intenções que passaram da janela sem resolução. Devolve quantas. */
   flagStale: () => Promise<number>;
   /** Limpeza recuperável do e-mail do pagador de contas desativadas. */
@@ -51,6 +53,7 @@ const defaultDeps = (): ReconcileDeps => ({
   schedule: async (id, params) => (await import("./db")).scheduleNextPixReconcile(id, params),
   backoffMs: attempts => Math.min(10 * 60_000 * 2 ** Math.min(Math.max(attempts, 0), 6), 6 * 60 * 60_000),
   recheckCreditedMs: 24 * 60 * 60_000,
+  recheckHistoricMs: 7 * 24 * 60 * 60_000,
   flagStale: async () => (await import("./db")).flagStalePixIntents(),
   scrub: async () => (await import("./db")).scrubRemovedAccountPayerEmails(),
 });
@@ -65,6 +68,8 @@ const defaultDeps = (): ReconcileDeps => ({
  *   tarde). Mais de um: ambíguo, vira divergência para o admin, nada é ligado nem creditado.
  * - `linked-pending`: Pix com identificador ainda pendente (aviso perdido, aprovado sem crédito).
  * - `credited-recent`: Pix creditado nos últimos dias, reconferido uma vez por dia (estorno cujo aviso se perdeu).
+ * - `credited-historic`: Pix creditado com mais de 30 dias (até 365), reconferido a cada 7 dias em lotes: o estorno
+ *   cujo aviso nunca chegou não fica sem recuperação depois da janela. É a conciliação histórica.
  * - `inconsistent`: aprovado sem crédito, ou recusado/cancelado que o Mercado Pago pode contradizer. Só é
  *   conferido: o que não puder ser resolvido pelas regras já aprovadas vai para a revisão do admin.
  *
@@ -89,13 +94,13 @@ export async function reconcilePixPayments(
     await deps.scrub().catch(error => console.error('[Pix] Limpeza do e-mail do pagador falhou:', error));
   }
 
-  for (const kind of options.kinds ?? ['orphan', 'linked-pending', 'inconsistent', 'credited-recent']) {
+  for (const kind of options.kinds ?? ['orphan', 'linked-pending', 'inconsistent', 'credited-recent', 'credited-historic']) {
     const batch = await deps.list(kind, { olderThanMs, limit });
     for (const row of batch) {
       summary.checked++;
       const attempts = row.reconcileAttempts + 1;
       try {
-        const delayMs = kind === 'credited-recent' ? deps.recheckCreditedMs : deps.backoffMs(attempts);
+        const delayMs = kind === 'credited-recent' ? deps.recheckCreditedMs : kind === 'credited-historic' ? deps.recheckHistoricMs : deps.backoffMs(attempts);
         if (kind === 'orphan') {
           const result = await reconcileOrphan(row, deps, summary);
           await deps.schedule(row.id, { attempts, delayMs: result === 'recovered' ? null : delayMs });
