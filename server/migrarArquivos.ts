@@ -32,8 +32,13 @@ export function keyFromSponsorUrl(raw: string): string | null {
   return match ? match[1] : null;
 }
 
-export type MigrationItem = { key: string; status: "copiado" | "ja_existe" | "simulado" | "falhou" | "pulado"; bytes?: number; sha256?: string; motivo?: string };
-export type MigrationReport = { total: number; copiados: number; jaExistem: number; simulados: number; falhas: number; puladas: number; itens: MigrationItem[] };
+/**
+ * Status de cada chave. Só `copiado` e `ja_existe` são "verificados contra a origem" (tamanho e SHA-256 iguais).
+ * `nao_verificado` = existe na VPS e parece válido, mas NÃO foi comparado com a origem (ex.: certificado sem a credencial
+ * do armazenamento da Manus): por padrão impede o sucesso (R3-02).
+ */
+export type MigrationItem = { key: string; status: "copiado" | "ja_existe" | "nao_verificado" | "simulado" | "falhou" | "pulado"; bytes?: number; sha256?: string; motivo?: string };
+export type MigrationReport = { total: number; copiados: number; jaExistem: number; naoVerificados: number; simulados: number; falhas: number; puladas: number; itens: MigrationItem[] };
 
 /** R2-04: confere que o conteúdo parece mesmo ser do tipo que a extensão da chave promete (não é HTML, texto de erro, arquivo truncado vazio). */
 export function looksLikeFile(key: string, bytes: Buffer): boolean {
@@ -106,7 +111,8 @@ export async function migrateFiles(options: MigrationOptions): Promise<Migration
           // R2-04: arquivo local vazio/truncado/que não é do tipo da extensão NÃO conta como "já existe"
           if (!options.replaceInvalid || options.dryRun) throw new Error(`arquivo local inválido (${local.length} bytes, conteúdo não é ${key.split(".").pop()}); use --substituir-invalidos`);
         } else if (options.dryRun) {
-          itens.push({ key, status: "ja_existe", bytes: local.length, sha256: sha });
+          // simulação não baixa nada: o arquivo local só será comparado com a origem na execução real
+          itens.push({ key, status: "simulado", bytes: local.length, sha256: sha, motivo: "existe na VPS (tipo ok); será comparado com a origem na execução real" });
           continue;
         } else {
           // fora da simulação, confere com a origem: tamanho e SHA-256 iguais
@@ -114,7 +120,11 @@ export async function migrateFiles(options: MigrationOptions): Promise<Migration
           try { remote = await fetchObject(key, options, fetchFn); }
           catch (err) {
             const m = err instanceof Error ? err.message : String(err);
-            if (m.startsWith("certificado privado")) { itens.push({ key, status: "ja_existe", bytes: local.length, sha256: sha, motivo: "conferido só por tipo e tamanho (sem credencial da origem)" }); continue; }
+            if (m.startsWith("certificado privado")) {
+              // R3-02 (B): sem a credencial não há comparação com a origem; NÃO conta como verificado
+              itens.push({ key, status: "nao_verificado", bytes: local.length, sha256: sha, motivo: "existe na VPS, mas não foi comparado com a origem (falta BUILT_IN_FORGE_API_URL/KEY)" });
+              continue;
+            }
             throw new Error(`não foi possível conferir o arquivo existente com a origem: ${m}`);
           }
           if (remote.length === local.length && createHash("sha256").update(remote).digest("hex") === sha) {
@@ -146,7 +156,35 @@ export async function migrateFiles(options: MigrationOptions): Promise<Migration
     }
   }
   const count = (status: MigrationItem["status"]) => itens.filter(i => i.status === status).length;
-  return { total: itens.length, copiados: count("copiado"), jaExistem: count("ja_existe"), simulados: count("simulado"), falhas: count("falhou"), puladas: count("pulado"), itens };
+  return { total: itens.length, copiados: count("copiado"), jaExistem: count("ja_existe"), naoVerificados: count("nao_verificado"), simulados: count("simulado"), falhas: count("falhou"), puladas: count("pulado"), itens };
+}
+
+export type MigrationVerdict = {
+  /** true = o comando deve sair com código 1 (migração não está completa). */
+  incompleto: boolean;
+  /** true só com TUDO resolvido e verificado: zero falhas, pulados, não verificados e patrocinadores sem chave. */
+  podeReescrever: boolean;
+  motivos: string[];
+};
+
+/**
+ * R3-02: decisão única de sucesso. `aceitarPulados` só flexibiliza o CÓDIGO DE SAÍDA para pulados e não verificados
+ * (falhas e patrocinadores sem chave nunca); a reescrita dos patrocinadores exige tudo resolvido, com ou sem a opção.
+ */
+export function avaliarMigracao(report: MigrationReport, extra: { patrocinadoresSemChave: number[]; aceitarPulados?: boolean }): MigrationVerdict {
+  const motivos: string[] = [];
+  if (report.falhas > 0) motivos.push(`${report.falhas} arquivo(s) com falha`);
+  if (extra.patrocinadoresSemChave.length > 0) motivos.push(`${extra.patrocinadoresSemChave.length} patrocinador(es) sem chave de arquivo reconhecida (ids ${extra.patrocinadoresSemChave.join(", ")})`);
+  const flexiveis: string[] = [];
+  if (report.puladas > 0) flexiveis.push(`${report.puladas} pulado(s)`);
+  if (report.naoVerificados > 0) flexiveis.push(`${report.naoVerificados} não comparado(s) com a origem`);
+  const bloqueantes = motivos.length > 0;
+  const incompleto = bloqueantes || (flexiveis.length > 0 && !extra.aceitarPulados);
+  return {
+    incompleto,
+    podeReescrever: !bloqueantes && flexiveis.length === 0 && report.simulados === 0,
+    motivos: [...motivos, ...flexiveis.map(m => (extra.aceitarPulados ? `${m} (aceito por --aceitar-pulados)` : m))],
+  };
 }
 
 /** Todas as chaves citadas em arquivos de texto do cliente (código-fonte em client/ ou o site já construído em dist/public). */

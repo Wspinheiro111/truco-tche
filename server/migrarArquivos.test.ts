@@ -114,7 +114,9 @@ describe("migração dos arquivos da Manus", () => {
   it("R2-04: a simulação confere o arquivo local sem baixar nada", async () => {
     const antes = hits.length;
     const r = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png"], origin, dryRun: true });
-    expect(r.jaExistem).toBe(1);
+    // R3-02: na simulação o arquivo local NÃO é comparado com a origem, então não conta como "já existe"
+    expect(r).toMatchObject({ jaExistem: 0, simulados: 1 });
+    expect(r.itens[0].motivo).toMatch(/será comparado com a origem/);
     expect(hits.length).toBe(antes);
   });
 });

@@ -1,9 +1,26 @@
 #!/bin/bash
-# Backup do Truco Meu Galo (P2-073-03): um dump do banco e uma cópia dos arquivos por dia, cada um VALIDADO antes de
-# ser publicado. Falha em qualquer passo = nada é publicado e nenhum backup antigo é apagado.
+# Backup do Truco Meu Galo (P2-073-03, R2-03, R3-01): um CONJUNTO por dia = dump do banco + tar dos arquivos +
+# manifesto com SHA-256 dos dois. O conjunto é montado numa pasta temporária, validado e publicado com UMA renomeação
+# (rename de pasta no mesmo sistema de arquivos é atômico): ou o conjunto inteiro aparece, ou nada aparece.
+#
+#   BACKUP_DIR/conjunto-<AAAAMMDD-HHMMSS>/truco.sql.gz      dump validado (gzip -t, "Dump completed", CREATE TABLE)
+#                                        /arquivos.tar.gz   tar validado (tar -tzf)
+#                                        /COMPLETO          manifesto: sha256 dos dois arquivos (escrito por último)
+#   BACKUP_DIR/.parcial-<...>/   conjunto em montagem. Nunca conta como backup. Se sobrar de uma rodada interrompida, é
+#                                apagado por uma rodada seguinte quando tem mais de BACKUP_PARCIAL_HORAS (6) horas; um mais
+#                                novo pode ser de outro backup rodando agora e fica (só aviso)
+#   BACKUP_DIR/incompleto-<...>/ quarentena: conjunto publicado que deixou de conferir (arquivo faltando ou SHA diferente)
+#                                e arquivos ÓRFÃOS soltos na pasta (ex.: um .tar.gz ou .sql.gz fora de conjunto). Não
+#                                conta para a retenção, fica para análise e sai BACKUP_RETENTION_DAYS dias depois de entrar
+#   A pasta de backup é exclusiva do backup: qualquer outro item nela é tratado como órfão e vai para a quarentena.
+#
+# Falha em qualquer passo = nada é publicado e nenhum conjunto antigo é apagado.
+# Retenção por CONJUNTO: os BACKUP_KEEP_MIN (3) conjuntos completos mais novos nunca são apagados; os demais completos
+# saem quando passam de BACKUP_RETENTION_DAYS (14) dias. Só conjunto que confere (manifesto + SHA) conta como completo.
+#
 #   BACKUP_DIR (/backups)  MYSQL_HOST (127.0.0.1)  MYSQL_PORT (38502)  MYSQL_DATABASE (truco)  FILES_DIR (/dados/arquivos, só leitura)
 #   MYSQL_PWD = senha do usuário root do MySQL (variável de ambiente, nunca em argumento)
-#   BACKUP_ONCE=1 roda uma vez e sai (usado no teste); BACKUP_KEEP_MIN (3) = quantidade mínima de dumps que nunca se apaga.
+#   BACKUP_ONCE=1 roda uma vez e sai (usado no teste).
 set -u -o pipefail
 
 BACKUP_DIR="${BACKUP_DIR:-/backups}"
@@ -13,59 +30,109 @@ MYSQL_DATABASE="${MYSQL_DATABASE:-truco}"
 FILES_DIR="${FILES_DIR:-/dados/arquivos}"
 KEEP_MIN="${BACKUP_KEEP_MIN:-3}"
 RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-14}"
+PARCIAL_HORAS="${BACKUP_PARCIAL_HORAS:-6}"
 
 log() { echo "[backup $(date -u +%FT%TZ)] $*"; }
 
-backup_once() {
-  local ts dump tmp files files_tmp n
-  ts="$(date -u +%Y%m%d-%H%M%S)"
-  dump="$BACKUP_DIR/truco-$ts.sql.gz"
-  tmp="$dump.tmp"
-  files="$BACKUP_DIR/arquivos-$ts.tar.gz"
-  files_tmp="$files.tmp"
-  mkdir -p "$BACKUP_DIR" || { log "ERRO: não criou $BACKUP_DIR"; return 1; }
-  rm -f "$BACKUP_DIR"/*.tmp
+# Um conjunto é completo se tem os três arquivos e os SHA-256 do manifesto conferem.
+conjunto_completo() {
+  local dir="$1"
+  [ -f "$dir/truco.sql.gz" ] && [ -f "$dir/arquivos.tar.gz" ] && [ -f "$dir/COMPLETO" ] || return 1
+  (cd "$dir" && sha256sum --quiet --strict -c COMPLETO >/dev/null 2>&1)
+}
 
-  # R2-03: os arquivos (certificados e mídias) fazem parte do backup. Pasta ausente = FALHA, não aviso.
+# Põe na quarentena com mv -T (nunca aninha) e marca a hora de entrada (a quarentena dura RETENTION_DAYS a partir daqui).
+quarentena() {
+  local origem="$1" destino="$2" motivo="$3"
+  mv -T -- "$origem" "$destino" && touch -- "$destino" && log "AVISO: $motivo; movido para $(basename "$destino")"
+}
+
+retencao() {
+  local dir nome item completos=() mantidos=0 i avulsos=""
+  # conjuntos publicados que deixaram de conferir: vão para a quarentena e NÃO contam como backup válido
+  for dir in "$BACKUP_DIR"/conjunto-*; do
+    [ -d "$dir" ] || continue
+    if ! conjunto_completo "$dir"; then
+      nome="$(basename "$dir")"
+      quarentena "$dir" "$BACKUP_DIR/incompleto-${nome#conjunto-}" "$nome não confere (arquivo faltando ou SHA diferente)"
+    fi
+  done
+  # órfãos: tudo que não é conjunto, quarentena ou montagem (ex.: um tar.gz ou sql.gz solto, sem o par e sem manifesto)
+  for item in "$BACKUP_DIR"/* "$BACKUP_DIR"/.[!.]*; do
+    [ -e "$item" ] || [ -L "$item" ] || continue
+    nome="$(basename "$item")"
+    case "$nome" in conjunto-*|incompleto-*|.parcial-*|lost+found) continue;; esac
+    if [ -z "$avulsos" ]; then
+      avulsos="$BACKUP_DIR/incompleto-avulsos-$(date -u +%Y%m%d-%H%M%S)"
+      mkdir -- "$avulsos" || { log "ERRO: não criou $avulsos; órfãos mantidos onde estão"; break; }
+    fi
+    mv -- "$item" "$avulsos/" && log "AVISO: órfão fora de conjunto: $nome; movido para $(basename "$avulsos")"
+  done
+  # completos, do mais novo para o mais antigo (o nome carrega a data UTC)
+  while IFS= read -r dir; do completos+=("$dir"); done < <(ls -1d "$BACKUP_DIR"/conjunto-* 2>/dev/null | sort -r)
+  for i in "${!completos[@]}"; do
+    dir="${completos[$i]}"
+    if [ "$i" -lt "$KEEP_MIN" ]; then mantidos=$((mantidos + 1)); continue; fi
+    if [ -n "$(find "$dir/COMPLETO" -mtime +"$RETENTION_DAYS" -print 2>/dev/null)" ]; then
+      rm -rf -- "$dir" && log "removido (antigo): $(basename "$dir")"
+    fi
+  done
+  for dir in "$BACKUP_DIR"/incompleto-*; do
+    [ -d "$dir" ] || continue
+    if [ -n "$(find "$dir" -maxdepth 0 -mtime +"$RETENTION_DAYS" -print 2>/dev/null)" ]; then rm -rf -- "$dir" && log "removido (quarentena vencida): $(basename "$dir")"; fi
+  done
+  log "retenção: ${#completos[@]} conjunto(s) completo(s) antes da limpeza; $mantidos protegido(s) pelo mínimo de $KEEP_MIN"
+}
+
+backup_once() {
+  local ts parcial final n
+  ts="$(date -u +%Y%m%d-%H%M%S)"
+  parcial="$BACKUP_DIR/.parcial-$ts"
+  final="$BACKUP_DIR/conjunto-$ts"
+  mkdir -p "$BACKUP_DIR" || { log "ERRO: não criou $BACKUP_DIR"; return 1; }
+
+  # restos de rodadas interrompidas nunca foram publicados: apaga os antigos; um recente pode ser de outro backup em curso
+  local resto
+  for resto in "$BACKUP_DIR"/.parcial-*; do
+    [ -e "$resto" ] || continue
+    if [ -n "$(find "$resto" -maxdepth 0 -mmin +$((PARCIAL_HORAS * 60)) -print 2>/dev/null)" ]; then
+      rm -rf -- "$resto" && log "AVISO: removido conjunto em montagem de rodada interrompida: $(basename "$resto")"
+    else
+      log "AVISO: $(basename "$resto") tem menos de $PARCIAL_HORAS h (outro backup em curso?); mantido, não conta como backup"
+    fi
+  done
+
+  # os arquivos (certificados e mídias) fazem parte do backup. Pasta ausente = FALHA, não aviso.
   if [ ! -d "$FILES_DIR" ]; then
     log "ERRO: FILES_DIR ($FILES_DIR) não existe; um backup sem certificados e mídias não é válido. Nada publicado"
     return 1
   fi
+  [ -e "$final" ] && { log "ERRO: $final já existe"; return 1; }
+  mkdir "$parcial" || { log "ERRO: não criou $parcial"; return 1; }
+  falha() { log "ERRO: $*; nada publicado, conjuntos antigos mantidos"; rm -rf -- "$parcial"; return 1; }
 
-  # 1) banco -> arquivo temporário; o pipefail faz o status refletir o mysqldump, não só o gzip
-  if ! mysqldump -h "$MYSQL_HOST" -P "$MYSQL_PORT" -uroot --single-transaction --routines --triggers \
-        --databases "$MYSQL_DATABASE" | gzip -c > "$tmp"; then
-    log "ERRO: mysqldump falhou; nada publicado, backups antigos mantidos"
-    rm -f "$tmp"; return 1
-  fi
-  if ! gzip -t "$tmp"; then log "ERRO: dump corrompido (gzip -t)"; rm -f "$tmp"; return 1; fi
-  if ! zcat "$tmp" | tail -n 1 | grep -q '^-- Dump completed'; then
-    log "ERRO: dump sem a linha final 'Dump completed' (incompleto)"; rm -f "$tmp"; return 1
-  fi
+  # 1) banco; o pipefail faz o status refletir o mysqldump, não só o gzip
+  mysqldump -h "$MYSQL_HOST" -P "$MYSQL_PORT" -uroot --single-transaction --routines --triggers \
+    --databases "$MYSQL_DATABASE" | gzip -c > "$parcial/truco.sql.gz" || { falha "mysqldump falhou"; return 1; }
+  gzip -t "$parcial/truco.sql.gz" || { falha "dump corrompido (gzip -t)"; return 1; }
+  zcat "$parcial/truco.sql.gz" | tail -n 1 | grep -q '^-- Dump completed' || { falha "dump sem a linha final 'Dump completed' (incompleto)"; return 1; }
   # grep -c lê o dump INTEIRO (grep -q fecharia o pipe cedo e o pipefail daria 141 em dump grande e válido)
-  n="$(zcat "$tmp" | grep -c '^CREATE TABLE' || true)"
-  if [ "${n:-0}" -lt 1 ]; then log "ERRO: dump sem tabelas"; rm -f "$tmp"; return 1; fi
+  n="$(zcat "$parcial/truco.sql.gz" | grep -c '^CREATE TABLE' || true)"
+  [ "${n:-0}" -ge 1 ] || { falha "dump sem tabelas"; return 1; }
 
-  # 2) arquivos -> arquivo temporário, validado
-  if ! tar -C "$(dirname "$FILES_DIR")" -czf "$files_tmp" "$(basename "$FILES_DIR")"; then
-    log "ERRO: tar dos arquivos falhou; o dump NÃO foi publicado (conjunto incompleto)"; rm -f "$tmp" "$files_tmp"; return 1
-  fi
-  if ! tar -tzf "$files_tmp" > /dev/null; then
-    log "ERRO: tar dos arquivos corrompido; o dump NÃO foi publicado"; rm -f "$tmp" "$files_tmp"; return 1
-  fi
+  # 2) arquivos
+  tar -C "$(dirname "$FILES_DIR")" -czf "$parcial/arquivos.tar.gz" "$(basename "$FILES_DIR")" || { falha "tar dos arquivos falhou"; return 1; }
+  tar -tzf "$parcial/arquivos.tar.gz" > /dev/null || { falha "tar dos arquivos corrompido"; return 1; }
 
-  # 3) publica o CONJUNTO só depois de validar os dois: primeiro o tar, por último o dump (o dump marca o conjunto completo)
-  if ! mv "$files_tmp" "$files"; then log "ERRO: não publicou o tar"; rm -f "$tmp" "$files_tmp"; return 1; fi
-  if ! mv "$tmp" "$dump"; then log "ERRO: não publicou o dump; tar removido"; rm -f "$tmp" "$files"; return 1; fi
+  # 3) manifesto por último, conferido, e publicação do conjunto com UMA renomeação
+  (cd "$parcial" && sha256sum truco.sql.gz arquivos.tar.gz > COMPLETO.tmp && mv COMPLETO.tmp COMPLETO) || { falha "não gravou o manifesto"; return 1; }
+  conjunto_completo "$parcial" || { falha "manifesto não confere"; return 1; }
+  mv -T -- "$parcial" "$final" || { falha "não publicou o conjunto"; return 1; }
+  sync -f "$final" 2>/dev/null || true
 
-  # 4) retenção: só depois de tudo certo, nunca abaixo de KEEP_MIN dumps
-  local old
-  for prefix in truco arquivos; do
-    ls -1t "$BACKUP_DIR"/"$prefix"-*.gz 2>/dev/null | tail -n +"$((KEEP_MIN + 1))" | while read -r old; do
-      if [ -n "$(find "$old" -mtime +"$RETENTION_DAYS" -print 2>/dev/null)" ]; then rm -f -- "$old" && log "removido (antigo): $old"; fi
-    done
-  done
-  log "OK: $dump ($(stat -c%s "$dump") bytes)"
+  # 4) retenção por conjunto, só depois de publicar
+  retencao
+  log "OK: $(basename "$final") (banco $(stat -c%s "$final/truco.sql.gz") bytes, arquivos $(stat -c%s "$final/arquivos.tar.gz") bytes)"
   return 0
 }
 
