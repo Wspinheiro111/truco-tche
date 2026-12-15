@@ -447,6 +447,7 @@ function humanTruco(){
   const lvl=TT_G.truLvl+1;
   TT_G.phase='truco_neg';TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist('Você cantou '+TT_TN[lvl]+'!');
+  if(lvl===2)typeof fxCallVoice==='function'&&fxCallVoice('truco');
   setPh('🔥 '+TT_TN[lvl],'ph-truco');renderSideBtns();bubbleSay('',true);
   guardedTimeout(aiRespondTruco,aiDelay(1500));
 }
@@ -526,6 +527,7 @@ function resolveEnvido(accept){
   closeModal('m-envido');
   if(!markAction('envido-resolvido'))return;
   TT_G._envResolving=true;
+  typeof fxCallVoice==='function'&&fxCallVoice(accept?'quero':'nao_quero');
   // Track stats
   trackStat('envidoCalled');
   const myPts=TT_G.envPts&&TT_G.envPts.hu||0;
@@ -599,6 +601,7 @@ function aiCallTruco(){
   addHist(`${escapeRoomText(TT_G.char.name)} cantou ${TT_TN[lvl]}!`);
   if(_coachMode){const isBluff=TT_G.char.bluff>0.4&&Math.random()<TT_G.char.bluff;showCoachTip(isBluff?"ai_truco_bluff":"ai_truco");}
   showTrucoModal();
+  if(lvl===2)typeof fxCallVoice==='function'&&fxCallVoice('truco');
 }
 
 function aiCallEnvido(){
@@ -1019,6 +1022,7 @@ function startGame(ch){
     return;
   }
   window._pendingGameChar = null;
+  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: nada da partida anterior fala na nova
   _gameStart=Date.now();
   stopTimer();
   // P3-062-R3-02: a partida anterior deixa de existir aqui; a trava dela é solta (a gravação, se houver, fica).
@@ -1595,6 +1599,8 @@ function show(id){
   if(id!=='game')cpuSaveLeft();
   // Saiu da mesa (partida avulsa ou online): o verso da Flor que ainda tocava para junto.
   if(id!=='game'&&id!=='online-game'&&typeof fxFlorAudioStop==='function')fxFlorAudioStop();
+  // P2-072-03: a fala gravada de um canto (e a narração que esperava por ela) também para junto.
+  if(id!=='game'&&id!=='online-game'&&typeof fxVoiceStop==='function')fxVoiceStop();
   if(id==='home')renderHome();
   if(id==='profile-scr')renderProfile();
   if(id==='online-lobby'){const _onm=document.getElementById('online-nm');if(_onm)_onm.value=TT_P.name;}
@@ -2244,6 +2250,7 @@ function humanEnvido(action){
   const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;
   TT_G.envChal='hu';TT_G.lastEnvChal='hu';TT_G.trucoPendEnv=pending;TT_G.turn='ai';TT_G.phase='envido_neg';
   addHist(`Você cantou ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
+  typeof fxEnvidoVoice==='function'&&fxEnvidoVoice(action);
   renderSideBtns();
   showEnvidoReceived(action,newBet);
   guardedTimeout(aiRespondEnvido,1700);
@@ -2327,7 +2334,7 @@ function showTrucoModal(){
 // (trucoAnswerOpen: fase de Truco, vez do jogador, ainda sem resposta) e nenhum passo pendente.
 function acceptTruco(){
   if(!trucoAnswerOpen()||stepPending())return;if(!markAction('truco-aceito'))return;TT_G._trucoAnswered=true;hideTrucoCall();
-  closeModal('m-truco');SFX.click();
+  closeModal('m-truco');SFX.click();typeof fxCallVoice==='function'&&fxCallVoice('quero');
   addHist(`Você disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`Quero! ${TT_TN[TT_G.truLvl]} 🔥`,'info');
   let nt=TT_G.truChal;
   // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
@@ -2339,7 +2346,7 @@ function acceptTruco(){
 
 function refuseTruco(){
   if(!trucoAnswerOpen()||stepPending())return;if(!markAction('truco-recusado'))return;TT_G._trucoAnswered=true;TT_G._handEnding=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
-  closeModal('m-truco');SFX.lose();
+  closeModal('m-truco');SFX.lose();typeof fxCallVoice==='function'&&fxCallVoice('nao_quero');
   const winner=TT_G.truChal,pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];
   TT_G.score[winner]+=pts;
   addHist(`Você disse Não quero ao ${TT_TN[TT_G.truLvl]}. ${winner==='hu'?'Você':aiNameHtml()} +${pts}pt`);
@@ -2351,7 +2358,7 @@ function refuseTruco(){
 
 function humanRaiseTruco(lvl){
   if(!trucoAnswerOpen()||stepPending()||lvl!==TT_G.truLvl+1||lvl>4)return;if(!markAction('truco-aumentado'))return;TT_G._trucoAnswered=true;hideTrucoCall();document.getElementById('sbtns').innerHTML='';
-  closeModal('m-truco');SFX.truco();
+  closeModal('m-truco');SFX.truco();typeof fxCallVoice==='function'&&fxCallVoice(lvl===3?'quero_retruco':'quero_vale4');
   TT_G.truLvl=lvl;TT_G.truChal='hu';TT_G.lastTruChal='hu';TT_G.turn='ai';
   addHist(`Você subiu para ${TT_TN[lvl]}!`);bubbleSay('',true);guardedTimeout(aiRespondTruco,1500);
 }
@@ -2374,6 +2381,7 @@ function showEnvidoReceived(action,bet){
 
 function showEnvidoChallenge(action,bet){
   SFX.envido();typeof fxOpponentCall==='function'&&fxOpponentCall('envido',aiName(),{sound:false});
+  typeof fxEnvidoVoice==='function'&&fxEnvidoVoice(action);
   document.getElementById('me-ttl').textContent=(CPU_CANTO[action]||'Envido')+'!';
   const refPts=envRefusePts();
   const chain=TT_G.envChain;
@@ -2431,7 +2439,7 @@ function humanCounter(action){
   TT_G.envChain.push(action);
   const newBet=cpuEnvidoBet(TT_G.envChain);TT_G.envBet=newBet;TT_G.turn='ai';
   addHist(`Você subiu para ${CPU_CANTO[action]}! (${cpuBetText(newBet)})`);
-  SFX.envido();
+  SFX.envido();typeof fxEnvidoVoice==='function'&&fxEnvidoVoice(action);
   // Mostrar modal de espera enquanto a IA decide
   renderSideBtns();
   showEnvidoReceived(action,newBet);
@@ -2705,18 +2713,18 @@ function aiRespondTruco(){
   const raiseProb=0.15+aiAdaptiveAggression()*0.20;
   if(accept&&TT_G.truLvl<4&&TT_G.truChal==='hu'&&Math.random()<raiseProb&&!TT_G.bluffing){
     const lvl=TT_G.truLvl+1;TT_G.truLvl=lvl;TT_G.truChal='ai';TT_G.lastTruChal='ai';TT_G.turn='hu';
-    addHist(`${escapeRoomText(TT_G.char.name)} subiu para ${TT_TN[lvl]}!`);SFX.truco();showTrucoModal();return;
+    addHist(`${escapeRoomText(TT_G.char.name)} subiu para ${TT_TN[lvl]}!`);SFX.truco();showTrucoModal();typeof fxCallVoice==='function'&&fxCallVoice(lvl===3?'quero_retruco':'quero_vale4');return;
   }
   closeModal('m-truco');
   if(accept){
-    addHist(`${escapeRoomText(TT_G.char.name)} disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} disse Quero! 🔥`,'info');SFX.click();
+    addHist(`${escapeRoomText(TT_G.char.name)} disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} disse Quero! 🔥`,'info');SFX.click();typeof fxCallVoice==='function'&&fxCallVoice('quero');
     const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }else{
     TT_G._handEnding=true;
     const pts=TT_G.truLvl===2?1:TT_TP[TT_G.truLvl-1];TT_G.score.hu+=pts;
-    addHist(`${escapeRoomText(TT_G.char.name)} disse Não quero. Você +${pts}pt`);toast(`${TT_G.char.name} disse Não quero! Você +${pts} 🏆`,'win');SFX.win();
+    addHist(`${escapeRoomText(TT_G.char.name)} disse Não quero. Você +${pts}pt`);toast(`${TT_G.char.name} disse Não quero! Você +${pts} 🏆`,'win');SFX.win();typeof fxCallVoice==='function'&&fxCallVoice('nao_quero');
     const revealWait=playMachineFoldReveal('ai');TT_G._revealWait=revealWait;
     renderScores();cpuShowdownReveal();if(TT_G.score.hu>=TT_G.target){endGame('hu');return;}
     guardedTimeout(deal,revealWait);
@@ -2948,6 +2956,11 @@ function fxFlorStart(a){
   fxFlorUnlockGen++;
   if(fxFlorUnlockState==='pending')fxFlorUnlockState='none';
   try{a.muted=false;a.currentTime=0;}catch(e){}
+  // P2-072-02: a fala gravada de um canto em curso é cortada (o verso tem prioridade), mas a narração do resultado que
+  // esperava por ela NÃO se perde: passa para a espera do verso, com a data original, e fala depois dele (se ainda valer).
+  const carried=fxVoicePendingNarration;
+  fxVoiceStop();
+  if(carried&&!fxFlorPendingNarration)fxFlorPendingNarration=carried;
   fxFlorPlaying=true;
   fxFlorTimer=setTimeout(()=>{if(token===fxFlorToken)fxFlorCut();},FX_FLOR_AUDIO_MAX_MS);
   // Voz de personagem falando agora é cortada: o verso entra limpo (a narração dos efeitos nunca é cortada).
@@ -2990,6 +3003,8 @@ function fxFlorResumeWaiting(){
 }
 // Para o verso já (interruptor desligado, saída da mesa): vale para o que ainda estiver carregando ou esperando, limpa
 // os temporizadores e a narração que esperava, e some o aviso dele.
+// Descarta só a narração que esperava o verso da Flor (o verso em si segue).
+function fxFlorDropNarration(){fxFlorPendingNarration=null;}
 function fxFlorAudioStop(){
   fxFlorToken++;
   fxFlorUnlockGen++;
@@ -3041,6 +3056,8 @@ function fxNarrate(text){
   if(!fxOn()||!text)return;
   // Com o verso da Flor tocando, a narração espera ele acabar (fica só a última; fxFlorMark(false) a fala).
   if(fxFlorPlaying){fxFlorPendingNarration={text:String(text),at:Date.now()};return;}
+  // Com a fala gravada de um canto tocando (Quero, Não quero...), a narração espera ela acabar.
+  if(fxVoicePlaying){fxVoicePendingNarration={text:String(text),at:Date.now()};return;}
   try{
     if(!window.speechSynthesis||typeof SpeechSynthesisUtterance!=='function')return;
     const u=new SpeechSynthesisUtterance(String(text));
@@ -3131,12 +3148,142 @@ function fxEnvidoResult(iWon){
   fxNarrate(iWon?'Você ganhou o Envido!':'Você perdeu o Envido.');
 }
 
+// Falas gravadas dos cantos (voz grossa, gauchesca): Truco, Quero e retruco, Quero e vale quatro, Quero, Não quero,
+// Envido, Real Envido e Falta Envido, ditas quando o jogador, a máquina ou alguém da mesa online canta ou responde.
+// Vão atrás do interruptor "Efeitos sonoros". Um único elemento de áudio (só troca o arquivo), para o destravamento
+// do iPhone valer para todas as falas. O verso da Flor tem prioridade: com ele tocando ou esperando, a fala não sai,
+// e quando ele começa a fala em curso é cortada. A narração (resultado do Envido) espera a fala acabar.
+const FX_VOICE_FILES={truco:'/audio/voz-truco.mp3',quero_retruco:'/audio/voz-quero-retruco.mp3',quero_vale4:'/audio/voz-quero-vale-quatro.mp3',
+  quero:'/audio/voz-quero.mp3',nao_quero:'/audio/voz-nao-quero.mp3',envido:'/audio/voz-envido.mp3',
+  real_envido:'/audio/voz-real-envido.mp3',falta_envido:'/audio/voz-falta-envido.mp3'};
+// Texto do aviso de voz do servidor (onlineVoiceText) -> fala gravada. O que não está aqui (Retruco e Vale Quatro
+// cantados sem o Quero, cantos da Flor) segue como antes, na voz do navegador.
+const FX_VOICE_BY_CUE={'Truco':'truco','Quero e Retruco':'quero_retruco','Quero e Vale Quatro':'quero_vale4','Quero':'quero',
+  'Não quero':'nao_quero','Envido':'envido','Real Envido':'real_envido','Falta Envido':'falta_envido'};
+// Canto de Envido contra a máquina -> fala (o Envido-Envido é dito "Envido", como no aviso do online).
+const FX_VOICE_BY_ENVIDO={envido:'envido',envido2:'envido',real_envido:'real_envido',falta_envido:'falta_envido'};
+// Toque (dedo ou caneta: pointerup) e botão do mouse (mousedown): eventos que o navegador aceita como gesto do jogador.
+// Ouvidos na janela (fase de captura), separados dos ouvintes do verso da Flor, que ficam no documento.
+const FX_VOICE_UNLOCK_EVENTS=['pointerup','mousedown'];
+const FX_VOICE_UNLOCK_MAX_MS=3000; // destravamento sem resposta nesse prazo é dado como recusado (o próximo toque tenta de novo)
+const FX_VOICE_MAX_MS=5000; // teto: passou disso a fala é cortada e a narração que esperava é liberada
+let fxVoiceAudio=null,fxVoiceToken=0,fxVoicePlaying=false,fxVoiceTimer=null,fxVoicePendingNarration=null,
+  fxVoiceUnlockState='none',fxVoiceUnlockHandler=null,fxVoiceUnlockGen=0,fxVoiceUnlockTimer=null,
+  fxVoiceCtxKey=null; // contexto (mesa e conta) a que as falas em curso pertencem; só uma mudança real dele corta o áudio
+function fxVoiceEl(){
+  if(fxVoiceAudio)return fxVoiceAudio;
+  const AudioCtor=typeof window!=='undefined'?window.Audio:null;
+  if(typeof AudioCtor!=='function')return null;
+  const a=new AudioCtor(FX_VOICE_FILES.truco);
+  try{a.preload='auto';}catch(e){}
+  a.onended=()=>{if(fxVoicePlaying&&a.ended===true)fxVoiceEnd();};
+  a.onerror=()=>{if(fxVoicePlaying&&a.error)fxVoiceEnd();};
+  fxVoiceAudio=a;
+  return a;
+}
+function fxVoiceIsPlaying(){return fxVoicePlaying;}
+// A fala acabou, falhou ou bateu no teto: a narração que esperou fala agora (se não ficou velha).
+function fxVoiceEnd(){
+  if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
+  fxVoicePlaying=false;
+  const n=fxVoicePendingNarration;fxVoicePendingNarration=null;
+  if(n&&Date.now()-n.at<=FX_FLOR_NARRATION_STALE_MS)fxNarrate(n.text);
+}
+// Para a fala já (efeitos desligados, saída da mesa, verso da Flor começando): nada dela toca nem fala depois.
+// Cancela o destravamento em andamento (se houver) e o prazo de 3 s dele: nenhum temporizador sobra.
+function fxVoiceUnlockCancel(){
+  if(fxVoiceUnlockTimer){clearTimeout(fxVoiceUnlockTimer);fxVoiceUnlockTimer=null;}
+  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;}
+}
+function fxVoiceStop(){
+  fxVoiceToken++;
+  if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
+  fxVoicePendingNarration=null;
+  fxVoiceUnlockCancel();
+  try{if(fxVoiceAudio&&!fxVoiceAudio.paused)fxVoiceAudio.pause();}catch(e){}
+  try{if(fxVoiceAudio)fxVoiceAudio.muted=false;}catch(e){}
+  fxVoicePlaying=false;
+}
+// Toca a fala gravada de um canto. Devolve true quando a fala foi posta para tocar (quem chama não repete o mesmo
+// canto na voz do navegador). Uma fala nova corta a anterior.
+function fxCallVoice(key){
+  if(!fxOn())return false;
+  const src=typeof key==='string'?FX_VOICE_FILES[key]:'';
+  if(typeof src!=='string'||!src)return false;
+  if(fxFlorPlaying||fxFlorWaiting)return false;
+  const a=fxVoiceEl();
+  if(!a)return false;
+  const token=++fxVoiceToken;
+  if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
+  fxVoiceUnlockCancel(); // a fala de verdade confirma o destravamento por ele
+  try{if(!a.paused)a.pause();}catch(e){}
+  try{a.src=src;a.muted=false;a.currentTime=0;}catch(e){}
+  fxVoicePlaying=true;
+  fxVoiceTimer=setTimeout(()=>{if(token===fxVoiceToken){fxVoiceToken++;try{if(!a.paused)a.pause();}catch(e){}fxVoiceEnd();}},FX_VOICE_MAX_MS); // o teto invalida o play() que ainda não respondeu
+  // Frase de personagem falando agora é cortada, como no verso da Flor (a narração dos efeitos nunca é cortada).
+  try{if(window.speechSynthesis&&!fxNarrating())window.speechSynthesis.cancel();}catch(e){}
+  let p;
+  try{p=a.play();}catch(e){if(token===fxVoiceToken)fxVoiceEnd();return false;}
+  if(p&&typeof p.then==='function'){
+    p.then(()=>{if(token===fxVoiceToken)fxVoiceMarkUnlocked();},()=>{if(token===fxVoiceToken)fxVoiceEnd();});
+  }
+  return true;
+}
+function fxEnvidoVoice(action){return fxCallVoice(FX_VOICE_BY_ENVIDO[action]||'');}
+function fxVoiceMarkUnlocked(){
+  fxVoiceUnlockState='done';
+  try{
+    if(fxVoiceUnlockHandler&&typeof window!=='undefined'&&typeof window.removeEventListener==='function'){
+      FX_VOICE_UNLOCK_EVENTS.forEach(ev=>window.removeEventListener(ev,fxVoiceUnlockHandler,true));
+    }
+  }catch(e){}
+  fxVoiceUnlockHandler=null;
+}
+// Destrava o elemento num toque do jogador (Safari/iOS): um play() mudo, pausado em seguida. A fala da máquina e a
+// do adversário online chegam sem toque, então sem isto o iPhone não as deixaria tocar. Só começa com o elemento
+// livre e com os efeitos ligados; se uma fala de verdade começar antes da resposta, a resposta não mexe em nada.
+function fxVoiceUnlock(){
+  if(fxVoiceUnlockState!=='none'||fxVoicePlaying||!fxOn())return;
+  const a=fxVoiceEl();
+  if(!a)return;
+  fxVoiceUnlockState='pending';
+  const mine=fxVoiceToken,gen=++fxVoiceUnlockGen;
+  const settle=ok=>{
+    if(gen===fxVoiceUnlockGen&&fxVoiceUnlockTimer){clearTimeout(fxVoiceUnlockTimer);fxVoiceUnlockTimer=null;}
+    if(gen!==fxVoiceUnlockGen||mine!==fxVoiceToken||fxVoicePlaying||fxVoiceUnlockState!=='pending')return;
+    try{a.pause();a.currentTime=0;}catch(e){}
+    try{a.muted=false;}catch(e){}
+    if(ok)fxVoiceMarkUnlocked();else fxVoiceUnlockState='none';
+  };
+  let p;
+  try{a.muted=true;p=a.play();}catch(e){try{a.muted=false;}catch(e2){}fxVoiceUnlockState='none';return;}
+  if(p&&typeof p.then==='function'){
+    p.then(()=>settle(true),()=>settle(false));
+    // Promessa que nunca responde: passado o prazo, o destravamento volta a "não feito" e a resposta tardia não vale mais.
+    fxVoiceUnlockTimer=setTimeout(()=>{
+      fxVoiceUnlockTimer=null;
+      if(gen!==fxVoiceUnlockGen||fxVoiceUnlockState!=='pending')return;
+      fxVoiceUnlockGen++;fxVoiceUnlockState='none';
+      if(!fxVoicePlaying){try{a.pause();a.currentTime=0;}catch(e){}try{a.muted=false;}catch(e){}}
+    },FX_VOICE_UNLOCK_MAX_MS);
+  }else settle(true);
+}
+function fxVoiceInstallUnlock(){
+  try{
+    if(typeof window==='undefined'||typeof window.addEventListener!=='function')return;
+    fxVoiceUnlockHandler=()=>fxVoiceUnlock();
+    FX_VOICE_UNLOCK_EVENTS.forEach(ev=>window.addEventListener(ev,fxVoiceUnlockHandler,true));
+  }catch(e){}
+}
+fxVoiceInstallUnlock();
+
 // Interruptor "Efeitos sonoros" desligado: corta já o que estava em andamento (sons agendados, voz narradora,
 // vibração, aviso na tela e distribuição lenta). Chamado por saveCfg.
 function fxEffectsOff(){
   try{if(SFX&&typeof SFX.hush==='function')SFX.hush();}catch(e){}
   try{if(fxUtter&&window.speechSynthesis){window.speechSynthesis.cancel();}fxUtter=null;}catch(e){}
   fxFlorAudioStop();
+  fxVoiceStop();
   try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(0);}catch(e){}
   try{const n=document.getElementById('fx-notice');if(n)n.remove();}catch(e){}
   fxDealCancel();
@@ -7304,6 +7451,8 @@ function speak(text, charId = 'gauchao') {
   // do personagem entra atrás dela; sem ela, como sempre, a frase nova corta a anterior do personagem.
   // O verso da Flor (áudio) também tem prioridade: enquanto toca, a frase do personagem fica só no balão.
   if (typeof fxFlorAudioPlaying === 'function' && fxFlorAudioPlaying()) return;
+  // A fala gravada de um canto também: enquanto toca, a frase do personagem fica só no balão.
+  if (typeof fxVoiceIsPlaying === 'function' && fxVoiceIsPlaying()) return;
   if (!(typeof fxNarrating === 'function' && fxNarrating())) window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   const voice = getBestVoice();
@@ -8345,6 +8494,15 @@ async function renderOnlineHistory() {
   window.stopRulesFailureMonitor = stopRulesFailureMonitor;
   window.localUser = localUser;
   window.saveLocalUser = function(u, origem) {
+    // P3-072-R4-01: mudança efetiva de identidade (revogação remota da sessão, login, saída): a fala e a narração da conta
+    // anterior param aqui também. Atualizar os dados da MESMA conta (mesmo id) não corta nada.
+    const prevId = localUser && localUser.id != null ? String(localUser.id) : null;
+    const nextId = u && u.id != null ? String(u.id) : null;
+    if (prevId !== nextId) {
+      if (typeof fxVoiceCtxKey !== 'undefined') fxVoiceCtxKey = null;
+      if (typeof fxVoiceStop === 'function') fxVoiceStop();
+      if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+    }
     localUser = u;
     window.localUser = u;
     if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
@@ -8633,6 +8791,11 @@ function resetSocketSession() {
   expectedOnlineTables.clear();
   sessionStorage.removeItem('truco_active_room');
   forgetOnlineEnvidoReveal();
+  // P2-072-R3-01: login, logout e troca de conta (nesta aba ou em outra) acabam aqui: a fala e a narração da conta
+  // anterior (também a que esperava o verso da Flor) param na hora, sem esperar um novo estado de mesa.
+  fxVoiceCtxKey = null;
+  fxVoiceStop();
+  fxFlorDropNarration();
 }
 
 function ensureSocket() {
@@ -8856,7 +9019,7 @@ function ensureSocket() {
     const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
     if (eventRoom && sioRoom && eventRoom !== sioRoom) return;
     if (!sioGameActive && !leavingOnlineMatch) return;
-    releaseOnlineTable();
+    releaseOnlineTable(!leavingOnlineMatch);
     // O papel nesta mesa (o servidor informa a sala no fim do 1×1); sem ela, o da mesa atual.
     const tableRole = (eventRoom && onlineTableRoles.get(eventRoom)) || sioRole;
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : tableRole);
@@ -8895,17 +9058,20 @@ function ensureSocket() {
 
   sio.on('envido_resolved', (data) => {
     if (fromOtherOnlineTable(data)) return;
+    // P3-072-R3-01: resultado que chega depois de a mesa ser liberada (fim, saída, troca de conta) não narra nada;
+    // a narração já agendada antes disso segue (não é tocada aqui).
+    const tableLive = sioGameActive === true && !!sioRoom;
     closeOnlineModal('m-online-envido');
     if (data.accepted && !data.teamGame) {
       // 1×1: o aviso do resultado, com os pontos de envido dos dois (pedido de 07/12). As cartas
       // seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
-      showOnlineEnvidoResult(data);
+      showOnlineEnvidoResult(data, !tableLive);
     } else if (data.accepted) {
       // Duplas e trios: o melhor envido de cada equipe, quando o servidor manda.
       const pair = onlineEnvidoPair(data.envidoPoints, 'A', 'B');
       const both = pair ? `Envido: Equipe A ${pair[0]} × Equipe B ${pair[1]}. ` : 'Envido resolvido! ';
       toast(`${both}${data.winnerName} ganhou ${data.points} pts`, 'info');
-      typeof fxTeamEnvidoResult==='function'&&fxTeamEnvidoResult(data);
+      tableLive&&typeof fxTeamEnvidoResult==='function'&&fxTeamEnvidoResult(data);
     } else {
       toast(`Não quero ao Envido. +${data.points} pts`, 'info');
     }
@@ -12349,11 +12515,11 @@ function onlineEnvidoIWon(data, both, state) {
   return null;
 }
 
-function showOnlineEnvidoResult(data) {
+function showOnlineEnvidoResult(data, silent) {
   const winner = escapeRoomText(data.winnerName || '');
   const both = onlineEnvidoBoth(data, sioGameState);
   const iWon = onlineEnvidoIWon(data, both, sioGameState);
-  if (iWon !== null) typeof fxEnvidoResult==='function'&&fxEnvidoResult(iWon);
+  if (iWon !== null && silent !== true) typeof fxEnvidoResult==='function'&&fxEnvidoResult(iWon);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;
@@ -12691,6 +12857,16 @@ function dropRetiredSocket() {
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
   trackOnlineNavigation();
+  // P2-072-03 / P2-072-R2-01: só uma mudança real de contexto (outra mesa ou outra conta) corta as falas da anterior.
+  // O estado periódico da MESMA mesa (a cada 1,2 s), a versão nova dela e a reconexão a ela não cortam nada.
+  if (typeof fxVoiceCtxKey !== 'undefined') {
+    const voiceKey = (sioRoom ? String(sioRoom) : '') + '|' + currentSocketUserId();
+    if (voiceKey !== fxVoiceCtxKey) {
+      fxVoiceCtxKey = voiceKey;
+      if (typeof fxVoiceStop === 'function') fxVoiceStop();
+      if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+    }
+  }
   // Sentar numa mesa encerra a espiada (o servidor deixa de mandar a mesa de fora).
   // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05, P2-063-R2-03).
   if (typeof cancelPendingSpectate === 'function') cancelPendingSpectate();
@@ -12729,8 +12905,16 @@ function retireSocketForLeftTable() {
   ensureSocket();
 }
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
-function releaseOnlineTable() {
+// keepVoice: fim natural da partida (game_over sem saída): a última fala e a narração dela seguem até acabar, com o
+// resultado na tela; saem na volta ao lobby (show), ao sair da tela de jogo ou ao entrar em outra partida
+// (noteOnlineTableEntered, que acha o contexto mudado porque aqui ele é esquecido). Saída voluntária e troca de mesa cortam já.
+function releaseOnlineTable(keepVoice) {
   sioGameActive = false;
+  if (typeof fxVoiceCtxKey !== 'undefined') fxVoiceCtxKey = null;
+  if (keepVoice !== true) {
+    if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: fala e narração da mesa que saiu
+    if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+  }
   onlineHandClear();
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);
@@ -12827,6 +13011,7 @@ function toggleOnlineVoice() {
 function playOnlineVoice(text) {
   // Com o verso da Flor tocando, a voz online não fala por cima (o texto continua na tela).
   if (typeof fxFlorAudioPlaying === 'function' && fxFlorAudioPlaying()) return;
+  if (typeof fxVoiceIsPlaying === 'function' && fxVoiceIsPlaying()) return;
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'pt-BR';
   const voice = window.speechSynthesis.getVoices().find(item => item.lang.toLowerCase().startsWith('pt'));
@@ -12835,12 +13020,18 @@ function playOnlineVoice(text) {
 }
 
 function speakOnlineNegotiation(cue) {
-  if (!onlineVoiceEnabled || !sioGameActive || !cue?.text || typeof cue.id !== 'string') return;
+  if (!sioGameActive || !cue?.text || typeof cue.id !== 'string') return;
+  // Fala gravada do canto (Truco, Quero, Envido...): toca com os efeitos sonoros ligados, mesmo sem a voz do navegador
+  // ativada. O que não tem fala gravada segue só na voz do navegador, se ela estiver ativada.
+  const known = typeof FX_VOICE_BY_CUE === 'object' && typeof cue.text === 'string' ? FX_VOICE_BY_CUE[cue.text] : '';
+  const clip = typeof known === 'string' && typeof fxOn === 'function' && fxOn() ? known : '';
+  if (!clip && !onlineVoiceEnabled) return;
   const [roomCode, versionString] = cue.id.split(':');
   const version = Number(versionString);
   if (!Number.isSafeInteger(version) || (sioRoom && roomCode !== sioRoom) || version <= (onlineVoiceVersions.get(roomCode) ?? -1)) return;
   onlineVoiceVersions.set(roomCode, version);
-  playOnlineVoice(cue.text);
+  if (clip && typeof fxCallVoice === 'function' && fxCallVoice(clip)) return;
+  if (onlineVoiceEnabled) playOnlineVoice(cue.text);
 }
 
 function openOnlineEnvidoPicker() {
