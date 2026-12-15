@@ -537,7 +537,7 @@ describe("falas gravadas dos cantos: a Flor interrompe a fala sem perder a narra
 
 describe("falas gravadas dos cantos: ciclo de vida da partida (P2-072-03)", () => {
   const SHOW = slice("function show(id){", "function openAISelection(");
-  const RELEASE = slice("function releaseOnlineTable() {", "function confirmLeaveOnlineMatch(");
+  const RELEASE = slice("function releaseOnlineTable(", "function confirmLeaveOnlineMatch(");
   const ENTERED = slice("function noteOnlineTableEntered() {", "// Aposenta a conexão da mesa deixada");
 
   /** O mundo das falas com as funções reais de show, releaseOnlineTable e noteOnlineTableEntered, e o resto mudo. */
@@ -548,7 +548,10 @@ describe("falas gravadas dos cantos: ciclo de vida da partida (P2-072-03)", () =
     vm.runInContext(`
       let sioGameActive = true, sioRoom = 'ATIVA1', sioSpectating = null, awaitingLeftResult = null, awaitingLeftTimer = null;
       const TT_P = { name: 'Will' }, sessionStorage = { removeItem() {} }, console = { warn() {}, error() {}, log() {} };
-      function cpuSaveLeft() {} function renderHome() {} function renderProfile() {} function trackOnlineNavigation() {}
+      function cpuSaveLeft() {} function renderHome() {} function renderProfile() {}
+      function currentSocketUserId() { return 1; }
+      var onlineNavigationGen = 0, onlineNavigationRoom = null;
+      function trackOnlineNavigation() { const c = sioRoom ? String(sioRoom) : null; if (c === onlineNavigationRoom) return; onlineNavigationRoom = c; onlineNavigationGen += 1; }
       function onlineHandClear() {} function forgetExpectedOnlineTable() {} function stopOnlineStateSync() {}
       function closeOnlineModal() {} function forgetOnlineShowdown() {} function cancelPendingSpectate() {}
       function dropRetiredSocket() {}
@@ -590,10 +593,11 @@ describe("falas gravadas dos cantos: ciclo de vida da partida (P2-072-03)", () =
     silent(w);
   });
 
-  it("entrar numa mesa (nova ou outra: noteOnlineTableEntered) não deixa nada da anterior falar nela", () => {
+  it("entrar noutra mesa (noteOnlineTableEntered com outra sala) não deixa nada da anterior falar nela", () => {
     const { w, start } = lifecycle();
+    w.run("noteOnlineTableEntered()"); // entra na ATIVA1
     start();
-    w.run("noteOnlineTableEntered()");
+    w.run("sioRoom = 'OUTRA2'; noteOnlineTableEntered()");
     silent(w);
   });
 
@@ -611,6 +615,284 @@ describe("falas gravadas dos cantos: ciclo de vida da partida (P2-072-03)", () =
   it("uma partida nova contra a máquina (startGame) começa parando a fala da anterior, antes de o estado ser trocado", () => {
     const start = slice("function startGame(ch){", "TT_G={");
     expect(start).toContain("fxVoiceStop()");
+  });
+});
+
+// P2-072-R2-01 e P2-072-R2-02: o tratamento REAL de game_state, de game_over e das funções de navegação
+// (trackOnlineNavigation, noteOnlineTableEntered, releaseOnlineTable, show); só o resto da tela é mudo.
+describe("falas gravadas dos cantos: mesma mesa, fim natural e troca de mesa (P2-072-R2-01, P2-072-R2-02)", () => {
+  const SHOW = slice("function show(id){", "function openAISelection(");
+  const NAV = slice("var onlineNavigationGen = 0;", "function beginOnlineTableRequest(");
+  const UID = slice("function currentSocketUserId() {", "function waitForAuth(");
+  const RELEASE = slice("function releaseOnlineTable(", "function confirmLeaveOnlineMatch(");
+  const ENTERED = slice("function noteOnlineTableEntered() {", "// Aposenta a conexão da mesa deixada");
+  const GAME_STATE = slice("sio.on('game_state', (data) => {", "sio.on('round_result'");
+  const GAME_OVER = slice("const onGameOver = (data) => {", "sio.on('game_over', onGameOver);");
+
+  function table(uid: number | null = 1) {
+    const w = world({ sfx: true }, { fxDealCancel: () => {} });
+    const el = { style: { removeProperty() {} }, classList: { add() {}, remove() {}, contains: () => true }, remove() {}, hidden: false, setAttribute() {} };
+    Object.assign((w.ctx as any).document, { getElementById: () => el, querySelectorAll: () => [] });
+    (w.ctx as any).window.localUser = uid === null ? null : { id: uid };
+    vm.runInContext(`
+      var sioGameActive = false, sioRoom = null, sioSpectating = null, awaitingLeftResult = null, awaitingLeftTimer = null;
+      var leavingOnlineMatch = false, leftOnlineResult = null, sioGameState = null, sioRole = 'p1', sioOpponentGracePeriod = null;
+      var onlineTableRoles = new Map(), gameOverShown = [], handlers = {};
+      const sio = { on(name, fn) { handlers[name] = fn; } }, thisSock = sio;
+      const TT_P = { name: 'Will' }, sessionStorage = { removeItem() {} }, console = { warn() {}, error() {}, log() {} };
+      function cpuSaveLeft() {} function renderHome() {} function renderProfile() {}
+      function onlineHandClear() {} function forgetExpectedOnlineTable() {} function stopOnlineStateSync() {}
+      function closeOnlineModal() {} function forgetOnlineShowdown() {} function cancelPendingSpectate() {}
+      function dropRetiredSocket() {} function isMyOnlineTable() { return true; } function mayChooseOnlineTable() { return true; }
+      function noteOnlineRequestAnswered() {} function scheduleOnlineStateSync() {} function restorePendingOnlineNegotiation() {}
+      function showOpponentAwayBanner() {} function showConnectionBanner() {} function rememberOnlineTableRole() {}
+      function syncOnlineTrickHistory() {} function showOnlineTrucoModal() {} function clearOnlineResolvedTrick() {}
+      function onlinePlayLockReconcile() {} function renderOnlineGame() {}
+      function showOnlineGameOver(isMe, data) { gameOverShown.push(data.winner); }
+    `, w.ctx as vm.Context);
+    vm.runInContext(`${NAV}\n${UID}\n${SHOW}\n${RELEASE}\n${ENTERED}\n${GAME_STATE}\n${GAME_OVER}\nsio.on('game_over', onGameOver);`, w.ctx as vm.Context);
+    vm.runInContext(ONLINE_SOURCE, w.ctx as vm.Context);
+    vm.runInContext("const onlineVoiceVersions = new Map(); let onlineVoiceEnabled = false;", w.ctx as vm.Context);
+    const state = (room: string, version: number, extra: Record<string, unknown> = {}) =>
+      (w.ctx as any).handlers.game_state({ roomCode: room, version, phase: 'play', myRole: 'p1', turn: 'p1', ...extra });
+    const over = (room = 'A1') => (w.ctx as any).handlers.game_over({ roomCode: room, winner: 'p1', score: { p1: 30, p2: 10 } });
+    const sit = (room = 'A1') => { state(room, 1, { synchronized: true }); expect(w.run("sioRoom")).toBe(room); };
+    const talk = () => { w.run("fxCallVoice('quero');fxEnvidoResult(true)"); expect(w.run("fxVoiceIsPlaying()")).toBe(true); };
+    const playing = () => w.run("fxVoiceIsPlaying()") === true && w.voice().paused === false;
+    return { w, state, over, sit, talk, playing };
+  }
+  const silent = (w: ReturnType<typeof world>) => {
+    expect(w.run("fxVoiceIsPlaying()")).toBe(false);
+    expect(w.voice().paused).toBe(true);
+    expect(w.pendingTimers()).toBe(0);
+    w.advance(20_000);
+    expect(w.log.spoken).toEqual([]);
+  };
+
+  describe("P2-072-R2-01: sincronização da mesma mesa", () => {
+    it("mesma mesa, mesma versão: a fala segue e a narração pendente é preservada", () => {
+      const t = table(); t.sit(); t.talk();
+      t.state("A1", 1, { synchronized: true });
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("mesma mesa, versão superior (estado novo): a fala segue e a narração é dita no fim dela", () => {
+      const t = table(); t.sit(); t.talk();
+      t.state("A1", 2);
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("sincronização periódica (a cada 1,2 s) durante a fala: nenhuma a corta", () => {
+      const t = table(); t.sit(); t.talk();
+      for (let v = 2; v < 6; v++) { t.w.advance(1200); t.state("A1", v, { synchronized: true }); expect(t.playing()).toBe(true); }
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("reconexão à mesma mesa (reconnected): a fala segue", () => {
+      const t = table(); t.sit(); t.talk();
+      t.state("A1", 3, { reconnected: true });
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("a narração que já foi para a espera da Flor também sobrevive à sincronização da mesma mesa", () => {
+      const t = table(); t.sit(); t.talk();
+      t.w.run("fxMyFlorVerse()");
+      t.state("A1", 2, { synchronized: true });
+      t.w.finish(t.w.flor());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("a sincronização não cancela o destravamento pendente do iPhone", () => {
+      const t = table(); t.sit();
+      t.w.mode.play = "pending"; t.w.touch();
+      expect(t.w.run("fxVoiceUnlockState")).toBe("pending");
+      t.state("A1", 2, { synchronized: true });
+      expect(t.w.run("fxVoiceUnlockState")).toBe("pending");
+    });
+    it("entrada efetiva noutra mesa: a fala da anterior e a narração são cortadas", () => {
+      const t = table(); t.sit("A1"); t.talk();
+      t.state("B2", 1, { synchronized: true });
+      expect(t.w.run("sioRoom")).toBe("B2");
+      silent(t.w);
+    });
+    it("outra mesa com a narração já na espera da Flor: ela também é descartada", () => {
+      const t = table(); t.sit("A1"); t.talk();
+      t.w.run("fxMyFlorVerse()");
+      t.state("B2", 1, { synchronized: true });
+      t.w.finish(t.w.flor());
+      t.w.advance(20_000);
+      expect(t.w.log.spoken).toEqual([]);
+    });
+    it("troca de conta (mesma sala, outro usuário): a fala da conta anterior é cortada", () => {
+      const t = table(1); t.sit(); t.talk();
+      (t.w.ctx as any).window.localUser = { id: 2 };
+      t.state("A1", 2, { synchronized: true });
+      silent(t.w);
+    });
+  });
+
+  describe("P2-072-R2-02: fim natural, saída voluntária e substituição da mesa", () => {
+    const begin = () => { const t = table(); t.sit(); return t; };
+    it("Falta Envido que encerra uma partida 1x1: o game_over não corta o Quero nem o resultado do Envido", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('quero');fxEnvidoResult(true)");
+      t.over();
+      expect(t.w.run("gameOverShown")).toEqual(["p1"]);
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("Envido que encerra uma partida por equipes: a fala e a narração valem até o fim", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('envido');fxEnvidoResult(false)");
+      (t.w.ctx as any).handlers.game_over({ roomCode: "A1", winner: "A", teamGame: true, score: { A: 30, B: 12 } });
+      expect(t.playing()).toBe(true);
+      t.w.finish(t.w.voice());
+      expect(t.w.log.spoken).toEqual(["Você perdeu o Envido."]);
+    });
+    it("Não quero que entrega a vitória: a fala 'Não quero' termina de tocar com o resultado na tela", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('nao_quero')");
+      t.over();
+      expect(t.playing()).toBe(true);
+      expect(t.w.voice().src).toBe(FILES.nao_quero);
+      expect(t.w.run("sioGameActive")).toBe(false); // a mesa foi liberada de verdade
+    });
+    it("a narração que estava na espera da Flor também sobrevive ao fim natural", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('quero');fxEnvidoResult(true);fxMyFlorVerse()");
+      t.over();
+      t.w.finish(t.w.flor());
+      expect(t.w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+    });
+    it("eventos tardios da mesa encerrada não iniciam fala nova (aviso de voz e estado)", () => {
+      const t = begin();
+      t.over();
+      t.w.run("speakOnlineNegotiation({id:'A1:9',roomCode:'A1',version:9,text:'Truco'})");
+      t.state("A1", 9);
+      expect(t.w.log.audible).toEqual([]);
+      expect(t.w.run("sioGameActive")).toBe(false);
+    });
+    it("saída voluntária (leave_match confirmado) interrompe a fala e descarta a narração", () => {
+      const t = begin();
+      t.talk();
+      t.w.run("leavingOnlineMatch = true");
+      t.over(); // o fim chega durante a saída: vale como saída, não como fim natural
+      silent(t.w);
+    });
+    it("saída voluntária pela liberação direta da mesa (releaseOnlineTable sem keepVoice) interrompe tudo", () => {
+      const t = begin();
+      t.talk();
+      t.w.run("releaseOnlineTable()");
+      silent(t.w);
+    });
+    it("voltar ao lobby depois do fim natural corta o que restava (inclusive a narração da espera da Flor)", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('quero');fxEnvidoResult(true);fxMyFlorVerse()");
+      t.over();
+      t.w.run("show('online-lobby')");
+      t.w.advance(20_000);
+      expect(t.w.log.spoken).toEqual([]);
+      expect(t.w.run("fxVoiceIsPlaying()")).toBe(false);
+      expect(t.w.flor().paused).toBe(true);
+    });
+    it("voltar ao lobby depois do fim natural, com a fala ainda tocando: ela é cortada e nada fala depois", () => {
+      const t = begin();
+      t.talk();
+      t.over();
+      t.w.run("show('online-lobby')");
+      silent(t.w);
+    });
+    it("entrar noutra partida depois do fim natural descarta todo o áudio anterior, mesmo na mesma sala (revanche)", () => {
+      const t = begin();
+      t.talk();
+      t.over();
+      t.state("A1", 1, { synchronized: true }); // chega estado da sala sem o jogo estar ativo? ele é aceito como nova entrada
+      silent(t.w);
+    });
+    it("entrar noutra partida (outra sala) depois do fim natural descarta a fala e a narração da Flor", () => {
+      const t = begin();
+      t.w.run("fxCallVoice('quero');fxEnvidoResult(true);fxMyFlorVerse()");
+      t.over();
+      t.state("C3", 1, { synchronized: true });
+      t.w.finish(t.w.flor());
+      t.w.advance(20_000);
+      expect(t.w.log.spoken).toEqual([]);
+      expect(t.w.voice().paused).toBe(true);
+    });
+  });
+
+  describe("P3-072-R2-01: o prazo de 3 s do destravamento é guardado e cancelado", () => {
+    it("começa guardado: um temporizador de destravamento pendente existe e é o guardado", () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      expect(w.run("fxVoiceUnlockTimer !== null")).toBe(true);
+      expect(w.pendingTimers()).toBe(1);
+    });
+    it("sucesso: nenhum temporizador de destravamento sobra", async () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      w.pending[0].res(); await w.flush();
+      expect(w.run("fxVoiceUnlockState")).toBe("done");
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+      expect(w.pendingTimers()).toBe(0);
+    });
+    it("rejeição: nenhum temporizador sobra e o próximo toque tenta de novo", async () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      w.pending[0].rej(); await w.flush();
+      expect(w.run("fxVoiceUnlockState")).toBe("none");
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+      expect(w.pendingTimers()).toBe(0);
+      w.touch();
+      expect(w.log.mutedPlays).toBe(2);
+    });
+    it("play() síncrono (sem promessa) e play() que lança: nada sobra", () => {
+      const a = world({ sfx: true });
+      a.mode.play = "throw"; a.touch();
+      expect(a.pendingTimers()).toBe(0);
+      expect(a.run("fxVoiceUnlockTimer")).toBe(null);
+    });
+    it("saída da mesa (fxVoiceStop) com destravamento pendente: o temporizador é cancelado na hora", () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      w.run("fxVoiceStop()");
+      expect(w.pendingTimers()).toBe(0);
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+    });
+    it("efeitos desligados com destravamento pendente: o temporizador é cancelado", () => {
+      const w = world({ sfx: true }, { fxDealCancel: () => {} });
+      w.mode.play = "pending"; w.touch();
+      w.run("CFG.sfx=false;fxEffectsOff()");
+      expect(w.pendingTimers()).toBe(0);
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+    });
+    it("substituição por uma fala legítima: o prazo do destravamento é cancelado (resta só o teto de 5 s da fala)", () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      expect(w.pendingTimers()).toBe(1);
+      w.run("fxCallVoice('quero')");
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+      expect(w.pendingTimers()).toBe(1); // só o teto da fala
+    });
+    it("a recuperação por prazo continua valendo e limpa o guardado (3 s)", () => {
+      const w = world({ sfx: true });
+      w.mode.play = "pending"; w.touch();
+      w.advance(3000);
+      expect(w.run("fxVoiceUnlockState")).toBe("none");
+      expect(w.run("fxVoiceUnlockTimer")).toBe(null);
+      expect(w.pendingTimers()).toBe(0);
+    });
+    it("a sincronização da mesa não mexe no destravamento, e a saída de verdade o cancela", () => {
+      const t = table(); t.sit();
+      t.w.mode.play = "pending"; t.w.touch();
+      t.state("A1", 2, { synchronized: true });
+      expect(t.w.pendingTimers()).toBe(1);
+      t.w.run("show('home')");
+      expect(t.w.pendingTimers()).toBe(0);
+    });
   });
 });
 

@@ -3003,6 +3003,8 @@ function fxFlorResumeWaiting(){
 }
 // Para o verso já (interruptor desligado, saída da mesa): vale para o que ainda estiver carregando ou esperando, limpa
 // os temporizadores e a narração que esperava, e some o aviso dele.
+// Descarta só a narração que esperava o verso da Flor (o verso em si segue).
+function fxFlorDropNarration(){fxFlorPendingNarration=null;}
 function fxFlorAudioStop(){
   fxFlorToken++;
   fxFlorUnlockGen++;
@@ -3166,7 +3168,8 @@ const FX_VOICE_UNLOCK_EVENTS=['pointerup','mousedown'];
 const FX_VOICE_UNLOCK_MAX_MS=3000; // destravamento sem resposta nesse prazo é dado como recusado (o próximo toque tenta de novo)
 const FX_VOICE_MAX_MS=5000; // teto: passou disso a fala é cortada e a narração que esperava é liberada
 let fxVoiceAudio=null,fxVoiceToken=0,fxVoicePlaying=false,fxVoiceTimer=null,fxVoicePendingNarration=null,
-  fxVoiceUnlockState='none',fxVoiceUnlockHandler=null,fxVoiceUnlockGen=0;
+  fxVoiceUnlockState='none',fxVoiceUnlockHandler=null,fxVoiceUnlockGen=0,fxVoiceUnlockTimer=null,
+  fxVoiceCtxKey=null; // contexto (mesa e conta) a que as falas em curso pertencem; só uma mudança real dele corta o áudio
 function fxVoiceEl(){
   if(fxVoiceAudio)return fxVoiceAudio;
   const AudioCtor=typeof window!=='undefined'?window.Audio:null;
@@ -3187,11 +3190,16 @@ function fxVoiceEnd(){
   if(n&&Date.now()-n.at<=FX_FLOR_NARRATION_STALE_MS)fxNarrate(n.text);
 }
 // Para a fala já (efeitos desligados, saída da mesa, verso da Flor começando): nada dela toca nem fala depois.
+// Cancela o destravamento em andamento (se houver) e o prazo de 3 s dele: nenhum temporizador sobra.
+function fxVoiceUnlockCancel(){
+  if(fxVoiceUnlockTimer){clearTimeout(fxVoiceUnlockTimer);fxVoiceUnlockTimer=null;}
+  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;}
+}
 function fxVoiceStop(){
   fxVoiceToken++;
   if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
   fxVoicePendingNarration=null;
-  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;}
+  fxVoiceUnlockCancel();
   try{if(fxVoiceAudio&&!fxVoiceAudio.paused)fxVoiceAudio.pause();}catch(e){}
   try{if(fxVoiceAudio)fxVoiceAudio.muted=false;}catch(e){}
   fxVoicePlaying=false;
@@ -3207,7 +3215,7 @@ function fxCallVoice(key){
   if(!a)return false;
   const token=++fxVoiceToken;
   if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
-  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;} // a fala de verdade confirma o destravamento por ele
+  fxVoiceUnlockCancel(); // a fala de verdade confirma o destravamento por ele
   try{if(!a.paused)a.pause();}catch(e){}
   try{a.src=src;a.muted=false;a.currentTime=0;}catch(e){}
   fxVoicePlaying=true;
@@ -3241,6 +3249,7 @@ function fxVoiceUnlock(){
   fxVoiceUnlockState='pending';
   const mine=fxVoiceToken,gen=++fxVoiceUnlockGen;
   const settle=ok=>{
+    if(gen===fxVoiceUnlockGen&&fxVoiceUnlockTimer){clearTimeout(fxVoiceUnlockTimer);fxVoiceUnlockTimer=null;}
     if(gen!==fxVoiceUnlockGen||mine!==fxVoiceToken||fxVoicePlaying||fxVoiceUnlockState!=='pending')return;
     try{a.pause();a.currentTime=0;}catch(e){}
     try{a.muted=false;}catch(e){}
@@ -3251,7 +3260,8 @@ function fxVoiceUnlock(){
   if(p&&typeof p.then==='function'){
     p.then(()=>settle(true),()=>settle(false));
     // Promessa que nunca responde: passado o prazo, o destravamento volta a "não feito" e a resposta tardia não vale mais.
-    setTimeout(()=>{
+    fxVoiceUnlockTimer=setTimeout(()=>{
+      fxVoiceUnlockTimer=null;
       if(gen!==fxVoiceUnlockGen||fxVoiceUnlockState!=='pending')return;
       fxVoiceUnlockGen++;fxVoiceUnlockState='none';
       if(!fxVoicePlaying){try{a.pause();a.currentTime=0;}catch(e){}try{a.muted=false;}catch(e){}}
@@ -8995,7 +9005,7 @@ function ensureSocket() {
     const eventRoom = data && data.roomCode ? String(data.roomCode) : null;
     if (eventRoom && sioRoom && eventRoom !== sioRoom) return;
     if (!sioGameActive && !leavingOnlineMatch) return;
-    releaseOnlineTable();
+    releaseOnlineTable(!leavingOnlineMatch);
     // O papel nesta mesa (o servidor informa a sala no fim do 1×1); sem ela, o da mesa atual.
     const tableRole = (eventRoom && onlineTableRoles.get(eventRoom)) || sioRole;
     const isMe = data.winner === (data.teamGame ? sioGameState?.team : tableRole);
@@ -12830,7 +12840,16 @@ function dropRetiredSocket() {
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
   trackOnlineNavigation();
-  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: mesa nova (ou outra): nada da anterior fala nela
+  // P2-072-03 / P2-072-R2-01: só uma mudança real de contexto (outra mesa ou outra conta) corta as falas da anterior.
+  // O estado periódico da MESMA mesa (a cada 1,2 s), a versão nova dela e a reconexão a ela não cortam nada.
+  if (typeof fxVoiceCtxKey !== 'undefined') {
+    const voiceKey = (sioRoom ? String(sioRoom) : '') + '|' + currentSocketUserId();
+    if (voiceKey !== fxVoiceCtxKey) {
+      fxVoiceCtxKey = voiceKey;
+      if (typeof fxVoiceStop === 'function') fxVoiceStop();
+      if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+    }
+  }
   // Sentar numa mesa encerra a espiada (o servidor deixa de mandar a mesa de fora).
   // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05, P2-063-R2-03).
   if (typeof cancelPendingSpectate === 'function') cancelPendingSpectate();
@@ -12869,9 +12888,16 @@ function retireSocketForLeftTable() {
   ensureSocket();
 }
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
-function releaseOnlineTable() {
+// keepVoice: fim natural da partida (game_over sem saída): a última fala e a narração dela seguem até acabar, com o
+// resultado na tela; saem na volta ao lobby (show), ao sair da tela de jogo ou ao entrar em outra partida
+// (noteOnlineTableEntered, que acha o contexto mudado porque aqui ele é esquecido). Saída voluntária e troca de mesa cortam já.
+function releaseOnlineTable(keepVoice) {
   sioGameActive = false;
-  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: fala e narração da mesa que saiu
+  if (typeof fxVoiceCtxKey !== 'undefined') fxVoiceCtxKey = null;
+  if (keepVoice !== true) {
+    if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: fala e narração da mesa que saiu
+    if (typeof fxFlorDropNarration === 'function') fxFlorDropNarration();
+  }
   onlineHandClear();
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);

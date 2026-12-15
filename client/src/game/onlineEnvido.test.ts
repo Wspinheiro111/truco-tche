@@ -87,7 +87,7 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
   vm.runInContext(slice("function restorePendingOnlineNegotiation(state)", "// ── Socket.io Connection ──"), context);
   // O pedido de Truco recebido (faixa na mesa) e a liberação da mesa.
   vm.runInContext(slice("function showOnlineTrucoModal(data)", "// Botões da resposta ao Truco"), context);
-  vm.runInContext(slice("function releaseOnlineTable()", "function confirmLeaveOnlineMatch"), context);
+  vm.runInContext(slice("function releaseOnlineTable(", "function confirmLeaveOnlineMatch"), context);
   // Fim da sessão: sair da conta, entrar com outra (resetSocketSession) e sessão encerrada em outro aparelho.
   vm.runInContext(slice("function resetSocketSession()", "function ensureSocket()"), context);
   vm.runInContext(slice("sio.on('session_revoked'", "sio.on('game_error'"), context);

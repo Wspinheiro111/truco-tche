@@ -21,7 +21,7 @@ const slice = (from: string, to: string) => {
 const gateSource = slice("function fromOtherOnlineTable(", "var sioRole = '';");
 const stateHandlerSource = slice("sio.on('game_state', (data) => {", "sio.on('round_result'");
 const enteredSource = slice("function noteOnlineTableEntered() {", "// Aposenta a conexão da mesa deixada");
-const releaseSource = slice("function releaseOnlineTable() {", "function confirmLeaveOnlineMatch()");
+const releaseSource = slice("function releaseOnlineTable(", "function confirmLeaveOnlineMatch()");
 const rejoinSource = slice("function tryRejoinGame() {", "const ONLINE_STATE_SYNC_WAITING_MS");
 const recoverSource = slice("function recoverWaitingRoom() {", "// A faixa \"aguardando reconexão\"");
 const tournamentSource = slice("const tournamentEntry = {", "function stopTournamentMatchMonitor() {");

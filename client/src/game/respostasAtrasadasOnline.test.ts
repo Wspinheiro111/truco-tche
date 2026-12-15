@@ -19,7 +19,7 @@ const slice = (from: string, to: string) => {
 const gateSource = slice("function fromOtherOnlineTable(", "var sioRole = '';");
 const stateHandlerSource = slice("sio.on('game_state', (data) => {", "sio.on('round_result'");
 const enteredSource = slice("function noteOnlineTableEntered() {", "// Aposenta a conexão da mesa deixada");
-const releaseSource = slice("function releaseOnlineTable() {", "function confirmLeaveOnlineMatch()");
+const releaseSource = slice("function releaseOnlineTable(", "function confirmLeaveOnlineMatch()");
 
 type State = Record<string, unknown>;
 
