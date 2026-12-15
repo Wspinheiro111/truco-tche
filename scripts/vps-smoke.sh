@@ -12,12 +12,13 @@ APPPW="$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 JWT="$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 PASS=0
 # espera(<rc esperado>, <trecho da mensagem>, comando...): o negativo só vale com o código E o motivo certos (P3-073-R2-02)
+# Atenção: com pipefail, "comando | grep -q" pode dar 141 (SIGPIPE) quando o grep fecha cedo; por isso as buscas usam <<<"$var".
 espera() {
   local rc_esp="$1" msg="$2"; shift 2
   local out rc
   out="$("$@" 2>&1)"; rc=$?
   [ "$rc" = "$rc_esp" ] || { echo "$out" | tail -15; echo "esperava código $rc_esp, veio $rc: $*"; return 1; }
-  echo "$out" | grep -q -- "$msg" || { echo "$out" | tail -15; echo "código $rc ok, mas faltou a mensagem '$msg'"; return 1; }
+  grep -q -- "$msg" <<<"$out" || { echo "$out" | tail -15; echo "código $rc ok, mas faltou a mensagem '$msg'"; return 1; }
 }
 ok()   { echo "OK   $*"; PASS=$((PASS+1)); }
 bad()  { echo "FALHA $*"; docker logs "${RUN}-app" 2>&1 | tail -30; cleanup; exit 1; }
@@ -84,7 +85,7 @@ ok "página inicial 200 (dist/public)"
 HEXPORT="$(printf '%04X' $APP)"
 LISTEN4="$(docker exec "${RUN}-app" sh -c "cat /proc/net/tcp" | awk -v p=":$HEXPORT" '$4=="0A" && index($2,p) {print $2}')"
 LISTEN6="$(docker exec "${RUN}-app" sh -c "cat /proc/net/tcp6" | awk -v p=":$HEXPORT" '$4=="0A" && index($2,p) {print $2}')"
-echo "$LISTEN4" | grep -q "^0100007F:$HEXPORT$" || bad "não escuta em 127.0.0.1:$APP (v4='$LISTEN4')"
+grep -q "^0100007F:$HEXPORT$" <<<"$LISTEN4" || bad "não escuta em 127.0.0.1:$APP (v4='$LISTEN4')"
 [ "$(echo "$LISTEN4" | grep -c .)" = "1" ] || bad "escuta em mais de um endereço IPv4: $LISTEN4"
 [ -z "$LISTEN6" ] || bad "ESCUTA TAMBÉM EM IPv6: $LISTEN6"
 ok "escuta SOMENTE em 127.0.0.1:$APP (IPv4 $LISTEN4, sem IPv6)"
@@ -100,7 +101,7 @@ docker run -d --name "${RUN}-manus" --network host -e NODE_ENV=production -e POR
 for i in $(seq 1 60); do curl -fsS "http://127.0.0.1:48511/api/health" >/dev/null 2>&1 && break; sleep 1; done
 curl -fsS "http://127.0.0.1:48511/api/health" >/dev/null || bad "sem as variáveis novas o jogo não subiu"
 WILD="$(docker exec "${RUN}-manus" sh -c "cat /proc/net/tcp /proc/net/tcp6 2>/dev/null" | awk -v p=":$(printf '%04X' 48511)" '$4=="0A" && index($2,p) {print $2}')"
-echo "$WILD" | grep -q "^00000000:" || echo "$WILD" | grep -q "^0000000000000000" || bad "sem BIND_HOST era esperado escutar em todas as interfaces (comportamento antigo): $WILD"
+grep -q "^00000000:" <<<"$WILD" || grep -q "^0000000000000000" <<<"$WILD" || bad "sem BIND_HOST era esperado escutar em todas as interfaces (comportamento antigo): $WILD"
 ok "modo Manus preservado: sem as variáveis novas escuta como antes ($WILD)"
 docker rm -f "${RUN}-manus" >/dev/null
 # P3-073-R2-01: DATABASE_SSL=off com host REMOTO não abre conexão sem TLS; o processo fica de pé SEM banco e a prontidão fica 503
@@ -108,12 +109,14 @@ docker run -d --name "${RUN}-ssl" --network host -e NODE_ENV=production -e BIND_
   -e DATABASE_URL="mysql://u:p@10.9.9.9:3306/truco" -e JWT_SECRET="$JWT" "$IMG" >/dev/null
 for i in $(seq 1 60); do curl -fsS "http://127.0.0.1:48521/api/health" >/dev/null 2>&1 && break; sleep 1; done
 [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:48521/api/health/ready)" = "503" ] || bad "SSL off com host remoto: prontidão não ficou 503"
-docker logs "${RUN}-ssl" 2>&1 | grep -q "só é permitido para MySQL em loopback" || bad "SSL off com host remoto: faltou o erro no log"
+# o log do container pode chegar alguns instantes depois da resposta HTTP: espera até 15 s
+for i in $(seq 1 15); do SSLLOG="$(docker logs "${RUN}-ssl" 2>&1)"; grep -q "só é permitido para MySQL em loopback" <<<"$SSLLOG" && break; sleep 1; done
+grep -q "só é permitido para MySQL em loopback" <<<"$SSLLOG" || { tail -20 <<<"$SSLLOG"; bad "SSL off com host remoto: faltou o erro no log"; }
 docker rm -f "${RUN}-ssl" >/dev/null
 ok "DATABASE_SSL=off com host remoto: conexão recusada, erro no log, /api/health/ready 503"
 # migração de arquivos da Manus: simulação (só lê o banco; nada é baixado nem gravado)
 MIG="$(docker run --rm --network host -e DATABASE_SSL=off -e DATABASE_URL="mysql://truco_app:${APPPW}@127.0.0.1:${DBP}/truco" -e STORAGE_DIR=/dados/arquivos -v "${RUN}-arq":/dados/arquivos "$IMG" node dist/scripts/migrar-arquivos-manus.mjs --origem http://127.0.0.1:9 --simular)" || bad "migrar-arquivos (simulação) falhou"
-echo "$MIG" | grep -q '"simulados": [1-9]' || bad "migrar-arquivos não encontrou as imagens do cliente: $MIG"
+grep -q '"simulados": [1-9]' <<<"$MIG" || bad "migrar-arquivos não encontrou as imagens do cliente: $MIG"
 ok "migrar-arquivos --simular funciona na imagem ($(echo "$MIG" | grep -o '"total": [0-9]*'))"
 
 # 4) armazenamento local atrás da rota
@@ -133,9 +136,9 @@ BK=(docker run --rm --network host -e MYSQL_PWD="$ROOTPW" -e MYSQL_PORT=$DBP -e 
 "${BK[@]}" "$BKP" > "/tmp/${RUN}-bk.log" 2>&1 || { cat "/tmp/${RUN}-bk.log"; bad "backup falhou com banco saudável"; }
 ok "backup gerou dump (com 150 mil linhas, sem falso 141) e tar validados"
 FILES="$(docker run --rm -v "${RUN}-bkp":/backups alpine ls /backups)"
-echo "$FILES" | grep -q 'truco-.*\.sql\.gz$' || bad "sem dump publicado: $FILES"
-echo "$FILES" | grep -q 'arquivos-.*\.tar\.gz$' || bad "sem tar dos arquivos: $FILES"
-echo "$FILES" | grep -q '\.tmp$' && bad "sobrou .tmp"
+grep -q 'truco-.*\.sql\.gz$' <<<"$FILES" || bad "sem dump publicado: $FILES"
+grep -q 'arquivos-.*\.tar\.gz$' <<<"$FILES" || bad "sem tar dos arquivos: $FILES"
+grep -q '\.tmp$' <<<"$FILES" && bad "sobrou .tmp"
 # falha: senha errada => nada novo publicado e o backup anterior fica
 BEFORE="$(echo "$FILES" | wc -l)"
 espera 1 "mysqldump falhou" docker run --rm --network host -e MYSQL_PWD=errada -e MYSQL_PORT=$DBP -e BACKUP_ONCE=1 -v "${RUN}-bkp":/backups -v "${RUN}-arq":/dados/arquivos:ro "$BKP" || bad "backup com senha errada não falhou com código 1 e 'mysqldump falhou'"
