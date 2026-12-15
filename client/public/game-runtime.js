@@ -11477,6 +11477,14 @@ function onlineNegotiationKey(serverState) {
   return JSON.stringify([onlineHandRef(s), s.phase || '', s.trucoCaller || null, s.trucoLevel || null,
     s.envidoCaller || null, s.envidoChain || [], s.florCaller || null, s.florChain || []]);
 }
+// Contexto de uma resposta enviada pela barra (navegação, conta, sala e mão): o retorno só age se continuar o mesmo.
+function onlineAnswerContext() {
+  return { gen: onlineNavigationGen, uid: currentSocketUserId(), room: sioRoom ? String(sioRoom) : null, hand: onlineHandRef(sioGameState) };
+}
+function onlineAnswerContextValid(ctx) {
+  return Boolean(ctx) && ctx.gen === onlineNavigationGen && ctx.uid === currentSocketUserId()
+    && ctx.room === (sioRoom ? String(sioRoom) : null) && ctx.hand === onlineHandRef(sioGameState);
+}
 // A mão do jogador na mesa online. Também é chamada sozinha pelo botão Organizar, sem redesenhar a partida.
 function renderOnlineMyHand(state, isMyTurn, serverState) {
   const handEl = document.getElementById('og-my-hand');
@@ -11740,7 +11748,7 @@ function renderOnlineGame(state) {
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
-      ? 'florOnly:' + state.phase + ':' + myHandPts
+      ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
     : (showActions || teamFoldOpen)
       ? JSON.stringify([state.isTeamGame, showActions, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
     : showFoldOnly
@@ -11765,13 +11773,23 @@ function renderOnlineGame(state) {
     const answerBtns = [flor];
     const lockAnswers = locked => answerBtns.forEach(button => { button.disabled = locked; });
     const sameNegotiation = () => onlineNegotiationKey(sioGameState) === negotiation;
+    // O retorno carrega o contexto do clique: navegação, conta, sala e mão. Sucesso: vale na mesma mão mesmo que o
+    // servidor já tenha avançado a negociação (a Flor cantada foi legítima e a narração sai); em outra mão, sala ou
+    // navegação, o retorno antigo é descartado (sem narração, sem sincronização). Erro: só mexe na tela se a barra e a
+    // negociação ainda forem as do clique.
+    const clickCtx = onlineAnswerContext();
+    const barKey = actionsKey;
+    const sameBar = () => actionsEl.dataset.actionsKey === barKey;
     flor.onclick = () => {
       if (flor.disabled) return;
       lockAnswers(true);
       const florCtx = typeof fxFlorCtxNow==='function' ? fxFlorCtxNow() : undefined;
       emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
-        if (result?.ok) { typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(florCtx); syncOnlineStateNow(); return; }
-        if (!sameNegotiation()) return;
+        if (result?.ok) {
+          if (!onlineAnswerContextValid(clickCtx)) return;
+          typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(florCtx); syncOnlineStateNow(); return;
+        }
+        if (!onlineAnswerContextValid(clickCtx) || !sameBar() || !sameNegotiation()) return;
         lockAnswers(false);
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
@@ -11790,8 +11808,8 @@ function renderOnlineGame(state) {
         if (refuse.disabled) return;
         lockAnswers(true);
         emitOnlineGameplayAction('refuse_envido', {}, result => {
-          if (result?.ok) { syncOnlineStateNow(); return; }
-          if (!sameNegotiation()) return;
+          if (result?.ok) { if (onlineAnswerContextValid(clickCtx)) syncOnlineStateNow(); return; }
+          if (!onlineAnswerContextValid(clickCtx) || !sameBar() || !sameNegotiation()) return;
           lockAnswers(false);
           toast(result?.error || 'Não foi possível recusar. Tente novamente.', 'warn');
         });

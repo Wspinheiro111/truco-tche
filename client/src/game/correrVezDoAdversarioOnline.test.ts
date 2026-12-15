@@ -173,7 +173,7 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
     const wrong = { id: "7-Copas", rank: 7, suit: "Copas", tv: 11, ev: 7 }; // carta de outro jogador (a de p1 antes da normalização)
     const expected = calcEnvido(own as never).pts;
     for (const seat of ["p2", "p3", "p4", "p5", "p6"]) {
-      const bar = loadBar({ sioGameState: null }, ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "normalizeTeamStateForTable", "onlineCanAnswerFlor"]);
+      const bar = loadBar({ sioGameState: null }, ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "onlineAnswerContext", "onlineAnswerContextValid", "normalizeTeamStateForTable", "onlineCanAnswerFlor"]);
       bar.render(state({
         phase: "envido_neg", isTeamGame: true, participants: [], myRole: seat, team: Number(seat.slice(1)) % 2 ? "A" : "B",
         turn: "p1", currentPlayer: "p1", canFlorAnswer: true, canFold: false, hasFlor: { [seat]: true },
@@ -187,23 +187,28 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
   });
 
   describe("P3-070-R2-02: Flor e Não quero fora da vez travam juntos e o retorno atrasado não mexe em outra negociação", () => {
-    const REAL = ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "normalizeTeamStateForTable", "onlineCanAnswerFlor"];
-    const raw = (chain: string[], caller: string) => state({
+    const REAL = ["onlineMyEnvidoPoints", "onlineNegotiationKey", "onlineHandRef", "onlineAnswerContext", "onlineAnswerContextValid", "normalizeTeamStateForTable", "onlineCanAnswerFlor"];
+    const raw = (chain: string[], caller: string, hand = "p1") => state({
       phase: "envido_neg", isTeamGame: true, participants: [], myRole: "p4", team: "B", turn: "p2", currentPlayer: "p2", canFlorAnswer: true,
       canFold: false, hasFlor: { p4: true }, myHand: cards, roundWins: [], table: [], envidoCaller: caller, envidoChain: chain,
-      envidoBet: 2, trucoLevel: 1, roomCode: "SALA1", handMano: "p1",
+      envidoBet: 2, trucoLevel: 1, roomCode: "SALA1", handMano: hand,
     });
     function open() {
       const calls: Array<{ type: string; cb: (r: { ok?: boolean; error?: string }) => void }> = [];
       const toasts: string[] = [];
       const first = raw(["envido"], "p1");
+      const verses: unknown[] = [];
+      const syncs: number[] = [];
       const bar = loadBar({
-        sioGameState: first, toast: (m: string) => toasts.push(m), syncOnlineStateNow: () => undefined,
+        sioGameState: first, toast: (m: string) => toasts.push(m), syncOnlineStateNow: () => syncs.push(1),
+        // Navegação, conta e sala do clique (P3-070-R3-01): o retorno só vale se continuarem os mesmos.
+        onlineNavigationGen: 1, sioRoom: "SALA1", currentSocketUserId: () => 7,
+        fxFlorCtxNow: () => ({ ctx: "da-flor" }), fxMyFlorVerse: (c: unknown) => verses.push(c),
         emitOnlineGameplayAction: (type: string, _p: unknown, cb: (r: { ok?: boolean; error?: string }) => void) => calls.push({ type, cb }),
       }, REAL);
       bar.render(first);
       const [flor, refuse] = bar.actions.children as unknown as Array<{ onclick: () => void; disabled: boolean }>;
-      return { bar, calls, toasts, flor, refuse };
+      return { bar, calls, toasts, flor, refuse, verses, syncs };
     }
 
     it("clicar em Flor trava Flor e Não quero; um segundo clique em qualquer um não manda nada", () => {
@@ -233,6 +238,74 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
         expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
         expect(toasts).toEqual([]);
       }
+    });
+
+    describe("P3-070-R3-01: o retorno carrega navegação, conta, sala, mão e negociação do clique", () => {
+      it("ACK de sucesso legítimo (nada mudou) narra a Flor e sincroniza uma vez", () => {
+        const { calls, flor, verses, syncs } = open();
+        flor.onclick();
+        calls[0].cb({ ok: true });
+        expect(verses).toEqual([{ ctx: "da-flor" }]); expect(syncs).toEqual([1]);
+      });
+
+      it("o servidor já avançou a negociação antes do ACK de sucesso (mesma mão): a narração legítima é preservada", () => {
+        const { bar, calls, flor, verses, syncs } = open();
+        flor.onclick();
+        bar.store.sioGameState = { ...raw(["envido"], "p1"), phase: "flor_neg", florCaller: "p4", florChain: ["flor"] };
+        calls[0].cb({ ok: true });
+        expect(verses).toEqual([{ ctx: "da-flor" }]); expect(syncs).toEqual([1]);
+      });
+
+      it("ACK de sucesso atrasado, já em OUTRA mão: sem narração e sem sincronização", () => {
+        for (const which of ["flor", "refuse"] as const) {
+          const { bar, calls, flor, refuse, verses, syncs } = open();
+          (which === "flor" ? flor : refuse).onclick();
+          bar.store.sioGameState = raw(["envido"], "p1", "p2");
+          calls[0].cb({ ok: true });
+          expect(verses).toEqual([]); expect(syncs).toEqual([]);
+        }
+      });
+
+      it("ACK depois de sair ou trocar de mesa (sala, navegação ou conta): sem narração, sem sincronização, sem erro", () => {
+        const changes: Array<[string, (b: { store: Record<string, any> }) => void]> = [
+          ["sala", b => { b.store.sioRoom = "SALA2"; }],
+          ["navegação", b => { b.store.onlineNavigationGen = 2; }],
+          ["conta", b => { b.store.currentSocketUserId = () => 8; }],
+        ];
+        for (const [, change] of changes) for (const ok of [true, false]) for (const which of ["flor", "refuse"] as const) {
+          const { bar, calls, toasts, flor, refuse, verses, syncs } = open();
+          (which === "flor" ? flor : refuse).onclick();
+          change(bar);
+          calls[0].cb(ok ? { ok: true } : { error: "mesa antiga" });
+          expect(verses).toEqual([]); expect(syncs).toEqual([]); expect(toasts).toEqual([]);
+          expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
+        }
+      });
+
+      it("erro depois de reconectar em outra mão: não mostra erro nem reabilita (mesma fase e mesmos pontos)", () => {
+        const { bar, calls, toasts, flor, refuse } = open();
+        flor.onclick();
+        bar.store.sioGameState = raw(["envido"], "p1", "p2"); // reconexão: mesma fase, mesmo Envido, mão seguinte
+        calls[0].cb({ error: "Flor unavailable" });
+        expect(toasts).toEqual([]); expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
+      });
+
+      it("negociação nova com a mesma fase e os mesmos pontos redesenha a barra: botões novos, callbacks antigos inertes", () => {
+        const { bar, calls, toasts, flor } = open();
+        const before = bar.actions.children.slice();
+        bar.render(raw(["envido"], "p1")); // mesma negociação: a barra é preservada (foco)
+        expect(bar.actions.children).toEqual(before);
+        flor.onclick();
+        const next = raw(["envido", "real_envido"], "p2"); // mesma fase envido_neg e mesmos pontos, outra negociação
+        bar.store.sioGameState = next;
+        bar.render(next);
+        expect(bar.actions.children).toHaveLength(2);
+        expect(bar.actions.children.every((btn, i) => btn !== before[i])).toBe(true);
+        const [newFlor, newRefuse] = bar.actions.children as unknown as Array<{ disabled: boolean }>;
+        expect(newFlor.disabled).toBe(false); expect(newRefuse.disabled).toBe(false);
+        calls[0].cb({ error: "Flor unavailable" }); // erro do clique antigo
+        expect(toasts).toEqual([]); expect(newFlor.disabled).toBe(false); expect(newRefuse.disabled).toBe(false);
+      });
     });
   });
 
