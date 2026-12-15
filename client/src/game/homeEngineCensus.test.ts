@@ -1137,7 +1137,11 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // cpuSaveSchedule, presa à partida e à decisão); recebe função, não texto. Somado ao que veio da main (68 e 48).
     // PR #69 (verso fixo da Flor): +2 ArrowFunction, os dois temporizadores do áudio do verso: o teto de 9 s (`() => { if (token === fxFlorToken) fxFlorCut(); }`, que
     // pausa o áudio e libera as vozes) e a espera de até 4 s por uma narração em curso. Recebem função, nunca texto, e não tocam no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 71, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 46 });
+    // PR #71 (rodada 2, tela do Pix): a primeira checagem em 5 s passou a usar a mesma função `checkOnce` da repetição de 30 s
+    // (`setTimeout(checkOnce, 5000)`, -1 ArrowFunction e +1 Identifier) e o fechamento do modal de Pix agora confere a rodada
+    // (`setTimeout(() => { if (run === _pixPollRun) closePixModal(); }, 2000)`, que continua sendo ArrowFunction; saiu uma ArrowFunction da
+    // checagem antiga em linha). Todos recebem função, nunca texto, e não tocam no jogo (TT_G).
+    expect(timerKinds).toEqual({ ArrowFunction: 69, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 47 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
@@ -1149,7 +1153,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo,gen=G._gen;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;fn();},ms);}");
     expect([...timerFunctions].sort()).toEqual([
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
-      "bird", "checkAchievements", "checkAdminAccess", "deal", "done", "ensureSocket", "loadAdminMonitoring",
+      "bird", "checkAchievements", "checkAdminAccess", "checkOnce", "deal", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
       "refreshHomeActiveRooms", "renderSideBtns", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
     ]); // PR #62: "saveGameState" saiu desta lista (a gravação agendada passa por cpuSaveSchedule, uma função com a trava da geração)

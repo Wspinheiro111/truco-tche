@@ -3,7 +3,7 @@
  * All tournament persistence lives here — keeps routers thin.
  */
 import { and, desc, eq, like } from "drizzle-orm";
-import { getDb } from "./db";
+import { getDb, redactRemovedPlayersInBracket } from "./db";
 import {
   users, tournaments, tournamentMatches,
   InsertTournament, InsertTournamentMatch,
@@ -134,7 +134,7 @@ export async function updateTournamentProgress(
     const bd = update.bracketData;
     const rest = { ...update, bracketData: undefined };
     await db.transaction(async (tx) => {
-      const [cur] = await tx.select({ bracketData: tournaments.bracketData }).from(tournaments)
+      const [cur] = await tx.select({ bracketData: tournaments.bracketData, userId: tournaments.userId }).from(tournaments)
         .where(eq(tournaments.id, tournamentId)).limit(1).for("update");
       let curData: BracketData | null = null;
       try { curData = JSON.parse(cur?.bracketData ?? ""); } catch { /* ignore */ }
@@ -143,7 +143,8 @@ export async function updateTournamentProgress(
       if (curData?.requestId) merged.requestId = curData.requestId;
       if (curData?.clientId) merged.clientId = curData.clientId;
       if (typeof curData?.clientSeq === "number") merged.clientSeq = curData.clientSeq;
-      await tx.update(tournaments).set({ ...progressSet(rest), bracketData: JSON.stringify(merged) })
+      const safeJson = await redactRemovedPlayersInBracket(tx, JSON.stringify(merged), { ownerUserId: cur?.userId }); // nome de conta removida (desativada ou apagada) não volta
+      await tx.update(tournaments).set({ ...progressSet(rest), bracketData: safeJson })
         .where(eq(tournaments.id, tournamentId));
     });
     return;

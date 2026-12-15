@@ -1,0 +1,303 @@
+
+ RUN  v2.1.9 /home/claude/head3
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado)
+[OAuth] Initialized with baseURL: 
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado)
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:2299) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P1-071-01 — referência externa nunca é fabricada > controle: pagamento com a referência certa é ligado e creditado uma vez
+[Database] Pool conectado com sucesso
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P1-071-02 — webhook antecipado e QR Code > o aviso chega ANTES da resposta da criação: o jogador recebe o QR Code
+[Webhook] Aviso do pagamento 900008 tratado sem efeito financeiro definitivo (pending); não será lembrado como processado.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > pagamento legítimo anterior à remoção continua conciliável
+[Pix] Conciliação da intenção 10 (linked-pending) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:374:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > pagamento legítimo anterior à remoção continua conciliável
+[Pix] Conciliação da intenção 12 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:374:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-06 — pagamentos identificados, aprovações e estornos perdidos > aprovado lá fora com valor diferente: não credita e fica anotado para o admin
+[Pix] Pagamento 900015 aprovado não confere com o registro local (valor 55 diferente de 10); Pilas não creditadas.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-06 — pagamentos identificados, aprovações e estornos perdidos > estorno cujo aviso não chegou: a conciliação debita uma vez; saldo negativo continua permitido
+[Pix] Estorno de 900016 deixou o usuário 20 com dívida de 80 pilas; compras com Pilas bloqueadas até quitar.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > aviso de pagamento ainda desconhecido, depois o mesmo aviso reenviado quando a intenção já está ligada
+[Webhook] Aviso do pagamento 900019 tratado sem efeito financeiro definitivo (unknown-payment); não será lembrado como processado.
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > aviso de pagamento ainda desconhecido, depois o mesmo aviso reenviado quando a intenção já está ligada
+[Webhook] Pilas credited for payment 900019
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > a assinatura não cobre o tipo: aviso de outro tipo não cala o aviso de pagamento com a mesma assinatura
+[Webhook] Pilas credited for payment 900020
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > controle: o mesmo aviso de pagamento já tratado não consulta o Mercado Pago de novo
+[Webhook] Pilas credited for payment 900021
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa envia EXATAMENTE o mesmo corpo, mesmo com pacote e e-mail alterados
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head3/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head3/server/mercadopago.ts:133:32)
+    at /home/claude/head3/server/pilasRouter.ts:164:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa acha o pagamento já criado e não pede outro
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head3/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head3/server/mercadopago.ts:133:32)
+    at /home/claude/head3/server/pilasRouter.ts:164:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > o vencimento enviado é o gravado (sem milissegundos) e não muda entre tentativas
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head3/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head3/server/mercadopago.ts:133:32)
+    at /home/claude/head3/server/pilasRouter.ts:164:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > antes da resposta o e-mail e a descrição estão congelados na intenção
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head3/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head3/server/mercadopago.ts:133:32)
+    at /home/claude/head3/server/pilasRouter.ts:164:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 123 (inconsistent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 128 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 129 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 130 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > creditado há 40 dias, estornado no MP sem aviso: a conciliação debita exatamente uma vez
+[Pix] Conciliação da intenção 160 (inconsistent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:902:21
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > creditado há 40 dias, estornado no MP sem aviso: a conciliação debita exatamente uma vez
+[Pix] Conciliação da intenção 161 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head3/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head3/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head3/server/pixReconcile.ts:47:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head3/server/pixReconcile.ts:103:26)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:902:21
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > falha da busca: não se sabe se há cobrança, então também não cria; a intenção e a chave ficam
+[Pix] Busca do pagamento da intenção falhou (nada foi ligado): Error: rede fora do ar
+    at Object.fake.searchOverride (/home/claude/head3/server/pilasRodada2.mysql.test.ts:1001:43)
+    at Payment.search (/home/claude/head3/server/pilasRodada2.mysql.test.ts:65:47)
+    at Module.searchPaymentsByExternalReference (/home/claude/head3/server/mercadopago.ts:217:31)
+    at Object.search (/home/claude/head3/server/pixReconcile.ts:46:56)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcileOrphan (/home/claude/head3/server/pixReconcile.ts:125:19)
+    at Module.recoverOrphanIntent (/home/claude/head3/server/pixReconcile.ts:180:12)
+    at /home/claude/head3/server/pilasRouter.ts:147:26
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > resultado distingue os cinco casos
+[Pix] Busca do pagamento da intenção falhou (nada foi ligado): Error: x
+    at Object.search (/home/claude/head3/server/pilasRodada2.mysql.test.ts:1018:82)
+    at reconcileOrphan (/home/claude/head3/server/pixReconcile.ts:125:30)
+    at Module.recoverOrphanIntent (/home/claude/head3/server/pixReconcile.ts:180:18)
+    at /home/claude/head3/server/pilasRodada2.mysql.test.ts:1018:26
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+ ❯ server/pilasRodada2.mysql.test.ts (55 tests | 4 failed) 13694ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > a remoção acontece ENQUANTO o pedido espera a trava da conta: o pedido é recusado 416ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa envia EXATAMENTE o mesmo corpo, mesmo com pacote e e-mail alterados 3088ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa acha o pagamento já criado e não pede outro 3077ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > o vencimento enviado é o gravado (sem milissegundos) e não muda entre tentativas 3065ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > aprovação concorrente com a adoção do openSlot: o pago não ocupa a vaga 419ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > atualização concorrente da chave do campeonato não é sobrescrita pela pseudonimização 531ms
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > creditado há 40 dias, estornado no MP sem aviso: a conciliação debita exatamente uma vez 19ms
+     → expected 0 to be greater than or equal to 1
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > a reconferência histórica é espaçada e em lote: não consulta de novo antes do prazo 15ms
+     → Cannot read properties of null (reading 'getTime')
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-01 — o campeonato não reintroduz o nome de conta removida > JSON carregado antes da exclusão e gravado depois: o nome removido não reaparece (tournaments) 43ms
+     → expected { round: +0, matchIndex: +0, …(4) } to match object { p1UserId: 63, …(2) }
+(3 matching properties omitted from actual)
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-01 — o campeonato não reintroduz o nome de conta removida > redactRemovedPlayersInBracket só mexe em contas removidas 31ms
+     → db.redactRemovedPlayersInBracket is not a function
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 4 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > creditado há 40 dias, estornado no MP sem aviso: a conciliação debita exatamente uma vez
+AssertionError: expected 0 to be greater than or equal to 1
+ ❯ server/pilasRodada2.mysql.test.ts:903:30
+    901|       const id = await seedLinked(uid, p.id, 40 * DAYS, "approved", 1);
+    902|       const first = await reconcileAll();
+    903|       expect(first.refunded).toBeGreaterThanOrEqual(1);
+       |                              ^
+    904|       expect(await balanceOf(uid)).toBe(0);
+    905|       expect((await one("SELECT status FROM pixPayments WHERE id = ?",…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/4]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-02 — conciliação histórica: estorno sem webhook depois dos 30 dias > a reconferência histórica é espaçada e em lote: não consulta de novo antes do prazo
+TypeError: Cannot read properties of null (reading 'getTime')
+ ❯ server/pilasRodada2.mysql.test.ts:918:19
+    916|       await reconcileAll();
+    917|       const next = (await one("SELECT nextReconcileAt FROM pixPayments…
+    918|       expect(next.getTime() - Date.now()).toBeGreaterThan(6 * 24 * 360…
+       |                   ^
+    919|       expect(await db.listPixReconcileBatch("credited-historic", { old…
+    920|       // controle: com o MP já estornado depois do prazo, a próxima ro…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/4]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-01 — o campeonato não reintroduz o nome de conta removida > JSON carregado antes da exclusão e gravado depois: o nome removido não reaparece (tournaments)
+AssertionError: expected { round: +0, matchIndex: +0, …(4) } to match object { p1UserId: 63, …(2) }
+(3 matching properties omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "p1Name": "Conta removida",
++   "p1Name": "Jogador bkt1",
+    "p1UserId": 63,
+    "p2Name": "Jogador outro",
+  }
+
+ ❯ server/pilasRodada2.mysql.test.ts:951:34
+    949|       const after = JSON.parse((await one("SELECT bracketData FROM tou…
+    950|       expect(after.currentRound).toBe(1); // a atualização legítima fo…
+    951|       expect(after.rounds[0][0]).toMatchObject({ p1UserId: uid, p1Name…
+       |                                  ^
+    952|       expect(JSON.stringify(after)).not.toContain("Jogador bkt1");
+    953|       await conn.query("DELETE FROM tournaments WHERE id = ?", [tid]);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/4]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R3-01 — o campeonato não reintroduz o nome de conta removida > redactRemovedPlayersInBracket só mexe em contas removidas
+TypeError: db.redactRemovedPlayersInBracket is not a function
+ ❯ server/pilasRodada2.mysql.test.ts:962:54
+    960|       const json = JSON.stringify({ rounds: [[{ p1UserId: live, p1Name…
+    961|       const dbConn = await (await import("./db")).getDb();
+    962|       const out = await dbConn!.transaction(tx => db.redactRemovedPlay…
+       |                                                      ^
+    963|       expect(JSON.parse(out).rounds[0][0]).toMatchObject({ p1Name: "Vi…
+    964|       expect(await db.redactRemovedPlayersInBracket(dbConn as any, JSO…
+ ❯ MySql2Session.transaction ../repo/node_modules/.pnpm/drizzle-orm@0.44.6_mysql2@3.15.1/node_modules/src/mysql2/session.ts:311:25
+ ❯ server/pilasRodada2.mysql.test.ts:962:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/4]⎯
+
+ Test Files  1 failed (1)
+      Tests  4 failed | 51 passed (55)
+   Start at  11:34:43
+   Duration  14.05s (transform 674ms, setup 0ms, collect 165ms, tests 13.69s, environment 0ms, prepare 41ms)
+

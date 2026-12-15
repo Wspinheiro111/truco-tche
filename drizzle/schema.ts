@@ -775,8 +775,22 @@ export const pixPayments = mysqlTable("pixPayments", {
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   /** Package being purchased */
   packageId: int("packageId").notNull().references(() => pilasPackages.id, { onDelete: "restrict" }),
-  /** Mercado Pago payment ID */
-  mpPaymentId: varchar("mpPaymentId", { length: 64 }).notNull().unique(),
+  /**
+   * Mercado Pago payment ID. Nulo enquanto a intenção de compra foi registrada mas o
+   * pagamento externo ainda não foi confirmado (ou a resposta do Mercado Pago se perdeu).
+   */
+  mpPaymentId: varchar("mpPaymentId", { length: 64 }).unique(),
+  /**
+   * Chave estável da intenção de compra: vai ao Mercado Pago como chave de idempotência
+   * e como `external_reference`, o que permite achar o pagamento depois (conciliação).
+   * Nula nos registros anteriores à auditoria 360°.
+   */
+  intentKey: varchar("intentKey", { length: 64 }).unique(),
+  /**
+   * `usuário:pacote` enquanto o Pix está em aberto; nulo quando aprovado, recusado,
+   * cancelado, estornado ou vencido. O índice único garante um Pix aberto por jogador e pacote.
+   */
+  openSlot: varchar("openSlot", { length: 40 }).unique(),
   /** Payment status: pending, approved, rejected, cancelled, refunded */
   status: mysqlEnum("status", ["pending", "approved", "rejected", "cancelled", "refunded"]).notNull().default("pending"),
   /** Amount in BRL cents */
@@ -793,12 +807,27 @@ export const pixPayments = mysqlTable("pixPayments", {
   ticketUrl: text("ticketUrl"),
   /** Expiration date of the Pix */
   expiresAt: timestamp("expiresAt"),
+  /**
+   * Corpo da solicitação ao Mercado Pago, congelado na intenção para que toda nova tentativa
+   * com a mesma chave de idempotência envie exatamente o mesmo pedido. A descrição vem do
+   * pacote no momento da compra; o e-mail do pagador é dado pessoal e é apagado assim que o
+   * pagamento externo fica ligado à intenção (ou quando a conta é desativada).
+   */
+  requestDescription: varchar("requestDescription", { length: 255 }),
+  payerEmail: varchar("payerEmail", { length: 320 }),
+  /** Fila da conciliação: próxima conferência com o Mercado Pago e tentativas já feitas. */
+  nextReconcileAt: timestamp("nextReconcileAt"),
+  reconcileAttempts: int("reconcileAttempts").default(0).notNull(),
+  /** Divergência que a conciliação não resolve sozinha (vários pagamentos, valor, referência). */
+  needsReview: boolean("needsReview").default(false).notNull(),
+  reviewNote: varchar("reviewNote", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
   userIdx: index("pxp_user_idx").on(table.userId),
   mpIdx: index("pxp_mp_idx").on(table.mpPaymentId),
   statusIdx: index("pxp_status_idx").on(table.status),
+  reconcileIdx: index("pxp_reconcile_idx").on(table.status, table.nextReconcileAt),
 }));
 
 export type PixPayment = typeof pixPayments.$inferSelect;
