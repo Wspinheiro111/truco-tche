@@ -1830,6 +1830,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const eventId = `team_action:${data.type}${data.action ? ":" + data.action : ""}`;
         if (!await persistTeamRoomState(room, eventId)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         emitTeamGameState(io, room);
+        // P2-072-01: a fala do canto (Quero, Não quero...) sai ANTES do anúncio do resultado, na mesma ordem do 1×1
+        // (persistAndEmitGameState): o cliente toca a fala e só então narra "Você ganhou o Envido".
+        const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state.trucoLevel);
+        if (cue) io.to(room.code).emit("negotiation_voice", cue);
         announce();
         if (data.type === "call_truco" || data.type === "raise_truco") {
           emitTeamToPlayer(io, room, room.state.turn, "truco_called", {
@@ -1837,8 +1841,6 @@ export function initSocketServer(httpServer: HttpServer): Server {
             callerName: room.participants.get(player)?.userName,
           });
         }
-        const cue = voiceCue(room.code, room.snapshotVersion ?? 0, eventId, room.state.trucoLevel);
-        if (cue) io.to(room.code).emit("negotiation_voice", cue);
         if (result?.gameWinner) finishTeamGame(room, result.gameWinner);
         else if (result?.handWinner) scheduleNextTeamHand(room, `next_hand:${data.type}`, nextHandDelayMs);
         // A flor que vale 3 na hora (cantada, ou no lugar do envido) pode fechar a partida.

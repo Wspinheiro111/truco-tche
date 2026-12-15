@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, statSync } from "node:fs";
+import { resolve as resolvePath } from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import { onlineVoiceText } from "../../../server/onlineVoice";
@@ -6,7 +8,12 @@ import { onlineVoiceText } from "../../../server/onlineVoice";
 // Falas gravadas dos cantos (pedido do Will, 15/12): "Truco", "Quero e retruco", "Quero e vale quatro", "Quero",
 // "Não quero", "Envido", "Real Envido" e "Falta Envido", em voz grossa e gauchesca, quando o jogador, a máquina ou
 // alguém da mesa online canta ou responde. Tudo atrás do interruptor "Efeitos sonoros" (CFG.sfx).
-const runtime = readFileSync(new URL("../../public/game-runtime.js", import.meta.url), "utf8");
+// MOTOR_RUNTIME aponta outro arquivo do runtime (por exemplo, o do commit anterior à correção) para mostrar que o teste
+// falha antes e passa depois. Sem ela, vale o runtime do repositório.
+const runtime = readFileSync(
+  process.env.MOTOR_RUNTIME ? resolvePath(process.env.MOTOR_RUNTIME) : new URL("../../public/game-runtime.js", import.meta.url),
+  "utf8",
+);
 
 function slice(from: string, to: string, source = runtime) {
   const a = source.indexOf(from);
@@ -17,7 +24,7 @@ function slice(from: string, to: string, source = runtime) {
 }
 
 const FX_SOURCE = slice("// Verso fixo da Flor", "// AI speed multiplier");
-const ONLINE_SOURCE = slice("function speakOnlineNegotiation(", "function openOnlineEnvidoPicker(");
+const ONLINE_SOURCE = slice("function playOnlineVoice(", "function openOnlineEnvidoPicker(");
 
 const FILES: Record<string, string> = {
   truco: "/audio/voz-truco.mp3", quero_retruco: "/audio/voz-quero-retruco.mp3", quero_vale4: "/audio/voz-quero-vale-quatro.mp3",
@@ -327,11 +334,12 @@ describe("falas gravadas dos cantos: destravamento no iPhone (gesto do jogador)"
 
 describe("falas gravadas dos cantos: mesa online (aviso de voz do servidor)", () => {
   function online(cfg: Record<string, unknown>, voiceOn: boolean, room = "ATIVA1") {
-    const played: string[] = [];
     const w = world(cfg);
     vm.runInContext(`let onlineVoiceEnabled=${voiceOn},sioGameActive=true,sioRoom=${JSON.stringify(room)};const onlineVoiceVersions=new Map();`, w.ctx as vm.Context);
-    (w.ctx as any).playOnlineVoice = (t: string) => { played.push(t); };
+    // P3-072-01: a implementação REAL de playOnlineVoice (com as proteções do verso da Flor e da fala gravada), não um
+    // espião. O que o navegador falou é o que chegou em speechSynthesis.speak().
     vm.runInContext(ONLINE_SOURCE, w.ctx as vm.Context);
+    const played = w.log.spoken;
     let v = 0;
     const cue = (text: string, code = room, version = ++v) => w.run(`speakOnlineNegotiation(${JSON.stringify({ id: `${code}:${version}`, roomCode: code, version, text })})`);
     return { w, played, cue };
@@ -366,6 +374,7 @@ describe("falas gravadas dos cantos: mesa online (aviso de voz do servidor)", ()
   it("voz do navegador ativada: o que não tem fala gravada segue nela; o que tem não é dito duas vezes", () => {
     const o = online({ sfx: true }, true);
     o.cue("Quero");
+    o.w.finish(o.w.voice()); // a fala acabou: a voz do navegador pode falar o canto seguinte
     o.cue("Retruco");
     expect(o.w.log.audible).toEqual([FILES.quero]);
     expect(o.played).toEqual(["Retruco"]);
@@ -402,12 +411,27 @@ describe("falas gravadas dos cantos: mesa online (aviso de voz do servidor)", ()
     expect(o.played).toEqual([]);
   });
 
-  it("fala recusada por causa do verso da Flor: com a voz do navegador ativada, o canto ainda é dito por ela", () => {
+  it("verso da Flor tocando: nem a fala gravada nem a voz do navegador (real) falam o canto por cima dele", () => {
     const o = online({ sfx: true }, true);
     o.w.run("fxMyFlorVerse()");
     o.cue("Quero");
     expect(o.w.log.audible).toEqual(["/audio/flor-verso.mp3"]);
-    expect(o.played).toEqual(["Quero"]);
+    expect(o.played).toEqual([]);
+    // Terminado o verso, o canto seguinte volta a ser dito.
+    o.w.finish(o.w.flor());
+    o.cue("Não quero");
+    expect(o.w.log.audible.at(-1)).toBe(FILES.nao_quero);
+  });
+
+  it("fala gravada tocando: a voz do navegador (real) de um canto sem gravação espera, não fala por cima", () => {
+    const o = online({ sfx: true }, true);
+    o.cue("Quero");
+    expect(o.w.log.audible).toEqual([FILES.quero]);
+    o.cue("Retruco"); // sem fala gravada: iria para a voz do navegador, mas a fala em curso tem a vez
+    expect(o.played).toEqual([]);
+    o.w.finish(o.w.voice());
+    o.cue("Vale Quatro");
+    expect(o.played).toEqual(["Vale Quatro"]);
   });
 });
 
@@ -463,8 +487,267 @@ describe("falas gravadas dos cantos: onde cada uma é chamada contra a máquina"
   });
 });
 
+describe("falas gravadas dos cantos: a Flor interrompe a fala sem perder a narração (P2-072-02)", () => {
+  it("fala + resultado do Envido esperando + Flor começa: a fala é cortada e o resultado é narrado depois do verso", () => {
+    const w = world({ sfx: true });
+    w.run("fxCallVoice('quero');fxEnvidoResult(true)");
+    expect(w.log.spoken).toEqual([]);
+    w.run("fxMyFlorVerse()");
+    expect(w.voice().paused).toBe(true);
+    expect(w.run("fxVoiceIsPlaying()")).toBe(false);
+    expect(w.log.spoken).toEqual([]); // o verso toca; a narração espera
+    w.finish(w.flor());
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+  });
+
+  it("o verso termina pelo teto de 9 s: a narração que esperou ainda é dita", () => {
+    const w = world({ sfx: true });
+    w.run("fxCallVoice('nao_quero');fxEnvidoResult(false)");
+    w.run("fxMyFlorVerse()");
+    w.advance(9000);
+    expect(w.log.spoken).toEqual(["Você perdeu o Envido."]);
+  });
+
+  it("a data original da narração vale: passado o prazo de validade (12 s), ela não é mais dita", () => {
+    const w = world({ sfx: true });
+    w.run("fxCallVoice('quero');fxEnvidoResult(true)");
+    w.advance(4000);
+    w.run("fxMyFlorVerse()"); // a fala ainda tocava; o verso corta e fica com a narração (4 s de idade)
+    w.advance(9000);          // o verso chega ao teto: a narração tem 13 s
+    expect(w.log.spoken).toEqual([]);
+  });
+
+  it("a narração mais nova, dita durante o verso, vale no lugar da que veio da fala (fica só a última)", () => {
+    const w = world({ sfx: true });
+    w.run("fxCallVoice('quero');fxEnvidoResult(true)");
+    w.run("fxMyFlorVerse()");
+    w.run("fxEnvidoResult(false)");
+    w.finish(w.flor());
+    expect(w.log.spoken).toEqual(["Você perdeu o Envido."]);
+  });
+
+  it("cancelamento definitivo continua descartando: desligar os efeitos ou sair da mesa não deixa narração para depois", () => {
+    const w = world({ sfx: true }, { fxDealCancel: () => {} });
+    w.run("fxCallVoice('quero');fxEnvidoResult(true);fxMyFlorVerse()");
+    w.run("CFG.sfx=false;fxEffectsOff()");
+    w.advance(10_000);
+    expect(w.log.spoken).toEqual([]);
+  });
+});
+
+describe("falas gravadas dos cantos: ciclo de vida da partida (P2-072-03)", () => {
+  const SHOW = slice("function show(id){", "function openAISelection(");
+  const RELEASE = slice("function releaseOnlineTable() {", "function confirmLeaveOnlineMatch(");
+  const ENTERED = slice("function noteOnlineTableEntered() {", "// Aposenta a conexão da mesa deixada");
+
+  /** O mundo das falas com as funções reais de show, releaseOnlineTable e noteOnlineTableEntered, e o resto mudo. */
+  function lifecycle() {
+    const w = world({ sfx: true }, { fxDealCancel: () => {} });
+    const el = { style: { removeProperty() {} }, classList: { add() {}, remove() {} }, remove() {} };
+    Object.assign((w.ctx as any).document, { getElementById: () => el, querySelectorAll: () => [] });
+    vm.runInContext(`
+      let sioGameActive = true, sioRoom = 'ATIVA1', sioSpectating = null, awaitingLeftResult = null, awaitingLeftTimer = null;
+      const TT_P = { name: 'Will' }, sessionStorage = { removeItem() {} }, console = { warn() {}, error() {}, log() {} };
+      function cpuSaveLeft() {} function renderHome() {} function renderProfile() {} function trackOnlineNavigation() {}
+      function onlineHandClear() {} function forgetExpectedOnlineTable() {} function stopOnlineStateSync() {}
+      function closeOnlineModal() {} function forgetOnlineShowdown() {} function cancelPendingSpectate() {}
+      function dropRetiredSocket() {}
+    `, w.ctx as vm.Context);
+    vm.runInContext(`${SHOW}\n${RELEASE}\n${ENTERED}`, w.ctx as vm.Context);
+    // Uma fala em curso e uma narração esperando por ela.
+    const start = () => { w.run("fxCallVoice('quero');fxEnvidoResult(true)"); expect(w.run("fxVoiceIsPlaying()")).toBe(true); };
+    return { w, start };
+  }
+  const silent = (w: ReturnType<typeof world>) => {
+    expect(w.run("fxVoiceIsPlaying()")).toBe(false);
+    expect(w.voice().paused).toBe(true);
+    expect(w.pendingTimers()).toBe(0);
+    w.advance(20_000);
+    expect(w.log.spoken).toEqual([]);
+  };
+
+  it.each(["home", "online-lobby", "ai-selection", "profile-scr"])("sair da mesa para a tela %s corta a fala e descarta a narração, sem temporizador sobrando", screen => {
+    const { w, start } = lifecycle();
+    start();
+    w.run(`show(${JSON.stringify(screen)})`);
+    silent(w);
+  });
+
+  it.each(["game", "online-game"])("ficar na tela da partida (%s), como na tela de resultado, NÃO corta a última fala legítima", screen => {
+    const { w, start } = lifecycle();
+    start();
+    w.run(`show(${JSON.stringify(screen)})`);
+    expect(w.run("fxVoiceIsPlaying()")).toBe(true);
+    expect(w.voice().paused).toBe(false);
+    w.finish(w.voice());
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!"]);
+  });
+
+  it("liberar a mesa online (releaseOnlineTable) corta a fala e a narração da mesa que saiu", () => {
+    const { w, start } = lifecycle();
+    start();
+    w.run("releaseOnlineTable()");
+    silent(w);
+  });
+
+  it("entrar numa mesa (nova ou outra: noteOnlineTableEntered) não deixa nada da anterior falar nela", () => {
+    const { w, start } = lifecycle();
+    start();
+    w.run("noteOnlineTableEntered()");
+    silent(w);
+  });
+
+  it("um aviso de voz que chega tarde, depois da saída da mesa, não toca nada", () => {
+    const { w, start } = lifecycle();
+    start();
+    w.run("releaseOnlineTable()");
+    vm.runInContext(ONLINE_SOURCE, w.ctx as vm.Context);
+    vm.runInContext("const onlineVoiceVersions=new Map(); let onlineVoiceEnabled=true;", w.ctx as vm.Context);
+    w.run("speakOnlineNegotiation({id:'ATIVA1:5',roomCode:'ATIVA1',version:5,text:'Quero'})");
+    expect(w.log.audible).toEqual([FILES.quero]); // só a fala de antes da saída; nenhuma nova
+    expect(w.log.spoken).toEqual([]);
+  });
+
+  it("uma partida nova contra a máquina (startGame) começa parando a fala da anterior, antes de o estado ser trocado", () => {
+    const start = slice("function startGame(ch){", "TT_G={");
+    expect(start).toContain("fxVoiceStop()");
+  });
+});
+
+describe("falas gravadas dos cantos: destravamento no iPhone, promessas pendentes e tardias (P3-072-02)", () => {
+  it("destravamento que nunca responde: passados 3 s volta a 'não feito', solta o elemento e o próximo toque tenta de novo", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.touch();
+    expect(w.run("fxVoiceUnlockState")).toBe("pending");
+    w.touch(); // com um destravamento pendente, outro toque não dispara mais um play()
+    expect(w.log.mutedPlays).toBe(1);
+    w.advance(2999);
+    expect(w.run("fxVoiceUnlockState")).toBe("pending");
+    w.advance(1);
+    expect(w.run("fxVoiceUnlockState")).toBe("none");
+    expect(w.voice().muted).toBe(false);
+    expect(w.voice().paused).toBe(true);
+    w.touch();
+    expect(w.log.mutedPlays).toBe(2);
+    expect(w.winListeners.pointerup.length).toBe(1); // os ouvintes ficam até um destravamento de verdade
+  });
+
+  it("sucesso tardio (depois do prazo) não marca como destravado nem mexe no destravamento seguinte", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.touch();
+    w.advance(3000);
+    w.touch();
+    expect(w.pending.length).toBe(2);
+    w.pending[0].res(); // a resposta velha chega com um destravamento novo pendente
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("pending");
+    expect(w.winListeners.pointerup.length).toBe(1);
+    w.pending[1].res();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("done");
+    expect(w.winListeners.pointerup).toEqual([]);
+  });
+
+  it("rejeição tardia não derruba o destravamento seguinte nem o devolve a 'não feito'", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.touch();
+    w.advance(3000);
+    w.touch();
+    w.pending[0].rej();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("pending");
+    w.pending[1].res();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("done");
+  });
+
+  it("cancelamento (fxVoiceStop, saída da mesa, efeitos desligados) invalida o destravamento pendente: a resposta tardia não vale", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.touch();
+    w.run("fxVoiceStop()");
+    expect(w.run("fxVoiceUnlockState")).toBe("none");
+    w.pending[0].res();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("none");
+    expect(w.winListeners.pointerup.length).toBe(1);
+  });
+
+  it("teto de 5 s: o play() que responde depois do teto não marca destravamento nem mexe na fala seguinte", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.run("fxCallVoice('truco')");
+    w.advance(5000); // o teto corta a fala e invalida o play() que ainda não respondeu
+    expect(w.run("fxVoiceIsPlaying()")).toBe(false);
+    w.run("fxCallVoice('quero')"); // fala nova, com o play() dela também pendente
+    expect(w.run("fxVoiceIsPlaying()")).toBe(true);
+    w.pending[0].res();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("none");   // a confirmação velha não destravou nada
+    expect(w.run("fxVoiceIsPlaying()")).toBe(true);     // e não mexeu na fala nova
+    w.pending[1].res();
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("done");   // só a confirmação da fala nova vale
+  });
+
+  it("teto de 5 s sem fala nova: o play() que só responde depois do teto não marca o áudio como destravado", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.run("fxCallVoice('truco')");
+    w.advance(5000);
+    expect(w.run("fxVoiceIsPlaying()")).toBe(false);
+    w.pending[0].res(); // confirmação tardia de uma fala que já foi cortada pelo teto
+    await w.flush();
+    expect(w.run("fxVoiceUnlockState")).toBe("none");
+    expect(w.winListeners.pointerup.length).toBe(1); // o destravamento por toque continua valendo
+  });
+
+  it("teto de 5 s: a rejeição tardia do play() velho não encerra a fala nova", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.run("fxCallVoice('truco')");
+    w.advance(5000);
+    w.run("fxCallVoice('quero')");
+    w.pending[0].rej();
+    await w.flush();
+    expect(w.run("fxVoiceIsPlaying()")).toBe(true);
+    expect(w.voice().paused).toBe(false);
+  });
+
+  it("uma fala de verdade que começa durante o destravamento pendente: a resposta velha do mudo não pausa a fala", async () => {
+    const w = world({ sfx: true });
+    w.mode.play = "pending";
+    w.touch();
+    w.run("fxCallVoice('quero')");
+    const pauses = w.log.pauses;
+    w.pending[0].res(); // a resposta do play() mudo, já invalidada
+    await w.flush();
+    expect(w.log.pauses).toBe(pauses);
+    expect(w.run("fxVoiceIsPlaying()")).toBe(true);
+    expect(w.voice().muted).toBe(false);
+  });
+});
+
+// P3-072-03: os oito mp3 de verdade (decodificados), com a duração e o volume. O teste usa ffprobe/ffmpeg quando existem
+// (ambiente de desenvolvimento e CI com ffmpeg); sem eles, só a conferência de estrutura abaixo roda.
+const hasFfmpeg = spawnSync("ffmpeg", ["-version"]).status === 0 && spawnSync("ffprobe", ["-version"]).status === 0;
+// Duração do arquivo e fim da fala (medidos com ffprobe e silencedetect): a fala termina antes do fim do arquivo.
+const SPEECH: Record<string, { duration: [number, number]; speechEnd: [number, number] }> = {
+  truco: { duration: [0.8, 1.1], speechEnd: [0.45, 0.8] },
+  quero_retruco: { duration: [1.7, 2.1], speechEnd: [1.3, 1.8] },
+  quero_vale4: { duration: [1.7, 2.1], speechEnd: [1.4, 1.9] },
+  quero: { duration: [0.6, 0.9], speechEnd: [0.4, 0.75] },
+  nao_quero: { duration: [0.85, 1.15], speechEnd: [0.65, 1.0] },
+  envido: { duration: [1.0, 1.3], speechEnd: [0.65, 1.05] },
+  real_envido: { duration: [1.5, 1.8], speechEnd: [1.1, 1.6] },
+  falta_envido: { duration: [1.35, 1.65], speechEnd: [1.0, 1.45] },
+};
+
 describe("falas gravadas dos cantos: os arquivos", () => {
-  it("os oito mp3 existem em client/public/audio, são mp3 de verdade e leves (até 60 KB cada)", () => {
+  it("os oito mp3 existem em client/public/audio, são mp3 e leves (até 60 KB cada)", () => {
     for (const [key, file] of Object.entries(FILES)) {
       const url = new URL(`../../public${file}`, import.meta.url);
       expect(existsSync(url), `${key}: ${file}`).toBe(true);
@@ -476,5 +759,30 @@ describe("falas gravadas dos cantos: os arquivos", () => {
       const frame = head[0] === 0xff && (head[1] & 0xe0) === 0xe0;
       expect(id3 || frame, `${file} começa como mp3`).toBe(true);
     }
+  });
+
+  it.skipIf(!hasFfmpeg).each(Object.entries(FILES))("%s (%s): decodifica por inteiro, sem erro, com a duração esperada e com fala (não é silêncio)", (key, file) => {
+    const path = resolvePath(process.cwd(), `client/public${file}`);
+    const decode = spawnSync("ffmpeg", ["-v", "error", "-xerror", "-i", path, "-f", "null", "-"], { encoding: "utf8" });
+    expect(decode.status, `${file}: ffmpeg\n${decode.stderr}`).toBe(0);
+    expect(decode.stderr.trim(), `${file}: nenhum erro de decodificação`).toBe("");
+    const probe = spawnSync("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name,channels:format=duration", "-of", "json", path], { encoding: "utf8" });
+    const info = JSON.parse(probe.stdout);
+    expect(info.streams[0].codec_name, file).toBe("mp3");
+    const duration = Number(info.format.duration);
+    expect(duration, `${file}: duração ${duration}`).toBeGreaterThanOrEqual(SPEECH[key].duration[0]);
+    expect(duration, `${file}: duração ${duration}`).toBeLessThanOrEqual(SPEECH[key].duration[1]);
+    // Fala presente: volume médio audível e o fim da fala (começo do silêncio final) dentro do esperado.
+    const volume = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-af", "volumedetect", "-f", "null", "-"], { encoding: "utf8" });
+    const mean = Number(/mean_volume: (-?[\d.]+) dB/.exec(volume.stderr)?.[1]);
+    expect(mean, `${file}: volume médio ${mean} dB`).toBeGreaterThan(-45);
+    const silence = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", path, "-af", "silencedetect=noise=-40dB:d=0.1", "-f", "null", "-"], { encoding: "utf8" });
+    const starts = [...silence.stderr.matchAll(/silence_start: ([\d.]+)/g)].map(match => Number(match[1]));
+    const end = starts.length ? starts[starts.length - 1] : duration;
+    expect(end, `${file}: fim da fala em ${end}`).toBeGreaterThanOrEqual(SPEECH[key].speechEnd[0]);
+    expect(end, `${file}: fim da fala em ${end}`).toBeLessThanOrEqual(SPEECH[key].speechEnd[1]);
+    // Sem silêncio inicial longo (a fala começa logo): nenhum trecho mudo começando antes de 0,05 s.
+    const first = [...silence.stderr.matchAll(/silence_start: ([\d.-]+)/g)].map(match => Number(match[1]))[0];
+    if (first !== undefined && first < duration - 0.5) expect(first, `${file}: silêncio no começo`).toBeGreaterThan(0.05);
   });
 });

@@ -1022,6 +1022,7 @@ function startGame(ch){
     return;
   }
   window._pendingGameChar = null;
+  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: nada da partida anterior fala na nova
   _gameStart=Date.now();
   stopTimer();
   // P3-062-R3-02: a partida anterior deixa de existir aqui; a trava dela é solta (a gravação, se houver, fica).
@@ -1598,6 +1599,8 @@ function show(id){
   if(id!=='game')cpuSaveLeft();
   // Saiu da mesa (partida avulsa ou online): o verso da Flor que ainda tocava para junto.
   if(id!=='game'&&id!=='online-game'&&typeof fxFlorAudioStop==='function')fxFlorAudioStop();
+  // P2-072-03: a fala gravada de um canto (e a narração que esperava por ela) também para junto.
+  if(id!=='game'&&id!=='online-game'&&typeof fxVoiceStop==='function')fxVoiceStop();
   if(id==='home')renderHome();
   if(id==='profile-scr')renderProfile();
   if(id==='online-lobby'){const _onm=document.getElementById('online-nm');if(_onm)_onm.value=TT_P.name;}
@@ -2953,7 +2956,11 @@ function fxFlorStart(a){
   fxFlorUnlockGen++;
   if(fxFlorUnlockState==='pending')fxFlorUnlockState='none';
   try{a.muted=false;a.currentTime=0;}catch(e){}
-  fxVoiceStop(); // a fala gravada de um canto em curso é cortada: o verso entra limpo
+  // P2-072-02: a fala gravada de um canto em curso é cortada (o verso tem prioridade), mas a narração do resultado que
+  // esperava por ela NÃO se perde: passa para a espera do verso, com a data original, e fala depois dele (se ainda valer).
+  const carried=fxVoicePendingNarration;
+  fxVoiceStop();
+  if(carried&&!fxFlorPendingNarration)fxFlorPendingNarration=carried;
   fxFlorPlaying=true;
   fxFlorTimer=setTimeout(()=>{if(token===fxFlorToken)fxFlorCut();},FX_FLOR_AUDIO_MAX_MS);
   // Voz de personagem falando agora é cortada: o verso entra limpo (a narração dos efeitos nunca é cortada).
@@ -3156,9 +3163,10 @@ const FX_VOICE_BY_ENVIDO={envido:'envido',envido2:'envido',real_envido:'real_env
 // Toque (dedo ou caneta: pointerup) e botão do mouse (mousedown): eventos que o navegador aceita como gesto do jogador.
 // Ouvidos na janela (fase de captura), separados dos ouvintes do verso da Flor, que ficam no documento.
 const FX_VOICE_UNLOCK_EVENTS=['pointerup','mousedown'];
+const FX_VOICE_UNLOCK_MAX_MS=3000; // destravamento sem resposta nesse prazo é dado como recusado (o próximo toque tenta de novo)
 const FX_VOICE_MAX_MS=5000; // teto: passou disso a fala é cortada e a narração que esperava é liberada
 let fxVoiceAudio=null,fxVoiceToken=0,fxVoicePlaying=false,fxVoiceTimer=null,fxVoicePendingNarration=null,
-  fxVoiceUnlockState='none',fxVoiceUnlockHandler=null;
+  fxVoiceUnlockState='none',fxVoiceUnlockHandler=null,fxVoiceUnlockGen=0;
 function fxVoiceEl(){
   if(fxVoiceAudio)return fxVoiceAudio;
   const AudioCtor=typeof window!=='undefined'?window.Audio:null;
@@ -3183,7 +3191,7 @@ function fxVoiceStop(){
   fxVoiceToken++;
   if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
   fxVoicePendingNarration=null;
-  if(fxVoiceUnlockState==='pending')fxVoiceUnlockState='none';
+  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;}
   try{if(fxVoiceAudio&&!fxVoiceAudio.paused)fxVoiceAudio.pause();}catch(e){}
   try{if(fxVoiceAudio)fxVoiceAudio.muted=false;}catch(e){}
   fxVoicePlaying=false;
@@ -3199,11 +3207,11 @@ function fxCallVoice(key){
   if(!a)return false;
   const token=++fxVoiceToken;
   if(fxVoiceTimer){clearTimeout(fxVoiceTimer);fxVoiceTimer=null;}
-  if(fxVoiceUnlockState==='pending')fxVoiceUnlockState='none'; // a fala de verdade confirma o destravamento por ele
+  if(fxVoiceUnlockState==='pending'){fxVoiceUnlockState='none';fxVoiceUnlockGen++;} // a fala de verdade confirma o destravamento por ele
   try{if(!a.paused)a.pause();}catch(e){}
   try{a.src=src;a.muted=false;a.currentTime=0;}catch(e){}
   fxVoicePlaying=true;
-  fxVoiceTimer=setTimeout(()=>{if(token===fxVoiceToken){try{if(!a.paused)a.pause();}catch(e){}fxVoiceEnd();}},FX_VOICE_MAX_MS);
+  fxVoiceTimer=setTimeout(()=>{if(token===fxVoiceToken){fxVoiceToken++;try{if(!a.paused)a.pause();}catch(e){}fxVoiceEnd();}},FX_VOICE_MAX_MS); // o teto invalida o play() que ainda não respondeu
   // Frase de personagem falando agora é cortada, como no verso da Flor (a narração dos efeitos nunca é cortada).
   try{if(window.speechSynthesis&&!fxNarrating())window.speechSynthesis.cancel();}catch(e){}
   let p;
@@ -3231,17 +3239,24 @@ function fxVoiceUnlock(){
   const a=fxVoiceEl();
   if(!a)return;
   fxVoiceUnlockState='pending';
-  const mine=fxVoiceToken;
+  const mine=fxVoiceToken,gen=++fxVoiceUnlockGen;
   const settle=ok=>{
-    if(mine!==fxVoiceToken||fxVoicePlaying||fxVoiceUnlockState!=='pending')return;
+    if(gen!==fxVoiceUnlockGen||mine!==fxVoiceToken||fxVoicePlaying||fxVoiceUnlockState!=='pending')return;
     try{a.pause();a.currentTime=0;}catch(e){}
     try{a.muted=false;}catch(e){}
     if(ok)fxVoiceMarkUnlocked();else fxVoiceUnlockState='none';
   };
   let p;
   try{a.muted=true;p=a.play();}catch(e){try{a.muted=false;}catch(e2){}fxVoiceUnlockState='none';return;}
-  if(p&&typeof p.then==='function')p.then(()=>settle(true),()=>settle(false));
-  else settle(true);
+  if(p&&typeof p.then==='function'){
+    p.then(()=>settle(true),()=>settle(false));
+    // Promessa que nunca responde: passado o prazo, o destravamento volta a "não feito" e a resposta tardia não vale mais.
+    setTimeout(()=>{
+      if(gen!==fxVoiceUnlockGen||fxVoiceUnlockState!=='pending')return;
+      fxVoiceUnlockGen++;fxVoiceUnlockState='none';
+      if(!fxVoicePlaying){try{a.pause();a.currentTime=0;}catch(e){}try{a.muted=false;}catch(e){}}
+    },FX_VOICE_UNLOCK_MAX_MS);
+  }else settle(true);
 }
 function fxVoiceInstallUnlock(){
   try{
@@ -12815,6 +12830,7 @@ function dropRetiredSocket() {
 // quando essa mesa nova terminar. A conexão aposentada e o aviso de saída são encerrados.
 function noteOnlineTableEntered() {
   trackOnlineNavigation();
+  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: mesa nova (ou outra): nada da anterior fala nela
   // Sentar numa mesa encerra a espiada (o servidor deixa de mandar a mesa de fora).
   // Uma resposta atrasada de um pedido de assistir não abre mais a tela do espectador (P2-063-05, P2-063-R2-03).
   if (typeof cancelPendingSpectate === 'function') cancelPendingSpectate();
@@ -12855,6 +12871,7 @@ function retireSocketForLeftTable() {
 // Libera a mesa local: sem partida ativa, sem sala guardada e sem sincronização.
 function releaseOnlineTable() {
   sioGameActive = false;
+  if (typeof fxVoiceStop === 'function') fxVoiceStop(); // P2-072-03: fala e narração da mesa que saiu
   onlineHandClear();
   // Uma mesa liberada não volta por um evento atrasado (P3-23-20).
   forgetExpectedOnlineTable(sioRoom);
