@@ -35,6 +35,23 @@ export function keyFromSponsorUrl(raw: string): string | null {
 export type MigrationItem = { key: string; status: "copiado" | "ja_existe" | "simulado" | "falhou" | "pulado"; bytes?: number; sha256?: string; motivo?: string };
 export type MigrationReport = { total: number; copiados: number; jaExistem: number; simulados: number; falhas: number; puladas: number; itens: MigrationItem[] };
 
+/** R2-04: confere que o conteúdo parece mesmo ser do tipo que a extensão da chave promete (não é HTML, texto de erro, arquivo truncado vazio). */
+export function looksLikeFile(key: string, bytes: Buffer): boolean {
+  if (bytes.length === 0) return false;
+  const ext = key.split(".").pop()?.toLowerCase();
+  const starts = (sig: number[], offset = 0) => sig.every((b, i) => bytes[offset + i] === b);
+  switch (ext) {
+    case "png": return starts([0x89, 0x50, 0x4e, 0x47]);
+    case "jpg": case "jpeg": return starts([0xff, 0xd8]);
+    case "gif": return starts([0x47, 0x49, 0x46, 0x38]);
+    case "webp": return starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8);
+    case "pdf": return starts([0x25, 0x50, 0x44, 0x46]);
+    case "mp4": return starts([0x66, 0x74, 0x79, 0x70], 4);
+    case "webm": return starts([0x1a, 0x45, 0xdf, 0xa3]);
+    default: return true;
+  }
+}
+
 export type MigrationOptions = {
   keys: string[];
   /** Origem pública da Manus, ex.: https://novotrucotche.manus.space (só leitura). */
@@ -43,6 +60,8 @@ export type MigrationOptions = {
   /** Credencial do armazenamento da Manus, só para certificados (privados). Sem ela, certificado é "pulado". */
   forge?: { url: string; apiKey: string };
   fetchFn?: typeof fetch;
+  /** Troca por uma cópia nova da origem o arquivo local que já existe mas está vazio, truncado ou diferente da origem. Padrão: não troca (vira falha). */
+  replaceInvalid?: boolean;
 };
 
 async function download(url: string, fetchFn: typeof fetch, headers?: Record<string, string>): Promise<Buffer> {
@@ -80,15 +99,37 @@ export async function migrateFiles(options: MigrationOptions): Promise<Migration
     try {
       const existing = await localStorageOpen(key);
       if (existing) {
+        const local = await existing.handle.readFile();
         await existing.handle.close();
-        itens.push({ key, status: "ja_existe", bytes: existing.size });
-        continue;
+        const sha = createHash("sha256").update(local).digest("hex");
+        if (!looksLikeFile(key, local)) {
+          // R2-04: arquivo local vazio/truncado/que não é do tipo da extensão NÃO conta como "já existe"
+          if (!options.replaceInvalid || options.dryRun) throw new Error(`arquivo local inválido (${local.length} bytes, conteúdo não é ${key.split(".").pop()}); use --substituir-invalidos`);
+        } else if (options.dryRun) {
+          itens.push({ key, status: "ja_existe", bytes: local.length, sha256: sha });
+          continue;
+        } else {
+          // fora da simulação, confere com a origem: tamanho e SHA-256 iguais
+          let remote: Buffer;
+          try { remote = await fetchObject(key, options, fetchFn); }
+          catch (err) {
+            const m = err instanceof Error ? err.message : String(err);
+            if (m.startsWith("certificado privado")) { itens.push({ key, status: "ja_existe", bytes: local.length, sha256: sha, motivo: "conferido só por tipo e tamanho (sem credencial da origem)" }); continue; }
+            throw new Error(`não foi possível conferir o arquivo existente com a origem: ${m}`);
+          }
+          if (remote.length === local.length && createHash("sha256").update(remote).digest("hex") === sha) {
+            itens.push({ key, status: "ja_existe", bytes: local.length, sha256: sha });
+            continue;
+          }
+          if (!options.replaceInvalid) throw new Error("arquivo local diferente da origem (tamanho ou SHA-256); use --substituir-invalidos para trocar");
+        }
       }
       if (options.dryRun) {
         itens.push({ key, status: "simulado" });
         continue;
       }
       const bytes = await fetchObject(key, options, fetchFn);
+      if (!looksLikeFile(key, bytes)) throw new Error(`conteúdo baixado não é ${key.split(".").pop()} (arquivo vazio, truncado ou página de erro)`);
       await localStoragePut(key, bytes);
       const gravado = await localStorageOpen(key);
       if (!gravado) throw new Error("não conseguiu reabrir o arquivo gravado");

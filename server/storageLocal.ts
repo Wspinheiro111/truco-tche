@@ -29,8 +29,13 @@ export function localStorageFilePath(key: string): string | null {
   return target;
 }
 
-function isInside(root: string, target: string): boolean {
-  return target === root || target.startsWith(root + path.sep);
+/**
+ * Conferência DEPOIS de abrir/gravar: o caminho real tem de ser exatamente raiz-real + caminho pedido. Se alguma pasta do
+ * caminho virou link entre a primeira conferência e a abertura (corrida), o caminho real muda e o acesso é recusado.
+ */
+async function assertRealPathIs(realRoot: string, root: string, target: string): Promise<void> {
+  const expected = path.join(realRoot, path.relative(root, target));
+  if ((await fs.realpath(target)) !== expected) throw new Error("Armazenamento: caminho real diferente do pedido (link simbólico)");
 }
 
 /**
@@ -38,6 +43,10 @@ function isInside(root: string, target: string): boolean {
  * Devolve a raiz real. Componentes que ainda não existem são aceitos (serão criados por nós).
  */
 async function assertNoSymlinks(root: string, target: string): Promise<string> {
+  // R2-02: a PRÓPRIA raiz também não pode ser link simbólico (realpath sozinho a "perdoaria"), e precisa ser pasta.
+  const rootStat = await fs.lstat(root);
+  if (rootStat.isSymbolicLink()) throw new Error("Armazenamento: a raiz (STORAGE_DIR) não pode ser link simbólico");
+  if (!rootStat.isDirectory()) throw new Error("Armazenamento: a raiz (STORAGE_DIR) não é uma pasta");
   const realRoot = await fs.realpath(root);
   const relative = path.relative(root, target).split(path.sep);
   let current = root;
@@ -71,8 +80,10 @@ export async function localStorageOpen(key: string): Promise<LocalFile | null> {
     handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW);
     const stat = await handle.stat();
     if (!stat.isFile()) throw new Error("não é arquivo comum");
-    const real = await fs.realpath(target);
-    if (!isInside(realRoot, real)) throw new Error("fora da raiz");
+    await assertRealPathIs(realRoot, root, target);
+    // o arquivo aberto é o mesmo (dispositivo + inode) que existe no caminho real: nada foi trocado no meio
+    const depois = await fs.lstat(target);
+    if (depois.isSymbolicLink() || depois.ino !== stat.ino || depois.dev !== stat.dev) throw new Error("arquivo trocado durante a abertura");
     return { handle, size: stat.size };
   } catch {
     await handle?.close().catch(() => {});
@@ -94,7 +105,7 @@ export async function localStoragePut(
   // Depois de criar as pastas que faltavam, confere de novo (uma pasta criada entre as duas conferências por
   // outro processo não pode ser um link para fora).
   const realRoot = await assertNoSymlinks(root, dir);
-  if (!isInside(realRoot, await fs.realpath(dir))) throw new Error("Armazenamento: pasta fora da raiz");
+  await assertRealPathIs(realRoot, root, dir);
   const temp = `${target}.${randomBytes(12).toString("hex")}.tmp`;
   let handle: FileHandle | null = null;
   try {
@@ -103,6 +114,8 @@ export async function localStoragePut(
     await handle.sync();
     await handle.close();
     handle = null;
+    // as pastas continuam as mesmas imediatamente antes de publicar (recusa se alguma virou link)
+    await assertRealPathIs(realRoot, root, dir);
     await fs.rename(temp, target);
   } catch (err) {
     await handle?.close().catch(() => {});

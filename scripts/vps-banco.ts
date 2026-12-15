@@ -37,7 +37,21 @@ async function tabelas(): Promise<number> {
   return Number((rows as Array<{ n: number }>)[0].n);
 }
 
+/**
+ * R2-01: bloqueio administrativo do MySQL (GET_LOCK) mantido nesta conexão DURANTE todo o provisionamento do esquema.
+ * Uma segunda inicialização simultânea não consegue o bloqueio (espera 0 s) e sai com erro; a checagem de banco vazio
+ * é feita DENTRO do bloqueio. O bloqueio some sozinho se este processo morrer (a conexão cai).
+ */
+const nomeBloqueio = `truco_esquema_${database}`;
+async function pegarBloqueio(): Promise<void> {
+  const [rows] = await conn.query("SELECT GET_LOCK(?, 0) AS ok", [nomeBloqueio]);
+  if (Number((rows as Array<{ ok: number | null }>)[0].ok) !== 1) {
+    fail(`Outra inicialização do banco "${database}" já está em andamento (bloqueio ${nomeBloqueio}). Recusado.`);
+  }
+}
+
 if (modo === "esquema") {
+  await pegarBloqueio();
   await conn.query(`CREATE DATABASE IF NOT EXISTS \`${database}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
   const existentes = await tabelas();
   if (existentes > 0) fail(`O banco "${database}" já tem ${existentes} tabela(s). Recusado: o esquema só é criado em banco vazio.`);
@@ -55,4 +69,5 @@ await conn.query("REVOKE ALL PRIVILEGES, GRANT OPTION FROM 'truco_app'@'%'");
 await conn.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${database}\`.* TO 'truco_app'@'%'`);
 await conn.query("FLUSH PRIVILEGES");
 console.log("[vps-banco] usuário truco_app com SELECT, INSERT, UPDATE, DELETE em", database);
+if (modo === "esquema") await conn.query("SELECT RELEASE_LOCK(?)", [nomeBloqueio]);
 await conn.end();

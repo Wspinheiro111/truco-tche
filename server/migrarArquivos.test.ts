@@ -11,6 +11,7 @@ let tmp = "";
 let manus: Server;
 let origin = "";
 const hits: string[] = [];
+const PNG = (n: number) => Buffer.from([0x89, 0x50, 0x4e, 0x47, n]);
 const previous = ENV.storageDir;
 
 beforeAll(async () => {
@@ -19,8 +20,9 @@ beforeAll(async () => {
   manus = createServer((req, res) => {
     hits.push(`${req.method} ${req.url}`);
     if (req.method !== "GET") { res.statusCode = 405; res.end(); return; }
-    if (req.url === "/manus-storage/gaiteira_f4a9fc88.png") { res.setHeader("content-type", "image/png"); res.end(Buffer.from([9, 8, 7])); return; }
-    if (req.url === "/manus-storage/sponsors/abc123XY.png") { res.setHeader("content-type", "image/png"); res.end(Buffer.from([1, 2])); return; }
+    if (req.url === "/manus-storage/gaiteira_f4a9fc88.png") { res.setHeader("content-type", "image/png"); res.end(PNG(9)); return; }
+    if (req.url === "/manus-storage/sponsors/abc123XY.png") { res.setHeader("content-type", "image/png"); res.end(PNG(1)); return; }
+    if (req.url === "/manus-storage/cert-falso.pdf") { res.setHeader("content-type", "application/pdf"); res.end("%PDF-1.4 teste"); return; }
     if (req.url === "/manus-storage/vazio_00000000.png") { res.setHeader("content-type", "image/png"); res.end(); return; }
     if (req.url === "/manus-storage/html_11111111.png") { res.setHeader("content-type", "text/html"); res.end("<html>"); return; }
     res.statusCode = 404; res.end("nao");
@@ -52,7 +54,7 @@ describe("migração dos arquivos da Manus", () => {
     const r = await migrateFiles({ keys, origin });
     expect(r).toMatchObject({ copiados: 2, falhas: 0 });
     expect(r.itens[0].sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect([...await fs.readFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"))]).toEqual([9, 8, 7]);
+    expect([...await fs.readFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"))]).toEqual([...PNG(9)]);
     const again = await migrateFiles({ keys, origin });
     expect(again).toMatchObject({ copiados: 0, jaExistem: 2 });
     expect(hits.every(h => h.startsWith("GET "))).toBe(true);
@@ -71,12 +73,48 @@ describe("migração dos arquivos da Manus", () => {
       const u = new URL(req.url ?? "/", "http://f");
       res.setHeader("content-type", "application/json");
       if (req.headers.authorization !== "Bearer segredo-teste") { res.statusCode = 401; res.end("{}"); return; }
-      res.end(JSON.stringify({ url: `${origin}/manus-storage/gaiteira_f4a9fc88.png?assinado=${encodeURIComponent(u.searchParams.get("path") ?? "")}` }));
+      res.end(JSON.stringify({ url: `${origin}/manus-storage/cert-falso.pdf?assinado=${encodeURIComponent(u.searchParams.get("path") ?? "")}` }));
     });
     await new Promise<void>(r => forge.listen(0, "127.0.0.1", r));
     const url = `http://127.0.0.1:${(forge.address() as AddressInfo).port}`;
     const r = await migrateFiles({ keys: ["certificates/tournament-7-champion.pdf"], origin, forge: { url, apiKey: "segredo-teste" }, fetchFn: ((input: any, init: any) => fetch(String(input).replace(/\?assinado=.*/, ""), init)) as typeof fetch });
     await new Promise(res => forge.close(res));
     expect(r.copiados).toBe(1);
+  });
+  it("R2-04: arquivo local vazio ou que não é PNG NÃO conta como já existe (falha, e só é trocado com a opção)", async () => {
+    await fs.mkdir(path.join(ENV.storageDir, "sponsors"), { recursive: true });
+    await fs.writeFile(path.join(ENV.storageDir, "sponsors", "abc123XY.png"), "");
+    await fs.writeFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"), "<html>erro</html>");
+    const r = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png", "sponsors/abc123XY.png"], origin });
+    expect(r.jaExistem).toBe(0);
+    expect(r.falhas).toBe(2);
+    expect(r.itens.every(i => i.status === "falhou" && /inválido/.test(i.motivo ?? ""))).toBe(true);
+    expect(await fs.readFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"), "utf8")).toBe("<html>erro</html>");
+    const fixed = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png", "sponsors/abc123XY.png"], origin, replaceInvalid: true });
+    expect(fixed).toMatchObject({ copiados: 2, falhas: 0 });
+    expect([...await fs.readFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"))]).toEqual([...PNG(9)]);
+  });
+  it("R2-04: arquivo local válido mas diferente da origem é falha (não 'já existe'); trocado só com a opção", async () => {
+    await fs.writeFile(path.join(ENV.storageDir, "gaiteira_f4a9fc88.png"), PNG(77));
+    const r = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png"], origin });
+    expect(r).toMatchObject({ jaExistem: 0, falhas: 1 });
+    expect(r.itens[0].motivo).toMatch(/diferente da origem/);
+    const fixed = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png"], origin, replaceInvalid: true });
+    expect(fixed.copiados).toBe(1);
+  });
+  it("R2-04: baixado que não é PNG (truncado/texto) é recusado antes de gravar", async () => {
+    const naoPng = createServer((_req, res) => { res.setHeader("content-type", "image/png"); res.end("nao sou png"); });
+    await new Promise<void>(r => naoPng.listen(0, "127.0.0.1", r));
+    const o = `http://127.0.0.1:${(naoPng.address() as AddressInfo).port}`;
+    const r = await migrateFiles({ keys: ["invalido_33333333.png"], origin: o });
+    await new Promise(res => naoPng.close(res));
+    expect(r.falhas).toBe(1);
+    await expect(fs.access(path.join(ENV.storageDir, "invalido_33333333.png"))).rejects.toThrow();
+  });
+  it("R2-04: a simulação confere o arquivo local sem baixar nada", async () => {
+    const antes = hits.length;
+    const r = await migrateFiles({ keys: ["gaiteira_f4a9fc88.png"], origin, dryRun: true });
+    expect(r.jaExistem).toBe(1);
+    expect(hits.length).toBe(antes);
   });
 });

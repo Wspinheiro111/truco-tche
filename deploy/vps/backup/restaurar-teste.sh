@@ -1,13 +1,23 @@
 #!/bin/bash
-# Teste de restauração (P2-073-03), em MySQL DESCARTÁVEL (nunca no banco do jogo): restaura o dump num banco novo,
-# compara a contagem de tabelas e confere o tar dos arquivos. Uso:
-#   MYSQL_PWD=<root do MySQL descartável> MYSQL_HOST=127.0.0.1 MYSQL_PORT=<porta> restaurar-teste.sh <dump.sql.gz> <arquivos.tar.gz> <tabelas_esperadas>
+# Teste de restauração (P2-073-03 / R2-03). NUNCA apaga nada: só restaura em um MySQL DESCARTÁVEL e VAZIO.
+# Recusa (código 2) se qualquer condição abaixo falhar:
+#   - MYSQL_HOST não é loopback;
+#   - a porta é a do banco de produção da VPS (38502) ou a padrão 3306;
+#   - RESTAURAR_EM_BANCO_DESCARTAVEL não repete a porta (confirmação explícita de que é um servidor de teste);
+#   - o servidor já tem QUALQUER banco além dos de sistema (um servidor com dados não é descartável) ou já tem o banco do dump.
+# Uso:
+#   RESTAURAR_EM_BANCO_DESCARTAVEL=<porta> MYSQL_PORT=<porta> [MYSQL_PWD=<senha root>] restaurar-teste.sh <dump.sql.gz> <arquivos.tar.gz> <tabelas_esperadas>
 set -eu -o pipefail
-dump="$1"; arquivos="$2"; esperadas="$3"
-host="${MYSQL_HOST:-127.0.0.1}"; port="${MYSQL_PORT:-3306}"
-case "$port" in 38502) echo "RECUSADO: porta do banco de produção da VPS"; exit 2;; esac
+dump="${1:?dump}"; arquivos="${2:?tar dos arquivos}"; esperadas="${3:?tabelas esperadas}"
+host="${MYSQL_HOST:-127.0.0.1}"; port="${MYSQL_PORT:-}"
+recusa() { echo "RECUSADO: $*"; exit 2; }
+case "$host" in 127.0.0.1|localhost|::1) ;; *) recusa "MYSQL_HOST precisa ser loopback";; esac
+[ -n "$port" ] || recusa "defina MYSQL_PORT"
+case "$port" in 38502|3306) recusa "porta $port é de banco real, não de teste";; esac
+[ "${RESTAURAR_EM_BANCO_DESCARTAVEL:-}" = "$port" ] || recusa "defina RESTAURAR_EM_BANCO_DESCARTAVEL=$port para confirmar que este MySQL é descartável"
 gzip -t "$dump"
-mysql -h "$host" -P "$port" -uroot -e "DROP DATABASE IF EXISTS truco; "
+bancos="$(mysql -h "$host" -P "$port" -uroot -N -e "SELECT schema_name FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys')")"
+[ -z "$bancos" ] || recusa "o servidor já tem bancos de usuário ($(echo "$bancos" | tr '\n' ' ')); não é descartável/vazio"
 zcat "$dump" | mysql -h "$host" -P "$port" -uroot
 n="$(mysql -h "$host" -P "$port" -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='truco'")"
 [ "$n" = "$esperadas" ] || { echo "ERRO: $n tabelas restauradas, esperadas $esperadas"; exit 1; }

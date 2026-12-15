@@ -57,9 +57,53 @@ describe("armazenamento local (VPS): gravação", () => {
     await expect(localStoragePut("sponsors-link/novo.png", "x")).rejects.toThrow(/link simbólico/);
     expect(await fs.readdir(outside)).toEqual(["segredo.png"]);
   });
-  it("recusa a raiz de arquivos ser link para fora na hora de gravar subpasta", async () => {
-    await fs.symlink(outside, path.join(dir, "outra"));
-    await expect(localStoragePut("outra/sub/arquivo.png", "x")).rejects.toThrow();
+  it("R2-02: recusa a PRÓPRIA raiz (STORAGE_DIR) sendo link simbólico, na gravação e na leitura", async () => {
+    const real = path.join(path.dirname(dir), "raiz-real");
+    const link = path.join(path.dirname(dir), "raiz-link");
+    await fs.mkdir(path.join(real, "sponsors"), { recursive: true });
+    await fs.writeFile(path.join(real, "sponsors", "ja-existe.png"), "DADO");
+    await fs.symlink(real, link);
+    const anterior = ENV.storageDir;
+    ENV.storageDir = link;
+    try {
+      await expect(localStoragePut("sponsors/novo123.png", "x")).rejects.toThrow(/raiz.*link simbólico/);
+      expect(await localStorageOpen("sponsors/ja-existe.png")).toBeNull();
+      expect(await fs.readdir(path.join(real, "sponsors"))).toEqual(["ja-existe.png"]);
+    } finally {
+      ENV.storageDir = anterior;
+    }
+  });
+  it("R2-02: raiz que é arquivo comum (não pasta) também é recusada", async () => {
+    const arquivo = path.join(path.dirname(dir), "raiz-arquivo");
+    await fs.writeFile(arquivo, "x");
+    const anterior = ENV.storageDir;
+    ENV.storageDir = arquivo;
+    try {
+      await expect(localStoragePut("sponsors/novo456.png", "x")).rejects.toThrow();
+    } finally {
+      ENV.storageDir = anterior;
+    }
+  });
+  it("R2-02: pasta intermediária trocada por link DEPOIS da primeira conferência é recusada antes de publicar", async () => {
+    // simula a corrida de forma determinística: o 'mkdir' do próprio put é interceptado e troca a pasta por um link
+    await fs.mkdir(path.join(dir, "corrida-dir"), { recursive: true });
+    const mkdir = fs.mkdir;
+    let trocou = false;
+    (fs as { mkdir: typeof fs.mkdir }).mkdir = (async (...args: Parameters<typeof fs.mkdir>) => {
+      const result = await mkdir(...args);
+      if (!trocou && String(args[0]).endsWith("corrida-dir")) {
+        trocou = true;
+        await fs.rm(path.join(dir, "corrida-dir"), { recursive: true, force: true });
+        await fs.symlink(outside, path.join(dir, "corrida-dir"));
+      }
+      return result;
+    }) as typeof fs.mkdir;
+    try {
+      await expect(localStoragePut("corrida-dir/novo789.png", "x")).rejects.toThrow();
+    } finally {
+      (fs as { mkdir: typeof fs.mkdir }).mkdir = mkdir;
+    }
+    expect(trocou).toBe(true);
     expect(await fs.readdir(outside)).toEqual(["segredo.png"]);
   });
   it("gravações concorrentes da mesma chave terminam com um conteúdo inteiro e sem .tmp sobrando", async () => {
