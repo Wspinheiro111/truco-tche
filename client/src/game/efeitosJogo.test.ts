@@ -69,6 +69,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   // Modo do play() do áudio: "ok", "reject" (o navegador bloqueou) ou "pending" (carregando; resolve quando o teste mandar)
   const audioMode = { play: "ok" };
   const pendingPlays: (() => void)[] = [];
+  const pendingRejects: (() => void)[] = [];
   const listeners: Record<string, ((e?: unknown) => void)[]> = {};
   const M = Object.create(Math); M.random = rnd;
   const ctx: Record<string, unknown> = {
@@ -83,7 +84,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
           this.paused = false; this.ended = false;
           if (this.muted) log.mutedPlays++; else log.audio.push(src);
           if (audioMode.play === "reject") return Promise.reject(Object.assign(new Error("blocked"), { name: "NotAllowedError" }));
-          if (audioMode.play === "pending") return new Promise<void>(res => { pendingPlays.push(res); });
+          if (audioMode.play === "pending") return new Promise<void>((res, rej) => { pendingPlays.push(res); pendingRejects.push(() => rej(Object.assign(new Error("blocked"), { name: "NotAllowedError" }))); });
           return Promise.resolve();
         };
         this.pause = () => { this.paused = true; log.pauses++; };
@@ -115,7 +116,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   const visible = (id: string) => (boxes[id] || seatBoxes[id]).children.map(c => c.style.visibility !== "hidden");
   const fire = (ev: string) => (listeners[ev] || []).slice().forEach(f => f());
   const flush = () => new Promise<void>(res => setTimeout(res, 0));
-  return { ctx, log, audios, utterances, audioMode, pendingPlays, listeners, fire, flush, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
+  return { ctx, log, audios, utterances, audioMode, pendingPlays, pendingRejects, listeners, fire, flush, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
@@ -482,39 +483,22 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(w.audios[0].paused).toBe(false);           // não pausou o verso
     expect(w.audios[0].muted).toBe(false);
     expect(w.run("fxFlorUnlockState")).toBe("done");
-    // rejeição antiga depois de confirmação nova
-    const r = world({ sfx: true });
-    const rejeitar: (() => void)[] = [];
-    r.audioMode.play = "pending";
-    r.fire("click");                                  // pendente #0
-    r.run("fxMyFlorVerse()");                         // verso #1
-    r.pendingPlays[1]();
-    await r.flush();
-    r.run("fxFlorUnlockState='done'");                // (já confirmado pelo verso)
-    expect(rejeitar).toHaveLength(0);
-    expect(r.run("fxFlorUnlockState")).toBe("done");
-    expect(r.audios[0].paused).toBe(false);
   });
 
-  it("rejeição antiga do destravamento depois que um verso confirmou: o estado confirmado fica", async () => {
+  it("rejeição tardia VERDADEIRA do destravamento depois que o verso novo confirmou: não pausa, não silencia, não invalida", async () => {
     const w = world({ sfx: true });
-    let rejeitaAntigo: (() => void) | null = null;
-    w.audios.length = 0;
-    // o primeiro play() (mudo, do destravamento) recusa só quando mandarmos; o do verso confirma na hora
-    const original = w.audioMode;
     w.audioMode.play = "pending";
-    w.fire("touchend");                               // destravamento pendente
-    expect(w.pendingPlays).toHaveLength(1);
-    w.audioMode.play = "ok";
-    w.run("fxMyFlorVerse()");                         // verso confirma (play ok)
+    w.fire("click");                                  // destravamento pendente (play mudo #0)
+    w.run("fxMyFlorVerse()");                         // verso novo (play #1)
+    w.pendingPlays[1]();                              // o verso confirma
     await w.flush();
-    expect(w.run("fxFlorUnlockState")).toBe("done");
-    expect(original.play).toBe("ok");
-    expect(rejeitaAntigo).toBeNull();
-    w.pendingPlays[0]();                              // o destravamento velho termina (aqui como sucesso): nada muda
+    expect(w.run("fxFlorUnlockState")).toBe("done");  // confirmado pelo play real, sem atribuição manual
+    w.pendingRejects[0]();                            // a promessa do destravamento REJEITA agora, de verdade
     await w.flush();
-    expect(w.run("fxFlorUnlockState")).toBe("done");
-    expect(w.audios[0].paused).toBe(false);
+    expect(w.audios[0].paused).toBe(false);           // o verso segue tocando
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    expect(w.run("fxFlorUnlockState")).toBe("done");  // a rejeição velha não desfez a confirmação
   });
 
   it("nenhum caminho do destravamento produz áudio audível: o play do destravamento é sempre mudo e o elemento volta sem mudo e pausado", async () => {
@@ -529,12 +513,25 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     const p = world({ sfx: true });
     p.audioMode.play = "pending";
     p.fire("click");
+    expect(p.audios[0].muted).toBe(true);             // enquanto pendente, o play do destravamento é mudo
     p.run("fxFlorAudioStop()");
     expect(p.run("fxFlorUnlockState")).toBe("none");
-    p.pendingPlays[0]();
+    expect(p.audios[0].muted).toBe(false);            // cancelar já limpa o mudo, sem esperar a promessa
+    expect(p.audios[0].paused).toBe(true);
+    p.pendingRejects[0]();                            // rejeição antiga depois do cancelamento
     await p.flush();
     expect(p.run("fxFlorUnlockState")).toBe("none");
+    expect(p.audios[0].muted).toBe(false);
     expect(p.listeners.click).toHaveLength(1);        // ainda dá para destravar no próximo toque
+    // e a resposta de sucesso antiga, em outra mesa, também não muda nada
+    const q = world({ sfx: true });
+    q.audioMode.play = "pending";
+    q.fire("click");
+    q.run("fxFlorAudioStop()");
+    q.pendingPlays[0]();
+    await q.flush();
+    expect(q.run("fxFlorUnlockState")).toBe("none");
+    expect(q.audios[0].muted).toBe(false);
   });
 
   it("evento de mídia antigo (ended/error) entregue com um verso novo tocando não libera as vozes nem cancela o temporizador", () => {

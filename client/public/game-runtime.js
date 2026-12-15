@@ -2991,6 +2991,7 @@ function fxFlorAudioStop(){
   fxFlorWaiting=false;
   fxFlorPendingNarration=null;
   try{if(fxFlorAudio&&!fxFlorAudio.paused)fxFlorAudio.pause();}catch(e){}
+  try{if(fxFlorAudio)fxFlorAudio.muted=false;}catch(e){} // um destravamento mudo cancelado não deixa o elemento mudo
   fxFlorPlaying=false;
   try{const n=typeof document!=='undefined'&&document.getElementById('fx-notice');if(n&&/fx-flor/.test(n.className||''))n.remove();}catch(e){}
 }
