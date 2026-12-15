@@ -1,7 +1,7 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
@@ -1888,18 +1888,233 @@ export async function searchUserByEmail(email: string) {
 }
 
 /**
- * Delete a user and all their data (admin).
+ * Resultado da exclusão de uma conta: `deleted` quando a conta e seus dados foram
+ * apagados; `anonymized` quando a conta tem histórico financeiro (Pix, extrato, saldo
+ * ou compras), que precisa ser conservado para conciliação e comprovação. Nesse caso o
+ * procedimento é a DESATIVAÇÃO com pseudonimização: dados pessoais apagados ou trocados por
+ * "Conta removida", mas a linha da conta e os registros ligados a ela continuam existindo.
  */
-export async function deleteUserById(userId: number) {
+export type DeleteUserResult = { mode: 'deleted' | 'anonymized' };
+
+/** Nome que substitui o do titular nos registros que precisam continuar existindo. */
+export const REMOVED_ACCOUNT_NAME = 'Conta removida';
+
+/**
+ * Troca o nome do titular por "Conta removida" num JSON de chave de torneio (`bracketData`),
+ * olhando só para os campos que ligam nome e identificador (`p1UserId`/`p1Name`, `p2UserId`/
+ * `p2Name`, `winnerId`/`winnerName`, `userId`/`userName`). Devolve o JSON novo, ou null se o
+ * texto não tem o titular (ou não é JSON): o resto da chave e os outros jogadores ficam intactos.
+ */
+export function pseudonymizeBracketJson(json: string | null, userId: number, label = REMOVED_ACCOUNT_NAME): string | null {
+  if (!json) return null;
+  let root: unknown;
+  try { root = JSON.parse(json); } catch { return null; }
+  let changed = false;
+  const pairs: Array<[string, string]> = [['p1UserId', 'p1Name'], ['p2UserId', 'p2Name'], ['winnerId', 'winnerName'], ['userId', 'userName']];
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    const obj = node as Record<string, unknown>;
+    for (const [idKey, nameKey] of pairs) {
+      if (obj[idKey] === userId && nameKey in obj && obj[nameKey] !== label) { obj[nameKey] = label; changed = true; }
+    }
+    Object.values(obj).forEach(walk);
+  };
+  walk(root);
+  return changed ? JSON.stringify(root) : null;
+}
+
+/**
+ * Troca o nome do titular por "Conta removida" nos registros que continuam existindo.
+ * As chaves de torneio são relidas COM TRAVA (`FOR UPDATE`): uma atualização concorrente da chave
+ * espera a transação e é lida já atualizada, em vez de ser sobrescrita pela cópia antiga.
+ */
+async function pseudonymizeUserRecords(tx: any, userId: number) {
+    // Nome do titular nos registros que continuam existindo.
+    const label = REMOVED_ACCOUNT_NAME;
+    await tx.update(onlineRooms).set({ hostName: label }).where(eq(onlineRooms.hostId, userId));
+    await tx.update(onlineRooms).set({ guestName: label }).where(eq(onlineRooms.guestId, userId));
+    await tx.update(activeOnlineGames).set({ player1Name: label }).where(eq(activeOnlineGames.player1Id, userId));
+    await tx.update(activeOnlineGames).set({ player2Name: label }).where(eq(activeOnlineGames.player2Id, userId));
+    await tx.update(activeOnlineGamePlayers).set({ userName: label }).where(eq(activeOnlineGamePlayers.userId, userId));
+    await tx.update(onlineMatches).set({ player1Name: label }).where(eq(onlineMatches.player1Id, userId));
+    await tx.update(onlineMatches).set({ player2Name: label }).where(eq(onlineMatches.player2Id, userId));
+    await tx.update(onlineTournamentPlayers).set({ userName: label }).where(eq(onlineTournamentPlayers.userId, userId));
+    await tx.update(inPersonTablePlayers).set({ userName: label }).where(eq(inPersonTablePlayers.userId, userId));
+    await tx.update(rulesTestExecutions).set({ executedByName: label }).where(eq(rulesTestExecutions.executedById, userId));
+    const marker = `%${userId}%`;
+    for (const table of [onlineTournaments, tournaments] as const) {
+      const candidates = await tx.select({ id: table.id, bracketData: table.bracketData }).from(table)
+        .where(sql`${table.bracketData} LIKE ${marker}`).for('update');
+      for (const row of candidates) {
+        const updated = pseudonymizeBracketJson(row.bracketData, userId, label);
+        if (updated !== null) await tx.update(table).set({ bracketData: updated }).where(eq(table.id, row.id));
+      }
+    }
+    // Chaves locais do titular (formato `players`/`rounds`): o jogador humano da chave leva o nome.
+    const owned = await tx.select({ id: tournaments.id, bracketData: tournaments.bracketData }).from(tournaments)
+      .where(eq(tournaments.userId, userId)).for('update');
+    for (const row of owned) {
+      const updated = pseudonymizeBracketOwner(row.bracketData, label);
+      if (updated !== null) await tx.update(tournaments).set({ bracketData: updated }).where(eq(tournaments.id, row.id));
+    }
+
+}
+
+/**
+ * Troca, numa chave de campeonato local (`BracketData`: `players`, `rounds[].matches[].p1/p2/winner`),
+ * o nome do jogador humano (o primeiro de `players`, que é o dono da chave) por "Conta removida".
+ * Os identificadores de jogador da chave são locais (também há personagens da máquina): só o
+ * jogador humano é tocado, e ids, placares, vencedores e rodadas ficam como estão.
+ * Devolve o JSON novo, ou null se nada mudou (ou não é uma chave nesse formato).
+ */
+export function pseudonymizeBracketOwner(json: string | null, label = REMOVED_ACCOUNT_NAME): string | null {
+  if (!json) return null;
+  let root: any;
+  try { root = JSON.parse(json); } catch { return null; }
+  const humanId = Array.isArray(root?.players) ? root.players[0]?.id : undefined;
+  if (typeof humanId !== 'number') return null;
+  let changed = false;
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    const obj = node as Record<string, unknown>;
+    if (obj.id === humanId && typeof obj.name === 'string' && 'avatar' in obj && obj.name !== label) { obj.name = label; changed = true; }
+    Object.values(obj).forEach(walk);
+  };
+  walk(root);
+  return changed ? JSON.stringify(root) : null;
+}
+
+/**
+ * Chave de torneio pronta para gravar, sem o nome de contas que já saíram. Quem grava a chave a
+ * partir de um JSON carregado ANTES de uma exclusão de conta passa por aqui, dentro da própria
+ * transação: o nome pseudonimizado já persistido não volta. Uma conta "saiu" nos dois casos:
+ * desativada (com histórico financeiro, `loginMethod = removida`) ou fisicamente apagada (sem
+ * histórico: a linha não existe mais; os ids nunca são reaproveitados). Para chaves locais
+ * (`tournaments`), `ownerUserId` é o dono da chave: se ele saiu, o jogador humano da chave também.
+ * Só mexe em nomes; resultados, pontos e a estrutura da chave ficam como estão.
+ */
+export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string, opts: { ownerUserId?: number } = {}): Promise<string> {
+  const ids = new Set<number>();
+  for (const m of Array.from(bracketJson.matchAll(/"(?:p1UserId|p2UserId|winnerId|userId)":\s*(\d+)/g))) {
+    const id = Number(m[1]);
+    if (id > 0) ids.add(id);
+  }
+  if (opts.ownerUserId) ids.add(opts.ownerUserId);
+  if (ids.size === 0) return bracketJson;
+  // Leitura sem trava de propósito: travar a conta aqui, com a chave já travada, inverteria a
+  // ordem de trava da exclusão (conta, depois chave) e abriria um deadlock.
+  const found: Array<{ id: number; loginMethod: string | null }> = await tx.select({ id: users.id, loginMethod: users.loginMethod })
+    .from(users).where(inArray(users.id, Array.from(ids)));
+  const alive = new Map(found.map(u => [u.id, u.loginMethod]));
+  const gone = (id: number) => !alive.has(id) || alive.get(id) === REMOVED_ACCOUNT_LOGIN_METHOD;
+  let out = bracketJson;
+  for (const id of Array.from(ids)) {
+    if (!gone(id)) continue;
+    out = pseudonymizeBracketJson(out, id, REMOVED_ACCOUNT_NAME) ?? out;
+  }
+  if (opts.ownerUserId && gone(opts.ownerUserId)) out = pseudonymizeBracketOwner(out) ?? out;
+  return out;
+}
+
+/**
+ * Exclui a conta de um usuário (admin), numa transação só: ou tudo é feito, ou nada.
+ *
+ * - Sem histórico financeiro: apaga a conta e os dados dela.
+ * - Com histórico financeiro: NÃO apaga. A conta é desativada (sem e-mail, senha, telefone,
+ *   login nem sessões) e os dados pessoais são apagados ou trocados por "Conta removida" em
+ *   todas as tabelas que guardam o nome ou o e-mail do titular. Pix, extrato, saldo e compras
+ *   ficam, ligados à conta desativada. As chaves estrangeiras desses registros têm
+ *   `ON DELETE CASCADE`, então um DELETE da conta os levaria junto.
+ *
+ * Inventário dos dados pessoais no caso com histórico financeiro:
+ *   apagados: partidas do titular, tokens de e-mail e de senha, pedidos de recuperação de senha
+ *   (pelo e-mail), inscrições push, notificações, consentimento de WhatsApp, amizades, convites
+ *   e mensagens de chat que ele enviou;
+ *   pseudonimizados (nome → "Conta removida", o resultado continua para os outros jogadores):
+ *   salas online, partidas online, jogadores de partidas e torneios online, mesas presenciais,
+ *   chaves de torneio (`bracketData`) e o nome de quem rodou a autoverificação de regras;
+ *   conservados, com justificativa: histórico financeiro (comprovação e conciliação), resultados
+ *   de partidas e torneios de outros jogadores (já sem o nome) e o estado de partida em andamento
+ *   (`activeOnlineGames.stateJson`, descartado pelo ciclo de vida da própria partida).
+ *   Enquanto a linha da conta existir, é desativação com pseudonimização, não anonimização integral.
+ *
+ * A linha da conta fica travada (`FOR UPDATE`) durante a decisão: um crédito Pix que
+ * chegue ao mesmo tempo espera o fim da transação e, se a conta foi apagada, falha na
+ * chave estrangeira em vez de deixar um registro financeiro órfão. Operações financeiras novas
+ * conferem a conta com trava compartilhada na própria transação (`assertAccountActiveInTx`).
+ */
+export async function deleteUserById(userId: number): Promise<DeleteUserResult> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
-  // Delete matches
-  await db.delete(matches).where(eq(matches.userId, userId));
-  // Delete password reset and email confirmation links
-  await db.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, userId));
-  await db.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
-  // Delete user
-  await db.delete(users).where(eq(users.id, userId));
+
+  const result = await db.transaction(async tx => {
+    const [locked] = await tx.select({ id: users.id, email: users.email }).from(users)
+      .where(eq(users.id, userId)).limit(1).for('update');
+    if (!locked) return { mode: 'deleted' as const };
+
+    const exists = async (table: any, where: any) =>
+      (await tx.select({ one: sql<number>`1` }).from(table).where(where).limit(1)).length > 0;
+    const hasFinancialHistory =
+      (await exists(pixPayments, eq(pixPayments.userId, userId)))
+      || (await exists(pilasTransactions, eq(pilasTransactions.userId, userId)))
+      || (await exists(userPurchases, eq(userPurchases.userId, userId)))
+      || (await exists(pilasBalance, and(
+        eq(pilasBalance.userId, userId),
+        or(sql`${pilasBalance.balance} <> 0`, sql`${pilasBalance.totalPurchased} <> 0`, sql`${pilasBalance.totalSpent} <> 0`),
+      )));
+
+    // Dados pessoais e de uso que não são registro financeiro.
+    await tx.delete(matches).where(eq(matches.userId, userId));
+    await tx.delete(emailVerificationTokens).where(eq(emailVerificationTokens.userId, userId));
+    await tx.delete(passwordResetTokens).where(eq(passwordResetTokens.userId, userId));
+    if (locked.email) await tx.delete(passwordResetJobs).where(eq(passwordResetJobs.email, locked.email));
+
+    // Mensagens de chat e nomes em registros de outros jogadores valem nos dois caminhos: o chat
+    // não tem chave estrangeira em cascata e os nomes ficam em tabelas que sobrevivem à conta.
+    await tx.delete(roomChatMessages).where(eq(roomChatMessages.senderId, userId));
+    await pseudonymizeUserRecords(tx, userId);
+
+    if (!hasFinancialHistory) {
+      await tx.delete(users).where(eq(users.id, userId));
+      return { mode: 'deleted' as const };
+    }
+
+    await tx.delete(pushSubscriptions).where(eq(pushSubscriptions.userId, userId));
+    await tx.delete(userNotifications).where(eq(userNotifications.userId, userId));
+    await tx.delete(whatsappOffers).where(eq(whatsappOffers.userId, userId));
+    await tx.delete(friendships).where(or(eq(friendships.requesterId, userId), eq(friendships.addresseeId, userId)));
+    await tx.delete(friendGameInvites).where(or(eq(friendGameInvites.senderId, userId), eq(friendGameInvites.receiverId, userId)));
+
+    await tx.update(users).set({
+      name: REMOVED_ACCOUNT_NAME,
+      email: null,
+      phone: null,
+      state: null,
+      city: null,
+      passwordHash: null,
+      openId: `removida-${userId}`,
+      loginMethod: REMOVED_ACCOUNT_LOGIN_METHOD,
+      googleLinked: false,
+      failedLoginAttempts: 0,
+      lockedUntil: null,
+      emailVerifiedAt: null,
+      role: 'user',
+      sessionVersion: sql`${users.sessionVersion} + 1`,
+    }).where(eq(users.id, userId));
+    return { mode: 'anonymized' as const };
+  });
+
+  // O e-mail do pagador congelado nos Pix pendentes também é dado pessoal. Fica FORA da transação
+  // de propósito: um crédito Pix em andamento segura a linha do pagamento e espera a linha da
+  // conta; tocar nos pagamentos aqui, com a conta travada, faria os dois esperarem um pelo outro
+  // (deadlock). A conta já está desativada e não aceita Pix novo, então nada recoloca o e-mail.
+  if (result.mode === 'anonymized') {
+    await scrubRemovedAccountPayerEmails().catch(error =>
+      console.error('[Admin] Limpeza do e-mail do pagador adiada para a próxima conciliação:', error));
+  }
+  return result;
 }
 
 /**
@@ -2379,6 +2594,300 @@ export async function createPixPaymentRecord(data: {
   });
 }
 
+/** Pix em aberto por jogador e pacote: o valor que vai em `pixPayments.openSlot`. */
+export const pixOpenSlot = (userId: number, packageId: number) => `${userId}:${packageId}`;
+
+/** Duração de um Pix, do registro da intenção ao vencimento. */
+export const PIX_EXPIRATION_MINUTES = 30;
+
+function isDuplicateKeyError(error: unknown): boolean {
+  const e = error as { code?: string; errno?: number; cause?: { code?: string; errno?: number } } | undefined;
+  return e?.code === 'ER_DUP_ENTRY' || e?.errno === 1062 || e?.cause?.code === 'ER_DUP_ENTRY' || e?.cause?.errno === 1062;
+}
+
+/** A conta foi desativada (ou a sessão que fez o pedido deixou de valer) antes da operação financeira. */
+export class AccountInactiveError extends Error {
+  constructor() {
+    super('Conta removida ou sessão encerrada');
+    this.name = 'AccountInactiveError';
+  }
+}
+
+/** Marca deixada em `users.loginMethod` por `deleteUserById` quando a conta é desativada com pseudonimização. */
+export const REMOVED_ACCOUNT_LOGIN_METHOD = 'removida';
+
+/**
+ * Confere, DENTRO da transação que vai registrar uma operação financeira nova, que a conta
+ * existe, não foi desativada e (quando informado) ainda está na mesma versão de sessão do pedido
+ * autenticado. A linha da conta é lida com trava compartilhada: a desativação (`FOR UPDATE`)
+ * espera esta transação terminar, e um pedido que já vinha em andamento depois dela vê a conta
+ * removida (ou a versão da sessão mudada) e é recusado.
+ */
+async function assertAccountActiveInTx(tx: any, userId: number, expectedSessionVersion?: number) {
+  const [row] = await tx.select({
+    loginMethod: users.loginMethod,
+    sessionVersion: users.sessionVersion,
+  }).from(users).where(eq(users.id, userId)).limit(1).for('share');
+  if (!row || row.loginMethod === REMOVED_ACCOUNT_LOGIN_METHOD) throw new AccountInactiveError();
+  if (expectedSessionVersion !== undefined && (row.sessionVersion ?? 0) !== expectedSessionVersion) throw new AccountInactiveError();
+}
+
+/**
+ * Registra a intenção de compra de um Pix ANTES de falar com o Mercado Pago, e a reutiliza
+ * enquanto o Pix estiver em aberto: no máximo um Pix aberto por jogador e pacote (índice
+ * único em `openSlot`). Duplo clique, nova tentativa depois de uma resposta perdida e
+ * pedidos simultâneos recebem a mesma intenção, que carrega a chave de idempotência
+ * estável (`intentKey`) e o corpo da solicitação congelado (descrição e e-mail do pagador).
+ * Devolve `created: true` só para quem registrou a intenção.
+ *
+ * Um Pix aberto já vencido, ou de um pacote cujo preço ou quantidade mudou depois, é
+ * liberado (o registro continua, e ainda pode ser creditado se for pago) e uma intenção
+ * nova é aberta. Um Pix pendente criado antes desta versão (sem `openSlot`) e ainda dentro do
+ * prazo é reaproveitado, para não gerar um segundo Pix do mesmo pacote durante a transição.
+ *
+ * Conta removida, ou sessão que não vale mais, não registra intenção nova (`AccountInactiveError`).
+ */
+export async function openPixIntent(params: {
+  userId: number;
+  packageId: number;
+  amountCents: number;
+  pilasToCredit: number;
+  description?: string;
+  payerEmail?: string;
+  /** Versão da sessão que fez o pedido; recusa o pedido se a conta já está em outra. */
+  sessionVersion?: number;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const slot = pixOpenSlot(params.userId, params.packageId);
+
+  for (let attempt = 0; attempt < 4; attempt++) {
+    // Pix pendente de antes desta versão (sem openSlot) e ainda válido: ocupa a vaga e é devolvido.
+    const legacy = await claimLegacyPendingPix(params, slot);
+    if (legacy) return { payment: legacy, created: false };
+    const expiresAt = new Date(Date.now() + PIX_EXPIRATION_MINUTES * 60_000);
+    expiresAt.setMilliseconds(0); // a coluna guarda segundos: o que vai ao Mercado Pago é o que fica gravado
+    try {
+      const created = await db.transaction(async tx => {
+        await assertAccountActiveInTx(tx, params.userId, params.sessionVersion);
+        const [res] = await tx.insert(pixPayments).values({
+          userId: params.userId,
+          packageId: params.packageId,
+          mpPaymentId: null,
+          intentKey: randomUUID(),
+          openSlot: slot,
+          status: 'pending',
+          amountCents: params.amountCents,
+          pilasToCredit: params.pilasToCredit,
+          credited: false,
+          expiresAt,
+          requestDescription: params.description?.slice(0, 255) ?? null,
+          payerEmail: params.payerEmail?.slice(0, 320) ?? null,
+        });
+        const [row] = await tx.select().from(pixPayments).where(eq(pixPayments.id, Number(res.insertId))).limit(1);
+        return row;
+      });
+      return { payment: created, created: true };
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+    }
+    const [existing] = await db.select().from(pixPayments).where(eq(pixPayments.openSlot, slot)).limit(1);
+    if (!existing) continue; // liberado entre a tentativa e a leitura
+    const stale = (existing.expiresAt !== null && existing.expiresAt.getTime() <= Date.now())
+      || existing.amountCents !== params.amountCents
+      || existing.pilasToCredit !== params.pilasToCredit;
+    if (!stale) return { payment: existing, created: false };
+    await db.update(pixPayments).set({ openSlot: null })
+      .where(and(eq(pixPayments.id, existing.id), eq(pixPayments.openSlot, slot)));
+  }
+  throw new Error('Não foi possível registrar a intenção de pagamento');
+}
+
+/**
+ * Pix pendente de antes da intenção persistida (sem `intentKey`/`openSlot`) ainda válido: ocupa a vaga e é devolvido.
+ * Tudo numa transação: confere conta ativa e versão da sessão (como a criação), trava a linha e só adota se ela
+ * continua pendente e sem vaga no momento da atualização; devolve a linha efetivamente gravada.
+ */
+async function claimLegacyPendingPix(params: { userId: number; packageId: number; amountCents: number; pilasToCredit: number; sessionVersion?: number }, slot: string) {
+  const db = await getDb();
+  if (!db) return undefined;
+  try {
+    return await db.transaction(async tx => {
+      await assertAccountActiveInTx(tx, params.userId, params.sessionVersion);
+      const [legacy] = await tx.select().from(pixPayments).where(and(
+        eq(pixPayments.userId, params.userId),
+        eq(pixPayments.packageId, params.packageId),
+        eq(pixPayments.status, 'pending'),
+        isNotNull(pixPayments.mpPaymentId),
+        isNull(pixPayments.intentKey),
+        isNull(pixPayments.openSlot),
+        eq(pixPayments.amountCents, params.amountCents),
+        eq(pixPayments.pilasToCredit, params.pilasToCredit),
+        gt(pixPayments.expiresAt, new Date()),
+      )).orderBy(desc(pixPayments.id)).limit(1).for('update');
+      if (!legacy) return undefined;
+      const [res] = await tx.update(pixPayments).set({ openSlot: slot }).where(and(
+        eq(pixPayments.id, legacy.id),
+        eq(pixPayments.status, 'pending'),
+        isNull(pixPayments.openSlot),
+        isNull(pixPayments.intentKey),
+      ));
+      if (!res || (res as any).affectedRows !== 1) return undefined;
+      const [saved] = await tx.select().from(pixPayments).where(eq(pixPayments.id, legacy.id)).limit(1);
+      return saved?.status === 'pending' && saved.openSlot === slot ? saved : undefined;
+    });
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    return undefined;
+  }
+}
+
+/** Dados do pagamento externo que a intenção ainda não tem (QR Code, copia e cola, página de pagamento). */
+type PixPaymentData = {
+  qrCode?: string | null;
+  qrCodeBase64?: string | null;
+  ticketUrl?: string | null;
+};
+
+/**
+ * Completa os dados de pagamento que faltam numa intenção JÁ ligada a este pagamento externo:
+ * só preenche o que está vazio (nunca sobrescreve um dado válido) e não mexe em status, crédito
+ * nem vaga. Apaga o e-mail do pagador congelado na intenção, que só servia para a solicitação.
+ * Devolve a linha, ou undefined se a intenção não está ligada a este pagamento.
+ */
+export async function completePixPaymentData(intentId: number, mpPaymentId: string, data: PixPaymentData) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const fill = (column: any, value: string | null | undefined) =>
+    value ? sql`COALESCE(NULLIF(${column}, ''), ${value})` : undefined;
+  const set: Record<string, unknown> = { payerEmail: null };
+  const qrCode = fill(pixPayments.qrCode, data.qrCode);
+  const qrCodeBase64 = fill(pixPayments.qrCodeBase64, data.qrCodeBase64);
+  const ticketUrl = fill(pixPayments.ticketUrl, data.ticketUrl);
+  if (qrCode) set.qrCode = qrCode;
+  if (qrCodeBase64) set.qrCodeBase64 = qrCodeBase64;
+  if (ticketUrl) set.ticketUrl = ticketUrl;
+  await db.update(pixPayments).set(set).where(and(eq(pixPayments.id, intentId), eq(pixPayments.mpPaymentId, mpPaymentId)));
+  const [row] = await db.select().from(pixPayments).where(eq(pixPayments.id, intentId)).limit(1);
+  return row && row.mpPaymentId === mpPaymentId ? row : undefined;
+}
+
+/**
+ * Grava o pagamento criado no Mercado Pago na intenção registrada. Liga o identificador uma
+ * vez só; se a intenção já tem ESTE pagamento (um aviso ou a conciliação chegou antes da
+ * resposta da criação) completa os dados que faltam, sem sobrescrever nem mexer em status; com
+ * outro pagamento, recusa.
+ */
+export async function attachPixPayment(intentId: number, mp: {
+  paymentId: string;
+  qrCode: string | null;
+  qrCodeBase64: string | null;
+  ticketUrl: string | null;
+  expiresAt?: Date;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.update(pixPayments).set({ mpPaymentId: mp.paymentId })
+    .where(and(eq(pixPayments.id, intentId), isNull(pixPayments.mpPaymentId)));
+  const [row] = await db.select().from(pixPayments).where(eq(pixPayments.id, intentId)).limit(1);
+  if (!row) throw new Error('Intenção de pagamento não encontrada');
+  if (row.mpPaymentId !== mp.paymentId) {
+    throw new Error(`Intenção ${intentId} já está ligada ao pagamento ${row.mpPaymentId}, não ao ${mp.paymentId}`);
+  }
+  return (await completePixPaymentData(intentId, mp.paymentId, mp)) ?? row;
+}
+
+/** Relê uma intenção (usado por quem espera outra requisição concluir o pagamento). */
+export async function getPixPaymentById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const [row] = await db.select().from(pixPayments).where(eq(pixPayments.id, id)).limit(1);
+  return row;
+}
+
+/** Anota numa intenção uma divergência que a conciliação não resolve sozinha (para o admin tratar). */
+export async function flagPixReview(intentId: number, note: string) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.update(pixPayments).set({ needsReview: true, reviewNote: note.slice(0, 255) }).where(eq(pixPayments.id, intentId));
+}
+
+/** Intenções com divergência anotada, para o painel do admin. */
+export async function listPixReviewItems(limit = 100) {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select({
+    id: pixPayments.id,
+    userId: pixPayments.userId,
+    mpPaymentId: pixPayments.mpPaymentId,
+    intentKey: pixPayments.intentKey,
+    status: pixPayments.status,
+    credited: pixPayments.credited,
+    amountCents: pixPayments.amountCents,
+    reviewNote: pixPayments.reviewNote,
+    createdAt: pixPayments.createdAt,
+  }).from(pixPayments).where(eq(pixPayments.needsReview, true)).orderBy(desc(pixPayments.id)).limit(limit);
+}
+
+/** Dados do pagamento como o Mercado Pago informa, conferidos antes de creditar. */
+export type RemotePixPayment = {
+  id: string;
+  status: string;
+  /** Valor em reais, como `transaction_amount`. */
+  amount: number | null;
+  currency: string | null;
+  /** `external_reference` do pagamento: a chave da intenção de compra que o criou. Só o que o Mercado Pago informou. */
+  externalReference?: string | null;
+  qrCode?: string | null;
+  qrCodeBase64?: string | null;
+  ticketUrl?: string | null;
+};
+
+/** Valor e moeda do pagamento externo conferem com a intenção? Devolve o motivo da recusa, ou null. */
+export function pixAmountMismatch(local: { amountCents: number }, remote: Pick<RemotePixPayment, 'amount' | 'currency'>): string | null {
+  if (remote.currency !== 'BRL') return `moeda ${remote.currency ?? 'ausente'}`;
+  if (remote.amount === null || remote.amount === undefined || !Number.isFinite(remote.amount)) return 'valor ausente';
+  if (Math.round(remote.amount * 100) !== local.amountCents) return `valor ${remote.amount} diferente de ${local.amountCents / 100}`;
+  return null;
+}
+
+/**
+ * Pagamento órfão: o Mercado Pago criou o pagamento, mas o identificador não chegou a ser
+ * gravado. Liga o pagamento à intenção SÓ se o Mercado Pago informou a `external_reference`
+ * e ela é exatamente a chave de uma intenção ainda sem pagamento, e se valor e moeda conferem.
+ * Nada é presumido: referência ausente ou diferente, valor errado, intenção que já tem outro
+ * pagamento ou pagamento já ligado a outra intenção não ligam nada (e as duas últimas
+ * anotam divergência). Devolve a intenção ligada, ou undefined.
+ */
+export async function adoptOrphanPixPayment(remote: RemotePixPayment) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const reference = remote.externalReference;
+  if (!reference) return undefined;
+  const mpPaymentId = String(remote.id);
+  const [intent] = await db.select().from(pixPayments).where(eq(pixPayments.intentKey, reference)).limit(1);
+  if (!intent) return undefined;
+  if (intent.mpPaymentId === mpPaymentId) return intent;
+  if (intent.mpPaymentId) {
+    await flagPixReview(intent.id, `Segundo pagamento ${mpPaymentId} com a referência da intenção, que já tem o ${intent.mpPaymentId}`);
+    return undefined;
+  }
+  const mismatch = pixAmountMismatch(intent, remote);
+  if (mismatch) {
+    await flagPixReview(intent.id, `Pagamento ${mpPaymentId} com a referência da intenção, mas ${mismatch}`);
+    return undefined;
+  }
+  try {
+    await db.update(pixPayments).set({ mpPaymentId }).where(and(eq(pixPayments.id, intent.id), isNull(pixPayments.mpPaymentId)));
+  } catch (error) {
+    if (!isDuplicateKeyError(error)) throw error;
+    await flagPixReview(intent.id, `Pagamento ${mpPaymentId} já está ligado a outra intenção`);
+    return undefined;
+  }
+  const linked = await completePixPaymentData(intent.id, mpPaymentId, remote);
+  return linked;
+}
+
 /**
  * Get a Pix payment by Mercado Pago payment ID.
  */
@@ -2390,15 +2899,6 @@ export async function getPixPaymentByMpId(mpPaymentId: string) {
     .limit(1);
   return rows[0];
 }
-
-/** Dados do pagamento como o Mercado Pago informa, conferidos antes de creditar. */
-export type RemotePixPayment = {
-  id: string;
-  status: string;
-  /** Valor em reais, como `transaction_amount`. */
-  amount: number | null;
-  currency: string | null;
-};
 
 /**
  * Estado local que o status do Mercado Pago produz. `charged_back` (contestação) é
@@ -2425,49 +2925,83 @@ const PIX_ALLOWED_FROM = {
 } as const;
 
 /** Motivo para não creditar um pagamento aprovado, ou null se ele confere com o registro local. */
-export function pixMismatch(local: { mpPaymentId: string; amountCents: number }, remote: RemotePixPayment): string | null {
+export function pixMismatch(local: { mpPaymentId: string; amountCents: number; intentKey?: string | null }, remote: RemotePixPayment): string | null {
   if (String(remote.id) !== local.mpPaymentId) return `identificador ${remote.id} diferente de ${local.mpPaymentId}`;
-  if (remote.currency !== 'BRL') return `moeda ${remote.currency ?? 'ausente'}`;
-  if (remote.amount === null || !Number.isFinite(remote.amount)) return 'valor ausente';
-  if (Math.round(remote.amount * 100) !== local.amountCents) return `valor ${remote.amount} diferente de ${local.amountCents / 100}`;
-  return null;
+  if (local.intentKey && remote.externalReference && remote.externalReference !== local.intentKey) {
+    return `referência externa ${remote.externalReference} diferente da intenção ${local.intentKey}`;
+  }
+  return pixAmountMismatch(local, remote);
 }
 
 /**
- * Grava o status que o Mercado Pago informou e, se o pagamento foi aprovado e confere
- * com o registro local, credita as Pilas uma vez só. Devolve true quando creditou.
+ * O que a gravação de um status do Mercado Pago produziu:
+ * - `credited`: as Pilas foram creditadas agora;
+ * - `already-credited`: já tinham sido creditadas (aviso repetido);
+ * - `refunded`: o estorno foi gravado (e as Pilas debitadas, se tinham sido creditadas);
+ * - `closed`: recusa ou cancelamento gravados;
+ * - `pending`: o pagamento continua pendente, nada a fazer;
+ * - `unknown-payment`: nenhuma intenção local corresponde a este pagamento;
+ * - `mismatch`: aprovado, mas não confere com a intenção (anotado para revisão, nada creditado);
+ * - `blocked-state`: aprovação que chegou depois de o pagamento ficar estornado, recusado ou cancelado.
  */
-export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<boolean> {
+export type PixUpdateOutcome = 'credited' | 'already-credited' | 'refunded' | 'closed' | 'pending' | 'unknown-payment' | 'mismatch' | 'blocked-state';
+
+
+/**
+ * Grava o status que o Mercado Pago informou e, se o pagamento foi aprovado e confere
+ * com o registro local, credita as Pilas uma vez só. Também completa QR Code e demais dados de
+ * pagamento que a intenção ainda não tinha.
+ */
+export async function applyPixPaymentUpdate(remote: RemotePixPayment): Promise<{ outcome: PixUpdateOutcome; credited: boolean; changed: boolean }> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   const mpPaymentId = String(remote.id);
-  const payment = await getPixPaymentByMpId(mpPaymentId);
-  if (!payment) return false;
+  let payment = await getPixPaymentByMpId(mpPaymentId);
+  if (!payment && remote.externalReference) {
+    // Pagamento criado no Mercado Pago cuja resposta se perdeu (ou ainda não chegou) antes de
+    // gravar o identificador: a intenção é achada pela referência que o Mercado Pago informou.
+    payment = await adoptOrphanPixPayment(remote);
+  }
+  if (!payment) return { outcome: 'unknown-payment', credited: false, changed: false };
+
+  if (remote.qrCode || remote.qrCodeBase64 || remote.ticketUrl) {
+    payment = (await completePixPaymentData(payment.id, mpPaymentId, remote)) ?? payment;
+  }
 
   const newStatus = localPixStatus(remote.status);
-  if (newStatus === 'pending') return false;
+  if (newStatus === 'pending') return { outcome: 'pending', credited: false, changed: false };
 
   if (newStatus === 'refunded') {
-    await refundPixPayment(mpPaymentId);
-    return false;
+    // O resultado só diz `refunded` se o registro ficou estornado de fato. Recusado ou cancelado
+    // localmente não vira estorno: fica anotado para o admin, sem mudar nada sozinho.
+    const refund = await refundPixPaymentDetailed(mpPaymentId);
+    const current = await getPixPaymentByMpId(mpPaymentId);
+    if (current?.status === 'refunded') return { outcome: 'refunded', credited: false, changed: refund.changed };
+    await flagPixReview(payment.id, `Estornado no Mercado Pago, mas o registro local está ${current?.status ?? 'ausente'}; nada foi alterado`);
+    return { outcome: 'blocked-state', credited: false, changed: false };
   }
 
   if (newStatus !== 'approved') {
     // Recusa e cancelamento só valem para pagamentos ainda pendentes.
     const allowed = PIX_ALLOWED_FROM[newStatus];
-    await db.update(pixPayments).set({ status: newStatus }).where(and(
+    const [closedRes] = await db.update(pixPayments).set({ status: newStatus, openSlot: null }).where(and(
       eq(pixPayments.mpPaymentId, mpPaymentId),
       inArray(pixPayments.status, [...allowed]),
       eq(pixPayments.credited, false),
     ));
-    return false;
+    const changed = (closedRes as any).affectedRows === 1;
+    const current = await getPixPaymentByMpId(mpPaymentId);
+    if (current?.status === newStatus) return { outcome: 'closed', credited: false, changed };
+    await flagPixReview(payment.id, `Mercado Pago informa ${remote.status}, mas o registro local está ${current?.status ?? 'ausente'}${current?.credited ? ' e já creditado' : ''}; nada foi alterado`);
+    return { outcome: 'blocked-state', credited: false, changed: false };
   }
 
-  const mismatch = pixMismatch(payment, remote);
+  const mismatch = pixMismatch({ mpPaymentId, amountCents: payment.amountCents, intentKey: payment.intentKey }, remote);
   if (mismatch) {
     console.error(`[Pix] Pagamento ${mpPaymentId} aprovado não confere com o registro local (${mismatch}); Pilas não creditadas.`);
-    return false;
+    await flagPixReview(payment.id, `Aprovado no Mercado Pago, mas ${mismatch}; Pilas não creditadas`);
+    return { outcome: 'mismatch', credited: false, changed: false };
   }
 
   // Marca o crédito, soma o saldo e grava o extrato numa transação só. Um aviso do
@@ -2475,9 +3009,9 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
   // queda no meio desfaz tudo, deixando o pagamento pronto para ser creditado de novo.
   // A condição de status impede que uma aprovação atrasada credite um pagamento já
   // estornado, recusado ou cancelado.
-  return db.transaction(async tx => {
+  const credited = await db.transaction(async tx => {
     const [claimed] = await tx.update(pixPayments)
-      .set({ status: 'approved', credited: true })
+      .set({ status: 'approved', credited: true, openSlot: null })
       .where(and(
         eq(pixPayments.mpPaymentId, mpPaymentId),
         eq(pixPayments.credited, false),
@@ -2485,22 +3019,22 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
       ));
     if (claimed.affectedRows !== 1) return false;
 
-    const amount = payment.pilasToCredit;
+    const amount = payment!.pilasToCredit;
     await tx.insert(pilasBalance)
-      .values({ userId: payment.userId, balance: 0, totalPurchased: 0, totalSpent: 0 })
-      .onDuplicateKeyUpdate({ set: { userId: payment.userId } });
+      .values({ userId: payment!.userId, balance: 0, totalPurchased: 0, totalSpent: 0 })
+      .onDuplicateKeyUpdate({ set: { userId: payment!.userId } });
     await tx.update(pilasBalance)
       .set({
         balance: sql`${pilasBalance.balance} + ${amount}`,
         totalPurchased: sql`${pilasBalance.totalPurchased} + ${amount}`,
       })
-      .where(eq(pilasBalance.userId, payment.userId));
+      .where(eq(pilasBalance.userId, payment!.userId));
     const rows = await tx.select({ balance: pilasBalance.balance })
       .from(pilasBalance)
-      .where(eq(pilasBalance.userId, payment.userId))
+      .where(eq(pilasBalance.userId, payment!.userId))
       .limit(1);
     await tx.insert(pilasTransactions).values({
-      userId: payment.userId,
+      userId: payment!.userId,
       type: 'purchase',
       amount,
       description: `Compra de ${amount} pilas via Pix`,
@@ -2509,6 +3043,129 @@ export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<
     });
     return true; // pilas credited
   });
+  if (credited) return { outcome: 'credited', credited: true, changed: true };
+  const current = await getPixPaymentByMpId(mpPaymentId);
+  if (current?.status === 'approved' && current.credited) return { outcome: 'already-credited', credited: false, changed: false };
+  await flagPixReview(payment.id, `Aprovado no Mercado Pago, mas o registro local está ${current?.status ?? 'ausente'}; Pilas não creditadas`);
+  return { outcome: 'blocked-state', credited: false, changed: false };
+}
+
+/** Compatível com quem só quer saber se creditou agora. */
+export async function updatePixPaymentStatus(remote: RemotePixPayment): Promise<boolean> {
+  return (await applyPixPaymentUpdate(remote)).credited;
+}
+
+// ─── Fila da conciliação ─────────────────────────────────────────────────────────────────────
+
+/** Tipos de intenção que a conciliação confere. */
+export type PixReconcileKind = 'orphan' | 'linked-pending' | 'credited-recent' | 'credited-historic' | 'inconsistent';
+
+/** Janela, em que a conciliação ainda procura um pagamento de uma intenção sem identificador. */
+export const PIX_RECONCILE_WINDOW_MS = 30 * 24 * 60 * 60_000;
+
+/**
+ * Próxima conferência de uma intenção: espera de 10 min dobrando a cada tentativa, no máximo 6 h
+ * (cada tentativa sem resultado adia a intenção e libera a fila para as seguintes).
+ */
+export function pixReconcileBackoffMs(attempts: number): number {
+  return Math.min(10 * 60_000 * 2 ** Math.min(Math.max(attempts, 0), 6), 6 * 60 * 60_000);
+}
+
+/** Pagamentos aprovados e creditados são reconferidos uma vez por dia (estorno cujo aviso se perdeu). */
+export const PIX_CREDITED_RECHECK_MS = 24 * 60 * 60_000;
+
+/**
+ * Conciliação histórica: o mecanismo de recuperação de estorno não acaba aos 30 dias. Pagamentos
+ * creditados mais antigos que a janela são reconferidos devagar (uma vez a cada 7 dias) até o teto
+ * de `PIX_HISTORIC_WINDOW_MS` (365 dias, ajustável depois da homologação comercial), em lotes
+ * pequenos: cada execução paga só o lote vencido, sem varrer todo o histórico.
+ */
+export const PIX_HISTORIC_RECHECK_MS = 7 * 24 * 60 * 60_000;
+export const PIX_HISTORIC_WINDOW_MS = 365 * 24 * 60 * 60_000;
+
+/**
+ * Lote da conciliação. Só entram as intenções cuja próxima conferência já chegou (ou que nunca
+ * foram conferidas), das mais atrasadas para as mais novas: uma intenção sem resposta é adiada
+ * por `scheduleNextPixReconcile` e deixa de ocupar o começo da fila.
+ */
+export async function listPixReconcileBatch(kind: PixReconcileKind, options: { olderThanMs: number; limit: number; now?: number }) {
+  const db = await getDb();
+  if (!db) return [];
+  const now = options.now ?? Date.now();
+  const due = or(isNull(pixPayments.nextReconcileAt), lt(pixPayments.nextReconcileAt, new Date(now + 1)));
+  const old = lt(pixPayments.createdAt, new Date(now - options.olderThanMs));
+  const recent = kind === 'credited-historic'
+    ? and(lt(pixPayments.createdAt, new Date(now - PIX_RECONCILE_WINDOW_MS)), gt(pixPayments.createdAt, new Date(now - PIX_HISTORIC_WINDOW_MS)))
+    : gt(pixPayments.createdAt, new Date(now - PIX_RECONCILE_WINDOW_MS));
+  const shape = kind === 'orphan'
+    ? and(isNull(pixPayments.mpPaymentId), isNotNull(pixPayments.intentKey))
+    : kind === 'linked-pending'
+      ? and(isNotNull(pixPayments.mpPaymentId), eq(pixPayments.status, 'pending'))
+      : kind === 'credited-recent' || kind === 'credited-historic'
+        ? and(isNotNull(pixPayments.mpPaymentId), eq(pixPayments.status, 'approved'), eq(pixPayments.credited, true))
+        // Estados que não deveriam existir sozinhos: aprovado sem crédito, ou encerrado (recusado,
+        // cancelado) que o Mercado Pago pode contradizer depois. Só conferidos, nunca mudados por regra nova.
+        : and(isNotNull(pixPayments.mpPaymentId), or(
+          and(eq(pixPayments.status, 'approved'), eq(pixPayments.credited, false)),
+          inArray(pixPayments.status, ['rejected', 'cancelled']),
+        ));
+  return db.select().from(pixPayments)
+    .where(and(shape, old, recent, due))
+    .orderBy(asc(pixPayments.nextReconcileAt), asc(pixPayments.id))
+    .limit(options.limit);
+}
+
+/**
+ * Intenções que a conciliação automática deixou de acompanhar por terem passado da janela
+ * (`PIX_RECONCILE_WINDOW_MS`) sem resolução: sem pagamento ligado, ainda pendentes ou aprovadas
+ * sem crédito. Em vez de sumirem da fila em silêncio, ganham a marca de revisão do admin.
+ * Devolve quantas foram marcadas agora. Não altera estado financeiro.
+ */
+export async function flagStalePixIntents(now = Date.now()): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const cutoff = new Date(now - PIX_RECONCILE_WINDOW_MS);
+  const [res] = await db.update(pixPayments).set({
+    needsReview: true,
+    reviewNote: 'Sem resolução há mais de 30 dias: a conciliação automática parou de acompanhar; confira no Mercado Pago',
+  }).where(and(
+    eq(pixPayments.needsReview, false),
+    lt(pixPayments.createdAt, cutoff),
+    or(
+      and(isNull(pixPayments.mpPaymentId), isNotNull(pixPayments.intentKey), eq(pixPayments.status, 'pending')),
+      and(isNotNull(pixPayments.mpPaymentId), eq(pixPayments.status, 'pending')),
+      and(eq(pixPayments.status, 'approved'), eq(pixPayments.credited, false)),
+    ),
+  ));
+  return Number((res as any).affectedRows ?? 0);
+}
+
+/**
+ * Limpeza recuperável dos dados pessoais que a exclusão de conta não alcança dentro da própria
+ * transação: o e-mail do pagador congelado nos Pix de contas desativadas. Idempotente; roda após
+ * a exclusão e de novo a cada conciliação, então uma queda entre as duas não deixa o e-mail guardado.
+ * Devolve quantas linhas foram limpas.
+ */
+export async function scrubRemovedAccountPayerEmails(): Promise<number> {
+  const db = await getDb();
+  if (!db) return 0;
+  const [res] = await db.update(pixPayments)
+    .set({ payerEmail: null })
+    .where(and(
+      isNotNull(pixPayments.payerEmail),
+      inArray(pixPayments.userId, db.select({ id: users.id }).from(users).where(eq(users.loginMethod, REMOVED_ACCOUNT_LOGIN_METHOD))),
+    ));
+  return Number((res as any).affectedRows ?? 0);
+}
+
+/** Adia a próxima conferência de uma intenção (e conta a tentativa). `at: null` devolve a intenção à fila já. */
+export async function scheduleNextPixReconcile(intentId: number, params: { attempts: number; delayMs: number | null }) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.update(pixPayments).set({
+    reconcileAttempts: params.attempts,
+    nextReconcileAt: params.delayMs === null ? null : new Date(Date.now() + params.delayMs),
+  }).where(eq(pixPayments.id, intentId));
 }
 
 /** Referência do lançamento de compensação de um estorno no extrato. */
@@ -2527,28 +3184,35 @@ export const pixRefundReference = (mpPaymentId: string) => `${mpPaymentId}:estor
  * de cada vez. Devolve true quando debitou.
  */
 export async function refundPixPayment(mpPaymentId: string): Promise<boolean> {
+  return (await refundPixPaymentDetailed(mpPaymentId)).debited;
+}
+
+/** Como `refundPixPayment`, dizendo também se ESTA chamada mudou o registro para estornado (`changed`). */
+export async function refundPixPaymentDetailed(mpPaymentId: string): Promise<{ debited: boolean; changed: boolean }> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   return db.transaction(async tx => {
+    let changed = false;
     const [locked] = await tx.select().from(pixPayments)
       .where(eq(pixPayments.mpPaymentId, mpPaymentId))
       .limit(1)
       .for('update');
-    if (!locked) return false;
+    if (!locked) return { debited: false, changed };
     // Recusado e cancelado são finais e nunca creditaram: nada a estornar.
-    if (locked.status !== 'pending' && locked.status !== 'approved' && locked.status !== 'refunded') return false;
+    if (locked.status !== 'pending' && locked.status !== 'approved' && locked.status !== 'refunded') return { debited: false, changed };
     if (locked.status !== 'refunded') {
-      await tx.update(pixPayments).set({ status: 'refunded' }).where(eq(pixPayments.id, locked.id));
+      await tx.update(pixPayments).set({ status: 'refunded', openSlot: null }).where(eq(pixPayments.id, locked.id));
+      changed = true;
     }
-    if (!locked.credited) return false;
+    if (!locked.credited) return { debited: false, changed };
 
     const reference = pixRefundReference(mpPaymentId);
     const existing = await tx.select({ id: pilasTransactions.id })
       .from(pilasTransactions)
       .where(and(eq(pilasTransactions.userId, locked.userId), eq(pilasTransactions.referenceId, reference)))
       .limit(1);
-    if (existing.length > 0) return false;
+    if (existing.length > 0) return { debited: false, changed };
 
     const amount = locked.pilasToCredit;
     await tx.update(pilasBalance)
@@ -2572,7 +3236,7 @@ export async function refundPixPayment(mpPaymentId: string): Promise<boolean> {
     if (balanceAfter < 0) {
       console.warn(`[Pix] Estorno de ${mpPaymentId} deixou o usuário ${locked.userId} com dívida de ${-balanceAfter} pilas; compras com Pilas bloqueadas até quitar.`);
     }
-    return true;
+    return { debited: true, changed };
   });
 }
 
@@ -2585,7 +3249,8 @@ export async function getPendingPixPayments(userId: number) {
   return db.select().from(pixPayments)
     .where(and(
       eq(pixPayments.userId, userId),
-      eq(pixPayments.status, 'pending')
+      eq(pixPayments.status, 'pending'),
+      isNotNull(pixPayments.mpPaymentId),
     ))
     .orderBy(desc(pixPayments.createdAt))
     .limit(5);
@@ -2665,7 +3330,7 @@ export async function userOwnsItem(userId: number, category: string, itemId: str
  * Debits pilas and records the purchase.
  * Returns the new pilas balance.
  */
-export async function purchaseShopItem(userId: number, category: string, itemId: string, pricePilas: number): Promise<number> {
+export async function purchaseShopItem(userId: number, category: string, itemId: string, pricePilas: number, sessionVersion?: number): Promise<number> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   if (pricePilas <= 0) throw new Error('Debit amount must be positive');
@@ -2677,6 +3342,8 @@ export async function purchaseShopItem(userId: number, category: string, itemId:
   // uma de cada vez. Se qualquer gravação falhar, nada fica: nem débito, nem extrato,
   // nem item.
   return db.transaction(async tx => {
+    // Conta removida (ou sessão que não vale mais) não compra: confere dentro da transação.
+    await assertAccountActiveInTx(tx, userId, sessionVersion);
     const [locked] = await tx.select({ balance: pilasBalance.balance })
       .from(pilasBalance)
       .where(eq(pilasBalance.userId, userId))

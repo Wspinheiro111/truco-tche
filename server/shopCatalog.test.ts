@@ -61,13 +61,13 @@ describe("catálogo de Pilas", () => {
   for (const tampered of [0, 1, -15, 999, 14.5]) {
     it(`cobra o preço do servidor mesmo com preço adulterado (${tampered})`, async () => {
       await caller().pilas.buyShopItem({ category: "skins", itemId: "farroupilha", pricePilas: tampered });
-      expect(purchaseShopItem).toHaveBeenCalledWith(7, "skins", "farroupilha", 15);
+      expect(purchaseShopItem).toHaveBeenCalledWith(7, "skins", "farroupilha", 15, undefined);
     });
   }
 
   it("cobra o preço do servidor quando o navegador não manda preço", async () => {
     await caller().pilas.buyShopItem({ category: "skins", itemId: "gaucho_real" });
-    expect(purchaseShopItem).toHaveBeenCalledWith(7, "skins", "gaucho_real", 25);
+    expect(purchaseShopItem).toHaveBeenCalledWith(7, "skins", "gaucho_real", 25, undefined);
   });
 
   it("recusa item gratuito, de moedas ou inexistente sem tocar no saldo", async () => {

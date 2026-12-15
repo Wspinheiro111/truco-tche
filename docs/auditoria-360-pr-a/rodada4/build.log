@@ -1,0 +1,22 @@
+
+> truco-meu-galo@1.0.0 build /home/claude/repo
+> vite build && esbuild server/_core/index.ts --platform=node --packages=external --bundle --format=esm --outdir=dist
+
+vite v7.1.9 building for production...
+transforming...
+✓ 1682 modules transformed.
+rendering chunks...
+computing gzip size...
+../dist/public/index.html                   368.53 kB │ gzip: 105.72 kB
+../dist/public/assets/index-DZ6tHutx.css    118.12 kB │ gzip:  18.34 kB
+../dist/public/assets/GameApp-DB-t9owr.css  160.05 kB │ gzip:  31.53 kB
+../dist/public/assets/ui-DI0-AMNm.js          2.25 kB │ gzip:   0.84 kB
+../dist/public/assets/index-DBmOdVEz.js      40.49 kB │ gzip:  14.01 kB
+../dist/public/assets/trpc-D0tW6WxH.js       98.89 kB │ gzip:  27.56 kB
+../dist/public/assets/GameApp-DTZ4miGI.js   153.86 kB │ gzip:  40.11 kB
+../dist/public/assets/react-DDaUdv_m.js     193.01 kB │ gzip:  60.34 kB
+✓ built in 2.94s
+
+  dist/index.js  607.3kb
+
+⚡ Done in 31ms

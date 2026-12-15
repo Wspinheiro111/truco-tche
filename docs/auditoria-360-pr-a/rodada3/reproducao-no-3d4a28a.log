@@ -1,0 +1,616 @@
+
+ RUN  v2.1.9 /home/claude/head2
+
+ ❯ server/pixClientPolling.test.ts (12 tests | 4 failed) 23ms
+   × startPixPolling > duas consultas da mesma rodada não se sobrepõem: a segunda espera a primeira 7ms
+     → expected "spy" to be called 1 times, but got 2 times
+   × startPixPolling > resposta pendente depois de a rodada terminar é descartada 5ms
+     → expected '✅ Pagamento confirmado!' to be '' // Object.is equality
+   × startPixPolling > logout durante a consulta: a resposta é descartada e a rodada para 1ms
+     → expected '✅ Pagamento confirmado!' to be '' // Object.is equality
+   × startPixPolling > pixStatusView: sem identidade atual (logout) a resposta é ignorada 2ms
+     → expected 'credited' to be 'ignore' // Object.is equality
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado)
+[OAuth] Initialized with baseURL: 
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado)
+[OAuth] ERROR: OAUTH_SERVER_URL is not configured! Set OAUTH_SERVER_URL environment variable.
+
+(node:3603) [DEP0123] DeprecationWarning: Setting the TLS ServerName to an IP address is not permitted by RFC 6066. This will be ignored in a future version.
+(Use `node --trace-deprecation ...` to show where the warning was created)
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P1-071-01 — referência externa nunca é fabricada > controle: pagamento com a referência certa é ligado e creditado uma vez
+[Database] Pool conectado com sucesso
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P1-071-02 — webhook antecipado e QR Code > o aviso chega ANTES da resposta da criação: o jogador recebe o QR Code
+[Webhook] Aviso do pagamento 900008 tratado sem efeito financeiro definitivo (pending); não será lembrado como processado.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > pagamento legítimo anterior à remoção continua conciliável
+[Pix] Conciliação da intenção 10 (linked-pending) falhou: Error: 404
+    at Payment.get (/home/claude/head2/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head2/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head2/server/pixReconcile.ts:38:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head2/server/pixReconcile.ts:81:26)
+    at /home/claude/head2/server/pilasRodada2.mysql.test.ts:374:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > pagamento legítimo anterior à remoção continua conciliável
+[Pix] Conciliação da intenção 12 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head2/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head2/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head2/server/pixReconcile.ts:38:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head2/server/pixReconcile.ts:81:26)
+    at /home/claude/head2/server/pilasRodada2.mysql.test.ts:374:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-06 — pagamentos identificados, aprovações e estornos perdidos > aprovado lá fora com valor diferente: não credita e fica anotado para o admin
+[Pix] Pagamento 900015 aprovado não confere com o registro local (valor 55 diferente de 10); Pilas não creditadas.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-06 — pagamentos identificados, aprovações e estornos perdidos > estorno cujo aviso não chegou: a conciliação debita uma vez; saldo negativo continua permitido
+[Pix] Estorno de 900016 deixou o usuário 20 com dívida de 80 pilas; compras com Pilas bloqueadas até quitar.
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > aviso de pagamento ainda desconhecido, depois o mesmo aviso reenviado quando a intenção já está ligada
+[Webhook] Aviso do pagamento 900019 tratado sem efeito financeiro definitivo (unknown-payment); não será lembrado como processado.
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > aviso de pagamento ainda desconhecido, depois o mesmo aviso reenviado quando a intenção já está ligada
+[Webhook] Pilas credited for payment 900019
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > a assinatura não cobre o tipo: aviso de outro tipo não cala o aviso de pagamento com a mesma assinatura
+[Webhook] Pilas credited for payment 900020
+
+stdout | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-08 — notificação ignorada não cala a legítima > controle: o mesmo aviso de pagamento já tratado não consulta o Mercado Pago de novo
+[Webhook] Pilas credited for payment 900021
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa envia EXATAMENTE o mesmo corpo, mesmo com pacote e e-mail alterados
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head2/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head2/server/mercadopago.ts:133:32)
+    at /home/claude/head2/server/pilasRouter.ts:158:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa acha o pagamento já criado e não pede outro
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head2/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head2/server/mercadopago.ts:133:32)
+    at /home/claude/head2/server/pilasRouter.ts:158:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > o vencimento enviado é o gravado (sem milissegundos) e não muda entre tentativas
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head2/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head2/server/mercadopago.ts:133:32)
+    at /home/claude/head2/server/pilasRouter.ts:158:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > antes da resposta o e-mail e a descrição estão congelados na intenção
+[Pilas] createPixPayment error: Error: conexão perdida depois de criar
+    at Payment.create (/home/claude/head2/server/pilasRodada2.mysql.test.ts:54:15)
+    at Module.createPixPayment (/home/claude/head2/server/mercadopago.ts:133:32)
+    at /home/claude/head2/server/pilasRouter.ts:158:32
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at procedure (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:682:20)
+    at file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/router.ts:474:20
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 128 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head2/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head2/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head2/server/pixReconcile.ts:38:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head2/server/pixReconcile.ts:81:26)
+    at /home/claude/head2/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 129 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head2/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head2/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head2/server/pixReconcile.ts:38:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head2/server/pixReconcile.ts:81:26)
+    at /home/claude/head2/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+[Pix] Conciliação da intenção 130 (credited-recent) falhou: Error: 404
+    at Payment.get (/home/claude/head2/server/pilasRodada2.mysql.test.ts:60:21)
+    at Module.getPaymentStatus (/home/claude/head2/server/mercadopago.ts:179:32)
+    at Object.get (/home/claude/head2/server/pixReconcile.ts:38:52)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcilePixPayments (/home/claude/head2/server/pixReconcile.ts:81:26)
+    at /home/claude/head2/server/pilasRodada2.mysql.test.ts:764:7
+    at file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:533:5
+    at runTest (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1056:11)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+    at runSuite (file:///home/claude/repo/node_modules/.pnpm/@vitest+runner@2.1.9/node_modules/@vitest/runner/dist/index.js:1205:15)
+
+stderr | server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > falha da busca: não se sabe se há cobrança, então também não cria; a intenção e a chave ficam
+[Pilas] Busca do Pix anterior falhou; segue com a chave de idempotência: Error: rede fora do ar
+    at Object.fake.searchOverride (/home/claude/head2/server/pilasRodada2.mysql.test.ts:927:43)
+    at Payment.search (/home/claude/head2/server/pilasRodada2.mysql.test.ts:65:47)
+    at Module.searchPaymentsByExternalReference (/home/claude/head2/server/mercadopago.ts:217:31)
+    at Object.search (/home/claude/head2/server/pixReconcile.ts:37:56)
+    at processTicksAndRejections (node:internal/process/task_queues:103:5)
+    at reconcileOrphan (/home/claude/head2/server/pixReconcile.ts:102:19)
+    at /home/claude/head2/server/pilasRouter.ts:148:15
+    at resolveMiddleware (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:576:22)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+    at callRecursive (file:///home/claude/repo/node_modules/.pnpm/@trpc+server@11.18.0_typescript@5.9.3/node_modules/@trpc/server/src/unstable-core-do-not-import/procedureBuilder.ts:642:20)
+
+ ❯ server/pilasRodada2.mysql.test.ts (50 tests | 16 failed) 12685ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > P2-071-02 — conta removida durante a requisição > a remoção acontece ENQUANTO o pedido espera a trava da conta: o pedido é recusado 410ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa envia EXATAMENTE o mesmo corpo, mesmo com pacote e e-mail alterados 3069ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > resposta perdida: a nova tentativa acha o pagamento já criado e não pede outro 3071ms
+   ✓ PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > idempotência ponta a ponta > o vencimento enviado é o gravado (sem milissegundos) e não muda entre tentativas 3061ms
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > conta removida com Pix legado: o pedido antigo não reaproveita nem adota o pagamento 26ms
+     → promise resolved "{ …(7) }" instead of rejecting
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > sessão revogada com Pix legado: o pedido da sessão antiga é recusado 5ms
+     → promise resolved "{ …(7) }" instead of rejecting
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > aprovação concorrente com a adoção do openSlot: o pago não ocupa a vaga 409ms
+     → expected 150 not to be 150 // Object.is equality
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa 29ms
+     → expected 'pessoa@t.test' to be null
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > exclusão física: o chat do titular não fica para trás 15ms
+     → expected 1 to be +0 // Object.is equality
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > atualização concorrente da chave do campeonato não é sobrescrita pela pseudonimização 516ms
+     → expected +0 to be 1 // Object.is equality
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > intenção sem resolução com mais de 30 dias vai para a revisão do admin; a de 29 dias fica na fila 11ms
+     → actual value must be number or bigint, received "undefined"
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > aprovado localmente sem crédito, e aprovado fora com estado local final: crédito só onde as regras permitem; o resto é revisão 9ms
+     → expected { status: 'approved', credited: +0 } to match object { status: 'approved', credited: 1 }
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > estorno tardio de um pagamento creditado há mais de 30 dias ainda é tratado pelo aviso 10ms
+     → expected { Object (outcome, credited) } to match object { outcome: 'refunded', changed: true }
+(1 matching property omitted from actual)
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > estorno informado para um pagamento recusado localmente: resultado NÃO é 'refunded', fica anotado e o aviso não é dado como liquidado 4ms
+     → expected { Object (outcome, credited) } to match object { outcome: 'blocked-state', …(1) }
+(1 matching property omitted from actual)
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > recusa informada para um pagamento já creditado: 'blocked-state', nada muda 4ms
+     → expected 'closed' to be 'blocked-state' // Object.is equality
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > contadores: o estorno só conta na execução que o gravou 12ms
+     → expected [ undefined, undefined ] to deeply equal [ true, false ]
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > dois pagamentos com a referência: recusa, anota e NÃO chama a criação 15ms
+     → promise resolved "{ paymentId: '900039', …(6) }" instead of rejecting
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > referência divergente: recusa, anota e NÃO chama a criação 11ms
+     → promise resolved "{ paymentId: '900041', …(6) }" instead of rejecting
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > falha da busca: não se sabe se há cobrança, então também não cria; a intenção e a chave ficam 10ms
+     → promise resolved "{ paymentId: '900042', …(6) }" instead of rejecting
+   × PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > resultado distingue os cinco casos 3ms
+     → expected false to be 'not-found' // Object.is equality
+
+⎯⎯⎯⎯⎯⎯ Failed Tests 20 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > conta removida com Pix legado: o pedido antigo não reaproveita nem adota o pagamento
+AssertionError: promise resolved "{ …(7) }" instead of rejecting
+
+- Expected
++ Received
+
+- [Error: rejected promise]
++ Object {
++   "amountBRL": 10,
++   "expiresAt": "2026-12-15T11:30:04.000Z",
++   "paymentId": "r2-1797332992796-lg1",
++   "pilas": 100,
++   "qrCode": "qr-antigo",
++   "qrCodeBase64": null,
++   "ticketUrl": null,
++ }
+
+ ❯ server/pilasRodada2.mysql.test.ts:720:70
+    718|       const stale = appRouter.createCaller(ctxFor(uid, 0));
+    719|       expect((await db.deleteUserById(uid)).mode).toBe("anonymized");
+    720|       await expect(stale.pilas.createPixPayment({ packageId: pkgId }))…
+       |                                                                      ^
+    721|       expect((await one("SELECT openSlot FROM pixPayments WHERE id = ?…
+    722|       expect(fake.creates).toBe(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > sessão revogada com Pix legado: o pedido da sessão antiga é recusado
+AssertionError: promise resolved "{ …(7) }" instead of rejecting
+
+- Expected
++ Received
+
+- [Error: rejected promise]
++ Object {
++   "amountBRL": 10,
++   "expiresAt": "2026-12-15T11:30:04.000Z",
++   "paymentId": "r2-1797332992796-lg2",
++   "pilas": 100,
++   "qrCode": "qr-antigo",
++   "qrCodeBase64": null,
++   "ticketUrl": null,
++ }
+
+ ❯ server/pilasRodada2.mysql.test.ts:729:103
+    727|       const id = await legacyRow(uid, `${TAG}-lg2`);
+    728|       await conn.query("UPDATE users SET sessionVersion = sessionVersi…
+    729|       await expect(appRouter.createCaller(ctxFor(uid, 0)).pilas.create…
+       |                                                                                                       ^
+    730|       expect((await one("SELECT openSlot FROM pixPayments WHERE id = ?…
+    731|       // controle: a sessão atual reaproveita o legado
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[2/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-01 — Pix legado: conta ativa e adoção atômica > aprovação concorrente com a adoção do openSlot: o pago não ocupa a vaga
+AssertionError: expected 150 not to be 150 // Object.is equality
+ ❯ server/pilasRodada2.mysql.test.ts:748:39
+    746|         await c2.query("COMMIT");
+    747|         const result = await adopting;
+    748|         expect(result.payment.id).not.toBe(id);
+       |                                       ^
+    749|         expect(result.created).toBe(true);
+    750|         expect(await one("SELECT status, openSlot FROM pixPayments WHE…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[3/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa
+AssertionError: expected 'pessoa@t.test' to be null
+
+- Expected: 
+null
+
++ Received: 
+"pessoa@t.test"
+
+ ❯ server/pilasRodada2.mysql.test.ts:765:108
+    763|       await conn.query("UPDATE pixPayments SET payerEmail = 'pessoa@t.…
+    764|       await reconcileAll();
+    765|       expect((await one("SELECT payerEmail FROM pixPayments WHERE user…
+       |                                                                                                            ^
+    766|       // controle: e-mail de conta ativa NÃO é tocado
+    767|       const live = await newUser("scrublive");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[4/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > exclusão física: o chat do titular não fica para trás
+AssertionError: expected 1 to be +0 // Object.is equality
+
+- Expected
++ Received
+
+- 0
++ 1
+
+ ❯ server/pilasRodada2.mysql.test.ts:779:70
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[5/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-02 — pseudonimização recuperável e sem sobrescrever > atualização concorrente da chave do campeonato não é sobrescrita pela pseudonimização
+AssertionError: expected +0 to be 1 // Object.is equality
+
+- Expected
++ Received
+
+- 1
++ 0
+
+ ❯ server/pilasRodada2.mysql.test.ts:805:34
+    803|       }
+    804|       const after = JSON.parse((await one("SELECT bracketData FROM onl…
+    805|       expect(after.currentRound).toBe(1);
+       |                                  ^
+    806|       expect(after.rounds[0][0]).toMatchObject({ p1UserId: uid, p1Name…
+    807|     });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[6/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > intenção sem resolução com mais de 30 dias vai para a revisão do admin; a de 29 dias fica na fila
+TypeError: actual value must be number or bigint, received "undefined"
+ ❯ server/pilasRodada2.mysql.test.ts:819:33
+    817|       const linkedOld = await seedLinked(uid, `${TAG}-lo`, 35 * DAYS, …
+    818|       const summary = await reconcileAll();
+    819|       expect(summary.escalated).toBeGreaterThanOrEqual(2);
+       |                                 ^
+    820|       expect(await one("SELECT needsReview, reviewNote FROM pixPayment…
+    821|       expect((await one("SELECT needsReview FROM pixPayments WHERE id …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[7/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > aprovado localmente sem crédito, e aprovado fora com estado local final: crédito só onde as regras permitem; o resto é revisão
+AssertionError: expected { status: 'approved', credited: +0 } to match object { status: 'approved', credited: 1 }
+
+- Expected
++ Received
+
+  Object {
+-   "credited": 1,
++   "credited": 0,
+    "status": "approved",
+  }
+
+ ❯ server/pilasRodada2.mysql.test.ts:837:102
+    835|       const rejectedLocal = await seedLinked(u2, p2.id, 30, "rejected"…
+    836|       await reconcileAll();
+    837|       expect(await one("SELECT status, credited FROM pixPayments WHERE…
+       |                                                                                                      ^
+    838|       expect(await balanceOf(u1)).toBe(100);
+    839|       // aprovação externa contra um estado final local: NADA muda soz…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[8/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > estorno tardio de um pagamento creditado há mais de 30 dias ainda é tratado pelo aviso
+AssertionError: expected { Object (outcome, credited) } to match object { outcome: 'refunded', changed: true }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "changed": true,
+    "outcome": "refunded",
+  }
+
+ ❯ server/pilasRodada2.mysql.test.ts:849:17
+    847|       const id = await seedLinked(uid, `${TAG}-late`, 40 * DAYS, "appr…
+    848|       const r = await db.applyPixPaymentUpdate({ id: `${TAG}-late`, st…
+    849|       expect(r).toMatchObject({ outcome: "refunded", changed: true });
+       |                 ^
+    850|       expect(await balanceOf(uid)).toBe(0);
+    851|       expect((await one("SELECT status FROM pixPayments WHERE id = ?",…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[9/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > estorno informado para um pagamento recusado localmente: resultado NÃO é 'refunded', fica anotado e o aviso não é dado como liquidado
+AssertionError: expected { Object (outcome, credited) } to match object { outcome: 'blocked-state', …(1) }
+(1 matching property omitted from actual)
+
+- Expected
++ Received
+
+  Object {
+-   "changed": false,
+-   "outcome": "blocked-state",
++   "outcome": "refunded",
+  }
+
+ ❯ server/pilasRodada2.mysql.test.ts:859:17
+    857|       const remote = { id: `${TAG}-refrej`, status: "refunded", amount…
+    858|       const r = await db.applyPixPaymentUpdate(remote);
+    859|       expect(r).toMatchObject({ outcome: "blocked-state", changed: fal…
+       |                 ^
+    860|       expect(await one("SELECT status, needsReview FROM pixPayments WH…
+    861|       const { PIX_SETTLED_OUTCOMES } = await import("./pixOutcomes");
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[10/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > recusa informada para um pagamento já creditado: 'blocked-state', nada muda
+AssertionError: expected 'closed' to be 'blocked-state' // Object.is equality
+
+Expected: "blocked-state"
+Received: "closed"
+
+ ❯ server/pilasRodada2.mysql.test.ts:869:25
+    867|       const id = await seedLinked(uid, `${TAG}-rejcred`, 30, "approved…
+    868|       const r = await db.applyPixPaymentUpdate({ id: `${TAG}-rejcred`,…
+    869|       expect(r.outcome).toBe("blocked-state");
+       |                         ^
+    870|       expect(await one("SELECT status, credited, needsReview FROM pixP…
+    871|     });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[11/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-03 — conciliação não abandona situações em aberto > contadores: o estorno só conta na execução que o gravou
+AssertionError: expected [ undefined, undefined ] to deeply equal [ true, false ]
+
+- Expected
++ Received
+
+  Array [
+-   true,
+-   false,
++   undefined,
++   undefined,
+  ]
+
+ ❯ server/pilasRodada2.mysql.test.ts:880:47
+    878|       const first = await db.applyPixPaymentUpdate(remote);
+    879|       const second = await db.applyPixPaymentUpdate(remote);
+    880|       expect([first.changed, second.changed]).toEqual([true, false]);
+       |                                               ^
+    881|       expect(await balanceOf(uid)).toBe(0); // debitou uma vez
+    882|       // a conciliação conta só quando o apply diz que mudou
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[12/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > dois pagamentos com a referência: recusa, anota e NÃO chama a criação
+AssertionError: promise resolved "{ paymentId: '900039', …(6) }" instead of rejecting
+
+- Expected
++ Received
+
+- [Error: rejected promise]
++ Object {
++   "amountBRL": 10,
++   "expiresAt": "2026-12-15T11:30:05.000Z",
++   "paymentId": "900039",
++   "pilas": 100,
++   "qrCode": "qr-900039",
++   "qrCodeBase64": "b64-900039",
++   "ticketUrl": "https://mp.test/900039",
++ }
+
+ ❯ server/pilasRodada2.mysql.test.ts:909:100
+    907|       fake.add({ ref: intent.key });
+    908|       fake.add({ ref: intent.key });
+    909|       await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPix…
+       |                                                                                                    ^
+    910|       expect(fake.bodies.length).toBe(0);
+    911|       expect((await one("SELECT needsReview, mpPaymentId FROM pixPayme…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[13/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > referência divergente: recusa, anota e NÃO chama a criação
+AssertionError: promise resolved "{ paymentId: '900041', …(6) }" instead of rejecting
+
+- Expected
++ Received
+
+- [Error: rejected promise]
++ Object {
++   "amountBRL": 10,
++   "expiresAt": "2026-12-15T11:30:05.000Z",
++   "paymentId": "900041",
++   "pilas": 100,
++   "qrCode": "qr-900041",
++   "qrCodeBase64": "b64-900041",
++   "ticketUrl": "https://mp.test/900041",
++ }
+
+ ❯ server/pilasRodada2.mysql.test.ts:919:100
+    917|       const other = fake.add({ ref: `${TAG}-outra` });
+    918|       fake.searchOverride = () => [fake.toApi(other)];
+    919|       await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPix…
+       |                                                                                                    ^
+    920|       expect(fake.bodies.length).toBe(0);
+    921|       expect((await one("SELECT needsReview FROM pixPayments WHERE id …
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[14/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > falha da busca: não se sabe se há cobrança, então também não cria; a intenção e a chave ficam
+AssertionError: promise resolved "{ paymentId: '900042', …(6) }" instead of rejecting
+
+- Expected
++ Received
+
+- [Error: rejected promise]
++ Object {
++   "amountBRL": 10,
++   "expiresAt": "2026-12-15T11:30:05.000Z",
++   "paymentId": "900042",
++   "pilas": 100,
++   "qrCode": "qr-900042",
++   "qrCodeBase64": "b64-900042",
++   "ticketUrl": "https://mp.test/900042",
++ }
+
+ ❯ server/pilasRodada2.mysql.test.ts:928:100
+    926|       const intent = await oldOpenIntent(uid);
+    927|       fake.searchOverride = () => { throw new Error("rede fora do ar")…
+    928|       await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPix…
+       |                                                                                                    ^
+    929|       expect(fake.bodies.length).toBe(0);
+    930|       expect(await one("SELECT intentKey, needsReview FROM pixPayments…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[15/20]⎯
+
+ FAIL  server/pilasRodada2.mysql.test.ts > PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado Pago simulado) > R2-04 — recuperação ambígua não recria o Pix > resultado distingue os cinco casos
+AssertionError: expected false to be 'not-found' // Object.is equality
+
+- Expected: 
+"not-found"
+
++ Received: 
+false
+
+ ❯ server/pilasRodada2.mysql.test.ts:943:110
+
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[16/20]⎯
+
+ FAIL  server/pixClientPolling.test.ts > startPixPolling > duas consultas da mesma rodada não se sobrepõem: a segunda espera a primeira
+AssertionError: expected "spy" to be called 1 times, but got 2 times
+ ❯ server/pixClientPolling.test.ts:122:26
+    120|     await vi.advanceTimersByTimeAsync(5000); // 1ª consulta em voo
+    121|     await vi.advanceTimersByTimeAsync(30000); // o intervalo dispara, …
+    122|     expect(trpcMutation).toHaveBeenCalledTimes(1);
+       |                          ^
+    123|     release({ paymentId: "A", creditedNow: true, balance: 10 });
+    124|     await vi.advanceTimersByTimeAsync(0);
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[17/20]⎯
+
+ FAIL  server/pixClientPolling.test.ts > startPixPolling > resposta pendente depois de a rodada terminar é descartada
+AssertionError: expected '✅ Pagamento confirmado!' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ ✅ Pagamento confirmado!
+
+ ❯ server/pixClientPolling.test.ts:136:30
+    134|     release({ paymentId: "A", creditedNow: true, balance: 99 });
+    135|     await vi.advanceTimersByTimeAsync(0);
+    136|     expect(status.innerHTML).toBe("");
+       |                              ^
+    137|     expect(api.balance).not.toBe(99);
+    138|   });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[18/20]⎯
+
+ FAIL  server/pixClientPolling.test.ts > startPixPolling > logout durante a consulta: a resposta é descartada e a rodada para
+AssertionError: expected '✅ Pagamento confirmado!' to be '' // Object.is equality
+
+- Expected
++ Received
+
++ ✅ Pagamento confirmado!
+
+ ❯ server/pixClientPolling.test.ts:149:30
+    147|     release({ paymentId: "A", creditedNow: true, balance: 5 });
+    148|     await vi.advanceTimersByTimeAsync(0);
+    149|     expect(status.innerHTML).toBe("");
+       |                              ^
+    150|     await vi.advanceTimersByTimeAsync(120000);
+    151|     expect(trpcMutation).toHaveBeenCalledTimes(1); // parou de consult…
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[19/20]⎯
+
+ FAIL  server/pixClientPolling.test.ts > startPixPolling > pixStatusView: sem identidade atual (logout) a resposta é ignorada
+AssertionError: expected 'credited' to be 'ignore' // Object.is equality
+
+Expected: "ignore"
+Received: "credited"
+
+ ❯ server/pixClientPolling.test.ts:156:132
+    154|   it("pixStatusView: sem identidade atual (logout) a resposta é ignora…
+    155|     const { api } = load({ responses: [async () => ({})] });
+    156|     expect(api.pixStatusView({ paymentId: "A", creditedNow: true }, { …
+       |                                                                                                                                    ^
+    157|   });
+    158| });
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[20/20]⎯
+
+ Test Files  2 failed (2)
+      Tests  20 failed | 42 passed (62)
+   Start at  11:09:52
+   Duration  13.03s (transform 624ms, setup 0ms, collect 221ms, tests 12.71s, environment 0ms, prepare 141ms)
+
