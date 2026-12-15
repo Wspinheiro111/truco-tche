@@ -17,7 +17,7 @@ function slice(from: string, to: string) {
   return runtime.slice(a, b);
 }
 
-const FX_SOURCE = slice("const FX_FLOR_VERSES", "// AI speed multiplier");
+const FX_SOURCE = slice("// Verso fixo da Flor", "// AI speed multiplier");
 const ENGINE_SOURCE = slice("function makeSfxEngine(", "const SFX = window.SFX");
 
 // Relógio simulado: setTimeout e Date.now são do teste, então o ritmo da distribuição é medido sem esperar.
@@ -48,7 +48,7 @@ function makeClock() {
 type FakeEl = { cls: string; text: string; role: string | null; style: { visibility: string }; removed: boolean };
 function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE, rnd: () => number = () => 0) {
   const clock = makeClock();
-  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], cancels: 0, hushes: 0, notices: [] as FakeEl[] };
+  const log = { sounds: [] as string[], vibrations: [] as unknown[], spoken: [] as string[], audio: [] as string[], mutedPlays: 0, pauses: 0, cancels: 0, hushes: 0, notices: [] as FakeEl[] };
   const live: Record<string, FakeEl> = {};
   const body = { appendChild: (el: FakeEl) => { log.notices.push(el); live[(el as any).id] = el; } };
   const sfx = new Proxy({}, { get: (_t, name: string) => name === "hush" ? () => { log.hushes++; } : () => { log.sounds.push(name); } });
@@ -64,18 +64,39 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   const screens = Object.fromEntries(Object.keys(classes).map(id => [id, {
     classList: { add: (c: string) => classes[id].add(c), remove: (c: string) => classes[id].delete(c) },
   }]));
+  const audios: Record<string, any>[] = [];
+  const utterances: Record<string, any>[] = [];
+  // Modo do play() do áudio: "ok", "reject" (o navegador bloqueou) ou "pending" (carregando; resolve quando o teste mandar)
+  const audioMode = { play: "ok" };
+  const pendingPlays: (() => void)[] = [];
+  const pendingRejects: (() => void)[] = [];
+  const listeners: Record<string, ((e?: unknown) => void)[]> = {};
   const M = Object.create(Math); M.random = rnd;
   const ctx: Record<string, unknown> = {
     CFG: cfg, SFX: sfx, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout, Date: { now: clock.now }, Math: M, Array, String, JSON, Number,
     navigator: { vibrate: (p: unknown) => { log.vibrations.push(p); return true; } },
     window: {
       matchMedia: () => ({ matches: reduce }),
-      speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); }, getVoices: () => [{ lang: "pt-BR" }] },
+      speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); utterances.push(u as any); }, getVoices: () => [{ lang: "pt-BR" }] },
+      Audio: function (this: Record<string, unknown>, src: string) {
+        this.src = src; this.paused = true; this.ended = false; this.error = null; this.currentTime = 0; this.muted = false;
+        this.play = () => {
+          this.paused = false; this.ended = false;
+          if (this.muted) log.mutedPlays++; else log.audio.push(src);
+          if (audioMode.play === "reject") return Promise.reject(Object.assign(new Error("blocked"), { name: "NotAllowedError" }));
+          if (audioMode.play === "pending") return new Promise<void>((res, rej) => { pendingPlays.push(res); pendingRejects.push(() => rej(Object.assign(new Error("blocked"), { name: "NotAllowedError" }))); });
+          return Promise.resolve();
+        };
+        this.pause = () => { this.paused = true; log.pauses++; };
+        audios.push(this);
+      },
     },
     SpeechSynthesisUtterance: function (this: { text: string }, text: string) { this.text = text; },
     document: {
       body,
-      getElementById: (id: string) => (id === "fx-notice" ? (live["fx-notice"] && !live["fx-notice"].removed ? { remove() { live["fx-notice"].removed = true; } } : null) : (boxes[id] || screens[id] || null)),
+      addEventListener: (ev: string, fn: (e?: unknown) => void) => { (listeners[ev] ||= []).push(fn); },
+      removeEventListener: (ev: string, fn: (e?: unknown) => void) => { listeners[ev] = (listeners[ev] || []).filter(f => f !== fn); },
+      getElementById: (id: string) => (id === "fx-notice" ? (live["fx-notice"] && !live["fx-notice"].removed ? { className: live["fx-notice"].cls, remove() { live["fx-notice"].removed = true; } } : null) : (boxes[id] || screens[id] || null)),
       querySelector: (sel: string) => {
         const m = /data-seat="(p\d)"/.exec(sel);
         if (m) return seatBoxes[m[1]] || null;
@@ -93,14 +114,16 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   vm.createContext(ctx);
   vm.runInContext(source, ctx);
   const visible = (id: string) => (boxes[id] || seatBoxes[id]).children.map(c => c.style.visibility !== "hidden");
-  return { ctx, log, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
+  const fire = (ev: string) => (listeners[ev] || []).slice().forEach(f => f());
+  const flush = () => new Promise<void>(res => setTimeout(res, 0));
+  return { ctx, log, audios, utterances, audioMode, pendingPlays, pendingRejects, listeners, fire, flush, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
   it("desligado, nada acontece: sem som, vibração, voz nem aviso", () => {
     const w = world({ sfx: false });
     w.run("fxOpponentCall('truco','Bagual');fxFold(false,'Bagual');fxMyFlorVerse();fxEnvidoResult(true);");
-    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], notices: [], cancels: 0, hushes: 0 });
+    expect(w.log).toEqual({ sounds: [], vibrations: [], spoken: [], audio: [], mutedPlays: 0, pauses: 0, notices: [], cancels: 0, hushes: 0 });
   });
 
   it("o adversário cantou: som do canto, vibração e o nome de quem cantou", () => {
@@ -125,7 +148,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     w.run("fxOpponentCall('flor','Bagual')");
     expect(w.log.sounds).toEqual(["florRival"]);
     expect(w.log.notices[0].cls).toContain("fx-flor-rival");
-    expect(w.log.notices[0].text).toMatch(/^Bagual: (Três da mesma cor: é flor, tchê!|Flor na mesa, tchê, o jardim chegou!|Bah, tá florido o baralho!)$/);
+    expect(w.log.notices[0].text).toBe("Bagual: Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor");
     // sem nome, o aviso não inventa um
     const semNome = world({ sfx: true });
     semNome.run("fxOpponentCall('truco','')");
@@ -143,18 +166,414 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(dele.log.notices.map(n => n.text)).toEqual(["Bagual correu!"]);
   });
 
-  it("os três versos da Flor, com o sorteio controlado: cada valor traz um verso, na tela e na voz narradora", () => {
-    const versos = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
-    [0, 0.4, 0.99].forEach((r, i) => {
+  it("o verso da Flor é fixo (sem sorteio): o mesmo texto na tela e o mesmo áudio, de quem canta e do adversário", () => {
+    [0, 0.4, 0.99].forEach(r => {
       const w = world({ sfx: true }, false, FX_SOURCE, () => r);
-      expect(w.run("fxMyFlorVerse()")).toBe(versos[i]);
-      expect(w.log.notices.map(n => n.text)).toEqual([versos[i]]);
-      expect(w.log.spoken).toEqual([versos[i]]);
+      expect(w.run("fxMyFlorVerse()")).toBe(VERSO);
+      expect(w.log.notices.map(n => n.text)).toEqual([VERSO]);
+      expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+      expect(w.log.spoken).toEqual([]); // não é mais a voz do navegador
     });
-    // a Flor do adversário sorteia da mesma lista, com o nome
     const rival = world({ sfx: true }, false, FX_SOURCE, () => 0.5);
     rival.run("fxOpponentCall('flor','Bagual')");
-    expect(rival.log.notices[0].text).toBe(`Bagual: ${versos[1]}`);
+    expect(rival.log.notices[0].text).toBe(`Bagual: ${VERSO}`);
+    expect(rival.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+  });
+
+  it("o áudio da Flor não reinicia enquanto toca, volta a tocar depois que acaba e é cortado ao desligar os efeitos", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse();fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(1);
+    w.audios[0].paused = true; w.audios[0].ended = true; w.audios[0].onended(); // o áudio acabou
+    w.run("fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(2);
+    w.run("fxEffectsOff()");
+    expect(w.log.pauses).toBe(1);
+    // Flor de outro tipo de canto não toca o verso
+    const truco = world({ sfx: true });
+    truco.run("fxOpponentCall('truco','Bagual')");
+    expect(truco.log.audio).toEqual([]);
+  });
+
+  // ── Rodada 2 do GPT (P2-069-01, P2-069-02, P3-069-01/02/03) ──
+  it("Safari/iOS: um toque do jogador destrava o áudio (play mudo e pausa), e a Flor da máquina depois toca sem gesto", async () => {
+    const w = world({ sfx: true });
+    expect(Object.keys(w.listeners).sort()).toEqual(["click", "keydown", "touchend"]);
+    w.fire("touchend");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.log.audio).toEqual([]);                  // o destravamento é mudo: nenhum verso toca
+    expect(w.audios[0].paused).toBe(true);
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.listeners.click).toHaveLength(0);        // destravou: os ouvintes saem
+    w.run("fxOpponentCall('flor','Bagual')");         // sem gesto: o elemento já está liberado
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    expect(w.audios).toHaveLength(1);                 // o mesmo elemento é reaproveitado
+  });
+
+  it("o mesmo toque que destrava e canta a Flor: o destravamento mudo não corta o verso de verdade", async () => {
+    const w = world({ sfx: true });
+    w.fire("click");                                  // destravamento começa (play mudo pendente)
+    w.run("fxMyFlorVerse()");                         // o botão Flor, no mesmo toque
+    await w.flush();
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    expect(w.audios[0].paused).toBe(false);           // seguiu tocando
+    expect(w.audios[0].muted).toBe(false);
+  });
+
+  it("play() recusado pelo navegador: sem erro, o verso fica só no texto, não prende as outras vozes nem toca depois", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "reject";
+    expect(() => w.run("fxMyFlorVerse()")).not.toThrow();
+    await w.flush();
+    expect(w.log.notices.map(n => n.text)).toEqual([VERSO]);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    w.run("fxEnvidoResult(true)");
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!"]); // a narração não ficou esperando
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);   // só a tentativa; nada tocou depois, fora de hora
+    // sem suporte a Audio, nada quebra
+    const sem = world({ sfx: true });
+    sem.run("window.Audio=undefined;fxMyFlorVerse();fxOpponentCall('flor','X')");
+    expect(sem.log.audio).toEqual([]);
+  });
+
+  it("carregamento pendente: se o jogador sai da mesa antes, o áudio que chega depois é pausado, não toca fora de hora", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxMyFlorVerse()");
+    w.run("fxFlorAudioStop()");                       // saiu da mesa
+    w.pendingPlays.forEach(r => r());                 // o navegador termina de carregar e "toca"
+    await w.flush();
+    expect(w.audios[0].paused).toBe(true);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+  });
+
+  it("áudio que falha no meio (evento de erro) libera as vozes; o teto de 9 s libera se o navegador não avisa o fim", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.audios[0].error = { code: 4 }; w.audios[0].onerror();
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    const mudo = world({ sfx: true });
+    mudo.run("fxMyFlorVerse()");
+    mudo.clock.advance(9001);
+    expect(mudo.run("fxFlorAudioPlaying()")).toBe(false);
+    expect(mudo.audios[0].paused).toBe(true);                 // o teto encerra de verdade (pausa), não só muda a consulta
+    expect(mudo.clock.pending()).toBe(0);                     // nenhum temporizador sobrou (o do teto e o do aviso já correram)
+  });
+
+  it("as vozes não falam por cima do verso: a narração espera e fala quando ele acaba, só a última; nada atrasa o jogo", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    w.run("fxEnvidoResult(true);fxEnvidoResult(false)");
+    expect(w.log.spoken).toEqual([]);                 // esperando o verso
+    w.audios[0].ended = true; w.audios[0].onended();
+    expect(w.log.spoken).toEqual(["Você perdeu o Envido."]);
+    // desligar os efeitos com narração esperando: ela não fala depois
+    const off = world({ sfx: true });
+    off.run("fxMyFlorVerse();fxEnvidoResult(true)");
+    off.ctx.CFG = { sfx: false };
+    off.run("fxEffectsOff()");
+    off.audios[0].ended = true; off.audios[0].onended();
+    expect(off.log.spoken).toEqual([]);
+  });
+
+  it("a voz dos personagens (speak) e a voz online (playOnlineVoice) se calam enquanto o verso toca", () => {
+    const speakSrc = slice("function speak(text, charId", "// Override bubbleSay");
+    expect(speakSrc).toContain("fxFlorAudioPlaying()) return;");
+    expect(speakSrc.indexOf("fxFlorAudioPlaying()")).toBeLessThan(speakSrc.indexOf("window.speechSynthesis.cancel()"));
+    expect(slice("function playOnlineVoice(", "function speakOnlineNegotiation")).toContain("fxFlorAudioPlaying()) return;");
+    // o verso corta a fala de personagem que já estava falando, mas não a narração dos efeitos
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    expect(w.log.cancels).toBe(1);
+    const narrando = world({ sfx: true });
+    narrando.run("fxEnvidoResult(true);fxMyFlorVerse()");
+    expect(narrando.log.cancels).toBe(0);              // a narração em curso não é cortada (o verso espera, ver abaixo)
+  });
+
+  it("Contra-Flor e Contra-Flor e o Resto: aviso comum, sem o verso nem o áudio (máquina e online)", () => {
+    const w = world({ sfx: true });
+    w.run("fxOpponentCall('flor','Bagual',{sound:false,raise:'Contra-Flor'})");
+    expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([["Bagual cantou Contra-Flor!", "fx-notice fx-call"]]);
+    expect(w.log.audio).toEqual([]);
+    expect(w.log.vibrations).toEqual([[40, 30, 40, 30, 90]]);   // a vibração da Flor continua
+    // contra a máquina: a abertura da Flor traz o verso; aumentos (cadeia com mais de um canto) trazem o aviso comum
+    const maquina = slice("function showFlorChallenge()", "document.getElementById('mf-ttl')");
+    expect(maquina).toContain("chain.length>1?{sound:false,raise:CPU_CANTO[last]}:{sound:false}");
+    // online: só 'contra_flor' e 'contra_flor_resto' são aumentos
+    const online = slice("sio.on('flor_called'", "sio.on('flor_resolved'");
+    expect(online).toContain("data.action === 'contra_flor' ? 'Contra-Flor'");
+    expect(online).toContain("'contra_flor_resto' ? 'Contra-Flor e o Resto'");
+  });
+
+  it("sair da mesa para o verso e tira o aviso dele; sair com o verso parado não mexe em nada", () => {
+    expect(slice("function show(id){", "if(id==='home')renderHome()")).toContain("id!=='game'&&id!=='online-game'&&typeof fxFlorAudioStop==='function')fxFlorAudioStop()");
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    w.run("fxFlorAudioStop()");
+    expect(w.audios[0].paused).toBe(true);
+    expect(w.log.notices[0].removed).toBe(true);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    const outro = world({ sfx: true });
+    outro.run("fxOpponentCall('truco','Bagual');fxFlorAudioStop()");
+    expect(outro.log.notices[0].removed).toBe(false);   // aviso que não é da Flor continua
+    expect(outro.log.pauses).toBe(0);
+  });
+
+  it("desligar e ligar os efeitos: o áudio corta ao desligar e o verso volta a tocar quando religa", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    w.ctx.CFG = { sfx: false };
+    w.run("fxEffectsOff()");
+    expect(w.audios[0].paused).toBe(true);
+    w.run("fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(1);              // desligado: não toca
+    w.ctx.CFG = { sfx: true };
+    w.run("fxMyFlorVerse()");
+    expect(w.log.audio).toHaveLength(2);
+  });
+
+  // ── Rodada 3 do GPT (P2-069-R2-01/02, P3-069-R2-03/04) ──
+  it("destravamento recusado: os ouvintes ficam e o próximo toque tenta de novo; só some depois da confirmação", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "reject";
+    w.fire("click");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.listeners.click).toHaveLength(1);        // não removeu: ainda dá para tentar
+    w.audioMode.play = "ok";
+    w.fire("touchend");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(2);
+    expect(w.listeners.click).toHaveLength(0);        // confirmado: agora sim
+    expect(w.listeners.touchend).toHaveLength(0);
+    expect(w.listeners.keydown).toHaveLength(0);
+    expect(w.log.audio).toEqual([]);                  // nenhum verso audível no destravamento
+  });
+
+  it("destravamento pendente (navegador ainda respondendo): outros toques não disparam outro play, e o play() de verdade também confirma", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.fire("click"); w.fire("touchend"); w.fire("keydown");
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.listeners.click).toHaveLength(1);        // ainda pendente: não é "destravado"
+    w.audioMode.play = "ok";
+    w.run("fxMyFlorVerse()");                         // o verso toca de verdade e o navegador deixa
+    await w.flush();
+    expect(w.listeners.click).toHaveLength(0);
+  });
+
+  it("exclusão mútua: com a narração falando, o verso espera ela acabar e só então toca; o jogo não espera por nada", () => {
+    const w = world({ sfx: true });
+    w.run("fxEnvidoResult(true)");                    // narração falando
+    w.run("fxMyFlorVerse()");
+    expect(w.log.notices.map(n => n.text)).toEqual([VERSO]);   // o aviso na tela é na hora
+    expect(w.log.audio).toEqual([]);                  // o áudio espera
+    expect(w.log.cancels).toBe(0);
+    w.run("fxMyFlorVerse()");                         // repetido enquanto espera: não empilha
+    w.utterances[0].onend();                          // a narração acabou
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+  });
+
+  it("verso que esperou demais (mais de 4 s), parado, ou com os efeitos desligados no meio: não toca depois, fora de hora", () => {
+    const longa = world({ sfx: true });
+    longa.run("fxEnvidoResult(true);fxMyFlorVerse()");
+    longa.clock.advance(4001);                        // a espera estourou: fica só o texto
+    longa.utterances[0].onend();
+    expect(longa.log.audio).toEqual([]);
+    const saiu = world({ sfx: true });
+    saiu.run("fxEnvidoResult(true);fxMyFlorVerse();fxFlorAudioStop()");  // saiu da mesa esperando
+    saiu.utterances[0].onend();
+    expect(saiu.log.audio).toEqual([]);
+    const desligou = world({ sfx: true });
+    desligou.run("fxEnvidoResult(true);fxMyFlorVerse()");
+    desligou.ctx.CFG = { sfx: false };                // desligou sem passar por fxEffectsOff
+    desligou.utterances[0].onend();
+    expect(desligou.log.audio).toEqual([]);
+    // duas narrações em fila: o verso só começa quando a última acabar
+    const fila = world({ sfx: true });
+    fila.run("fxEnvidoResult(true);fxMyFlorVerse();fxEnvidoResult(false)");
+    fila.utterances[0].onend();
+    expect(fila.log.audio).toEqual([]);
+    fila.utterances[1].onend();
+    expect(fila.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+  });
+
+  it("resposta velha de play() não pausa o verso novo; e sem verso novo ela é pausada", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxMyFlorVerse()");                         // A (carregando)
+    w.run("fxFlorAudioStop()");                       // saiu: A fica velha
+    w.run("fxMyFlorVerse()");                         // B começa no mesmo elemento
+    expect(w.pendingPlays).toHaveLength(2);
+    w.pendingPlays[0]();                              // a resposta de A chega tarde
+    await w.flush();
+    expect(w.audios[0].paused).toBe(false);           // B segue tocando
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.run("fxFlorAudioStop()");
+    w.pendingPlays[1]();                              // e a de B chega depois da saída: pausa
+    await w.flush();
+    expect(w.audios[0].paused).toBe(true);
+  });
+
+  it("teto de 9 s com play() ainda carregando: corta, libera as vozes, e o play que chega depois não toca", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxMyFlorVerse()");
+    w.run("fxEnvidoResult(true)");                    // narração esperando o verso
+    expect(w.log.spoken).toEqual([]);
+    w.clock.advance(9001);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    expect(w.audios[0].paused).toBe(true);
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!"]);   // liberada pelo teto, ainda dentro do prazo
+    w.pendingPlays[0]();                              // o carregamento termina tarde
+    await w.flush();
+    expect(w.audios[0].paused).toBe(true);            // não toca fora de hora
+    expect(w.log.audio).toHaveLength(1);
+  });
+
+  it("resposta do servidor depois da saída da mesa não toca o verso; na mesma mesa toca", () => {
+    const w = world({ sfx: true });
+    w.run("var onlineNavigationGen=3,sioRoom='ABCD',sioGameActive=true;");
+    const ctxAntes = w.run("fxFlorCtxNow()");
+    w.run("sioRoom='';sioGameActive=false;");          // saiu da mesa antes da resposta
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAntes)})`)).toBeNull();
+    expect(w.log.audio).toEqual([]);
+    expect(w.log.notices).toEqual([]);
+    w.run("sioRoom='ABCD';sioGameActive=true;onlineNavigationGen=4;"); // outra mesa/volta: também não vale
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAntes)})`)).toBeNull();
+    const ctxAgora = w.run("fxFlorCtxNow()");
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAgora)})`)).toBe(VERSO);
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    // os três botões online capturam o contexto antes de emitir e passam na resposta
+    expect(runtime.match(/const florCtx = typeof fxFlorCtxNow==='function' \? fxFlorCtxNow\(\) : undefined;/g)).toHaveLength(3);
+    expect(runtime.match(/fxMyFlorVerse\(florCtx\)/g)).toHaveLength(3);
+  });
+
+  // ── Rodada 4 do GPT (P2-069-R3-01, P3-069-R3-02, P3-069-R3-03) ──
+  it("propriedade do elemento: toque com um verso legítimo pendente não silencia, não pausa nem o invalida", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxOpponentCall('flor','Bagual')");         // a Flor do adversário: play() de verdade, ainda carregando
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    w.fire("click");                                  // o jogador toca na tela
+    expect(w.log.mutedPlays).toBe(0);                 // o destravamento nem começa
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.audios[0].paused).toBe(false);
+    w.pendingPlays[0]();                              // o navegador deixa
+    await w.flush();
+    expect(w.audios[0].paused).toBe(false);           // o verso segue
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    expect(w.listeners.click).toHaveLength(0);        // e o play() de verdade confirmou o destravamento
+  });
+
+  it("destravamento pendente, depois um verso de verdade: a resposta velha do destravamento não pausa nada nem desfaz o confirmado", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.fire("click");                                  // destravamento pendente (play mudo #0)
+    w.run("fxMyFlorVerse()");                         // o verso toma o elemento (play #1)
+    expect(w.audios[0].muted).toBe(false);
+    w.pendingPlays[1]();                              // o verso confirma: destravado
+    await w.flush();
+    expect(w.listeners.click).toHaveLength(0);
+    w.pendingPlays[0]();                              // a resposta velha do destravamento chega depois: sucesso
+    await w.flush();
+    expect(w.audios[0].paused).toBe(false);           // não pausou o verso
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.run("fxFlorUnlockState")).toBe("done");
+  });
+
+  it("rejeição tardia VERDADEIRA do destravamento depois que o verso novo confirmou: não pausa, não silencia, não invalida", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.fire("click");                                  // destravamento pendente (play mudo #0)
+    w.run("fxMyFlorVerse()");                         // verso novo (play #1)
+    w.pendingPlays[1]();                              // o verso confirma
+    await w.flush();
+    expect(w.run("fxFlorUnlockState")).toBe("done");  // confirmado pelo play real, sem atribuição manual
+    w.pendingRejects[0]();                            // a promessa do destravamento REJEITA agora, de verdade
+    await w.flush();
+    expect(w.audios[0].paused).toBe(false);           // o verso segue tocando
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    expect(w.run("fxFlorUnlockState")).toBe("done");  // a rejeição velha não desfez a confirmação
+  });
+
+  it("nenhum caminho do destravamento produz áudio audível: o play do destravamento é sempre mudo e o elemento volta sem mudo e pausado", async () => {
+    const w = world({ sfx: true });
+    w.fire("keydown");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.log.audio).toEqual([]);
+    expect(w.audios[0].muted).toBe(false);
+    expect(w.audios[0].paused).toBe(true);
+    // parada com destravamento pendente: o estado volta a "nenhum" e a resposta velha não mexe em nada
+    const p = world({ sfx: true });
+    p.audioMode.play = "pending";
+    p.fire("click");
+    expect(p.audios[0].muted).toBe(true);             // enquanto pendente, o play do destravamento é mudo
+    p.run("fxFlorAudioStop()");
+    expect(p.run("fxFlorUnlockState")).toBe("none");
+    expect(p.audios[0].muted).toBe(false);            // cancelar já limpa o mudo, sem esperar a promessa
+    expect(p.audios[0].paused).toBe(true);
+    p.pendingRejects[0]();                            // rejeição antiga depois do cancelamento
+    await p.flush();
+    expect(p.run("fxFlorUnlockState")).toBe("none");
+    expect(p.audios[0].muted).toBe(false);
+    expect(p.listeners.click).toHaveLength(1);        // ainda dá para destravar no próximo toque
+    // e a resposta de sucesso antiga, em outra mesa, também não muda nada
+    const q = world({ sfx: true });
+    q.audioMode.play = "pending";
+    q.fire("click");
+    q.run("fxFlorAudioStop()");
+    q.pendingPlays[0]();
+    await q.flush();
+    expect(q.run("fxFlorUnlockState")).toBe("none");
+    expect(q.audios[0].muted).toBe(false);
+  });
+
+  it("evento de mídia antigo (ended/error) entregue com um verso novo tocando não libera as vozes nem cancela o temporizador", () => {
+    const w = world({ sfx: true });
+    w.run("fxMyFlorVerse()");
+    w.audios[0].ended = true; w.audios[0].onended();  // verso 1 acabou
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    w.run("fxMyFlorVerse()");                         // verso 2 (ended volta a false)
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.audios[0].ended = false;
+    w.audios[0].onended();                            // 'ended' atrasado do verso 1
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.audios[0].onerror();                            // 'error' atrasado, sem erro no elemento
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.run("fxEnvidoResult(true)");
+    expect(w.log.spoken).toEqual([]);                 // a narração continua esperando
+    expect(w.clock.pending()).toBeGreaterThan(0);     // o temporizador do teto segue ativo
+    w.clock.advance(9001);                            // o teto de verdade ainda corta o verso 2
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+  });
+
+  it("evento tardio do adversário depois da saída da mesa não toca o verso nem mostra o aviso; na mesa certa, sim", () => {
+    const w = world({ sfx: true });
+    w.run("var sioGameActive=true,sioRoom='ABCD';");
+    expect(w.run("fxFlorOnlineLive({roomCode:'ABCD'})")).toBe(true);
+    expect(w.run("fxFlorOnlineLive({})")).toBe(true);
+    expect(w.run("fxFlorOnlineLive({roomCode:'ZZZZ'})")).toBe(false);   // de outra mesa
+    w.run("sioGameActive=false;sioRoom='';");                           // saiu da mesa
+    expect(w.run("fxFlorOnlineLive({roomCode:'ABCD'})")).toBe(false);
+    expect(w.run("fxFlorOnlineLive({})")).toBe(false);
+    // flor_called: o handler só chama fxOpponentCall com a mesa ativa; flor_resolved direta, idem
+    const handler = slice("sio.on('flor_called'", "sio.on('flor_resolved'");
+    expect(handler).toContain("fxFlorOnlineLive(data))&&fxOpponentCall('flor'");
+    expect(slice("function fxOnlineDirectFlor", "const caller=state.florCaller")).toContain("if(!fxFlorOnlineLive(data))return false");
+    const direto = world({ sfx: true });
+    direto.run("var sioGameActive=false,sioRoom='';");
+    expect(direto.run("fxOnlineDirectFlor({direct:true,teamGame:false},{isTeamGame:false,florCaller:'p2',florChain:['flor'],myRole:'p1',opponentName:'Bagual'})")).toBe(false);
+    expect(direto.log.audio).toEqual([]);
+    expect(direto.log.notices).toEqual([]);
+    direto.run("sioGameActive=true;sioRoom='ABCD';");
+    expect(direto.run("fxOnlineDirectFlor({direct:true,teamGame:false},{isTeamGame:false,florCaller:'p2',florChain:['flor'],myRole:'p1',opponentName:'Bagual'})")).toBe(true);
+    expect(direto.log.audio).toEqual(["/audio/flor-verso.mp3"]);
   });
 
   it("a voz narradora diz se ganhou ou perdeu o Envido", () => {
@@ -171,7 +590,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
 
   it("a narração não corta a fala dos personagens; só ao desligar os efeitos, e só com fala dela na fila", () => {
     const w = world({ sfx: true });
-    w.run("fxMyFlorVerse();fxEnvidoResult(true)");
+    w.run("fxEnvidoResult(true);fxMyFlorVerse()");
     expect(w.log.cancels).toBe(0);                 // entra na fila, não interrompe ninguém
     const semFala = world({ sfx: true });
     semFala.run("fxEffectsOff()");
@@ -200,7 +619,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
 
   it("desligar o interruptor corta o que estava em andamento: voz, vibração, aviso, sons agendados e distribuição", () => {
     const w = world({ sfx: true });
-    w.run("fxMyFlorVerse()");                       // aviso na tela e voz falando
+    w.run("fxEnvidoResult(true);fxMyFlorVerse()");  // aviso na tela, áudio do verso e voz narradora falando
     w.run("fxDealBegin({me:'p-hand',opp:'ai-bks'},'.felt',3,()=>true,{screen:'game'})");
     expect(w.visible("p-hand")).toEqual([true, true, true]); // ainda nada escondido antes de redesenhar
     w.run("fxDealApply('me');fxDealApply('opp')");
@@ -215,7 +634,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(w.visible("p-hand")).toEqual([true, true, true]); // cartas todas visíveis de volta
     expect(w.classes.game.has("fx-dealing")).toBe(false);
     const cartasAntes = w.log.sounds.filter(n => n === "card").length;
-    w.clock.advance(5000);                          // nenhum passo da distribuição sobrou para tocar depois
+    w.clock.advance(7000);                          // nenhum passo da distribuição sobrou para tocar depois
     expect(w.log.sounds.filter(n => n === "card").length).toBe(cartasAntes);
     expect(w.clock.pending()).toBe(0);
     expect(w.run("fxDealLocked()")).toBe(false);
@@ -668,17 +1087,19 @@ describe("efeitos: contraste dos avisos (WCAG AA, texto normal 4,5:1)", () => {
 
 describe("efeitos: onde cada um é chamado", () => {
   it("o adversário que canta Truco, Envido ou Flor dispara o efeito online e contra a máquina", () => {
-    for (const evento of ["truco_called", "envido_called", "flor_called"]) {
+    for (const evento of ["truco_called", "envido_called"]) {
       const kind = evento.split("_")[0];
       expect(slice(`sio.on('${evento}'`, "});")).toContain(`fxOpponentCall('${kind}', data && data.callerName)`);
     }
+    // a Flor leva o aviso de aumento junto (Contra-Flor não repete o verso)
+    expect(slice("sio.on('flor_called'", "});")).toContain("fxOpponentCall('flor', data && data.callerName, florRaise ? { raise: florRaise } : undefined)");
     expect(slice("function showTrucoModal", "const lvl")).toContain("fxOpponentCall('truco',aiName(),{sound:false})");
     expect(slice("function showEnvidoChallenge", "document.getElementById('me-ttl')")).toContain("fxOpponentCall('envido',aiName(),{sound:false})");
-    expect(slice("function showFlorChallenge", "const chain")).toContain("fxOpponentCall('flor',aiName(),{sound:false})");
+    expect(slice("function showFlorChallenge", "document.getElementById('mf-ttl')")).toContain("fxOpponentCall('flor',aiName(),chain.length>1?");
   });
 
   it("os versos da Flor entram quando o jogador canta, nos três botões online e contra a máquina", () => {
-    expect(runtime.match(/fxMyFlorVerse\(\)/g)!.length).toBeGreaterThanOrEqual(5);
+    expect(runtime.match(/fxMyFlorVerse\(/g)!.length).toBeGreaterThanOrEqual(5);
     expect(slice("function humanFlor", "function humanFold")).toContain("if(action==='flor')typeof fxMyFlorVerse==='function'&&fxMyFlorVerse()");
   });
 
@@ -705,7 +1126,7 @@ describe("efeitos: onde cada um é chamado", () => {
 // P2-060-18: a Flor que vale na hora online (o outro lado não tem flor) chega só como flor_resolved com direct, sem
 // flor_called. Estados e eventos montados como o servidor os manda: motor de verdade (callFlor, callEnvido,
 // callTeamFlor, callTeamEnvido) + o envelope de game_state e o corpo de flor_resolved de server/socketServer.ts.
-const VERSOS = ["Três da mesma cor: é flor, tchê!", "Flor na mesa, tchê, o jardim chegou!", "Bah, tá florido o baralho!"];
+const VERSO = "Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor";
 const NOMES = ["Ana", "Beto", "Caio", "Duda", "Edu", "Fabi"];
 function deal1v1(p1: string[], p2: string[]): GameState {
   const base = makeDeck();
@@ -757,9 +1178,10 @@ function receber(estado: unknown, evento: unknown, opts: { sfx?: boolean; handle
 const efeitoDaFlorRival = (w: ReturnType<typeof world>, nome: string) => {
   expect(w.log.sounds).toEqual(["florRival"]);
   expect(w.log.vibrations).toEqual([[40, 30, 40, 30, 90]]);
-  expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([[`${nome}: ${VERSOS[1]}`, "fx-notice fx-flor-rival"]]);
+  expect(w.log.notices.map(n => [n.text, n.cls])).toEqual([[`${nome}: ${VERSO}`, "fx-notice fx-flor-rival"]]);
+  expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
 };
-const nadaDeEfeito = (w: ReturnType<typeof world>) => expect([w.log.sounds, w.log.vibrations, w.log.notices, w.log.spoken]).toEqual([[], [], [], []]);
+const nadaDeEfeito = (w: ReturnType<typeof world>) => expect([w.log.sounds, w.log.vibrations, w.log.notices, w.log.spoken, w.log.audio]).toEqual([[], [], [], [], []]);
 
 describe("efeitos: Flor direta online (P2-060-18)", () => {
   it("1×1: quem canta a Flor contra quem não tem flor; o adversário recebe som, vibração e 'Nome: verso', uma vez só", () => {
@@ -774,8 +1196,8 @@ describe("efeitos: Flor direta online (P2-060-18)", () => {
     const quemCantou = receber(estado1v1(s, "p1"), ev);
     nadaDeEfeito(quemCantou);
     quemCantou.run("fxMyFlorVerse()");
-    expect(quemCantou.log.notices.map(n => n.text)).toEqual([VERSOS[1]]);
-    expect(quemCantou.log.spoken).toEqual([VERSOS[1]]);
+    expect(quemCantou.log.notices.map(n => n.text)).toEqual([VERSO]);
+    expect(quemCantou.log.audio).toEqual(["/audio/flor-verso.mp3"]);
   });
 
   it("1×1: a Flor que substitui o Envido (o envido caiu) dispara a Flor do adversário para quem pediu o Envido", () => {
