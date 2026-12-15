@@ -16,6 +16,50 @@ function getClient(): MercadoPagoConfig {
 }
 
 /**
+ * Política de validade da assinatura do aviso. O Mercado Pago reenvia o aviso que não
+ * recebeu 200 em até 8 tentativas, a última cerca de 14 dias depois da primeira (atrasos
+ * de 0 min, 15 min, 30 min, 6 h, 48 h, 96 h, 96 h e 96 h), e a documentação não diz se o
+ * reenvio mantém o `ts` original. Por isso o padrão é de 15 dias: assinatura mais velha
+ * que isso não é aceita, e uma assinatura do futuro além de 10 minutos de relógio
+ * dessincronizado também não. Ajustável por `MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS`.
+ */
+export const WEBHOOK_DEFAULT_MAX_AGE_MS = 15 * 24 * 60 * 60 * 1000;
+export const WEBHOOK_FUTURE_SKEW_MS = 10 * 60 * 1000;
+
+export function webhookMaxAgeMs(env: string | undefined = process.env.MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS): number {
+  const seconds = Number(env);
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : WEBHOOK_DEFAULT_MAX_AGE_MS;
+}
+
+/** Lê `ts` e `v1` do cabeçalho `x-signature`. O `ts` é em milissegundos (aceita segundos também). */
+export function parseWebhookSignature(header: string | string[] | undefined): { tsMs: number; ts: string; v1: string } | null {
+  const value = Array.isArray(header) ? header[0] : header;
+  if (!value) return null;
+  const parts = new Map<string, string>();
+  for (const part of value.split(",")) {
+    const separator = part.indexOf("=");
+    if (separator <= 0) continue;
+    parts.set(part.slice(0, separator).trim(), part.slice(separator + 1).trim());
+  }
+  const ts = parts.get("ts");
+  const v1 = parts.get("v1");
+  if (!ts || !v1 || !/^\d{1,16}$/.test(ts)) return null;
+  const raw = Number(ts);
+  return { tsMs: raw < 1e11 ? raw * 1000 : raw, ts, v1 };
+}
+
+/** Confere se o `ts` da assinatura está dentro da janela de validade. */
+export function checkWebhookTimestamp(header: string | string[] | undefined, options: { now?: number; maxAgeMs?: number } = {}): "ok" | "expired" | "future" | "invalid" {
+  const parsed = parseWebhookSignature(header);
+  if (!parsed) return "invalid";
+  const now = options.now ?? Date.now();
+  const maxAgeMs = options.maxAgeMs ?? webhookMaxAgeMs();
+  if (parsed.tsMs > now + WEBHOOK_FUTURE_SKEW_MS) return "future";
+  if (now - parsed.tsMs > maxAgeMs) return "expired";
+  return "ok";
+}
+
+/**
  * Validate Mercado Pago's x-signature header.
  *
  * Mercado Pago signs the manifest `id:<data.id>;request-id:<x-request-id>;ts:<ts>;`
@@ -71,14 +115,20 @@ export async function createPixPayment(params: {
   payerEmail: string;
   idempotencyKey: string;
   expirationMinutes?: number;
+  /** Vencimento fixo (da intenção já registrada); tem precedência sobre `expirationMinutes`. */
+  expiresAt?: Date;
+  /** Chave da intenção de compra: volta no pagamento como `external_reference`. */
+  externalReference?: string;
 }) {
   const client = getClient();
   const payment = new Payment(client);
 
-  const expirationDate = new Date();
-  expirationDate.setMinutes(
-    expirationDate.getMinutes() + (params.expirationMinutes ?? 30)
-  );
+  const expirationDate = params.expiresAt ? new Date(params.expiresAt) : new Date();
+  if (!params.expiresAt) {
+    expirationDate.setMinutes(
+      expirationDate.getMinutes() + (params.expirationMinutes ?? 30)
+    );
+  }
 
   const result = await payment.create({
     body: {
@@ -89,6 +139,7 @@ export async function createPixPayment(params: {
         email: params.payerEmail,
       },
       date_of_expiration: expirationDate.toISOString(),
+      ...(params.externalReference ? { external_reference: params.externalReference } : {}),
     },
     requestOptions: {
       idempotencyKey: params.idempotencyKey,
@@ -137,5 +188,31 @@ export async function getPaymentStatus(paymentId: string, options: { signal?: Ab
     statusDetail: result.status_detail ?? "",
     amount: typeof result.transaction_amount === "number" ? result.transaction_amount : null,
     currency: result.currency_id ?? null,
+    externalReference: typeof result.external_reference === "string" && result.external_reference ? result.external_reference : null,
+  };
+}
+
+/**
+ * Procura no Mercado Pago o pagamento criado para uma intenção (pela `external_reference`).
+ * Usado na conciliação de intenções cuja resposta se perdeu. Devolve o mais recente, ou null.
+ */
+export async function findPaymentByExternalReference(externalReference: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+  if (!ACCESS_TOKEN) throw new Error("MERCADO_PAGO_ACCESS_TOKEN not configured");
+  const client = new MercadoPagoConfig({ accessToken: ACCESS_TOKEN });
+  const payment = new Payment(client);
+  const requestOptions = { timeout: options.timeoutMs ?? 10_000, ...(options.signal ? { signal: options.signal } : {}), retries: 1 };
+  const found = await payment.search({
+    options: { external_reference: externalReference, sort: "date_created", criteria: "desc", limit: 1 } as never,
+    requestOptions: requestOptions as never,
+  } as never);
+  const result = found.results?.[0];
+  if (!result || result.id === undefined || result.id === null) return null;
+  return {
+    id: String(result.id),
+    status: result.status ?? "pending",
+    statusDetail: result.status_detail ?? "",
+    amount: typeof result.transaction_amount === "number" ? result.transaction_amount : null,
+    currency: result.currency_id ?? null,
+    externalReference: typeof result.external_reference === "string" && result.external_reference ? result.external_reference : externalReference,
   };
 }

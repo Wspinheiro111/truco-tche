@@ -775,8 +775,22 @@ export const pixPayments = mysqlTable("pixPayments", {
   userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
   /** Package being purchased */
   packageId: int("packageId").notNull().references(() => pilasPackages.id, { onDelete: "restrict" }),
-  /** Mercado Pago payment ID */
-  mpPaymentId: varchar("mpPaymentId", { length: 64 }).notNull().unique(),
+  /**
+   * Mercado Pago payment ID. Nulo enquanto a intenção de compra foi registrada mas o
+   * pagamento externo ainda não foi confirmado (ou a resposta do Mercado Pago se perdeu).
+   */
+  mpPaymentId: varchar("mpPaymentId", { length: 64 }).unique(),
+  /**
+   * Chave estável da intenção de compra: vai ao Mercado Pago como chave de idempotência
+   * e como `external_reference`, o que permite achar o pagamento depois (conciliação).
+   * Nula nos registros anteriores à auditoria 360°.
+   */
+  intentKey: varchar("intentKey", { length: 64 }).unique(),
+  /**
+   * `usuário:pacote` enquanto o Pix está em aberto; nulo quando aprovado, recusado,
+   * cancelado, estornado ou vencido. O índice único garante um Pix aberto por jogador e pacote.
+   */
+  openSlot: varchar("openSlot", { length: 40 }).unique(),
   /** Payment status: pending, approved, rejected, cancelled, refunded */
   status: mysqlEnum("status", ["pending", "approved", "rejected", "cancelled", "refunded"]).notNull().default("pending"),
   /** Amount in BRL cents */

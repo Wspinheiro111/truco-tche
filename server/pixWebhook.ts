@@ -1,5 +1,5 @@
 import type { Request, Response } from "express";
-import { verifyMercadoPagoWebhookSignature } from "./mercadopago";
+import { checkWebhookTimestamp, parseWebhookSignature, verifyMercadoPagoWebhookSignature } from "./mercadopago";
 import type { RemotePixPayment } from "./db";
 
 type WebhookDeps = {
@@ -8,7 +8,40 @@ type WebhookDeps = {
   updatePixPaymentStatus: (payment: RemotePixPayment) => Promise<boolean>;
   /** Tempo máximo da consulta ao Mercado Pago antes de responder 500. */
   timeoutMs?: number;
+  /** Relógio e janela de validade da assinatura (para teste); o padrão é a política de mercadopago.ts. */
+  now?: () => number;
+  maxAgeMs?: number;
+  /** Memória dos avisos já processados; o padrão é uma por handler. */
+  seen?: ProcessedNotifications;
 };
+
+/**
+ * Avisos assinados já processados com sucesso, para não consultar o Mercado Pago de novo
+ * quando o MESMO aviso (mesma assinatura, que inclui `ts` e `x-request-id`) é repetido ou
+ * reproduzido. Só poupa consultas: o processamento já é idempotente, e um aviso novo (por
+ * exemplo o de estorno do mesmo pagamento) tem outra assinatura. Por instância e limitada.
+ */
+export class ProcessedNotifications {
+  private readonly entries = new Map<string, number>();
+  constructor(private readonly ttlMs = 10 * 60_000, private readonly max = 5000) {}
+  has(key: string, now: number): boolean {
+    const until = this.entries.get(key);
+    if (until === undefined) return false;
+    if (until <= now) { this.entries.delete(key); return false; }
+    return true;
+  }
+  add(key: string, now: number) {
+    if (this.entries.size >= this.max) {
+      Array.from(this.entries).forEach(([k, until]) => { if (until <= now) this.entries.delete(k); });
+      while (this.entries.size >= this.max) {
+        const oldest = Array.from(this.entries.keys())[0];
+        if (oldest === undefined) break;
+        this.entries.delete(oldest);
+      }
+    }
+    this.entries.set(key, now + this.ttlMs);
+  }
+}
 
 const defaultDeps: WebhookDeps = {
   getPaymentStatus: async (paymentId, options) => (await import("./mercadopago")).getPaymentStatus(paymentId, options),
@@ -63,7 +96,13 @@ function assertRemotePayment(payment: unknown): RemotePixPayment {
   if (!value || typeof value !== "object" || typeof value.status !== "string" || value.id === undefined || value.id === null || String(value.id) === "") {
     throw new Error("Resposta do Mercado Pago sem identificador ou status");
   }
-  return { id: String(value.id), status: value.status, amount: typeof value.amount === "number" ? value.amount : null, currency: typeof value.currency === "string" ? value.currency : null };
+  return {
+    id: String(value.id),
+    status: value.status,
+    amount: typeof value.amount === "number" ? value.amount : null,
+    currency: typeof value.currency === "string" ? value.currency : null,
+    ...(typeof value.externalReference === "string" && value.externalReference ? { externalReference: value.externalReference } : {}),
+  };
 }
 
 /**
@@ -76,6 +115,7 @@ function assertRemotePayment(payment: unknown): RemotePixPayment {
  * e o crédito é idempotente) e 200 nos demais casos.
  */
 export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps) {
+  const seen = deps.seen ?? new ProcessedNotifications();
   return async (req: Request, res: Response) => {
     try {
       const mpSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
@@ -89,6 +129,20 @@ export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps)
       if (mpSecret && !hasValidSignature) {
         console.warn(`[Webhook] Invalid Mercado Pago HMAC signature${"error" in canonical ? ` (${canonical.error})` : ""} — rejecting request`);
         return res.sendStatus(401);
+      }
+      let replayKey: string | null = null;
+      if (mpSecret) {
+        // Assinatura correta mas fora da janela de validade: aviso velho demais ou do futuro.
+        const now = deps.now?.() ?? Date.now();
+        const age = checkWebhookTimestamp(req.headers["x-signature"], { now, maxAgeMs: deps.maxAgeMs });
+        if (age !== "ok") {
+          console.warn(`[Webhook] Assinatura do Mercado Pago fora da validade (${age}) — rejecting request`);
+          return res.sendStatus(401);
+        }
+        replayKey = parseWebhookSignature(req.headers["x-signature"])?.v1 ?? null;
+        if (replayKey && seen.has(replayKey, now)) {
+          return res.sendStatus(200);
+        }
       }
       if (!mpSecret) {
         if (process.env.NODE_ENV === "production") {
@@ -114,6 +168,7 @@ export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps)
         const credited = await deps.updatePixPaymentStatus(payment);
         if (credited) console.log(`[Webhook] Pilas credited for payment ${canonical.id}`);
       }
+      if (replayKey) seen.add(replayKey, deps.now?.() ?? Date.now());
       res.sendStatus(200);
     } catch (error) {
       console.error("[Webhook] Error processing MP notification:", error);
