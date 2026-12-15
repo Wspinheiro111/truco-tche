@@ -65,6 +65,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
     classList: { add: (c: string) => classes[id].add(c), remove: (c: string) => classes[id].delete(c) },
   }]));
   const audios: Record<string, any>[] = [];
+  const utterances: Record<string, any>[] = [];
   // Modo do play() do áudio: "ok", "reject" (o navegador bloqueou) ou "pending" (carregando; resolve quando o teste mandar)
   const audioMode = { play: "ok" };
   const pendingPlays: (() => void)[] = [];
@@ -75,7 +76,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
     navigator: { vibrate: (p: unknown) => { log.vibrations.push(p); return true; } },
     window: {
       matchMedia: () => ({ matches: reduce }),
-      speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); }, getVoices: () => [{ lang: "pt-BR" }] },
+      speechSynthesis: { cancel: () => { log.cancels++; }, speak: (u: { text: string }) => { log.spoken.push(u.text); utterances.push(u as any); }, getVoices: () => [{ lang: "pt-BR" }] },
       Audio: function (this: Record<string, unknown>, src: string) {
         this.src = src; this.paused = true; this.ended = false; this.currentTime = 0; this.muted = false;
         this.play = () => {
@@ -114,7 +115,7 @@ function world(cfg: Record<string, unknown>, reduce = false, source = FX_SOURCE,
   const visible = (id: string) => (boxes[id] || seatBoxes[id]).children.map(c => c.style.visibility !== "hidden");
   const fire = (ev: string) => (listeners[ev] || []).slice().forEach(f => f());
   const flush = () => new Promise<void>(res => setTimeout(res, 0));
-  return { ctx, log, audios, audioMode, pendingPlays, listeners, fire, flush, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
+  return { ctx, log, audios, utterances, audioMode, pendingPlays, listeners, fire, flush, clock, boxes, seatBoxes, classes, visible, run: (code: string) => vm.runInContext(code, ctx) };
 }
 
 describe("efeitos: interruptor de Efeitos sonoros", () => {
@@ -256,6 +257,8 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     mudo.run("fxMyFlorVerse()");
     mudo.clock.advance(9001);
     expect(mudo.run("fxFlorAudioPlaying()")).toBe(false);
+    expect(mudo.audios[0].paused).toBe(true);                 // o teto encerra de verdade (pausa), não só muda a consulta
+    expect(mudo.clock.pending()).toBe(0);                     // nenhum temporizador sobrou (o do teto e o do aviso já correram)
   });
 
   it("as vozes não falam por cima do verso: a narração espera e fala quando ele acaba, só a última; nada atrasa o jogo", () => {
@@ -285,7 +288,7 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     expect(w.log.cancels).toBe(1);
     const narrando = world({ sfx: true });
     narrando.run("fxEnvidoResult(true);fxMyFlorVerse()");
-    expect(narrando.log.cancels).toBe(0);
+    expect(narrando.log.cancels).toBe(0);              // a narração em curso não é cortada (o verso espera, ver abaixo)
   });
 
   it("Contra-Flor e Contra-Flor e o Resto: aviso comum, sem o verso nem o áudio (máquina e online)", () => {
@@ -328,6 +331,124 @@ describe("efeitos: interruptor de Efeitos sonoros", () => {
     w.ctx.CFG = { sfx: true };
     w.run("fxMyFlorVerse()");
     expect(w.log.audio).toHaveLength(2);
+  });
+
+  // ── Rodada 3 do GPT (P2-069-R2-01/02, P3-069-R2-03/04) ──
+  it("destravamento recusado: os ouvintes ficam e o próximo toque tenta de novo; só some depois da confirmação", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "reject";
+    w.fire("click");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.listeners.click).toHaveLength(1);        // não removeu: ainda dá para tentar
+    w.audioMode.play = "ok";
+    w.fire("touchend");
+    await w.flush();
+    expect(w.log.mutedPlays).toBe(2);
+    expect(w.listeners.click).toHaveLength(0);        // confirmado: agora sim
+    expect(w.listeners.touchend).toHaveLength(0);
+    expect(w.listeners.keydown).toHaveLength(0);
+    expect(w.log.audio).toEqual([]);                  // nenhum verso audível no destravamento
+  });
+
+  it("destravamento pendente (navegador ainda respondendo): outros toques não disparam outro play, e o play() de verdade também confirma", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.fire("click"); w.fire("touchend"); w.fire("keydown");
+    expect(w.log.mutedPlays).toBe(1);
+    expect(w.listeners.click).toHaveLength(1);        // ainda pendente: não é "destravado"
+    w.audioMode.play = "ok";
+    w.run("fxMyFlorVerse()");                         // o verso toca de verdade e o navegador deixa
+    await w.flush();
+    expect(w.listeners.click).toHaveLength(0);
+  });
+
+  it("exclusão mútua: com a narração falando, o verso espera ela acabar e só então toca; o jogo não espera por nada", () => {
+    const w = world({ sfx: true });
+    w.run("fxEnvidoResult(true)");                    // narração falando
+    w.run("fxMyFlorVerse()");
+    expect(w.log.notices.map(n => n.text)).toEqual([VERSO]);   // o aviso na tela é na hora
+    expect(w.log.audio).toEqual([]);                  // o áudio espera
+    expect(w.log.cancels).toBe(0);
+    w.run("fxMyFlorVerse()");                         // repetido enquanto espera: não empilha
+    w.utterances[0].onend();                          // a narração acabou
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+  });
+
+  it("verso que esperou demais (mais de 4 s), parado, ou com os efeitos desligados no meio: não toca depois, fora de hora", () => {
+    const longa = world({ sfx: true });
+    longa.run("fxEnvidoResult(true);fxMyFlorVerse()");
+    longa.clock.advance(4001);                        // a espera estourou: fica só o texto
+    longa.utterances[0].onend();
+    expect(longa.log.audio).toEqual([]);
+    const saiu = world({ sfx: true });
+    saiu.run("fxEnvidoResult(true);fxMyFlorVerse();fxFlorAudioStop()");  // saiu da mesa esperando
+    saiu.utterances[0].onend();
+    expect(saiu.log.audio).toEqual([]);
+    const desligou = world({ sfx: true });
+    desligou.run("fxEnvidoResult(true);fxMyFlorVerse()");
+    desligou.ctx.CFG = { sfx: false };                // desligou sem passar por fxEffectsOff
+    desligou.utterances[0].onend();
+    expect(desligou.log.audio).toEqual([]);
+    // duas narrações em fila: o verso só começa quando a última acabar
+    const fila = world({ sfx: true });
+    fila.run("fxEnvidoResult(true);fxMyFlorVerse();fxEnvidoResult(false)");
+    fila.utterances[0].onend();
+    expect(fila.log.audio).toEqual([]);
+    fila.utterances[1].onend();
+    expect(fila.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+  });
+
+  it("resposta velha de play() não pausa o verso novo; e sem verso novo ela é pausada", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxMyFlorVerse()");                         // A (carregando)
+    w.run("fxFlorAudioStop()");                       // saiu: A fica velha
+    w.run("fxMyFlorVerse()");                         // B começa no mesmo elemento
+    expect(w.pendingPlays).toHaveLength(2);
+    w.pendingPlays[0]();                              // a resposta de A chega tarde
+    await w.flush();
+    expect(w.audios[0].paused).toBe(false);           // B segue tocando
+    expect(w.run("fxFlorAudioPlaying()")).toBe(true);
+    w.run("fxFlorAudioStop()");
+    w.pendingPlays[1]();                              // e a de B chega depois da saída: pausa
+    await w.flush();
+    expect(w.audios[0].paused).toBe(true);
+  });
+
+  it("teto de 9 s com play() ainda carregando: corta, libera as vozes, e o play que chega depois não toca", async () => {
+    const w = world({ sfx: true });
+    w.audioMode.play = "pending";
+    w.run("fxMyFlorVerse()");
+    w.run("fxEnvidoResult(true)");                    // narração esperando o verso
+    expect(w.log.spoken).toEqual([]);
+    w.clock.advance(9001);
+    expect(w.run("fxFlorAudioPlaying()")).toBe(false);
+    expect(w.audios[0].paused).toBe(true);
+    expect(w.log.spoken).toEqual(["Você ganhou o Envido!"]);   // liberada pelo teto, ainda dentro do prazo
+    w.pendingPlays[0]();                              // o carregamento termina tarde
+    await w.flush();
+    expect(w.audios[0].paused).toBe(true);            // não toca fora de hora
+    expect(w.log.audio).toHaveLength(1);
+  });
+
+  it("resposta do servidor depois da saída da mesa não toca o verso; na mesma mesa toca", () => {
+    const w = world({ sfx: true });
+    w.run("var onlineNavigationGen=3,sioRoom='ABCD',sioGameActive=true;");
+    const ctxAntes = w.run("fxFlorCtxNow()");
+    w.run("sioRoom='';sioGameActive=false;");          // saiu da mesa antes da resposta
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAntes)})`)).toBeNull();
+    expect(w.log.audio).toEqual([]);
+    expect(w.log.notices).toEqual([]);
+    w.run("sioRoom='ABCD';sioGameActive=true;onlineNavigationGen=4;"); // outra mesa/volta: também não vale
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAntes)})`)).toBeNull();
+    const ctxAgora = w.run("fxFlorCtxNow()");
+    expect(w.run(`fxMyFlorVerse(${JSON.stringify(ctxAgora)})`)).toBe(VERSO);
+    expect(w.log.audio).toEqual(["/audio/flor-verso.mp3"]);
+    // os três botões online capturam o contexto antes de emitir e passam na resposta
+    expect(runtime.match(/const florCtx = typeof fxFlorCtxNow==='function' \? fxFlorCtxNow\(\) : undefined;/g)).toHaveLength(3);
+    expect(runtime.match(/fxMyFlorVerse\(florCtx\)/g)).toHaveLength(3);
   });
 
   it("a voz narradora diz se ganhou ou perdeu o Envido", () => {
@@ -853,7 +974,7 @@ describe("efeitos: onde cada um é chamado", () => {
   });
 
   it("os versos da Flor entram quando o jogador canta, nos três botões online e contra a máquina", () => {
-    expect(runtime.match(/fxMyFlorVerse\(\)/g)!.length).toBeGreaterThanOrEqual(5);
+    expect(runtime.match(/fxMyFlorVerse\(/g)!.length).toBeGreaterThanOrEqual(5);
     expect(slice("function humanFlor", "function humanFold")).toContain("if(action==='flor')typeof fxMyFlorVerse==='function'&&fxMyFlorVerse()");
   });
 
