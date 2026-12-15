@@ -8782,6 +8782,11 @@ function resetSocketSession() {
   expectedOnlineTables.clear();
   sessionStorage.removeItem('truco_active_room');
   forgetOnlineEnvidoReveal();
+  // P2-072-R3-01: login, logout e troca de conta (nesta aba ou em outra) acabam aqui: a fala e a narração da conta
+  // anterior (também a que esperava o verso da Flor) param na hora, sem esperar um novo estado de mesa.
+  fxVoiceCtxKey = null;
+  fxVoiceStop();
+  fxFlorDropNarration();
 }
 
 function ensureSocket() {
@@ -9044,17 +9049,20 @@ function ensureSocket() {
 
   sio.on('envido_resolved', (data) => {
     if (fromOtherOnlineTable(data)) return;
+    // P3-072-R3-01: resultado que chega depois de a mesa ser liberada (fim, saída, troca de conta) não narra nada;
+    // a narração já agendada antes disso segue (não é tocada aqui).
+    const tableLive = sioGameActive === true && !!sioRoom;
     closeOnlineModal('m-online-envido');
     if (data.accepted && !data.teamGame) {
       // 1×1: o aviso do resultado, com os pontos de envido dos dois (pedido de 07/12). As cartas
       // seguem a regra da casa: só as de quem ganhou, e só no fim da mão.
-      showOnlineEnvidoResult(data);
+      showOnlineEnvidoResult(data, !tableLive);
     } else if (data.accepted) {
       // Duplas e trios: o melhor envido de cada equipe, quando o servidor manda.
       const pair = onlineEnvidoPair(data.envidoPoints, 'A', 'B');
       const both = pair ? `Envido: Equipe A ${pair[0]} × Equipe B ${pair[1]}. ` : 'Envido resolvido! ';
       toast(`${both}${data.winnerName} ganhou ${data.points} pts`, 'info');
-      typeof fxTeamEnvidoResult==='function'&&fxTeamEnvidoResult(data);
+      tableLive&&typeof fxTeamEnvidoResult==='function'&&fxTeamEnvidoResult(data);
     } else {
       toast(`Não quero ao Envido. +${data.points} pts`, 'info');
     }
@@ -12498,11 +12506,11 @@ function onlineEnvidoIWon(data, both, state) {
   return null;
 }
 
-function showOnlineEnvidoResult(data) {
+function showOnlineEnvidoResult(data, silent) {
   const winner = escapeRoomText(data.winnerName || '');
   const both = onlineEnvidoBoth(data, sioGameState);
   const iWon = onlineEnvidoIWon(data, both, sioGameState);
-  if (iWon !== null) typeof fxEnvidoResult==='function'&&fxEnvidoResult(iWon);
+  if (iWon !== null && silent !== true) typeof fxEnvidoResult==='function'&&fxEnvidoResult(iWon);
   // Quem ganhou mostra (regra da casa, 06/12): só as cartas e os pontos de quem ganhou o Envido.
   const proof = Array.isArray(data.showdown) ? data.showdown.find(entry => entry && entry.kind === 'envido') : null;
   const shownPoints = Number(proof?.points) || 0;

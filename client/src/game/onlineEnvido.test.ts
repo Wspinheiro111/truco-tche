@@ -77,6 +77,8 @@ function load(state: Record<string, unknown> | null, extra: Record<string, unkno
     onlineHandClear: () => {},
     // Rodada 3 do PR da Flor (P2-FLOR-07): a tela de fim atrasada é presa à navegação e à conta.
     onlineNavigationGen: 0, currentSocketUserId: () => 1,
+    // PR #72: encerrar a sessão também para a fala gravada e a narração; aqui só a chamada importa.
+    fxVoiceStop: () => {}, fxFlorDropNarration: () => {}, fxVoiceCtxKey: null,
     ...extra,
   };
   vm.createContext(context);
@@ -835,6 +837,7 @@ describe("resultado do Envido em duplas e trios", () => {
     const toasts: string[] = [];
     const context: Record<string, unknown> = {
       sio: { on: (_e: string, fn: (d: unknown) => void) => { context.fire = fn; } },
+      sioGameActive: true, sioRoom: "SALA1", // P3-072-R3-01: o resultado só narra com a mesa viva
       fromOtherOnlineTable: () => false, closeOnlineModal: () => {}, showOnlineEnvidoResult: () => { toasts.push("1x1"); },
       toast: (text: string) => { toasts.push(text); },
     };
