@@ -1951,23 +1951,70 @@ async function pseudonymizeUserRecords(tx: any, userId: number) {
         if (updated !== null) await tx.update(table).set({ bracketData: updated }).where(eq(table.id, row.id));
       }
     }
+    // Chaves locais do titular (formato `players`/`rounds`): o jogador humano da chave leva o nome.
+    const owned = await tx.select({ id: tournaments.id, bracketData: tournaments.bracketData }).from(tournaments)
+      .where(eq(tournaments.userId, userId)).for('update');
+    for (const row of owned) {
+      const updated = pseudonymizeBracketOwner(row.bracketData, label);
+      if (updated !== null) await tx.update(tournaments).set({ bracketData: updated }).where(eq(tournaments.id, row.id));
+    }
 
 }
 
 /**
- * Chave de torneio pronta para gravar, sem o nome de contas já removidas. Quem grava a chave a
- * partir de um JSON carregado ANTES de uma exclusão de conta passa por aqui, dentro da própria
- * transação: o nome pseudonimizado já persistido não volta. Só mexe em nomes ligados a
- * identificadores de contas desativadas; resultados, pontos e a estrutura da chave ficam como estão.
+ * Troca, numa chave de campeonato local (`BracketData`: `players`, `rounds[].matches[].p1/p2/winner`),
+ * o nome do jogador humano (o primeiro de `players`, que é o dono da chave) por "Conta removida".
+ * Os identificadores de jogador da chave são locais (também há personagens da máquina): só o
+ * jogador humano é tocado, e ids, placares, vencedores e rodadas ficam como estão.
+ * Devolve o JSON novo, ou null se nada mudou (ou não é uma chave nesse formato).
  */
-export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string): Promise<string> {
+export function pseudonymizeBracketOwner(json: string | null, label = REMOVED_ACCOUNT_NAME): string | null {
+  if (!json) return null;
+  let root: any;
+  try { root = JSON.parse(json); } catch { return null; }
+  const humanId = Array.isArray(root?.players) ? root.players[0]?.id : undefined;
+  if (typeof humanId !== 'number') return null;
+  let changed = false;
+  const walk = (node: unknown) => {
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    if (!node || typeof node !== 'object') return;
+    const obj = node as Record<string, unknown>;
+    if (obj.id === humanId && typeof obj.name === 'string' && 'avatar' in obj && obj.name !== label) { obj.name = label; changed = true; }
+    Object.values(obj).forEach(walk);
+  };
+  walk(root);
+  return changed ? JSON.stringify(root) : null;
+}
+
+/**
+ * Chave de torneio pronta para gravar, sem o nome de contas que já saíram. Quem grava a chave a
+ * partir de um JSON carregado ANTES de uma exclusão de conta passa por aqui, dentro da própria
+ * transação: o nome pseudonimizado já persistido não volta. Uma conta "saiu" nos dois casos:
+ * desativada (com histórico financeiro, `loginMethod = removida`) ou fisicamente apagada (sem
+ * histórico: a linha não existe mais; os ids nunca são reaproveitados). Para chaves locais
+ * (`tournaments`), `ownerUserId` é o dono da chave: se ele saiu, o jogador humano da chave também.
+ * Só mexe em nomes; resultados, pontos e a estrutura da chave ficam como estão.
+ */
+export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string, opts: { ownerUserId?: number } = {}): Promise<string> {
   const ids = new Set<number>();
-  for (const m of Array.from(bracketJson.matchAll(/"(?:p1UserId|p2UserId|winnerId|userId)":\s*(\d+)/g))) ids.add(Number(m[1]));
+  for (const m of Array.from(bracketJson.matchAll(/"(?:p1UserId|p2UserId|winnerId|userId)":\s*(\d+)/g))) {
+    const id = Number(m[1]);
+    if (id > 0) ids.add(id);
+  }
+  if (opts.ownerUserId) ids.add(opts.ownerUserId);
   if (ids.size === 0) return bracketJson;
-  const removed: Array<{ id: number }> = await tx.select({ id: users.id }).from(users)
-    .where(and(inArray(users.id, Array.from(ids)), eq(users.loginMethod, REMOVED_ACCOUNT_LOGIN_METHOD)));
+  // Leitura sem trava de propósito: travar a conta aqui, com a chave já travada, inverteria a
+  // ordem de trava da exclusão (conta, depois chave) e abriria um deadlock.
+  const found: Array<{ id: number; loginMethod: string | null }> = await tx.select({ id: users.id, loginMethod: users.loginMethod })
+    .from(users).where(inArray(users.id, Array.from(ids)));
+  const alive = new Map(found.map(u => [u.id, u.loginMethod]));
+  const gone = (id: number) => !alive.has(id) || alive.get(id) === REMOVED_ACCOUNT_LOGIN_METHOD;
   let out = bracketJson;
-  for (const { id } of removed) out = pseudonymizeBracketJson(out, id, REMOVED_ACCOUNT_NAME) ?? out;
+  for (const id of Array.from(ids)) {
+    if (!gone(id)) continue;
+    out = pseudonymizeBracketJson(out, id, REMOVED_ACCOUNT_NAME) ?? out;
+  }
+  if (opts.ownerUserId && gone(opts.ownerUserId)) out = pseudonymizeBracketOwner(out) ?? out;
   return out;
 }
 

@@ -965,6 +965,77 @@ describe.skipIf(!url)("PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado
     });
   });
 
+  describe("R4-01 — conta fisicamente excluída e formato real da chave local", () => {
+    it("conta SEM histórico financeiro (apagada de vez): JSON antigo gravado depois não traz o nome de volta", async () => {
+      const gone = await newUser("bkt3g"); // sem saldo, Pix nem compra: a linha some
+      const other = await newUser("bkt3o");
+      const original = { type: "bracket", rounds: [[{ round: 0, matchIndex: 0, p1UserId: gone, p1Name: "Jogador bkt3g", p2UserId: other, p2Name: "Jogador outro" }]], currentRound: 0, totalRounds: 1 };
+      const [t] = await conn.execute("INSERT INTO tournaments (userId, name, type, status, totalRounds, currentRound, wins, losses, prizeCoins, bracketData) VALUES (?, ?, 'bracket', 'active', 1, 0, 0, 0, 0, ?)", [other, `Piquete R4b ${TAG}`, JSON.stringify(original)]);
+      const tid = (t as mysql.ResultSetHeader).insertId;
+      const loaded = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData);
+      expect((await db.deleteUserById(gone)).mode).toBe("deleted");
+      expect(await count("users", "id = ?", [gone])).toBe(0); // de fato apagada
+      loaded.currentRound = 1;
+      await (await import("./tournamentDb")).updateTournamentProgress(tid, { bracketData: loaded, currentRound: 1 });
+      const after = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData);
+      expect(after.currentRound).toBe(1);
+      expect(after.rounds[0][0]).toMatchObject({ p1UserId: gone, p1Name: "Conta removida", p2Name: "Jogador outro" });
+      expect(JSON.stringify(after)).not.toContain("Jogador bkt3g");
+      await conn.query("DELETE FROM tournaments WHERE id = ?", [tid]);
+    });
+
+    it("formato real (players/rounds/p1/p2/winner): só o jogador humano do dono removido é trocado; personagens, ids e placares ficam", async () => {
+      const owner = await newUser("bkt4");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 10, 10, 0)", [owner]);
+      const human = { id: 1, name: "Jogador bkt4", avatar: "a.png", seed: 1 };
+      const bot = { id: 2, name: "Bot Gaúcho", avatar: "b.png", seed: 2 };
+      const bracket = { players: [human, bot], rounds: [{ name: "Final", matches: [{ p1: human, p2: bot, winner: human, score: "3x1", humanPlayerId: 1 }] }], currentRoundIdx: 0 };
+      const [t] = await conn.execute("INSERT INTO tournaments (userId, name, type, status, totalRounds, currentRound, wins, losses, prizeCoins, bracketData) VALUES (?, ?, 'bracket', 'active', 1, 0, 0, 0, 0, ?)", [owner, `Piquete R4c ${TAG}`, JSON.stringify(bracket)]);
+      const tid = (t as mysql.ResultSetHeader).insertId;
+      const loaded = JSON.parse(JSON.stringify(bracket)); // carregado ANTES
+      expect((await db.deleteUserById(owner)).mode).toBe("anonymized");
+      const saved = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData);
+      expect(saved.players[0]).toMatchObject({ id: 1, name: "Conta removida" });
+      loaded.currentRoundIdx = 0; loaded.rounds[0].matches[0].score = "3x1";
+      await (await import("./tournamentDb")).updateTournamentProgress(tid, { bracketData: loaded });
+      const after = JSON.parse((await one("SELECT bracketData FROM tournaments WHERE id = ?", [tid])).bracketData);
+      expect(JSON.stringify(after)).not.toContain("Jogador bkt4");
+      expect(after.players[1]).toMatchObject({ id: 2, name: "Bot Gaúcho" });
+      expect(after.rounds[0].matches[0]).toMatchObject({ score: "3x1", winner: { id: 1, name: "Conta removida" }, p2: { name: "Bot Gaúcho" } });
+      await conn.query("DELETE FROM tournaments WHERE id = ?", [tid]);
+    });
+
+    it("aplicador do Socket.IO: vencedor apagado de vez, nome antigo no resultado; gravação e avisos sem o nome", async () => {
+      const gone = await newUser("bkt5g");
+      const b = await newUser("bkt5b");
+      const c = await newUser("bkt5c");
+      const d = await newUser("bkt5d");
+      const bracket = { type: "bracket", currentRound: 0, totalRounds: 2, rounds: [[
+        { round: 0, matchIndex: 0, p1UserId: gone, p1Name: "Jogador bkt5g", p2UserId: b, p2Name: "Jogador bkt5b", roomCode: "R4SOCK" },
+        { round: 0, matchIndex: 1, p1UserId: c, p1Name: "Jogador bkt5c", p2UserId: d, p2Name: "Jogador bkt5d", roomCode: "R4SOCK2" },
+      ]] };
+      const [t] = await conn.execute("INSERT INTO onlineTournaments (creatorId, name, maxPlayers, status, totalRounds, currentRound, bracketData) VALUES (?, ?, 4, 'active', 2, 0, ?)", [c, `Online R4 ${TAG}`, JSON.stringify(bracket)]);
+      const tid = (t as mysql.ResultSetHeader).insertId;
+      expect((await db.deleteUserById(gone)).mode).toBe("deleted");
+      const emitted: any[] = [];
+      const io: any = { to: () => ({ emit: (ev: string, payload: unknown) => emitted.push({ ev, payload }) }) };
+      const { tournamentBracketApplier } = await import("./socketServer");
+      const dbConn = await db.getDb();
+      const outcome = await dbConn!.transaction(tx => tournamentBracketApplier(io)(tx as any, {
+        tournamentId: tid, roomCode: "R4SOCK", winnerId: gone, winnerName: "Jogador bkt5g", loserId: b,
+        obligation: { scoreP1: 3, scoreP2: 1 } as any,
+      }));
+      expect(outcome.kind).toBe("applied");
+      const stored = (await one("SELECT bracketData FROM onlineTournaments WHERE id = ?", [tid])).bracketData as string;
+      expect(stored).not.toContain("Jogador bkt5g");
+      expect(JSON.parse(stored).rounds[0][0]).toMatchObject({ winnerId: gone, winnerName: "Conta removida", p1Name: "Conta removida" });
+      if ("after" in outcome && outcome.after) { try { await outcome.after(); } catch { /* certificado/avisos externos */ } }
+      expect(JSON.stringify(emitted)).not.toContain("Jogador bkt5g");
+      expect(emitted.some(e => e.ev === "tournament_bracket_updated")).toBe(true);
+      await conn.query("DELETE FROM onlineTournaments WHERE id = ?", [tid]);
+    });
+  });
+
   describe("R2-04 — recuperação ambígua não recria o Pix", () => {
     async function oldOpenIntent(uid: number) {
       const key = `${TAG}-amb${Math.random().toString(36).slice(2, 8)}`;

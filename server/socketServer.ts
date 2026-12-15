@@ -4486,6 +4486,22 @@ function tournamentBracketApplier(io: Server): BracketApplier {
 
     const bracketData = outcome.bracket;
     const notices: Array<() => void> = [];
+    // Chave como foi gravada (sem o nome de contas que saíram): é ela que vai nos avisos e no campeão.
+    let savedBracket: any = bracketData;
+    const nameOf = (userId: number | null | undefined, fallback: string | null | undefined) => {
+      for (const round of (savedBracket?.rounds ?? []) as any[][]) {
+        for (const m of round) {
+          if (m.p1UserId === userId && m.p1Name) return m.p1Name;
+          if (m.p2UserId === userId && m.p2Name) return m.p2Name;
+        }
+      }
+      return fallback ?? null;
+    };
+    const saveBracket = async (): Promise<string> => {
+      const json = await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData));
+      savedBracket = JSON.parse(json);
+      return json;
+    };
     let champion: { userId: number; userName: string; tournamentName: string; bracketData: unknown } | null = null;
     const closed = outcome.roundClosed;
     if (closed) {
@@ -4494,7 +4510,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
         notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
           tournamentId,
           winnerId: match.p1UserId,
-          winnerName: match.p1Name,
+          winnerName: nameOf(match.p1UserId, match.p1Name),
           reason: "bye",
           scoreP1: 3,
           scoreP2: 0,
@@ -4505,9 +4521,9 @@ function tournamentBracketApplier(io: Server): BracketApplier {
     if (closed && closed.winners.length === 1) {
       // Fim do torneio. O certificado é gerado depois da gravação.
       await tx.update(onlineTournaments)
-        .set({ status: "completed", bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)), completedAt: new Date() })
+        .set({ status: "completed", bracketData: await saveBracket(), completedAt: new Date() })
         .where(eq(onlineTournaments.id, tournamentId));
-      champion = { ...closed.winners[0], tournamentName: tournament.name, bracketData };
+      champion = { ...closed.winners[0], userName: nameOf(closed.winners[0].userId, closed.winners[0].userName) ?? closed.winners[0].userName, tournamentName: tournament.name, bracketData: savedBracket };
     } else if (closed) {
       // Próxima rodada: espaços vazios são null, nunca 0.
       const nextRoundIndex = outcome.roundIndex + 1;
@@ -4526,23 +4542,23 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       bracketData.currentRound = nextRoundIndex;
       await prepareTournamentRound(tx, tournamentId, nextRound);
       await tx.update(onlineTournaments)
-        .set({ bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)), currentRound: nextRoundIndex })
+        .set({ bracketData: await saveBracket(), currentRound: nextRoundIndex })
         .where(eq(onlineTournaments.id, tournamentId));
       notices.push(() => {
-        io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", { tournamentId, round: nextRoundIndex, matches: nextRound });
-        nextRound.forEach((match) => notifyTournamentMatchReady(io, tournamentId, match));
+        io.to(`tournament_${tournamentId}`).emit("tournament_round_advanced", { tournamentId, round: nextRoundIndex, matches: savedBracket.rounds[nextRoundIndex] ?? nextRound });
+        (savedBracket.rounds[nextRoundIndex] ?? nextRound).forEach((match: any) => notifyTournamentMatchReady(io, tournamentId, match));
       });
     } else {
       await tx.update(onlineTournaments)
-        .set({ bracketData: await redactRemovedPlayersInBracket(tx, JSON.stringify(bracketData)) })
+        .set({ bracketData: await saveBracket() })
         .where(eq(onlineTournaments.id, tournamentId));
     }
     // A chave inteira vai no aviso, para o cliente não precisar buscar de novo.
-    notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", { tournamentId, bracketData }));
+    notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", { tournamentId, bracketData: savedBracket }));
     notices.push(() => io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
       tournamentId,
       winnerId,
-      winnerName,
+      winnerName: nameOf(winnerId, winnerName),
       scoreP1: obligation.scoreP1,
       scoreP2: obligation.scoreP2,
       roomCode,
