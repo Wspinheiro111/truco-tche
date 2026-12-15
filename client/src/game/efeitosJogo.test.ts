@@ -1202,7 +1202,9 @@ describe("efeitos: Flor direta online (P2-060-18)", () => {
 
   it("1×1: a Flor que substitui o Envido (o envido caiu) dispara a Flor do adversário para quem pediu o Envido", () => {
     const antes = { p1: 0, p2: 0 };
-    const s = callEnvido(deal1v1(COMUM_P1, FLOR_P2), "p1", "envido");
+    const pendente = callEnvido(deal1v1(COMUM_P1, FLOR_P2), "p1", "envido");
+    expect(pendente.phase).toBe("envido_neg");          // a flor não sai sozinha: p2 a canta clicando
+    const s = callFlor(pendente, "p2", "flor");
     expect(s).toMatchObject({ phase: "playing", florCaller: "p2", envidoChain: [], score: { p1: 0, p2: 3 } });
     const ev = florDireta1v1(s, antes, true);
     const pediuEnvido = receber(estado1v1(s, "p1"), ev);
@@ -1217,7 +1219,7 @@ describe("efeitos: Flor direta online (P2-060-18)", () => {
       const ultimoB = base.playerOrder.filter(p => base.teams[p] === "B").at(-1)!;
       const casos = [
         { s: callTeamFlor(mesa(mode, ["p1"]), "p1", "flor"), envido: false },                // p1 canta, a equipe B não tem flor
-        { s: callTeamEnvido(mesa(mode, [ultimoB]), "p1", "envido"), envido: true },          // o envido de p1 vira a flor do último de B
+        { s: callTeamFlor(callTeamEnvido(mesa(mode, [ultimoB]), "p1", "envido"), ultimoB, "flor"), envido: true }, // o último de B clica na flor e encobre o envido de p1
       ];
       for (const { s, envido } of casos) {
         expect(s.phase).toBe("playing");

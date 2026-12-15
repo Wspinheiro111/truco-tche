@@ -157,9 +157,15 @@ describe("Flor online 1×1: Flor como resposta ao Truco", () => {
 });
 
 describe("Flor online 1×1: Flor como resposta ao Envido", () => {
-  it("o Envido pode ser pedido quando só o adversário tem Flor: a flor obrigatória (PR #28) o encobre na hora", () => {
+  it("o Envido pode ser pedido quando só o adversário tem Flor: fica pendente e a Flor só sai quando ele a clica", () => {
     const state = dealt(SEM_FLOR_P1, FLOR_P2);
-    const answered = callEnvido(state, "p1", "envido");
+    const pending = callEnvido(state, "p1", "envido");
+    // Nada saiu sozinho (Will, 15/12): o Envido espera a resposta de quem tem Flor.
+    expect(pending.phase).toBe("envido_neg");
+    expect(pending.score).toEqual({ p1: 0, p2: 0 });
+    expect(pending.florChain).toEqual([]);
+    expect(pending.turn).toBe("p2");
+    const answered = callFlor(pending, "p2", "flor");   // o clique no botão Flor
     expect(answered.score).toEqual({ p1: 0, p2: 3 });
     expect(answered.phase).toBe("playing");
     expect(answered.turn).toBe("p1");
@@ -175,11 +181,12 @@ describe("Flor online 1×1: Flor como resposta ao Envido", () => {
     expect(() => callEnvido(state, "p2", "envido")).toThrow();
   });
 
-  it("quem tem Flor não aceita o Envido como Envido: a flor obrigatória encerra a pergunta na hora", () => {
+  it("quem tem Flor não aceita o Envido como Envido: responde com a Flor (ou recusa)", () => {
     const envido = callEnvido(dealt(SEM_FLOR_P1, FLOR_P2), "p1", "envido");
-    expect(envido.phase).toBe("playing");
-    expect(() => acceptEnvido(envido, "p2")).toThrow("No envido pending");
-    expect(() => refuseEnvido(envido, "p2")).toThrow();
+    expect(envido.phase).toBe("envido_neg");
+    expect(() => acceptEnvido(envido, "p2")).toThrow("Flor has priority");
+    expect(() => callEnvido(envido, "p2", "real_envido")).toThrow("Flor has priority");   // nem sobe
+    expect(refuseEnvido(envido, "p2").points).toBe(1);
   });
 
   it("sem Flor em nenhuma mão o Envido segue como sempre", () => {
@@ -323,9 +330,13 @@ describe("Flor online nas equipes", () => {
     expect(resolved.state.florResumeTurn).toBeNull();
   });
 
-  it("Flor obrigatória (PR #28): o Envido pedido com Flor só no outro lado vira a Flor na hora e a encobre", () => {
+  it("O Envido pedido com Flor só no outro lado fica pendente; a Flor sai só quando é clicada e encobre o Envido", () => {
     const state = duplas([SEM_FLOR_1, FLOR_B, SEM_FLOR_2, SEM_FLOR_3]);
-    const answered = callTeamEnvido(state, "p1", "envido");
+    const pending = callTeamEnvido(state, "p1", "envido");
+    expect(pending.phase).toBe("envido_neg");           // nada saiu sozinho
+    expect(pending.score).toEqual({ A: 0, B: 0 });
+    expect(() => acceptTeamEnvido(pending, "p2")).toThrow("Flor has priority");   // a equipe tem Flor: não aceita
+    const answered = callTeamFlor(pending, "p2", "flor");
     expect(answered.score).toEqual({ A: 0, B: 3 });
     expect(answered.phase).toBe("playing");
     expect(answered.envidoResolved).toBe(true);
@@ -368,10 +379,12 @@ describe("Flor nas equipes: autorização única (servidor e jogador)", () => {
     expect(getTeamPlayerView(truco, "p4").canFlorAnswer).toBe(true);
     expect(getTeamPlayerView(truco, "p2").canFlorAnswer).toBe(false);
     expect(getTeamPlayerView(truco, "p1").canFlorAnswer).toBe(false);
-    // Envido com Flor só no outro lado: a flor obrigatória (PR #28) canta a Flor na hora, sem pergunta a responder.
+    // Envido com Flor só no companheiro p4: o Envido fica pendente e p4 vê o botão Flor (a vez é de p2, sem Flor).
     const envido = callTeamEnvido(state2(), "p1", "envido");
-    expect(envido.score).toEqual({ A: 0, B: 3 });
-    expect(getTeamPlayerView(envido, "p4").canFlorAnswer).toBe(false);
+    expect(envido.score).toEqual({ A: 0, B: 0 });
+    expect(getTeamPlayerView(envido, "p4").canFlorAnswer).toBe(true);
+    expect(getTeamPlayerView(envido, "p2").canFlorAnswer).toBe(false);
+    expect(getTeamPlayerView(envido, "p1").canFlorAnswer).toBe(false);
     expect(getTeamPlayerView(state2(), "p4").canFlorAnswer).toBe(false); // fora de negociação
   });
 

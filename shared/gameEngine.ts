@@ -684,21 +684,14 @@ export function callEnvido(
   if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
     throw new GameRuleError('Envido is no longer available after the first card');
   }
-  // Quem tem Flor canta Flor, não Envido. Só a própria Flor conta aqui: o botão de Envido não pode sumir por causa da
-  // Flor do adversário (privacidade). Se só o adversário tem Flor, o Envido pode ser pedido e a Flor dele é cantada na
-  // hora (flor obrigatória, abaixo), o que encobre o Envido.
-  if (!raising && state.hasFlor[caller]) {
+  // Quem tem Flor canta Flor, não Envido (nem sobe o Envido do adversário). Só a própria Flor conta aqui: o botão de
+  // Envido não pode sumir por causa da Flor do adversário (privacidade). Se só o adversário tem Flor, o Envido pode ser
+  // pedido; quem tem a Flor responde com ela, CLICANDO no botão (Will, 15/12: a Flor nunca sai sozinha).
+  if (state.hasFlor[caller]) {
     throw new GameRuleError('Flor has priority over envido');
   }
   if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) {
     throw new GameRuleError('Invalid envido action');
-  }
-  // Regra da casa (W9, flor obrigatória): quem recebe o envido e tem flor canta a flor na hora; o
-  // envido cai e começa a negociação da flor, com a vez de quem pediu o envido. Vale mesmo que quem recebe já tenha
-  // jogado a primeira carta (o pé pede o Envido depois da carta do mão, 2026-12-14): a flor encobre o Envido.
-  const responder: Player = caller === 'p1' ? 'p2' : 'p1';
-  if (!raising && state.hasFlor[responder]) {
-    return singFlor({ ...state, turn: responder }, responder, 'flor', true);
   }
   const newChain = [...state.envidoChain, action];
   const bet = getEnvidoBet(newChain);
@@ -723,6 +716,8 @@ export function acceptEnvido(
   if (responder && state.turn !== responder) {
     throw new GameRuleError(`Not ${responder}'s turn`);
   }
+  // Quem tem Flor não aceita o Envido: responde com a Flor (que encobre o Envido) ou recusa.
+  if (state.hasFlor[state.turn]) throw new GameRuleError('Flor has priority over envido: answer with flor');
   const bet = state.envidoBet;
   const winner: Player = state.envidoPoints.p1 > state.envidoPoints.p2
     ? 'p1'
@@ -808,14 +803,15 @@ export function refuseEnvido(
  *    sozinhos para quem cantou: nada de Quero / Não quero. Só a Contra-Flor depende de resposta.
  */
 export function callFlor(state: GameState, caller: Player, action: string): GameState {
-  return singFlor(state, caller, action, false);
+  return singFlor(state, caller, action);
 }
 
 /**
- * `obligatory`: a flor obrigatória de quem recebe um Envido (callEnvido). Só ela vale depois da própria primeira
- * carta; quem canta por conta própria (abrir, responder ao Truco ou ao Envido) precisa ainda não ter jogado.
+ * A Flor nunca sai sozinha (Will, 15/12): quem a tem a canta clicando, abrindo, ou como resposta ao Truco ou ao
+ * Envido. Responder ao Envido vale mesmo depois da própria primeira carta (o pé pede o Envido depois da carta do mão);
+ * abrir ou responder ao Truco exige ainda não ter jogado.
  */
-function singFlor(state: GameState, caller: Player, action: string, obligatory: boolean): GameState {
+function singFlor(state: GameState, caller: Player, action: string): GameState {
   const other: Player = caller === 'p1' ? 'p2' : 'p1';
   const isInitialCall = state.phase === 'playing';
   const isCounterCall = state.phase === 'flor_neg';
@@ -825,7 +821,7 @@ function singFlor(state: GameState, caller: Player, action: string, obligatory: 
     throw new GameRuleError(`Not ${caller}'s turn`);
   }
   if (!state.hasFlor[caller]) throw new GameRuleError('Player does not have flor');
-  if (state.envidoResolved || (isCounterCall || obligatory ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
+  if (state.envidoResolved || (isCounterCall || isEnvidoAnswer ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
     throw new GameRuleError('Flor is no longer available after the first card');
   }
   if (isCounterCall) {
@@ -842,6 +838,8 @@ function singFlor(state: GameState, caller: Player, action: string, obligatory: 
   const bet = getFlorBet(newChain);
   const next: GameState = {
     ...state,
+    // A Flor encobre o Envido pendente: ele cai, sem pontos (a negociação do Envido sai do estado).
+    ...(isEnvidoAnswer && { envidoChain: [], envidoBet: 0, envidoCaller: null }),
     phase: 'flor_neg',
     florChain: newChain,
     florBet: bet === -1 ? state.target : bet,

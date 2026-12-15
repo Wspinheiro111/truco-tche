@@ -4,7 +4,7 @@ import {
   refuseEnvido, type GameState, type Player,
 } from "./gameEngine";
 import {
-  acceptTeamEnvido, callTeamEnvido, canTeamFlorAnswer, canTeamPlayerSing, createTeamGameState, dealTeamHand, playTeamCard,
+  acceptTeamEnvido, callTeamEnvido, callTeamFlor, canTeamFlorAnswer, canTeamPlayerSing, createTeamGameState, dealTeamHand, playTeamCard,
   refuseTeamEnvido, teamFoldPoints, type TeamGameState,
 } from "./teamGameEngine";
 
@@ -68,18 +68,24 @@ describe("1x1: Envido do pé depois da carta do mão", () => {
     expect(sung.turn).toBe(pe);
   });
 
-  // Flor obrigatória (W9): quem recebe o Envido e tem flor canta a flor na hora, mesmo que já tenha jogado a carta.
-  // A flor encobre o Envido; os pontos de flor nunca decidem um Envido.
-  it("flor obrigatória: o mão tem flor e já jogou; recebe o Envido do pé, a flor dele é cantada e vale 3", () => {
+  // A Flor nunca sai sozinha (Will, 15/12): quem recebe o Envido e tem flor responde CLICANDO nela, mesmo que já tenha
+  // jogado a carta. A flor encobre o Envido; os pontos de flor nunca decidem um Envido.
+  it("o mão tem flor e já jogou; o Envido do pé fica pendente e a flor só sai quando o mão a canta, e vale 3", () => {
     const { state, mano, pe } = afterManoCard();
     const manoFlor: GameState = { ...state, hasFlor: { ...state.hasFlor, [mano]: true } };
     const before = manoFlor.score[mano];
     const called = callEnvido(manoFlor, pe, "envido");
-    expect(called.phase).toBe("playing");
-    expect(called.envidoResolved).toBe(true);
-    expect(called.envidoChain).toEqual([]);
-    expect(called.score[mano]).toBe(before + 3);
-    expect(called.turn).toBe(pe);
+    expect(called.phase).toBe("envido_neg");        // nada saiu sozinho
+    expect(called.florChain).toEqual([]);
+    expect(called.score[mano]).toBe(before);
+    expect(called.turn).toBe(mano);
+    expect(() => acceptEnvido(called, mano)).toThrow("Flor has priority");
+    const sung = callFlor(called, mano, "flor");     // o clique do mão
+    expect(sung.phase).toBe("playing");
+    expect(sung.envidoResolved).toBe(true);
+    expect(sung.envidoChain).toEqual([]);
+    expect(sung.score[mano]).toBe(before + 3);
+    expect(sung.turn).toBe(pe);
   });
 
   it("flor dos dois: a flor obrigatória do mão abre a negociação com o pé (Contra-Flor), e a vez volta para o pé", () => {
@@ -141,7 +147,7 @@ describe("equipes: Envido até a própria primeira carta", () => {
     if (s.phase === "playing") expect(() => callTeamEnvido(s, s.turn, "envido")).toThrow("Envido unavailable");
   });
 
-  it("flor obrigatória nas equipes: quem já jogou e tem flor canta ao receber o Envido; a vez volta para quem pediu", () => {
+  it("equipes: quem já jogou e tem flor responde ao Envido clicando nela; a vez volta para quem pediu", () => {
     const s0 = start("2v2");
     const first = s0.turn;
     const s1 = playTeamCard(s0, first, s0.hands[first][0].id).state;
@@ -149,7 +155,11 @@ describe("equipes: Envido até a própria primeira carta", () => {
     const firstHasFlor: TeamGameState = { ...s1, hasFlor: { ...s1.hasFlor, [first]: true } };
     const team = firstHasFlor.teams[first];
     const before = firstHasFlor.score[team];
-    const called = callTeamEnvido(firstHasFlor, second, "envido");
+    const pending = callTeamEnvido(firstHasFlor, second, "envido");
+    expect(pending.phase).toBe("envido_neg");        // nada saiu sozinho
+    expect(pending.florChain).toEqual([]);
+    expect(canTeamFlorAnswer(pending, first)).toBe(true);
+    const called = callTeamFlor(pending, first, "flor");   // o clique de quem tem flor
     expect(called.envidoResolved).toBe(true);
     expect(called.envidoChain).toEqual([]);
     expect(called.score[team]).toBe(before + 3);
@@ -157,17 +167,17 @@ describe("equipes: Envido até a própria primeira carta", () => {
     expect(called.turn).toBe(second);
   });
 
-  it("flor por conta própria nas equipes: só quem ainda não jogou (abrir ou responder ao Envido)", () => {
+  it("flor nas equipes: ao Envido responde quem tem flor, tendo jogado ou não", () => {
     const s0 = start("2v2");
     const first = s0.turn;
     const s1 = playTeamCard(s0, first, s0.hands[first][0].id).state;
     const second = s1.turn;
     const third = playTeamCard(s1, second, s1.hands[second][0].id).state.turn;
-    // O segundo pede Envido; o primeiro (adversário, já jogou) não tem flor, o terceiro (parceiro do primeiro) também
-    // não: o Envido abre. Com a flor só no assento de quem já jogou, ele não responde com Flor por conta própria.
+    // O segundo pede Envido; o primeiro (adversário, já jogou) e o terceiro (parceiro do primeiro) respondem com a
+    // flor, clicando, se a têm: ao Envido a flor vale mesmo depois da própria primeira carta.
     const called = callTeamEnvido(s1, second, "envido");
     expect(called.phase).toBe("envido_neg");
-    expect(canTeamFlorAnswer({ ...called, hasFlor: { ...called.hasFlor, [first]: true } }, first)).toBe(false);
+    expect(canTeamFlorAnswer({ ...called, hasFlor: { ...called.hasFlor, [first]: true } }, first)).toBe(true);
     expect(canTeamFlorAnswer({ ...called, hasFlor: { ...called.hasFlor, [third]: true } }, third)).toBe(true);
   });
 

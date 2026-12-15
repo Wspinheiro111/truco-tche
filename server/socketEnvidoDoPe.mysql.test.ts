@@ -200,10 +200,15 @@ describe.skipIf(!mysqlTestUrl)("Envido do pé depois da carta do mão pelo servi
     expect((await stored(code)).score).toEqual({ p1: 18, p2: 10 });
   });
 
-  it("1×1: a mão tem Flor e já jogou; o Envido do pé vira a flor obrigatória (3), com as três cartas gravadas e a vez de volta ao pé", async () => {
+  it("1×1: a mão tem Flor e já jogou; o Envido do pé fica pendente e a flor só vale (3) no clique do mão, com as três cartas gravadas e a vez de volta ao pé", async () => {
     const { code, by } = await openMatch(MANO_FLOR, PE_29);
     await manoPlays(by);
     expect((await by.p2.client.timeout(6000).emitWithAck("call_envido", { action: "envido" }))?.ok).toBe(true);
+    // A Flor nunca sai sozinha (Will, 15/12): o Envido espera, o mão vê o botão Flor e não pode aceitar.
+    expect(await stored(code)).toMatchObject({ phase: "envido_neg", turn: "p1", score: { p1: 0, p2: 0 } });
+    await waitFor(() => by.p1.last()?.canFlorAnswer === true, "o botão Flor do mão");
+    expect((await by.p1.client.timeout(6000).emitWithAck("accept_envido", {}))?.ok).not.toBe(true);
+    expect((await by.p1.client.timeout(6000).emitWithAck("call_flor", { action: "flor" }))?.ok).toBe(true);
     const after = await stored(code);
     expect(after).toMatchObject({ phase: "playing", turn: "p2", envidoResolved: true, score: { p1: 3, p2: 0 } });
     expect(after.showdown![0]).toMatchObject({ player: "p1", kind: "flor", points: 38 });

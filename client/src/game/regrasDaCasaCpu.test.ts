@@ -23,7 +23,7 @@ function fn(name: string): string {
 
 const NAMES = [
   "cpuFaltaEnvidoValue", "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuBetText", "envRefusePts", "florRefusePts",
-  "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "canHumanOpenFlor", "showEnvidoReceived", "showEnvidoChallenge",
+  "openEnvidoPick", "humanEnvido", "canHumanEnvido", "humanCounter", "humanFlor", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "showEnvidoReceived", "showEnvidoChallenge",
   "showFlorChallenge", "resolveEnvido", "resolveFlor", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
   "aiCallFlor", "aiRespondFlor", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "trucoAnswerOpen",
   // Regra da casa de 06/12 (cartas no fim da mão): as cartas que provam os pontos e a revelação no fim da mão.
@@ -547,11 +547,21 @@ describe("regra da casa de 06/12: flor contra quem não tem flor vale 3 na hora"
     expect(g.hist).toEqual(["Você cantou Envido! Bagual tem flor: o envido caiu.", "Bagual cantou Flor!", "Bagual ganhou a Flor! +3pts"]);
   });
 
-  it("a IA canta envido e você tem flor: o envido cai e a sua flor vale 3 na hora", () => {
+  it("a IA canta envido e você tem flor: o envido fica pendente e a flor só sai quando você clica nela (vale 3 na hora)", () => {
     const g = game({ hFlor: { hu: true, ai: false }, envPts: { hu: 26, ai: 27 } });
     g.run("aiCallEnvido()");
+    // Nada saiu sozinho (Will, 15/12): o envido espera, sem Quero nem aumento, só com o botão Flor e o Não quero.
+    expect(g.TT_G).toMatchObject({ score: { hu: 0, ai: 0 }, envChain: ["envido"], envRes: false, phase: "envido_neg", turn: "hu", florChain: [] });
+    const painel = g.html["me-btns"];
+    expect(painel).toContain("humanFlor('flor',true)");
+    expect(painel).not.toContain("resolveEnvido(true)");
+    expect(painel).not.toContain("humanCounter");
+    expect(painel).toContain("resolveEnvido(false)");
+    g.run("resolveEnvido(true)");                          // o Enter não aceita o envido de quem tem flor
+    expect(g.TT_G.phase).toBe("envido_neg");
+    g.run("humanFlor('flor',true)");                       // o clique
     expect(g.TT_G).toMatchObject({ score: { hu: 3, ai: 0 }, envChain: [], envRes: true, phase: "playing" });
-    expect(g.hist).toEqual(["Bagual cantou envido! Você tem flor: o envido caiu.", "Você cantou Flor!", "Você ganhou a Flor! +3pts"]);
+    expect(g.hist).toEqual(["Bagual cantou envido! (2pts)", "Você cantou Flor!", "Você ganhou a Flor! +3pts"]);
   });
 
   it("envido na resposta ao Truco da IA, e a IA tem flor: 3 para ela e a pergunta do Truco volta para você", () => {

@@ -106,9 +106,13 @@ describe("privacidade 1x1", () => {
     );
   });
 
-  it("flor obrigatória: o envido contra quem tem flor vira a flor dele, que vale 3 na hora", () => {
+  it("o envido contra quem tem flor fica pendente; só quando ele clica na flor ela vale 3 na hora", () => {
     for (const action of ["envido", "real_envido", "falta_envido"]) {
-      const s = callEnvido(deal1v1(PLAIN_P1, FLOR_P2), "p1", action);
+      const pending = callEnvido(deal1v1(PLAIN_P1, FLOR_P2), "p1", action);
+      expect(pending).toMatchObject({ phase: "envido_neg", florChain: [], score: { p1: 0, p2: 0 } });
+      // Quem pediu não fica sabendo da flor: a visão dele é a de um envido comum.
+      expect(getPlayerView(pending, "p1").hasFlor.p2).toBe(false);
+      const s = callFlor(pending, "p2", "flor");
       expect(s).toMatchObject({ phase: "playing", florCaller: "p2", florChain: ["flor"], envidoChain: [], envidoResolved: true, score: { p1: 0, p2: 3 } });
       expect(getPlayerView(s, "p1").envidoPoints).toEqual({ p1: 0, p2: 0 });
       expect(getPlayerView(s, "p1").showdown).toEqual([]);
@@ -181,22 +185,26 @@ describe.each(["2v2", "3v3"] as TeamMode[])("privacidade %s", mode => {
     }
   });
 
-  it("flor obrigatória: o envido contra uma equipe com flor vira a flor do primeiro adversário que a tem, que vale 3 na hora", () => {
+  it("o envido contra uma equipe com flor fica pendente; a flor só sai no clique de quem a tem e vale 3 na hora", () => {
     const base = table();
     const last = base.playerOrder.filter(p => base.teams[p] === "B").at(-1)!;
-    const s = callTeamEnvido(table([last]), "p1", "envido");
+    const pending = callTeamEnvido(table([last]), "p1", "envido");
+    expect(pending).toMatchObject({ phase: "envido_neg", florChain: [], score: { A: 0, B: 0 } });
+    const s = callTeamFlor(pending, last, "flor");
     expect(s).toMatchObject({ phase: "playing", florCaller: last, florChain: ["flor"], envidoChain: [], score: { A: 0, B: 3 } });
     expect(getTeamPlayerView({ ...s, phase: "between_hands" }, "p1").showdown!.map(e => e.player)).toEqual([last]);
   });
 
-  it("quem tem flor canta a flor, não o envido; com flor só do parceiro, o parceiro canta a flor (que vale 3 sem flor do outro lado)", () => {
+  it("quem tem flor canta a flor, não o envido; a flor do parceiro ou do adversário nunca sai sozinha no envido", () => {
     expect(() => callTeamEnvido(table(["p1"]), "p1", "envido")).toThrow();
+    // Flor só do parceiro de quem pede: o envido segue normal (a flor dele só sai se ele a clicar na vez dele).
     const s = callTeamEnvido(table(["p3"]), "p1", "envido");
-    expect(s).toMatchObject({ phase: "playing", florCaller: "p3", florChain: ["flor"], envidoChain: [], score: { A: 3, B: 0 } });
-    // Parceiro e adversário com flor: canta o primeiro na ordem da mesa depois de quem pediu (p2), e a flor do
-    // parceiro (p3) abre a negociação.
+    expect(s).toMatchObject({ phase: "envido_neg", florChain: [], envidoChain: ["envido"], score: { A: 0, B: 0 } });
+    // Parceiro e adversário com flor: o envido fica pendente; o adversário com flor responde com a flor, clicando,
+    // e a flor do parceiro (p3) abre a negociação.
     const both = callTeamEnvido(table(["p2", "p3"]), "p1", "envido");
-    expect(both).toMatchObject({ phase: "flor_neg", florCaller: "p2", florChain: ["flor"], envidoChain: [] });
+    expect(both).toMatchObject({ phase: "envido_neg", florChain: [], envidoChain: ["envido"] });
+    expect(callTeamFlor(both, "p2", "flor")).toMatchObject({ phase: "flor_neg", florCaller: "p2", florChain: ["flor"], envidoChain: [] });
   });
 
   it("parceiros não veem a flor nem os pontos um do outro durante a mão", () => {

@@ -212,14 +212,23 @@ describe.skipIf(!mysqlTestUrl)("serialização por sala (MySQL real, sockets de 
     expect(dealt.hasFlor[dealt.turn]).toBe(false);
     const florResolved = collect(first.client, "flor_resolved");
     expect(await first.client.timeout(10000).emitWithAck("call_envido", { action: "envido" })).toEqual({ ok: true });
+    // A Flor nunca sai sozinha (Will, 15/12): o Envido fica pendente e quem tem a Flor a canta clicando.
+    const pending = await snapshot(code);
+    expect(pending.version).toBe(2);
+    expect(pending.state).toMatchObject({ phase: "envido_neg", florChain: [], score: { p1: 0, p2: 0 } });
+    const holderClient = second;                 // quem recebe o Envido é quem tem a Flor (conferido acima)
+    const accepted = await holderClient.client.timeout(10000).emitWithAck("accept_envido", {});   // quem tem Flor não aceita o Envido
+    expect(typeof accepted?.error).toBe("string");
+    expect((await snapshot(code)).version).toBe(2);
+    expect(await holderClient.client.timeout(10000).emitWithAck("call_flor", { action: "flor" })).toEqual({ ok: true });
     const after = await snapshot(code);
-    expect(after.version).toBe(2);
+    expect(after.version).toBe(3);
     const state = after.state as unknown as { phase: string; score: Record<string, number>; florChain: string[]; envidoChain: string[]; florCaller: string };
     expect(state).toMatchObject({ phase: "playing", score: { [holder]: 3, [holder === "p1" ? "p2" : "p1"]: 0 }, florChain: ["flor"], envidoChain: [], florCaller: holder });
     // Não há envido pendente: a recusa é negada pela regra, sem gravar.
     const refused = await second.client.timeout(10000).emitWithAck("refuse_envido", {});
     expect(typeof refused?.error).toBe("string");
-    expect((await snapshot(code)).version).toBe(2);
+    expect((await snapshot(code)).version).toBe(3);
     await sleep(300);
     expect(florResolved.map(event => (event as { points: number; direct: boolean }).points)).toEqual([3]);
   });
