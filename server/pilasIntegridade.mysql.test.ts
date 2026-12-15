@@ -349,6 +349,23 @@ describe.skipIf(!url)("PR A — intenções de Pix e conciliação (MySQL real)"
     }
   });
 
+  it("pagamento gravado por outra transação ainda não confirmada: a exclusão espera e anonimiza, sem levar o registro", async () => {
+    const uid = await newUser("espera");
+    const other = await mysql.createConnection(url!);
+    try {
+      await other.beginTransaction();
+      await other.execute("INSERT INTO pixPayments (userId, packageId, mpPaymentId, intentKey, status, amountCents, pilasToCredit, credited) VALUES (?, ?, ?, ?, 'pending', 1000, 100, 0)", [uid, pkgId, `${TAG}-espera`, `${TAG}-espera-k`]);
+      const deleting = db.deleteUserById(uid);
+      await new Promise(resolve => setTimeout(resolve, 400));
+      await other.commit();
+      await expect(deleting).resolves.toEqual({ mode: "anonymized" });
+    } finally {
+      await other.end();
+    }
+    expect(await count("pixPayments", "userId = ?", [uid])).toBe(1);
+    expect(await count("users", "id = ?", [uid])).toBe(1);
+  });
+
   it("conta anonimizada tem dados pessoais removidos e a conta fica inutilizável", async () => {
     const uid = await newUser("pessoal");
     await conn.execute("UPDATE users SET phone = '51999999999', state = 'RS', city = 'Pelotas', googleLinked = 1 WHERE id = ?", [uid]);

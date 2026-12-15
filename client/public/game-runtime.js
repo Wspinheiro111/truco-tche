@@ -6346,6 +6346,12 @@ function startPixPolling(paymentId) {
         _pixPollInterval = null;
         const statusEl = document.getElementById('pix-status');
         if (statusEl) statusEl.innerHTML = '❌ Pagamento ' + (res.status === 'rejected' ? 'rejeitado' : 'cancelado');
+      } else if (res.needsReconciliation) {
+        // Aprovado no Mercado Pago, mas o servidor não creditou (valor ou situação não conferem).
+        clearInterval(_pixPollInterval);
+        _pixPollInterval = null;
+        const statusEl = document.getElementById('pix-status');
+        if (statusEl) statusEl.innerHTML = '⚠️ Pagamento recebido, mas as Pilas ainda não foram creditadas. Fale com o suporte informando o código do pagamento.';
       }
     } catch (e) {
       console.warn('[Pilas] poll error:', e);
@@ -13513,8 +13519,10 @@ async function confirmDeleteUser() {
   btn.textContent = 'Excluindo...';
   btn.disabled = true;
   try {
-    await trpcMutation('admin.deleteUser', { userId: _adminDeleteUserId });
-    toast('Usu\u00e1rio exclu\u00eddo com sucesso', 'success');
+    const delRes = await trpcMutation('admin.deleteUser', { userId: _adminDeleteUserId });
+    toast(delRes && delRes.mode === 'anonymized'
+      ? 'Conta desativada e anonimizada: o hist\u00f3rico financeiro foi mantido'
+      : 'Usu\u00e1rio exclu\u00eddo com sucesso', 'success');
     closeModal('m-delete-user');
     _adminDeleteUserId = null;
     // Refresh current view
