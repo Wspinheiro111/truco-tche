@@ -9,14 +9,14 @@
 #   BACKUP_DIR/.parcial-<data>-<aleatório>/ conjunto em montagem. Nunca conta como backup. Se sobrar de uma rodada interrompida, é
 #                                apagado por uma rodada seguinte quando tem mais de BACKUP_PARCIAL_HORAS (6) horas; um mais
 #                                novo pode ser de outro backup rodando agora e fica (só aviso)
-#   BACKUP_DIR/incompleto-<...>/ quarentena: conjunto publicado que deixou de conferir (arquivo faltando ou SHA diferente)
+#   BACKUP_DIR/incompleto-<...>/ quarentena: conjunto publicado que deixou de ser válido (critério de conjunto.sh)
 #                                e arquivos ÓRFÃOS soltos na pasta (ex.: um .tar.gz ou .sql.gz fora de conjunto). Não
 #                                conta para a retenção, fica para análise e sai BACKUP_RETENTION_DAYS dias depois de entrar
 #   A pasta de backup é exclusiva do backup: qualquer outro item nela é tratado como órfão e vai para a quarentena.
 #
 # Falha em qualquer passo = nada é publicado e nenhum conjunto antigo é apagado.
-# Retenção por CONJUNTO: os BACKUP_KEEP_MIN (3) conjuntos completos mais novos nunca são apagados; os demais completos
-# saem quando passam de BACKUP_RETENTION_DAYS (14) dias. Só conjunto que confere (manifesto + SHA) conta como completo.
+# Retenção por CONJUNTO: os BACKUP_KEEP_MIN (3) conjuntos VÁLIDOS mais novos nunca são apagados; os demais válidos
+# saem quando passam de BACKUP_RETENTION_DAYS (14) dias. Válido = critério único de conjunto.sh (o mesmo da restauração).
 #
 #   BACKUP_DIR (/backups)  MYSQL_HOST (127.0.0.1)  MYSQL_PORT (38502)  MYSQL_DATABASE (truco)  FILES_DIR (/dados/arquivos, só leitura)
 #   MYSQL_PWD = senha do usuário root do MySQL (variável de ambiente, nunca em argumento)
@@ -34,28 +34,27 @@ PARCIAL_HORAS="${BACKUP_PARCIAL_HORAS:-6}"
 
 log() { echo "[backup $(date -u +%FT%TZ)] $*"; }
 
-# Um conjunto é completo se tem os três arquivos e os SHA-256 do manifesto conferem.
-conjunto_completo() {
-  local dir="$1"
-  [ -f "$dir/truco.sql.gz" ] && [ -f "$dir/arquivos.tar.gz" ] && [ -f "$dir/COMPLETO" ] || return 1
-  (cd "$dir" && sha256sum --quiet --strict -c COMPLETO >/dev/null 2>&1)
-}
+# P2-073-R4-01: o critério de conjunto válido é UM só, em conjunto.sh, o mesmo da restauração (restaurar-teste.sh):
+# exatamente os três arquivos e o manifesto igual, byte a byte, ao SHA-256 atual do dump e do tar.
+. "$(dirname "$(readlink -f "$0")")/conjunto.sh" || { echo "[backup] ERRO: não carregou conjunto.sh"; exit 1; }
 
 # Põe na quarentena com mv -T (nunca aninha) e marca a hora de entrada (a quarentena dura RETENTION_DAYS a partir daqui).
 quarentena() {
   local origem="$1" destino="$2" motivo="$3"
-  mv -T -- "$origem" "$destino" && touch -- "$destino" && log "AVISO: $motivo; movido para $(basename "$destino")"
+  # touch -h: um link simbólico em quarentena marca a hora no próprio link, nunca no alvo
+  mv -T -- "$origem" "$destino" && touch -h -- "$destino" && log "AVISO: $motivo; movido para $(basename "$destino")"
 }
 
 retencao() {
-  local dir nome item completos=() mantidos=0 i avulsos=""
-  # conjuntos publicados que deixaram de conferir: vão para a quarentena e NÃO contam como backup válido
+  local dir nome item validos=() ordenados=() mantidos=0 i avulsos=""
+  # Só conjunto VALIDADO (conjunto_publicado_valido) entra na conta. O inválido vai para a quarentena; se a quarentena
+  # falhar, ele fica onde está, NÃO conta para o mínimo e não é apagado aqui (fica para análise, com ERRO no log).
   for dir in "$BACKUP_DIR"/conjunto-*; do
-    [ -d "$dir" ] || continue
-    if ! conjunto_completo "$dir"; then
-      nome="$(basename "$dir")"
-      quarentena "$dir" "$BACKUP_DIR/incompleto-${nome#conjunto-}" "$nome não confere (arquivo faltando ou SHA diferente)"
-    fi
+    [ -e "$dir" ] || [ -L "$dir" ] || continue
+    if conjunto_publicado_valido "$dir"; then validos+=("$dir"); continue; fi
+    nome="$(basename "$dir")"
+    quarentena "$dir" "$BACKUP_DIR/incompleto-${nome#conjunto-}" "$nome não confere ($CONJUNTO_MOTIVO)" \
+      || log "ERRO: $nome não confere ($CONJUNTO_MOTIVO) e não foi para a quarentena; NÃO conta como backup"
   done
   # órfãos: tudo que não é conjunto, quarentena ou montagem (ex.: um tar.gz ou sql.gz solto, sem o par e sem manifesto)
   for item in "$BACKUP_DIR"/* "$BACKUP_DIR"/.[!.]*; do
@@ -68,10 +67,12 @@ retencao() {
     fi
     mv -- "$item" "$avulsos/" && log "AVISO: órfão fora de conjunto: $nome; movido para $(basename "$avulsos")"
   done
-  # completos, do mais novo para o mais antigo (o nome carrega a data UTC)
-  while IFS= read -r dir; do completos+=("$dir"); done < <(ls -1d "$BACKUP_DIR"/conjunto-* 2>/dev/null | sort -r)
-  for i in "${!completos[@]}"; do
-    dir="${completos[$i]}"
+  # válidos, do mais novo para o mais antigo (o nome carrega a data UTC); só eles são contados e só eles podem sair
+  if [ "${#validos[@]}" -gt 0 ]; then
+    while IFS= read -r dir; do ordenados+=("$dir"); done < <(printf '%s\n' "${validos[@]}" | LC_ALL=C sort -r)
+  fi
+  for i in "${!ordenados[@]}"; do
+    dir="${ordenados[$i]}"
     if [ "$i" -lt "$KEEP_MIN" ]; then mantidos=$((mantidos + 1)); continue; fi
     if [ -n "$(find "$dir/COMPLETO" -mtime +"$RETENTION_DAYS" -print 2>/dev/null)" ]; then
       rm -rf -- "$dir" && log "removido (antigo): $(basename "$dir")"
@@ -81,7 +82,7 @@ retencao() {
     [ -d "$dir" ] || continue
     if [ -n "$(find "$dir" -maxdepth 0 -mtime +"$RETENTION_DAYS" -print 2>/dev/null)" ]; then rm -rf -- "$dir" && log "removido (quarentena vencida): $(basename "$dir")"; fi
   done
-  log "retenção: ${#completos[@]} conjunto(s) completo(s) antes da limpeza; $mantidos protegido(s) pelo mínimo de $KEEP_MIN"
+  log "retenção: ${#ordenados[@]} conjunto(s) válido(s) antes da limpeza; $mantidos protegido(s) pelo mínimo de $KEEP_MIN"
 }
 
 backup_once() {
@@ -126,7 +127,7 @@ backup_once() {
 
   # 3) manifesto por último, conferido, e publicação do conjunto com UMA renomeação
   (cd "$parcial" && sha256sum truco.sql.gz arquivos.tar.gz > COMPLETO.tmp && mv COMPLETO.tmp COMPLETO) || { falha "não gravou o manifesto"; return 1; }
-  conjunto_completo "$parcial" || { falha "manifesto não confere"; return 1; }
+  manifesto_valido "$parcial" || { falha "manifesto não confere: $CONJUNTO_MOTIVO"; return 1; }
   mv -T -- "$parcial" "$final" || { falha "não publicou o conjunto"; return 1; }
   sync -f "$final" 2>/dev/null || true
 

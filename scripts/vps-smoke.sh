@@ -22,7 +22,7 @@ espera() {
 }
 ok()   { echo "OK   $*"; PASS=$((PASS+1)); }
 bad()  { echo "FALHA $*"; docker logs "${RUN}-app" 2>&1 | tail -30; cleanup; exit 1; }
-cleanup() { docker rm -f "${RUN}-db" "${RUN}-app" "${RUN}-app2" "${RUN}-rest" "${RUN}-manus" "${RUN}-ssl" "${RUN}-origem" >/dev/null 2>&1; docker volume rm "${RUN}-arq" "${RUN}-bkp" "${RUN}-ret" "${RUN}-dbdata" >/dev/null 2>&1; }
+cleanup() { docker rm -f "${RUN}-db" "${RUN}-app" "${RUN}-app2" "${RUN}-rest" "${RUN}-manus" "${RUN}-ssl" "${RUN}-origem" >/dev/null 2>&1; docker volume rm "${RUN}-arq" "${RUN}-bkp" "${RUN}-ret" "${RUN}-ret2" "${RUN}-r5" "${RUN}-dbdata" >/dev/null 2>&1; }
 trap cleanup EXIT
 cleanup
 docker volume create "${RUN}-arq" >/dev/null; docker volume create "${RUN}-bkp" >/dev/null
@@ -184,11 +184,12 @@ docker rm -f "${RUN}-origem" >/dev/null
 preservado || bad "testes da migração alteraram o banco"
 
 # 5) backup em CONJUNTO (R3-01) + restauração em MySQL descartável (outra porta)
-# lista <volume>: tudo que há na pasta de backup; completos <volume>: só os conjuntos com os 3 arquivos e SHA-256 conferindo
-# (verificação INDEPENDENTE do backup.sh, com o sha256sum da própria imagem)
+# lista <volume>: tudo que há na pasta de backup; completos <volume>: só os conjuntos conjunto-* com EXATAMENTE os 3 arquivos
+# comuns e COMPLETO idêntico, byte a byte, à saída de "sha256sum truco.sql.gz arquivos.tar.gz" (P2-073-R4-01).
+# Verificação INDEPENDENTE do backup.sh/conjunto.sh (reescrita aqui, só com o sha256sum da própria imagem).
 lista() { docker run --rm -v "$1":/b:ro alpine ls -A /b; }
 completos() {
-  docker run --rm --entrypoint /bin/bash -v "$1":/b:ro "$BKP" -c 'for d in /b/conjunto-*; do [ -d "$d" ] && [ -f "$d/truco.sql.gz" ] && [ -f "$d/arquivos.tar.gz" ] && [ -f "$d/COMPLETO" ] && (cd "$d" && sha256sum --quiet --strict -c COMPLETO >/dev/null 2>&1) && basename "$d"; done; true'
+  docker run --rm --entrypoint /bin/bash -v "$1":/b:ro "$BKP" -c 'for d in /b/conjunto-*; do [ -d "$d" ] && [ ! -L "$d" ] && (cd "$d" && [ "$(LC_ALL=C ls -A | tr "\n" " ")" = "COMPLETO arquivos.tar.gz truco.sql.gz " ] && [ ! -L COMPLETO ] && [ ! -L truco.sql.gz ] && [ ! -L arquivos.tar.gz ] && [ "$(sha256sum < COMPLETO)" = "$(sha256sum truco.sql.gz arquivos.tar.gz | sha256sum)" ]) && basename "$d"; done; true'
 }
 # R2-03: dump GRANDE (muitas linhas) e válido não pode falhar por SIGPIPE/141 na validação
 "${ROOTSQL[@]}" truco -e "CREATE TABLE grande (id INT PRIMARY KEY, p VARCHAR(80)); SET SESSION cte_max_recursion_depth=200000; INSERT INTO grande WITH RECURSIVE s(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM s WHERE n<150000) SELECT n, REPEAT('x',60) FROM s" || bad "não criou a tabela grande"
@@ -233,9 +234,10 @@ PARC2="$(grep '^\.parcial-' <<<"$(lista "${RUN}-bkp")" | grep -vx -- "$PARC1")"
 [ "$(docker run --rm -v "${RUN}-bkp":/b:ro alpine ls -A "/b/$PARC2" | tr '\n' ' ')" = "COMPLETO arquivos.tar.gz truco.sql.gz " ] || bad "interrupção na publicação: montagem sem os 3 arquivos"
 [ "$(completos "${RUN}-bkp")" = "$C0" ] || bad "interrupção na publicação mexeu nos conjuntos"
 ok "interrompido (kill -9) na publicação: montagem $PARC2 pronta mas NÃO publicada; $SET1 intacto; nada pela metade"
-REST=(docker run --rm --network host -v "${RUN}-bkp":/backups:ro -v "$PWD/deploy/vps/backup/restaurar-teste.sh":/r.sh:ro --entrypoint /bin/bash)
-espera 2 "não é um conjunto completo" "${REST[@]}" -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 "$BKP" /r.sh "/backups/$PARC1" 1 || bad "restauração aceitou uma montagem interrompida"
-ok "restauração recusa a montagem interrompida (código 2, sem manifesto)"
+# a restauração roda a cópia da IMAGEM (/usr/local/bin/restaurar-teste.sh, ao lado de conjunto.sh): mesmo critério do backup
+REST=(docker run --rm --network host -v "${RUN}-bkp":/backups:ro --entrypoint /usr/local/bin/restaurar-teste.sh)
+espera 2 "$PARC1 não é um conjunto publicado" "${REST[@]}" -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 "$BKP" "/backups/$PARC1" 1 || bad "restauração aceitou uma montagem interrompida"
+ok "restauração recusa a montagem interrompida (código 2, '.parcial-* não é um conjunto publicado')"
 # próxima rodada: montagem ANTIGA (rodada interrompida de ontem) é apagada; montagem RECENTE pode ser outro backup em curso e fica
 docker run --rm --entrypoint /bin/bash -v "${RUN}-bkp":/b "$BKP" -c "touch -d '1 day ago' '/b/$PARC1'" || bad "não envelheceu a montagem"
 "${BK[@]}" "$BKP" > "/tmp/${RUN}-bk3.log" 2>&1 || { cat "/tmp/${RUN}-bk3.log"; bad "backup depois das interrupções falhou"; }
@@ -282,19 +284,80 @@ grep -q "órfão fora de conjunto: $NE" <<<"$RET" || bad "retenção: faltou o a
 [ "$(grep -c . <<<"$LR")" = 5 ] || { echo "$LR"; bad "retenção: itens inesperados na pasta"; }
 ok "retenção por conjunto: 3 completos (B e C antigos protegidos pelo mínimo + o novo), A removido, D (TAR órfão) e o tar solto em quarentena, nenhum contado"
 docker volume rm "${RUN}-ret" >/dev/null
+# P2-073-R4-01: retenção com manifestos que o sha256sum -c aceitaria, num volume novo. Todos com 30 dias:
+#   V1, V2 válidos (os mais antigos); X1 manifesto só com o hash do dump e TAR corrompido; X2 manifesto com entrada duplicada;
+#   X3 TAR corrompido e a quarentena dele FALHA (incompleto-<X3> já existe e não está vazia, o mv -T não consegue).
+# Esperado: X1, X2, X3 não contam; V1, V2 e o novo são os 3 conjuntos recuperáveis e ficam (mínimo 3); nada válido apagado.
+docker volume create "${RUN}-ret2" >/dev/null
+V1="conjunto-$(date -u -d '40 days ago' +%Y%m%d-%H%M%S)-v1"; V2="conjunto-$(date -u -d '39 days ago' +%Y%m%d-%H%M%S)-v2"
+X1="conjunto-$(date -u -d '38 days ago' +%Y%m%d-%H%M%S)-x1"; X2="conjunto-$(date -u -d '37 days ago' +%Y%m%d-%H%M%S)-x2"
+X3="conjunto-$(date -u -d '36 days ago' +%Y%m%d-%H%M%S)-x3"; Q3="incompleto-${X3#conjunto-}"
+docker run --rm --entrypoint /bin/bash -v "${RUN}-bkp":/origem:ro -v "${RUN}-ret2":/b "$BKP" -c "set -e; o=/origem/$SET1
+  for n in $V1 $V2 $X1 $X2 $X3; do cp -a \"\$o\" /b/\$n; done
+  cd /b/$X1; head -n 1 COMPLETO > m; mv m COMPLETO; head -c \$((\$(stat -c%s arquivos.tar.gz) / 2)) arquivos.tar.gz > t; mv t arquivos.tar.gz; if gzip -t arquivos.tar.gz 2>/dev/null; then echo TAR-nao-corrompido; exit 9; fi
+  cd /b/$X2; { cat COMPLETO; head -n 1 COMPLETO; } > m; mv m COMPLETO
+  cd /b/$X3; head -c \$((\$(stat -c%s arquivos.tar.gz) / 2)) arquivos.tar.gz > t; mv t arquivos.tar.gz; if gzip -t arquivos.tar.gz 2>/dev/null; then echo TAR-nao-corrompido; exit 9; fi
+  for n in $V1 $V2 $X1 $X2 $X3; do touch -d '30 days ago' /b/\$n/* /b/\$n; done
+  mkdir /b/$Q3; echo ocupado > /b/$Q3/ocupado
+  cd /b/$X1; sha256sum --quiet --strict -c COMPLETO; cd /b/$X2; sha256sum --quiet --strict -c COMPLETO" || bad "não preparou o volume da retenção com manifestos forjados (X1 e X2 têm de passar no sha256sum -c)"
+[ "$(completos "${RUN}-ret2" | tr '\n' ' ')" = "$V1 $V2 " ] || bad "preparo da retenção 2: esperava só V1 e V2 válidos"
+docker run --rm "${BKENV[@]}" -v "${RUN}-ret2":/backups "$BKP" > "/tmp/${RUN}-ret2.log" 2>&1 || { cat "/tmp/${RUN}-ret2.log"; bad "backup no volume da retenção 2 falhou"; }
+RET2="$(cat "/tmp/${RUN}-ret2.log")"; CR2="$(completos "${RUN}-ret2")"; LR2="$(lista "${RUN}-ret2")"
+NOVO2="$(grep -vx -e "$V1" -e "$V2" <<<"$CR2")"
+[ "$(grep -c . <<<"$CR2")" = 3 ] && [ "$(tr '\n' ' ' <<<"$CR2")" = "$V1 $V2 $NOVO2 " ] || { echo "$RET2"; bad "retenção 2: esperava V1, V2 e o novo como os 3 conjuntos recuperáveis (veio '$CR2')"; }
+grep -q "removido (antigo)" <<<"$RET2" && { echo "$RET2"; bad "retenção 2: apagou conjunto válido contando inválidos"; }
+grep -q "retenção: 3 conjunto(s) válido(s) antes da limpeza; 3 protegido(s) pelo mínimo de 3" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: a contagem não foi de 3 válidos"; }
+for x in "$X1" "$X2"; do
+  grep -q "AVISO: $x não confere (manifesto COMPLETO não é exatamente o SHA-256" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: $x não foi recusado pelo manifesto"; }
+  grep -qx -- "incompleto-${x#conjunto-}" <<<"$LR2" && ! grep -qx -- "$x" <<<"$LR2" || { echo "$LR2"; bad "retenção 2: $x não foi para a quarentena"; }
+done
+ok "retenção com manifesto só do dump + TAR corrompido (X1) e com entrada duplicada (X2): nenhum dos dois conta, ambos em quarentena; V1, V2 e o novo são os 3 recuperáveis e ficam"
+grep -q "ERRO: $X3 não confere (manifesto COMPLETO não é exatamente o SHA-256 .*) e não foi para a quarentena; NÃO conta como backup" <<<"$RET2" || { echo "$RET2"; bad "retenção 2: faltou o ERRO da quarentena que falhou"; }
+grep -qx -- "$X3" <<<"$LR2" && [ "$(docker run --rm -v "${RUN}-ret2":/b:ro alpine ls -A "/b/$Q3")" = "ocupado" ] || { echo "$LR2"; bad "retenção 2: X3 sumiu ou a quarentena ocupada foi mexida"; }
+[ "$(grep -c . <<<"$LR2")" = 7 ] || { echo "$LR2"; bad "retenção 2: itens inesperados na pasta"; }
+ok "quarentena falhando (incompleto-* ocupado): X3 fica onde está com ERRO no log, NÃO conta para o mínimo e não é apagado"
+docker volume rm "${RUN}-ret2" >/dev/null
 # restauração em outro MySQL descartável
 docker run -d --name "${RUN}-rest" --network host -e MYSQL_ALLOW_EMPTY_PASSWORD=yes "$MYSQL_IMAGE" --bind-address=127.0.0.1 --port=48503 --mysqlx=OFF >/dev/null
 for i in $(seq 1 90); do docker exec "${RUN}-rest" mysqladmin ping -h 127.0.0.1 -P 48503 -uroot --silent >/dev/null 2>&1 && break; sleep 2; done
 SETN="$(grep -vx -- "$SET1" <<<"$C3")"
 # R2-03: a restauração se recusa fora de um servidor descartável e VAZIO (nunca apaga nada) e com conjunto que não confere
-espera 2 "porta 38502 é de banco real" "${REST[@]}" -e MYSQL_PORT=38502 -e RESTAURAR_EM_BANCO_DESCARTAVEL=38502 "$BKP" /r.sh "/backups/$SETN" "$TABLES" || bad "restauração não recusou a porta 38502"
-espera 2 "defina RESTAURAR_EM_BANCO_DESCARTAVEL=48503" "${REST[@]}" -e MYSQL_PORT=48503 "$BKP" /r.sh "/backups/$SETN" "$TABLES" || bad "restauração não exigiu a confirmação"
-espera 2 "SHA-256 do conjunto não confere" "${REST[@]}" -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 "$BKP" -c "cp -a /backups/$SETN /tmp/c && printf x >> /tmp/c/arquivos.tar.gz && bash /r.sh /tmp/c $TABLES" || bad "restauração aceitou conjunto adulterado"
-espera 2 "não é descartável" "${REST[@]}" -e MYSQL_PWD="$ROOTPW" -e MYSQL_PORT=$DBP -e RESTAURAR_EM_BANCO_DESCARTAVEL=$DBP "$BKP" /r.sh "/backups/$SETN" "$TABLES" || bad "restauração não recusou um servidor com bancos de usuário"
+espera 2 "porta 38502 é de banco real" "${REST[@]}" -e MYSQL_PORT=38502 -e RESTAURAR_EM_BANCO_DESCARTAVEL=38502 "$BKP" "/backups/$SETN" "$TABLES" || bad "restauração não recusou a porta 38502"
+espera 2 "defina RESTAURAR_EM_BANCO_DESCARTAVEL=48503" "${REST[@]}" -e MYSQL_PORT=48503 "$BKP" "/backups/$SETN" "$TABLES" || bad "restauração não exigiu a confirmação"
+espera 2 "manifesto COMPLETO não é exatamente o SHA-256" docker run --rm --network host -v "${RUN}-bkp":/backups:ro -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 --entrypoint /bin/bash "$BKP" -c "cp -a /backups/$SETN /tmp/conjunto-adulterado && printf x >> /tmp/conjunto-adulterado/arquivos.tar.gz && /usr/local/bin/restaurar-teste.sh /tmp/conjunto-adulterado $TABLES" || bad "restauração aceitou conjunto adulterado"
+espera 2 "não é descartável" "${REST[@]}" -e MYSQL_PWD="$ROOTPW" -e MYSQL_PORT=$DBP -e RESTAURAR_EM_BANCO_DESCARTAVEL=$DBP "$BKP" "/backups/$SETN" "$TABLES" || bad "restauração não recusou um servidor com bancos de usuário"
 preservado || bad "o banco de teste original foi alterado pela restauração recusada"
 [ "$(docker exec "${RUN}-rest" mysql -h 127.0.0.1 -P 48503 -uroot -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys')")" = 0 ] || bad "restauração recusada escreveu no MySQL descartável"
 ok "restauração recusada (código 2) em porta de produção, sem confirmação, com conjunto adulterado e em servidor com dados; banco original e registro de controle intactos"
-"${REST[@]}" -e MYSQL_PORT=48503 -e MYSQL_HOST=127.0.0.1 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 "$BKP" /r.sh "/backups/$SETN" "$TABLES" > "/tmp/${RUN}-rest.log" 2>&1 || { cat "/tmp/${RUN}-rest.log"; bad "restauração falhou"; }
+# P2-073-R4-01: conjuntos forjados a partir de um conjunto válido ($SETN). Todos passariam no "sha256sum -c COMPLETO";
+# a restauração tem de recusar (código 2, motivo exato) ANTES de tocar no MySQL descartável.
+docker volume create "${RUN}-r5" >/dev/null
+docker run --rm --entrypoint /bin/bash -v "${RUN}-bkp":/origem:ro -v "${RUN}-r5":/b "$BKP" -c "set -e; o=/origem/$SETN
+  for n in conjunto-so-dump conjunto-duplicado conjunto-inesperado conjunto-item-a-mais .parcial-integra incompleto-integro; do cp -a \"\$o\" /b/\$n; done
+  cd /b/conjunto-so-dump; head -n 1 COMPLETO > m; mv m COMPLETO; head -c \$((\$(stat -c%s arquivos.tar.gz) / 2)) arquivos.tar.gz > t; mv t arquivos.tar.gz; if gzip -t arquivos.tar.gz 2>/dev/null; then echo TAR-nao-corrompido; exit 9; fi
+  cd /b/conjunto-duplicado; { cat COMPLETO; head -n 1 COMPLETO; } > m; mv m COMPLETO
+  cd /b/conjunto-inesperado; { cat COMPLETO; head -n 1 COMPLETO | sed 's#  truco.sql.gz\$#  ./truco.sql.gz#'; } > m; mv m COMPLETO
+  cd /b/conjunto-item-a-mais; echo nota > nota.txt; sha256sum truco.sql.gz arquivos.tar.gz nota.txt > COMPLETO
+  ln -s .parcial-integra /b/conjunto-link
+  for n in conjunto-so-dump conjunto-duplicado conjunto-inesperado conjunto-item-a-mais .parcial-integra incompleto-integro; do (cd /b/\$n && sha256sum --quiet --strict -c COMPLETO); done" || bad "não preparou os conjuntos forjados (todos têm de passar no sha256sum -c)"
+R5=(docker run --rm --network host -v "${RUN}-r5":/r5:ro -e MYSQL_PORT=48503 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 --entrypoint /usr/local/bin/restaurar-teste.sh "$BKP")
+vazio_rest() { [ "$(docker exec "${RUN}-rest" mysql -h 127.0.0.1 -P 48503 -uroot -N -e "SELECT COUNT(*) FROM information_schema.schemata WHERE schema_name NOT IN ('information_schema','mysql','performance_schema','sys')")" = 0 ]; }
+espera 2 "RECUSADO: manifesto COMPLETO não é exatamente o SHA-256" "${R5[@]}" /r5/conjunto-so-dump "$TABLES" || bad "restauração aceitou manifesto só com o dump e TAR corrompido"
+vazio_rest || bad "restauração recusada (só dump) escreveu no MySQL descartável"
+ok "restauração recusa manifesto só com o hash do dump e TAR corrompido (código 2, 'manifesto COMPLETO não é exatamente'; MySQL descartável vazio)"
+espera 2 "RECUSADO: manifesto COMPLETO não é exatamente o SHA-256" "${R5[@]}" /r5/conjunto-duplicado "$TABLES" || bad "restauração aceitou manifesto com entrada duplicada"
+vazio_rest || bad "restauração recusada (duplicado) escreveu no MySQL descartável"
+ok "restauração recusa manifesto com entrada duplicada (código 2; MySQL descartável vazio)"
+espera 2 "RECUSADO: manifesto COMPLETO não é exatamente o SHA-256" "${R5[@]}" /r5/conjunto-inesperado "$TABLES" || bad "restauração aceitou manifesto com entrada inesperada"
+espera 2 "RECUSADO: a pasta tem itens além de truco.sql.gz, arquivos.tar.gz e COMPLETO" "${R5[@]}" /r5/conjunto-item-a-mais "$TABLES" || bad "restauração aceitou pasta com arquivo a mais no manifesto"
+vazio_rest || bad "restauração recusada (inesperado) escreveu no MySQL descartável"
+ok "restauração recusa entrada inesperada (./truco.sql.gz) e arquivo a mais listado no manifesto (código 2, motivos exatos; MySQL descartável vazio)"
+espera 2 "RECUSADO: .parcial-integra não é um conjunto publicado" "${R5[@]}" /r5/.parcial-integra "$TABLES" || bad "restauração aceitou montagem .parcial-* íntegra"
+espera 2 "RECUSADO: incompleto-integro não é um conjunto publicado" "${R5[@]}" /r5/incompleto-integro "$TABLES" || bad "restauração aceitou quarentena incompleto-* íntegra"
+espera 2 "RECUSADO: /r5/conjunto-link é link simbólico" "${R5[@]}" /r5/conjunto-link "$TABLES" || bad "restauração aceitou link conjunto-* apontando para a montagem"
+vazio_rest || bad "restauração recusada (.parcial/incompleto) escreveu no MySQL descartável"
+ok "restauração recusa .parcial-* e incompleto-* com os 3 arquivos íntegros e manifesto completo, e link conjunto-* para a montagem (código 2; MySQL descartável vazio)"
+"${REST[@]}" -e MYSQL_PORT=48503 -e MYSQL_HOST=127.0.0.1 -e RESTAURAR_EM_BANCO_DESCARTAVEL=48503 "$BKP" "/backups/$SETN" "$TABLES" > "/tmp/${RUN}-rest.log" 2>&1 || { cat "/tmp/${RUN}-rest.log"; bad "restauração falhou"; }
 grep -q "RESTAURAÇÃO OK: $TABLES tabelas" "/tmp/${RUN}-rest.log" || { cat "/tmp/${RUN}-rest.log"; bad "restauração sem OK"; }
 [ "$(docker exec "${RUN}-rest" mysql -h 127.0.0.1 -P 48503 -uroot -N -e "SELECT COUNT(*) FROM truco.users WHERE openId='smoke-1' AND name='Smoke'")" = 1 ] || bad "o registro de controle não veio na restauração"
 ok "restauração em MySQL descartável: $(grep 'RESTAURAÇÃO OK' /tmp/${RUN}-rest.log), com o registro de controle"
