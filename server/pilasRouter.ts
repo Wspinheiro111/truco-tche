@@ -144,13 +144,19 @@ export const pilasRouter = router({
         }
         // Resposta perdida de uma tentativa anterior: antes de pedir outro pagamento, procura o
         // que já pode ter sido criado no Mercado Pago (a conciliação tem prioridade sobre criar).
-        try {
-          if (await recoverOrphanIntent(intent)) {
-            const recovered = await getPixPaymentById(intent.id);
-            if (recovered?.mpPaymentId) return pixView(await withPaymentData(recovered));
-          }
-        } catch (error) {
-          console.error("[Pilas] Busca do Pix anterior falhou; segue com a chave de idempotência:", error);
+        const recovery = await recoverOrphanIntent(intent);
+        if (recovery === 'recovered') {
+          const recovered = await getPixPaymentById(intent.id);
+          if (recovered?.mpPaymentId) return pixView(await withPaymentData(recovered));
+        } else if (recovery !== 'not-found') {
+          // Divergência ou ambiguidade já anotadas para o admin, ou busca que falhou: ainda não se
+          // sabe se há cobrança. Não pede outro pagamento; a intenção e a chave de idempotência ficam.
+          throw new TRPCError({
+            code: "CONFLICT",
+            message: recovery === 'temporary-failure'
+              ? "Não foi possível confirmar o Pix anterior agora. Tente de novo em instantes."
+              : "Seu Pix anterior está em análise. Aguarde ou fale com o suporte antes de gerar outro.",
+          });
         }
       }
 

@@ -40,6 +40,12 @@ vi.mock("./mercadopago", async importOriginal => {
       const ref = [...mp.byKey.values()].find(p => p.id === id)?.ref;
       return { id, status: r.status, statusDetail: "", amount: r.amount, currency: r.currency, externalReference: ref ?? null };
     }),
+    // A busca por referência (usada antes de pedir outro pagamento) lê o mesmo Mercado Pago simulado.
+    searchPaymentsByExternalReference: vi.fn(async (ref: string) =>
+      [...mp.byKey.values()].filter(p => p.ref === ref).map(p => {
+        const r = mp.remote.get(p.id)!;
+        return { id: p.id, status: r.status, statusDetail: "", amount: r.amount, currency: r.currency, externalReference: p.ref ?? null };
+      })),
   };
 });
 
@@ -298,16 +304,16 @@ describe.skipIf(!url)("PR A — intenções de Pix e conciliação (MySQL real)"
       get,
     };
     const summary = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
-    expect(summary).toEqual({ checked: 4, attached: 2, credited: 1, refunded: 0, notFound: 1, divergent: 0, failed: 1 });
+    expect(summary).toEqual({ checked: 4, attached: 2, credited: 1, refunded: 0, notFound: 1, divergent: 0, escalated: 0, failed: 1 });
     expect(await count("pilasTransactions", "userId = ? AND type = 'purchase'", [a.uid])).toBe(1);
     expect((await one("SELECT mpPaymentId, status FROM pixPayments WHERE userId = ?", [d.uid]))).toMatchObject({ mpPaymentId: `${TAG}-rc4`, status: "pending" });
     // as sem resposta foram adiadas: a fila não repete a mesma intenção de imediato
     const again = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
-    expect(again).toEqual({ checked: 0, attached: 0, credited: 0, refunded: 0, notFound: 0, divergent: 0, failed: 0 });
+    expect(again).toEqual({ checked: 0, attached: 0, credited: 0, refunded: 0, notFound: 0, divergent: 0, escalated: 0, failed: 0 });
     // vencido o adiamento, voltam à fila (e a que falhou continua falhando, sem creditar nada)
     await conn.query("UPDATE pixPayments SET nextReconcileAt = NULL WHERE userId IN (?)", [[b.uid, c.uid]]);
     const later = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
-    expect(later).toEqual({ checked: 2, attached: 0, credited: 0, refunded: 0, notFound: 1, divergent: 0, failed: 1 });
+    expect(later).toEqual({ checked: 2, attached: 0, credited: 0, refunded: 0, notFound: 1, divergent: 0, escalated: 0, failed: 1 });
     expect(await count("pilasTransactions", "userId = ? AND type = 'purchase'", [a.uid])).toBe(1);
   });
 

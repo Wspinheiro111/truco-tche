@@ -702,6 +702,253 @@ describe.skipIf(!url)("PR A rodada 2 — reauditoria (MySQL real, SDK do Mercado
     });
   });
 
+  // ══ RODADA 3 (reauditoria do GPT: 9,0) ══
+  describe("R2-01 — Pix legado: conta ativa e adoção atômica", () => {
+    async function legacyRow(uid: number, mp: string) {
+      const [r] = await conn.execute(
+        "INSERT INTO pixPayments (userId, packageId, mpPaymentId, intentKey, openSlot, status, amountCents, pilasToCredit, credited, qrCode, expiresAt) VALUES (?, ?, ?, NULL, NULL, 'pending', 1000, 100, 0, 'qr-antigo', DATE_ADD(NOW(), INTERVAL 20 MINUTE))",
+        [uid, pkgId, mp],
+      );
+      return (r as mysql.ResultSetHeader).insertId;
+    }
+
+    it("conta removida com Pix legado: o pedido antigo não reaproveita nem adota o pagamento", async () => {
+      const uid = await newUser("lgrem");
+      const id = await legacyRow(uid, `${TAG}-lg1`);
+      const stale = appRouter.createCaller(ctxFor(uid, 0));
+      expect((await db.deleteUserById(uid)).mode).toBe("anonymized");
+      await expect(stale.pilas.createPixPayment({ packageId: pkgId })).rejects.toThrow();
+      expect((await one("SELECT openSlot FROM pixPayments WHERE id = ?", [id])).openSlot).toBeNull();
+      expect(fake.creates).toBe(0);
+    });
+
+    it("sessão revogada com Pix legado: o pedido da sessão antiga é recusado", async () => {
+      const uid = await newUser("lgsess");
+      const id = await legacyRow(uid, `${TAG}-lg2`);
+      await conn.query("UPDATE users SET sessionVersion = sessionVersion + 1 WHERE id = ?", [uid]);
+      await expect(appRouter.createCaller(ctxFor(uid, 0)).pilas.createPixPayment({ packageId: pkgId })).rejects.toThrow();
+      expect((await one("SELECT openSlot FROM pixPayments WHERE id = ?", [id])).openSlot).toBeNull();
+      // controle: a sessão atual reaproveita o legado
+      const ok = await appRouter.createCaller(ctxFor(uid, 1)).pilas.createPixPayment({ packageId: pkgId });
+      expect(ok.paymentId).toBe(`${TAG}-lg2`);
+    });
+
+    it("aprovação concorrente com a adoção do openSlot: o pago não ocupa a vaga", async () => {
+      const uid = await newUser("lgrace");
+      const id = await legacyRow(uid, `${TAG}-lg3`);
+      const c2 = await mysql.createConnection(url!);
+      try {
+        await c2.query("START TRANSACTION");
+        await c2.query("SELECT id FROM pixPayments WHERE id = ? FOR UPDATE", [id]);
+        const adopting = db.openPixIntent({ userId: uid, packageId: pkgId, amountCents: 1000, pilasToCredit: 100 });
+        await new Promise(r => setTimeout(r, 400)); // a adoção espera a trava do webhook
+        await c2.query("UPDATE pixPayments SET status = 'approved', credited = 1 WHERE id = ?", [id]);
+        await c2.query("COMMIT");
+        const result = await adopting;
+        expect(result.payment.id).not.toBe(id);
+        expect(result.created).toBe(true);
+        expect(await one("SELECT status, openSlot FROM pixPayments WHERE id = ?", [id])).toMatchObject({ status: "approved", openSlot: null });
+      } finally {
+        await c2.end();
+      }
+    });
+  });
+
+  describe("R2-02 — pseudonimização recuperável e sem sobrescrever", () => {
+    it("queda entre a desativação e a limpeza do e-mail: a próxima conciliação limpa", async () => {
+      const uid = await newUser("scrub");
+      await conn.execute("INSERT INTO pixPayments (userId, packageId, intentKey, status, amountCents, pilasToCredit, credited, payerEmail) VALUES (?, ?, ?, 'pending', 1000, 100, 0, ?)", [uid, pkgId, `${TAG}-scrub-k`, "pessoa@t.test"]);
+      expect((await db.deleteUserById(uid)).mode).toBe("anonymized");
+      // simula a queda: o e-mail volta a existir como se a limpeza pós-transação não tivesse rodado
+      await conn.query("UPDATE pixPayments SET payerEmail = 'pessoa@t.test' WHERE userId = ?", [uid]);
+      await reconcileAll();
+      expect((await one("SELECT payerEmail FROM pixPayments WHERE userId = ?", [uid])).payerEmail ?? null).toBeNull();
+      // controle: e-mail de conta ativa NÃO é tocado
+      const live = await newUser("scrublive");
+      await conn.execute("INSERT INTO pixPayments (userId, packageId, intentKey, status, amountCents, pilasToCredit, credited, payerEmail) VALUES (?, ?, ?, 'pending', 1000, 100, 0, ?)", [live, pkgId, `${TAG}-scrub-l`, "viva@t.test"]);
+      await db.scrubRemovedAccountPayerEmails();
+      expect((await one("SELECT payerEmail FROM pixPayments WHERE userId = ?", [live])).payerEmail).toBe("viva@t.test");
+    });
+
+    it("exclusão física: o chat do titular não fica para trás", async () => {
+      const uid = await newUser("fisica");
+      const other = await newUser("fisicaoutro");
+      const code = `F${Date.now().toString().slice(-6)}`.slice(0, 10);
+      await conn.execute("INSERT INTO roomChatMessages (roomCode, senderId, senderName, text) VALUES (?, ?, ?, ?), (?, ?, ?, ?)", [code, uid, "Jogador fisica", "oi", code, other, "Jogador outro", "olá"]);
+      expect((await db.deleteUserById(uid)).mode).toBe("deleted");
+      expect(await count("roomChatMessages", "senderId = ?", [uid])).toBe(0);
+      expect(await count("roomChatMessages", "senderId = ?", [other])).toBe(1);
+    });
+
+    it("atualização concorrente da chave do campeonato não é sobrescrita pela pseudonimização", async () => {
+      const uid = await newUser("brk");
+      const other = await newUser("brkoutro");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 50, 50, 0)", [uid]);
+      const bracket = JSON.stringify({ rounds: [[{ p1UserId: uid, p1Name: "Jogador brk", p2UserId: other, p2Name: "Jogador outro" }]], currentRound: 0 });
+      const [t] = await conn.execute("INSERT INTO onlineTournaments (creatorId, name, totalRounds, bracketData) VALUES (?, ?, 1, ?)", [other, `Torneio R3 ${TAG}`, bracket]);
+      const tid = (t as mysql.ResultSetHeader).insertId;
+      const c2 = await mysql.createConnection(url!);
+      try {
+        await c2.query("START TRANSACTION");
+        await c2.query("SELECT id FROM onlineTournaments WHERE id = ? FOR UPDATE", [tid]);
+        const deleting = db.deleteUserById(uid);
+        await new Promise(r => setTimeout(r, 500));
+        const live = JSON.parse(bracket);
+        live.currentRound = 1; // o campeonato avançou enquanto a exclusão esperava
+        await c2.query("UPDATE onlineTournaments SET bracketData = ? WHERE id = ?", [JSON.stringify(live), tid]);
+        await c2.query("COMMIT");
+        await deleting;
+      } finally {
+        await c2.end();
+      }
+      const after = JSON.parse((await one("SELECT bracketData FROM onlineTournaments WHERE id = ?", [tid])).bracketData);
+      expect(after.currentRound).toBe(1);
+      expect(after.rounds[0][0]).toMatchObject({ p1UserId: uid, p1Name: "Conta removida", p2Name: "Jogador outro" });
+    });
+  });
+
+  describe("R2-03 — conciliação não abandona situações em aberto", () => {
+    const DAYS = 24 * 60;
+
+    it("intenção sem resolução com mais de 30 dias vai para a revisão do admin; a de 29 dias fica na fila", async () => {
+      const uid = await newUser("old30");
+      const old = await seedIntent(uid, 31 * DAYS);
+      const young = await seedIntent(uid, 29 * DAYS);
+      const linkedOld = await seedLinked(uid, `${TAG}-lo`, 35 * DAYS, "pending");
+      const summary = await reconcileAll();
+      expect(summary.escalated).toBeGreaterThanOrEqual(2);
+      expect(await one("SELECT needsReview, reviewNote FROM pixPayments WHERE id = ?", [old.id])).toMatchObject({ needsReview: 1 });
+      expect((await one("SELECT needsReview FROM pixPayments WHERE id = ?", [linkedOld])).needsReview).toBe(1);
+      expect((await one("SELECT needsReview FROM pixPayments WHERE id = ?", [young.id])).needsReview).toBe(0);
+      const listed = await db.listPixReviewItems(500);
+      expect(listed.some(i => i.id === old.id)).toBe(true);
+    });
+
+    it("aprovado localmente sem crédito, e aprovado fora com estado local final: crédito só onde as regras permitem; o resto é revisão", async () => {
+      const u1 = await newUser("inc1");
+      const p1 = fake.add({ ref: null, status: "approved" });
+      p1.ref = `${TAG}-l${p1.id}`;
+      const approvedNoCredit = await seedLinked(u1, p1.id, 30, "approved", 0);
+      const u2 = await newUser("inc2");
+      const p2 = fake.add({ ref: null, status: "approved" });
+      p2.ref = `${TAG}-l${p2.id}`;
+      const rejectedLocal = await seedLinked(u2, p2.id, 30, "rejected", 0);
+      await reconcileAll();
+      expect(await one("SELECT status, credited FROM pixPayments WHERE id = ?", [approvedNoCredit])).toMatchObject({ status: "approved", credited: 1 });
+      expect(await balanceOf(u1)).toBe(100);
+      // aprovação externa contra um estado final local: NADA muda sozinho, vira revisão
+      expect(await one("SELECT status, credited, needsReview FROM pixPayments WHERE id = ?", [rejectedLocal])).toMatchObject({ status: "rejected", credited: 0, needsReview: 1 });
+      expect(await balanceOf(u2)).toBe(0);
+    });
+
+    it("estorno tardio de um pagamento creditado há mais de 30 dias ainda é tratado pelo aviso", async () => {
+      const uid = await newUser("late");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 100, 100, 0)", [uid]);
+      const id = await seedLinked(uid, `${TAG}-late`, 40 * DAYS, "approved", 1);
+      const r = await db.applyPixPaymentUpdate({ id: `${TAG}-late`, status: "refunded", amount: 10, currency: "BRL", externalReference: `${TAG}-l${TAG}-late` });
+      expect(r).toMatchObject({ outcome: "refunded", changed: true });
+      expect(await balanceOf(uid)).toBe(0);
+      expect((await one("SELECT status FROM pixPayments WHERE id = ?", [id])).status).toBe("refunded");
+    });
+
+    it("estorno informado para um pagamento recusado localmente: resultado NÃO é 'refunded', fica anotado e o aviso não é dado como liquidado", async () => {
+      const uid = await newUser("refrej");
+      const id = await seedLinked(uid, `${TAG}-refrej`, 30, "rejected", 0);
+      const remote = { id: `${TAG}-refrej`, status: "refunded", amount: 10, currency: "BRL", externalReference: `${TAG}-l${TAG}-refrej` };
+      const r = await db.applyPixPaymentUpdate(remote);
+      expect(r).toMatchObject({ outcome: "blocked-state", changed: false });
+      expect(await one("SELECT status, needsReview FROM pixPayments WHERE id = ?", [id])).toMatchObject({ status: "rejected", needsReview: 1 });
+      const { PIX_SETTLED_OUTCOMES } = await import("./pixOutcomes");
+      expect(PIX_SETTLED_OUTCOMES.has(r.outcome)).toBe(false);
+    });
+
+    it("recusa informada para um pagamento já creditado: 'blocked-state', nada muda", async () => {
+      const uid = await newUser("rejcred");
+      const id = await seedLinked(uid, `${TAG}-rejcred`, 30, "approved", 1);
+      const r = await db.applyPixPaymentUpdate({ id: `${TAG}-rejcred`, status: "rejected", amount: 10, currency: "BRL", externalReference: `${TAG}-l${TAG}-rejcred` });
+      expect(r.outcome).toBe("blocked-state");
+      expect(await one("SELECT status, credited, needsReview FROM pixPayments WHERE id = ?", [id])).toMatchObject({ status: "approved", credited: 1, needsReview: 1 });
+    });
+
+    it("contadores: o estorno só conta na execução que o gravou", async () => {
+      const uid = await newUser("cnt");
+      await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 100, 100, 0)", [uid]);
+      await seedLinked(uid, `${TAG}-cnt`, 30, "approved", 1);
+      const remote = { id: `${TAG}-cnt`, status: "refunded", amount: 10, currency: "BRL", externalReference: `${TAG}-l${TAG}-cnt` };
+      const first = await db.applyPixPaymentUpdate(remote);
+      const second = await db.applyPixPaymentUpdate(remote);
+      expect([first.changed, second.changed]).toEqual([true, false]);
+      expect(await balanceOf(uid)).toBe(0); // debitou uma vez
+      // a conciliação conta só quando o apply diz que mudou
+      const row = await one("SELECT * FROM pixPayments WHERE mpPaymentId = ?", [`${TAG}-cnt`]);
+      const summary = await recon.reconcilePixPayments({ olderThanMs: 0, kinds: ["linked-pending"] }, {
+        list: async () => [{ ...row, status: "approved" }],
+        get: async () => remote as any,
+        apply: async () => ({ outcome: "refunded" as const, credited: false, changed: false }),
+        schedule: async () => undefined,
+      });
+      expect(summary.refunded).toBe(0);
+    });
+  });
+
+  describe("R2-04 — recuperação ambígua não recria o Pix", () => {
+    async function oldOpenIntent(uid: number) {
+      const key = `${TAG}-amb${Math.random().toString(36).slice(2, 8)}`;
+      const [r] = await conn.execute(
+        "INSERT INTO pixPayments (userId, packageId, mpPaymentId, intentKey, openSlot, status, amountCents, pilasToCredit, credited, expiresAt, createdAt) VALUES (?, ?, NULL, ?, ?, 'pending', 1000, 100, 0, DATE_ADD(NOW(), INTERVAL 20 MINUTE), DATE_SUB(NOW(), INTERVAL 5 MINUTE))",
+        [uid, pkgId, key, `${uid}:${pkgId}`],
+      );
+      return { id: (r as mysql.ResultSetHeader).insertId, key };
+    }
+
+    it("dois pagamentos com a referência: recusa, anota e NÃO chama a criação", async () => {
+      const uid = await newUser("amb2");
+      const intent = await oldOpenIntent(uid);
+      fake.add({ ref: intent.key });
+      fake.add({ ref: intent.key });
+      await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPixPayment({ packageId: pkgId })).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(fake.bodies.length).toBe(0);
+      expect((await one("SELECT needsReview, mpPaymentId FROM pixPayments WHERE id = ?", [intent.id]))).toMatchObject({ needsReview: 1, mpPaymentId: null });
+    });
+
+    it("referência divergente: recusa, anota e NÃO chama a criação", async () => {
+      const uid = await newUser("ambdiv");
+      const intent = await oldOpenIntent(uid);
+      const other = fake.add({ ref: `${TAG}-outra` });
+      fake.searchOverride = () => [fake.toApi(other)];
+      await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPixPayment({ packageId: pkgId })).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(fake.bodies.length).toBe(0);
+      expect((await one("SELECT needsReview FROM pixPayments WHERE id = ?", [intent.id])).needsReview).toBe(1);
+    });
+
+    it("falha da busca: não se sabe se há cobrança, então também não cria; a intenção e a chave ficam", async () => {
+      const uid = await newUser("ambfail");
+      const intent = await oldOpenIntent(uid);
+      fake.searchOverride = () => { throw new Error("rede fora do ar"); };
+      await expect(appRouter.createCaller(ctxFor(uid)).pilas.createPixPayment({ packageId: pkgId })).rejects.toMatchObject({ code: "CONFLICT" });
+      expect(fake.bodies.length).toBe(0);
+      expect(await one("SELECT intentKey, needsReview FROM pixPayments WHERE id = ?", [intent.id])).toMatchObject({ intentKey: intent.key, needsReview: 0 });
+      // controle: busca vazia (e funcionando) segue para a criação com a MESMA chave
+      fake.searchOverride = () => [];
+      const ok = await appRouter.createCaller(ctxFor(uid)).pilas.createPixPayment({ packageId: pkgId });
+      expect(ok.paymentId).toBeTruthy();
+      expect(fake.bodies[0].key).toBe(intent.key);
+    });
+
+    it("resultado distingue os cinco casos", async () => {
+      const uid = await newUser("ambkinds");
+      const intent = await oldOpenIntent(uid);
+      const row = await db.getPixPaymentById(intent.id);
+      const ok = fake.add({ ref: intent.key });
+      expect(await recon.recoverOrphanIntent(row!, { search: async () => [], flag: async () => undefined })).toBe("not-found");
+      expect(await recon.recoverOrphanIntent(row!, { search: async () => { throw new Error("x"); } })).toBe("temporary-failure");
+      expect(await recon.recoverOrphanIntent(row!, { search: async () => [{ id: "1", status: "pending", amount: 10, currency: "BRL", externalReference: "outra" }], flag: async () => undefined })).toBe("divergent");
+      expect(await recon.recoverOrphanIntent(row!, { search: async () => [{ id: "1", status: "pending", amount: 10, currency: "BRL", externalReference: intent.key }, { id: "2", status: "pending", amount: 10, currency: "BRL", externalReference: intent.key }], flag: async () => undefined })).toBe("ambiguous");
+      expect(await recon.recoverOrphanIntent(row!)).toBe("recovered");
+      expect(ok.id).toBeTruthy();
+    });
+  });
+
   function signed(dataId: string, body: unknown, options: { ts?: string; requestId?: string } = {}) {
     const ts = options.ts ?? String(Date.now());
     const requestId = options.requestId ?? "req-r2";

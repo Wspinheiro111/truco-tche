@@ -112,4 +112,47 @@ describe("startPixPolling", () => {
     expect(api.balance).toBe(77);
     expect(toast).toHaveBeenCalled();
   });
+
+  it("duas consultas da mesma rodada não se sobrepõem: a segunda espera a primeira", async () => {
+    let release!: (r: Res) => void;
+    const { api, trpcMutation, status } = load({ responses: [() => new Promise<Res>((r) => { release = r; })] });
+    api.startPixPolling("A");
+    await vi.advanceTimersByTimeAsync(5000); // 1ª consulta em voo
+    await vi.advanceTimersByTimeAsync(30000); // o intervalo dispara, mas a 1ª ainda não voltou
+    expect(trpcMutation).toHaveBeenCalledTimes(1);
+    release({ paymentId: "A", creditedNow: true, balance: 10 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.innerHTML).toContain("confirmado");
+  });
+
+  it("resposta pendente depois de a rodada terminar é descartada", async () => {
+    let release!: (r: Res) => void;
+    const { api, status } = load({ responses: [() => new Promise<Res>((r) => { release = r; })] });
+    api.startPixPolling("A");
+    await vi.advanceTimersByTimeAsync(5000);
+    api.stopPixPolling(); // a rodada terminou por outro caminho
+    release({ paymentId: "A", creditedNow: true, balance: 99 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.innerHTML).toBe("");
+    expect(api.balance).not.toBe(99);
+  });
+
+  it("logout durante a consulta: a resposta é descartada e a rodada para", async () => {
+    let user: { id: number } | undefined = { id: 1 };
+    let release!: (r: Res) => void;
+    const { api, status, trpcMutation } = load({ user: () => user as any, responses: [() => new Promise<Res>((r) => { release = r; })] });
+    api.startPixPolling("A");
+    await vi.advanceTimersByTimeAsync(5000);
+    user = undefined; // saiu da conta
+    release({ paymentId: "A", creditedNow: true, balance: 5 });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(status.innerHTML).toBe("");
+    await vi.advanceTimersByTimeAsync(120000);
+    expect(trpcMutation).toHaveBeenCalledTimes(1); // parou de consultar
+  });
+
+  it("pixStatusView: sem identidade atual (logout) a resposta é ignorada", () => {
+    const { api } = load({ responses: [async () => ({})] });
+    expect(api.pixStatusView({ paymentId: "A", creditedNow: true }, { paymentId: "A", userId: 1, currentUserId: undefined }).kind).toBe("ignore");
+  });
 });

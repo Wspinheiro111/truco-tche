@@ -1,0 +1,12 @@
+   ✓ P3-061-08: pedido do Google cancelado durante a espera > o pedido apagado por outro caminho durante a espera também cancela 847ms
+   ✓ P3-061-08: pedido do Google cancelado durante a espera > sem cancelar, a volta do Google continua abrindo o marcador 817ms
+ ✓ client/src/game/marcador.test.ts (27 tests) 4390ms
+   ✓ a tela do marcador, de verdade > conta, guarda no aparelho e volta igual depois de recarregar 529ms
+   ✓ a tela do marcador, de verdade > P3-061-06: volta do Google (página nova) com o pedido guardado abre o marcador quando a sessão chega 636ms
+   ✓ a tela do marcador, de verdade > P3-061-06: volta do Google sem sessão: o pedido é esquecido depois do limite 1034ms
+
+ Test Files  160 passed | 1 skipped (161)
+      Tests  3384 passed | 13 skipped (3397)
+   Start at  11:12:25
+   Duration  260.99s (transform 3.61s, setup 0ms, collect 54.42s, tests 696.09s, environment 1.16s, prepare 7.22s)
+

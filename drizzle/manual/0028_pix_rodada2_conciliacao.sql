@@ -69,7 +69,20 @@ WHERE NOT EXISTS (SELECT 1 FROM (SELECT openSlot FROM `pixPayments`) x WHERE x.o
 -- ALTER TABLE `pilasPackages` ADD CONSTRAINT `pilasPackages_bonus_chk` CHECK (`bonusPilas` BETWEEN 0 AND 1000000);
 -- ALTER TABLE `pixPayments` ADD CONSTRAINT `pixPayments_amount_chk` CHECK (`amountCents` >= 0 AND `pilasToCredit` >= 0);
 
--- ─── SEÇÃO E: reversão do schema (opcional; o código anterior funciona com as colunas presentes) ─
+-- ─── SEÇÃO E: reversão ──────────────────────────────────────────────────────────────────────
+-- REGRA: o rollback normal é SÓ DO CÓDIGO (voltar o checkpoint). O código anterior funciona com as colunas
+-- presentes, então NADA aqui precisa ser desfeito para voltar a versão. Não remover colunas "por limpeza".
+--
+-- Remover as colunas só se TODAS as pré-condições forem verdadeiras (cada consulta deve devolver 0):
+--   -- há intenção sem pagamento ainda em andamento (os dados congelados do pedido seriam perdidos):
+--   SELECT COUNT(*) FROM `pixPayments` WHERE `mpPaymentId` IS NULL AND `intentKey` IS NOT NULL AND `status` = 'pending' AND `expiresAt` > NOW();
+--   -- há divergência anotada ainda não tratada pelo admin (a anotação seria perdida):
+--   SELECT COUNT(*) FROM `pixPayments` WHERE `needsReview` = 1;
+--   -- há Pix pendente que a conciliação ainda precisa acompanhar:
+--   SELECT COUNT(*) FROM `pixPayments` WHERE `status` = 'pending' AND `mpPaymentId` IS NOT NULL AND `expiresAt` > NOW();
+-- Antes de qualquer DROP, guardar cópia dos dados que seriam perdidos:
+--   CREATE TABLE `pixPayments_bkp_0028` AS SELECT `id`, `requestDescription`, `needsReview`, `reviewNote`, `reconcileAttempts`, `nextReconcileAt` FROM `pixPayments`;
+-- Só então (opcional):
 -- ALTER TABLE `pixPayments` DROP INDEX `pxp_reconcile_idx`;
 -- ALTER TABLE `pixPayments` DROP COLUMN `reviewNote`, DROP COLUMN `needsReview`, DROP COLUMN `reconcileAttempts`,
 --   DROP COLUMN `nextReconcileAt`, DROP COLUMN `payerEmail`, DROP COLUMN `requestDescription`;

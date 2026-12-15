@@ -6316,6 +6316,9 @@ function copyPixCode() {
 // rodada, e uma resposta atrasada de uma rodada antiga é descartada.
 let _pixPollRun = 0;
 let _pixFirstCheckTimer = null;
+// Dentro da mesma rodada, só a consulta mais recente pode mexer na tela, e uma consulta por vez.
+let _pixCheckSeq = 0;
+let _pixCheckBusy = false;
 
 /**
  * Decide o que a tela mostra para uma resposta de `pilas.checkPaymentStatus`. Função pura
@@ -6328,7 +6331,8 @@ let _pixFirstCheckTimer = null;
 function pixStatusView(res, expected) {
   if (!res || typeof res !== 'object') return { kind: 'ignore' };
   if (res.paymentId !== expected.paymentId) return { kind: 'ignore' };
-  if (expected.userId !== undefined && expected.currentUserId !== undefined && expected.userId !== expected.currentUserId) return { kind: 'ignore' };
+  // Sair da conta (identidade indefinida) também é mudança de identidade: a resposta é descartada.
+  if (expected.userId == null || expected.currentUserId == null || expected.userId !== expected.currentUserId) return { kind: 'ignore' };
   if (res.creditedNow === true) return { kind: 'credited', html: '✅ Pagamento confirmado!' };
   if (res.needsReconciliation) {
     return { kind: 'reconcile', html: '⚠️ Pagamento recebido, mas as Pilas ainda não foram creditadas. Fale com o suporte informando o código do pagamento.' };
@@ -6350,13 +6354,17 @@ function startPixPolling(paymentId) {
     && _currentPixPayment && _currentPixPayment.paymentId === paymentId;
 
   const checkOnce = async () => {
+    if (_pixCheckBusy || !stillCurrent()) return; // já há uma consulta em andamento nesta rodada
+    _pixCheckBusy = true;
+    const seq = ++_pixCheckSeq;
     try {
       const res = await trpcMutation('pilas.checkPaymentStatus', { paymentId });
-      if (!stillCurrent()) return; // o modal foi fechado ou outra compra começou
+      if (seq !== _pixCheckSeq || !stillCurrent()) return; // outra consulta ou outra compra tomou o lugar
       const currentUserId = (window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null) || {}).id;
+      if (currentUserId == null || currentUserId !== userId) { stopPixPolling(); return; } // saiu da conta ou trocou de conta
       const view = pixStatusView(res, { paymentId, userId, currentUserId });
       if (view.kind === 'ignore' || view.kind === 'pending') return;
-      stopPixPolling();
+      stopPixPolling(); // invalida também qualquer resposta ainda pendente desta rodada
       const statusEl = document.getElementById('pix-status');
       if (statusEl) statusEl.innerHTML = view.html;
       if (view.kind === 'credited') {
@@ -6370,6 +6378,8 @@ function startPixPolling(paymentId) {
       }
     } catch (e) {
       console.warn('[Pilas] poll error:', e);
+    } finally {
+      if (run === _pixPollRun && seq === _pixCheckSeq) _pixCheckBusy = false;
     }
   };
 
@@ -6389,6 +6399,8 @@ function startPixPolling(paymentId) {
 }
 
 function stopPixPolling() {
+  _pixCheckSeq++; // respostas ainda pendentes passam a ser descartadas
+  _pixCheckBusy = false;
   if (_pixPollInterval) {
     clearInterval(_pixPollInterval);
     _pixPollInterval = null;

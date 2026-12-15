@@ -52,6 +52,12 @@ vi.mock("./mercadopago", async importOriginal => {
       const ref = [...mp.byKey.values()].find(p => p.id === id)?.ref;
       return { id, status: r.status, statusDetail: "", amount: r.amount, currency: r.currency, externalReference: ref ?? null };
     }),
+    // A busca por referência (usada antes de pedir outro pagamento) lê o mesmo Mercado Pago simulado.
+    searchPaymentsByExternalReference: vi.fn(async (ref: string) =>
+      [...mp.byKey.values()].filter(p => p.ref === ref).map(p => {
+        const r = mp.remote.get(p.id)!;
+        return { id: p.id, status: r.status, statusDetail: "", amount: r.amount, currency: r.currency, externalReference: p.ref ?? null };
+      })),
   };
 });
 
