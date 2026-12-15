@@ -1597,6 +1597,8 @@ function show(id){
   // P3-062-R3-02: sair da tela do jogo com a partida avulsa em andamento é abandoná-la nesta aba (não há volta a ela
   // daqui): a trava da conta é solta e a gravação fica para retomar em outra aba ou ao recarregar.
   if(id!=='game')cpuSaveLeft();
+  // Saiu da mesa (partida avulsa ou online): o verso da Flor que ainda tocava para junto.
+  if(id!=='game'&&id!=='online-game'&&typeof fxFlorAudioStop==='function')fxFlorAudioStop();
   if(id==='home')renderHome();
   if(id==='profile-scr')renderProfile();
   if(id==='online-lobby'){const _onm=document.getElementById('online-nm');if(_onm)_onm.value=TT_P.name;}
@@ -2454,8 +2456,9 @@ function afterEnvido(nextPhase,nextTurn){
 //  FLOR
 // ══════════════════════════════════════════════════════════════
 function showFlorChallenge(){
-  SFX.florRival();typeof fxOpponentCall==='function'&&fxOpponentCall('flor',aiName(),{sound:false});
   const chain=TT_G.florChain,last=chain[chain.length-1]||'flor';
+  // O verso só abre a Flor; Contra-Flor e Contra-Flor e o Resto (aumentos) têm o aviso comum, sem repetir o verso.
+  SFX.florRival();typeof fxOpponentCall==='function'&&fxOpponentCall('flor',aiName(),chain.length>1?{sound:false,raise:CPU_CANTO[last]}:{sound:false});
   document.getElementById('mf-ttl').textContent=CPU_CANTO[last]+'!';
   document.getElementById('mf-sub').textContent=`${TT_G.char.name} cantou ${CPU_CANTO[last]}!`;
   // Regra da casa de 06/12 (flor do jogo real): à flor não se diz Não quero; quem tem flor quer ou sobe. Só a
@@ -2845,20 +2848,84 @@ Object.keys(SFX).filter(k=>k!=='hush').forEach(k=>SFX[k]=(...a)=>{if(CFG.sfx)_sf
 const FX_FLOR_VERSE="Yo venía de Buenos Aires num barquito a vapor, casi, casi caigo n'água para agarrar una flor";
 const FX_FLOR_AUDIO='/audio/flor-verso.mp3';
 const FX_FLOR_NOTICE_MS=6500; // o aviso fica na tela enquanto o áudio toca (uns 6 s)
-let fxFlorAudio=null;
+const FX_FLOR_AUDIO_MAX_MS=9000; // teto: um navegador que não avisa o fim do áudio não prende as outras vozes
+let fxFlorAudio=null,fxFlorToken=0,fxFlorPlaying=false,fxFlorPlayAt=0,fxFlorUnlocked=false,fxFlorPendingNarration=null;
+function fxFlorAudioEl(){
+  if(fxFlorAudio)return fxFlorAudio;
+  const AudioCtor=typeof window!=='undefined'?window.Audio:null;
+  if(typeof AudioCtor!=='function')return null;
+  const a=new AudioCtor(FX_FLOR_AUDIO);
+  try{a.preload='auto';}catch(e){}
+  a.onended=a.onerror=()=>fxFlorMark(false);
+  fxFlorAudio=a;
+  return a;
+}
+// O verso está tocando agora? As outras vozes (personagens, voz online, narração) esperam ou se calam enquanto ele toca.
+function fxFlorAudioPlaying(){return fxFlorPlaying&&Date.now()-fxFlorPlayAt<FX_FLOR_AUDIO_MAX_MS;}
+function fxFlorMark(on){
+  fxFlorPlaying=on;
+  if(on){fxFlorPlayAt=Date.now();return;}
+  // A narração que chegou durante o verso fala quando ele acaba, parou ou falhou (nunca atrasa o jogo: é só a voz).
+  const text=fxFlorPendingNarration;fxFlorPendingNarration=null;
+  if(text)fxNarrate(text);
+}
+// Destrava o áudio num toque do jogador (Safari/iOS só deixa tocar mídia depois de uma interação): um play() mudo, já
+// pausado em seguida, deixa o mesmo elemento livre para tocar depois, por exemplo na Flor da máquina.
+function fxFlorAudioUnlock(){
+  if(fxFlorUnlocked)return;
+  try{
+    const a=fxFlorAudioEl();
+    if(!a)return;
+    fxFlorUnlocked=true;
+    const token=fxFlorToken;
+    a.muted=true;
+    const p=a.play();
+    const done=ok=>{
+      // Se o verso de verdade começou nesse meio tempo (o mesmo toque cantou a Flor), não corta.
+      if(token!==fxFlorToken){return;}
+      try{a.pause();a.currentTime=0;}catch(e){}
+      try{a.muted=false;}catch(e){}
+      if(!ok)fxFlorUnlocked=false;
+    };
+    if(p&&typeof p.then==='function')p.then(()=>done(true),()=>done(false));
+    else done(true);
+  }catch(e){fxFlorUnlocked=false;}
+}
+function fxFlorAudioInstallUnlock(){
+  try{
+    if(typeof document==='undefined'||typeof document.addEventListener!=='function')return;
+    const once=()=>{fxFlorAudioUnlock();if(fxFlorUnlocked){['click','touchend','keydown'].forEach(ev=>document.removeEventListener(ev,once,true));}};
+    ['click','touchend','keydown'].forEach(ev=>document.addEventListener(ev,once,true));
+  }catch(e){}
+}
 // Toca o áudio do verso, uma vez por vez (se já está tocando, não reinicia). Vai atrás do interruptor de efeitos sonoros.
+// Falha de reprodução (navegador bloqueou, arquivo ausente) é tratada: o verso fica só no texto e nada toca depois, fora de hora.
 function fxPlayFlorAudio(){
   if(!(typeof CFG!=='undefined'&&CFG&&CFG.sfx))return;
   try{
-    const AudioCtor=window.Audio;
-    if(typeof AudioCtor!=='function')return;
-    if(fxFlorAudio&&!fxFlorAudio.paused&&!fxFlorAudio.ended)return;
-    if(!fxFlorAudio)fxFlorAudio=new AudioCtor(FX_FLOR_AUDIO);
-    try{fxFlorAudio.currentTime=0;}catch(e){}
-    const p=fxFlorAudio.play();
-    if(p&&typeof p.catch==='function')p.catch(()=>{});
-  }catch(e){}
+    if(fxFlorAudioPlaying())return;
+    const a=fxFlorAudioEl();
+    if(!a)return;
+    const token=++fxFlorToken;
+    try{a.muted=false;a.currentTime=0;}catch(e){}
+    fxFlorMark(true);
+    // Voz de personagem falando agora é cortada: o verso entra limpo (a narração dos efeitos não é cortada).
+    try{if(window.speechSynthesis&&!(typeof fxNarrating==='function'&&fxNarrating()))window.speechSynthesis.cancel();}catch(e){}
+    const p=a.play();
+    if(p&&typeof p.then==='function'){
+      p.then(()=>{if(token!==fxFlorToken){try{a.pause();}catch(e){}}},()=>{if(token===fxFlorToken)fxFlorMark(false);});
+    }
+  }catch(e){fxFlorMark(false);}
 }
+// Para o verso já (interruptor desligado, saída da mesa): vale para o que ainda estiver carregando e some o aviso dele.
+function fxFlorAudioStop(){
+  fxFlorToken++;
+  fxFlorPendingNarration=null;
+  try{if(fxFlorAudio&&!fxFlorAudio.paused)fxFlorAudio.pause();}catch(e){}
+  fxFlorPlaying=false;
+  try{const n=typeof document!=='undefined'&&document.getElementById('fx-notice');if(n&&/fx-flor/.test(n.className||''))n.remove();}catch(e){}
+}
+fxFlorAudioInstallUnlock();
 const FX_VIBRATE={truco:[70,40,70],envido:[60],flor:[40,30,40,30,90],fold:[120]};
 function fxOn(){return !!(typeof CFG!=='undefined'&&CFG&&CFG.sfx);}
 function fxReduceMotion(){
@@ -2879,6 +2946,8 @@ let fxUtter=null,fxUtterAt=0;
 const FX_NARRATION_MAX_MS=8000; // teto: um navegador que não avisa o fim da fala não prende a voz dos personagens
 function fxNarrate(text){
   if(!fxOn()||!text)return;
+  // Com o verso da Flor tocando, a narração espera ele acabar (fica só a última; fxFlorMark(false) a fala).
+  if(fxFlorAudioPlaying()){fxFlorPendingNarration=String(text);return;}
   try{
     if(!window.speechSynthesis||typeof SpeechSynthesisUtterance!=='function')return;
     const u=new SpeechSynthesisUtterance(String(text));
@@ -2915,6 +2984,9 @@ function fxOpponentCall(kind,name,opts){
   fxVibrate(kind);
   const label=FX_CALL_TEXT[kind]||'';
   // Flor do adversário: o mesmo verso fixo de quem canta, com o nome dele (e o som e o tom de aviso de rival).
+  // opts.raise: aumento da Flor (Contra-Flor...): aviso comum com o nome do canto, sem o verso nem o áudio.
+  const raise=kind==='flor'&&opts&&typeof opts.raise==='string'&&opts.raise?opts.raise:'';
+  if(raise){fxNotice(`${who} cantou ${raise}!`,'call');return;}
   fxNotice(kind==='flor'?`${who}: ${FX_FLOR_VERSE}`:`${who} cantou ${label}!`,kind==='flor'?'flor-rival':'call');
   if(kind==='flor')fxPlayFlorAudio();
 }
@@ -2968,7 +3040,7 @@ function fxEnvidoResult(iWon){
 function fxEffectsOff(){
   try{if(SFX&&typeof SFX.hush==='function')SFX.hush();}catch(e){}
   try{if(fxUtter&&window.speechSynthesis){window.speechSynthesis.cancel();}fxUtter=null;}catch(e){}
-  try{if(fxFlorAudio&&!fxFlorAudio.paused)fxFlorAudio.pause();}catch(e){}
+  fxFlorAudioStop();
   try{if(typeof navigator!=='undefined'&&typeof navigator.vibrate==='function')navigator.vibrate(0);}catch(e){}
   try{const n=document.getElementById('fx-notice');if(n)n.remove();}catch(e){}
   fxDealCancel();
@@ -7097,6 +7169,8 @@ function speak(text, charId = 'gauchao') {
   if (!_voiceEnabled || !window.speechSynthesis || !text) return;
   // A narração dos efeitos (resultado do Envido, versos da Flor) tem prioridade: com ela na fila ou falando, a frase
   // do personagem entra atrás dela; sem ela, como sempre, a frase nova corta a anterior do personagem.
+  // O verso da Flor (áudio) também tem prioridade: enquanto toca, a frase do personagem fica só no balão.
+  if (typeof fxFlorAudioPlaying === 'function' && fxFlorAudioPlaying()) return;
   if (!(typeof fxNarrating === 'function' && fxNarrating())) window.speechSynthesis.cancel();
   const utter = new SpeechSynthesisUtterance(text);
   const voice = getBestVoice();
@@ -8708,7 +8782,9 @@ function ensureSocket() {
     if (fromOtherOnlineTable(data)) return;
     // Flor obrigatória: o envido pedido caiu porque o adversário tinha flor e a cantou.
     if (data.envidoCancelled) toast(`${data.callerName || 'O adversário'} tem flor: o envido caiu`, 'info');
-    typeof fxOpponentCall==='function'&&fxOpponentCall('flor', data && data.callerName);
+    // O verso só abre a Flor; os aumentos (Contra-Flor, Contra-Flor e o Resto) têm o aviso comum, sem o verso.
+    const florRaise = data && data.action === 'contra_flor' ? 'Contra-Flor' : data && data.action === 'contra_flor_resto' ? 'Contra-Flor e o Resto' : '';
+    typeof fxOpponentCall==='function'&&fxOpponentCall('flor', data && data.callerName, florRaise ? { raise: florRaise } : undefined);
     showOnlineFlorModal(data);
   });
 
@@ -12552,6 +12628,8 @@ function toggleOnlineVoice() {
 }
 
 function playOnlineVoice(text) {
+  // Com o verso da Flor tocando, a voz online não fala por cima (o texto continua na tela).
+  if (typeof fxFlorAudioPlaying === 'function' && fxFlorAudioPlaying()) return;
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'pt-BR';
   const voice = window.speechSynthesis.getVoices().find(item => item.lang.toLowerCase().startsWith('pt'));
