@@ -105,8 +105,15 @@ function firstOpponent(state: TeamGameState, player: TeamPlayer): TeamPlayer {
 }
 
 // O melhor envido de uma equipe (o servidor manda os das duas equipes no Quero).
+// Os pontos de flor nunca entram na apuração do Envido (P3-070-03): quem tem flor fica sempre de fora, sem exceção
+// nem retorno ao "todos". Equipe sem ninguém sem flor não tem Envido (-1); aceitar nesse estado é recusado.
+function envidoPlayers(state: TeamGameState, team: Team): TeamPlayer[] {
+  return state.playerOrder.filter(player => state.teams[player] === team && !state.hasFlor[player]);
+}
+
 export function bestTeamPoint(state: TeamGameState, team: Team): number {
-  return Math.max(...state.playerOrder.filter(player => state.teams[player] === team).map(player => state.envidoPoints[player]));
+  const players = envidoPlayers(state, team);
+  return players.length ? Math.max(...players.map(player => state.envidoPoints[player])) : -1;
 }
 
 function bestTeamFlorPoint(state: TeamGameState, team: Team): number {
@@ -117,8 +124,9 @@ function bestTeamFlorPoint(state: TeamGameState, team: Team): number {
 // Quem da equipe tem os pontos que valem: o primeiro, na ordem da mesa, com o maior valor.
 function bestPlayerOf(state: TeamGameState, team: Team): TeamPlayer | null {
   let best: TeamPlayer | null = null;
+  const candidates = envidoPlayers(state, team);
   for (const player of state.playerOrder) {
-    if (state.teams[player] !== team) continue;
+    if (!candidates.includes(player)) continue;
     if (!best || state.envidoPoints[player] > state.envidoPoints[best]) best = player;
   }
   return best;
@@ -131,15 +139,6 @@ function showdownOf(state: TeamGameState, player: TeamPlayer, kind: "envido" | "
 
 function teamHasFlor(state: TeamGameState, team: Team): boolean {
   return state.playerOrder.some(player => state.teams[player] === team && state.hasFlor[player]);
-}
-
-function florHolderAfter(state: TeamGameState, caller: TeamPlayer): TeamPlayer | null {
-  let candidate = nextPlayer(state, caller);
-  while (candidate !== caller) {
-    if (state.hasFlor[candidate]) return candidate;
-    candidate = nextPlayer(state, candidate);
-  }
-  return null;
 }
 
 function allPlayedFirst(state: TeamGameState): boolean {
@@ -329,16 +328,10 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
   } else assertCallTurn(state, caller);
   // Quem tem flor canta a flor, não o envido. Só a flor de quem pede conta aqui: nem a dos adversários nem a
   // do parceiro (W9, 06/12: privacidade também entre parceiros) pode tornar o Envido indisponível.
-  if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || (!raising && state.hasFlor[caller])) throw new GameRuleError("Envido unavailable");
+  // Quem tem flor também não sobe o envido do adversário: responde com a flor, clicando nela.
+  if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.hasFlor[caller]) throw new GameRuleError("Envido unavailable");
   if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) throw new GameRuleError("Invalid envido action");
-  // Regra da casa (W9, flor obrigatória): se alguém da mesa tem flor (adversário ou parceiro de quem pediu), o
-  // primeiro com flor na ordem da mesa, a partir de quem pediu, canta a flor na hora; o envido cai. A flor vale
-  // 3 direto ou abre a negociação, conforme a outra equipe tenha flor.
-  if (!raising) {
-    // Flor obrigatória vale mesmo para quem já jogou a primeira carta (o Envido pode vir depois dela, 2026-12-14).
-    const holder = florHolderAfter(state, caller);
-    if (holder) return singTeamFlor({ ...state, turn: holder }, holder, "flor", true);
-  }
+  // A Flor nunca sai sozinha (Will, 15/12): o Envido fica pendente e quem tem flor na equipe que responde a canta clicando.
   const chain = [...state.envidoChain, action];
   const bet = getEnvidoBet(chain);
   return { ...state, phase: "envido_neg", envidoChain: chain, envidoBet: bet === -1 ? faltaEnvidoValue(state.score.A, state.score.B, state.target) : bet, envidoCaller: caller, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
@@ -346,6 +339,11 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
 
 export function acceptTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
   if (state.phase !== "envido_neg" || !state.envidoCaller || state.teams[responder] === state.teams[state.envidoCaller]) throw new GameRuleError("No opposing envido to accept");
+  // Regra individual (Will): quem tem flor não aceita o envido (responde com a flor, que o encobre, ou recusa). Vale só
+  // para quem tem a flor: o aceite de um companheiro sem flor é dele e não revela nada sobre a mão dos outros (P2-070-01).
+  if (state.hasFlor[responder]) throw new GameRuleError("Flor has priority over envido: answer with flor");
+  // Os pontos de flor jamais entram no Envido: sem ninguém sem flor numa das equipes não há Envido a apurar.
+  if (envidoPlayers(state, "A").length === 0 || envidoPlayers(state, "B").length === 0) throw new GameRuleError("Envido unavailable");
   const aPoints = bestTeamPoint(state, "A"); const bPoints = bestTeamPoint(state, "B");
   const winner: Team = aPoints === bPoints ? teamOfHandMano(state) : aPoints > bPoints ? "A" : "B";
   // Falta envido: vale o que falta ao placar mais alto para a meta, não importa qual equipe ganhe.
@@ -371,14 +369,16 @@ export function refuseTeamEnvido(state: TeamGameState, responder: TeamPlayer) {
  * Quem pode responder ao Truco ou ao Envido com Flor (rodada 2, P2-FLOR-01). Uma só regra, usada pelo
  * motor e mandada pronta ao jogador (`canFlorAnswer`): com o Truco ou o Envido da equipe adversária na mesa,
  * QUALQUER integrante da equipe que responde e tem Flor pode cantá-la (como qualquer integrante dela já
- * pode aceitar ou recusar). Quando só um companheiro tem Flor, é ele quem responde; os demais seguem
- * sem aceitar o Envido (a equipe tem Flor) e podem recusar. Não vale com o Envido resolvido, com a primeira
+ * pode aceitar ou recusar). Quem tem Flor não aceita nem sobe o Envido, só canta a Flor ou recusa; o companheiro sem Flor
+ * decide por si (aceitar ou subir encerra o Envido e a Flor do outro fica sem uso, sem nada a revelar). Não vale com o Envido resolvido, com a primeira
  * carta jogada ou com uma Flor já cantada na mão.
  */
 export function canTeamFlorAnswer(state: TeamGameState, player: TeamPlayer): boolean {
   const caller = state.phase === "truco_neg" ? state.trucoCaller : state.phase === "envido_neg" ? state.envidoCaller : null;
   if (!caller || state.teams[caller] === state.teams[player]) return false;
-  return Boolean(state.hasFlor[player]) && canTeamPlayerSing(state, player) && !state.envidoResolved && state.florChain.length === 0;
+  // Ao Envido responde-se com a flor mesmo depois da própria primeira carta (o pé pede o envido depois da carta do mão).
+  const canSing = state.phase === "envido_neg" ? state.roundWins.length === 0 : canTeamPlayerSing(state, player);
+  return Boolean(state.hasFlor[player]) && canSing && !state.envidoResolved && state.florChain.length === 0;
 }
 
 /**
@@ -386,23 +386,23 @@ export function canTeamFlorAnswer(state: TeamGameState, player: TeamPlayer): boo
  * uma equipe SEM Flor os pontos vão sozinhos para quem cantou.
  */
 export function callTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string): TeamGameState {
-  return singTeamFlor(state, caller, action, false);
+  return singTeamFlor(state, caller, action);
 }
 
-/** `obligatory`: a flor obrigatória de quem recebe um Envido; só ela vale depois da própria primeira carta. */
-function singTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string, obligatory: boolean): TeamGameState {
+/** A flor nunca sai sozinha (Will, 15/12). Como resposta ao Envido vale mesmo depois da própria primeira carta. */
+function singTeamFlor(state: TeamGameState, caller: TeamPlayer, action: string): TeamGameState {
   const initial = state.phase === "playing"; const counter = state.phase === "flor_neg";
   const trucoAnswer = state.phase === "truco_neg"; const envidoAnswer = state.phase === "envido_neg";
   if (!initial && !counter && !trucoAnswer && !envidoAnswer) throw new GameRuleError("Flor unavailable");
   if (initial && state.turn !== caller) throw new GameRuleError("Flor unavailable");
   if ((trucoAnswer || envidoAnswer) && !canTeamFlorAnswer(state, caller)) throw new GameRuleError("Flor unavailable");
   // Flor já resolvida nesta mão não volta a ser cantada.
-  if (!state.hasFlor[caller] || (counter || obligatory ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.envidoResolved) throw new GameRuleError("Flor unavailable");
+  if (!state.hasFlor[caller] || (counter || envidoAnswer ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.envidoResolved) throw new GameRuleError("Flor unavailable");
   if (counter && (!state.florCaller || state.teams[state.florCaller] === state.teams[caller])) throw new GameRuleError("Invalid flor action");
   // Mesma ordem do 1x1: flor, contra flor, contra flor e o resto, e nada depois.
   if (!nextFlorActions(counter ? state.florChain : []).includes(action) || (!counter && state.florChain.length > 0)) throw new GameRuleError("Invalid flor action");
   const chain = [...state.florChain, action]; const bet = getFlorBet(chain);
-  const next: TeamGameState = { ...state, phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, florResumeTurn: trucoAnswer ? state.turn : state.florResumeTurn ?? null, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
+  const next: TeamGameState = { ...state, ...(envidoAnswer && { envidoChain: [], envidoBet: 0, envidoCaller: null }), phase: "flor_neg", florChain: chain, florBet: bet === -1 ? state.target : bet, florCaller: caller, florResumeTurn: trucoAnswer ? state.turn : state.florResumeTurn ?? null, turn: firstOpponent(state, caller), turnStartedAt: Date.now() };
   // Flor contra uma equipe sem flor vale 3 na hora, sem Quero nem Não quero (jogo real, W9). Vale também como resposta
   // ao Truco: acceptTeamFlor devolve a pergunta do Truco (florResumeTurn).
   if (!counter && !teamHasFlor(state, state.teams[caller] === "A" ? "B" : "A")) return acceptTeamFlor(next, next.turn).state;

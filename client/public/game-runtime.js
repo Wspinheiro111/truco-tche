@@ -521,6 +521,8 @@ function resolveEnvido(accept){
   // Nada mexe no envido de uma partida encerrada, nem depois de resolvido, nem fora de uma
   // negociação de Envido: a validação vem antes de qualquer efeito (modal, estatística, pontos).
   if(TT_G._ended||TT_G.phase!=='envido_neg'||TT_G.envRes||TT_G._envResolving||stepPending())return;
+  // Quem tem Flor não aceita o Envido da máquina: responde com a Flor (botão) ou diz Não quero.
+  if(accept&&canHumanAnswerEnvidoWithFlor())return;
   closeModal('m-envido');
   if(!markAction('envido-resolvido'))return;
   TT_G._envResolving=true;
@@ -604,14 +606,8 @@ function aiCallEnvido(){
   const pts=TT_G.envPts.ai;
   let action=pts>=30?'real_envido':'envido';
   let bet=action==='real_envido'?3:2;
-  // Regra da casa (W9, flor obrigatória): o jogador tem flor e recebe o envido, então a flor dele é
-  // cantada na hora; o envido cai e a máquina responde à flor. A máquina decidiu o envido só pela
-  // própria mão.
-  if(TT_G.hFlor.hu){
-    addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! Você tem flor: o envido caiu.`);
-    TT_G.turn='hu';humanFlor('flor',true);
-    return;
-  }
+  // A Flor nunca sai sozinha (Will, 15/12): se o jogador tem flor, o envido fica pendente e ele responde clicando no
+  // botão Flor (showEnvidoChallenge troca o Quero por ela). A máquina decidiu o envido só pela própria mão.
   TT_G.envChain.push(action);TT_G.envBet=bet;
   TT_G.envChal='ai';TT_G.lastEnvChal='ai';TT_G.turn='hu';TT_G.phase='envido_neg';
   addHist(`${escapeRoomText(TT_G.char.name)} cantou ${action.replace(/_/g,' ')}! (${bet}pts)`);
@@ -2255,6 +2251,11 @@ function humanEnvido(action){
 
 function humanEnvidoFromTruco(action){closeModal('m-truco');TT_G.trucoPendEnv=true;humanEnvido(action);}
 
+// O Envido da máquina espera resposta e o jogador tem Flor: ele responde com a Flor (clicando), não aceita nem sobe.
+function canHumanAnswerEnvidoWithFlor(){
+  return TT_G.phase==='envido_neg'&&TT_G.turn==='hu'&&TT_G.envChal==='ai'&&Boolean(TT_G.hFlor.hu)&&!TT_G.envRes
+    &&TT_G.rw.length===0&&TT_G.florChal===null&&TT_G.envChain.length>0;
+}
 function humanFlor(action,obligatory){
   // Só se canta Flor onde o jogo a oferece, com a partida em andamento e nenhum passo pendente:
   // a Flor na vez do jogador (botão ou tecla F), na 1ª rodada, com Flor e nenhuma Flor cantada; os
@@ -2264,14 +2265,15 @@ function humanFlor(action,obligatory){
   // e segue a ordem das regras da casa (cpuNextFlor): flor, contra flor, contra flor e o resto.
   if(stepPending()||TT_G.envRes||!TT_G.hFlor.hu||TT_G.turn!=='hu')return;
   if(!cpuNextFlor(TT_G.florChain).includes(action))return;
-  // P3-064-01: abrir a Flor por conta própria segue canHumanOpenFlor (antes da própria carta). `obligatory===true` só
-  // vem de aiCallEnvido: a flor obrigatória de quem recebe o Envido da máquina, que vale mesmo depois da carta.
-  const sing=action==='flor'&&(obligatory===true
-    ?TT_G.phase==='playing'&&TT_G.rw.length===0&&TT_G.florChal===null
-    :canHumanOpenFlor());
+  // P3-064-01: abrir a Flor por conta própria segue canHumanOpenFlor (antes da própria carta). `obligatory===true` vem
+  // do botão Flor da resposta ao Envido da máquina: vale mesmo depois da carta, como a resposta do motor online, e a
+  // Flor encobre o Envido pendente (Will, 15/12: a Flor nunca sai sozinha, é sempre um clique).
+  const answersEnvido=obligatory===true&&canHumanAnswerEnvidoWithFlor();
+  const sing=action==='flor'&&(answersEnvido||(obligatory!==true&&canHumanOpenFlor()));
   const counter=action!=='flor'&&TT_G.phase==='flor_neg'&&TT_G.florChal==='ai';
   if(!sing&&!counter)return;
   if(!markAction('flor'))return;
+  if(answersEnvido){TT_G.envChain=[];TT_G.envChal=null;TT_G.lastEnvChal=null;closeModal('m-envido');}
   const pending=TT_G.phase==='truco_neg';
   if(pending)closeModal('m-truco');
   if(action==='flor')TT_G.trucoPendEnv=pending;
@@ -2391,15 +2393,19 @@ function showEnvidoChallenge(action,bet){
   // Stakes
   document.getElementById('me-stakes').innerHTML=`<strong>${cpuBetText(bet)}</strong> em jogo · Não quero = ${refPts}pt${refPts>1?'s':''} pro ${TT_G.char.name}`;
 
-  // Botões: Quero / Não quero sempre disponíveis
+  // Botões: Quero / Não quero. Quem tem Flor não aceita nem sobe o envido: o botão Flor ocupa o lugar do Quero e
+  // encobre o envido (a Flor nunca sai sozinha: é sempre um clique).
+  const florAnswer=canHumanAnswerEnvidoWithFlor();
   let html=`<div class="mb-row">
-    <button class="mb mb-yes" onclick="resolveEnvido(true);closeModal('m-envido')">✅ Quero!</button>
+    ${florAnswer
+      ?`<button class="mb mb-raise" onclick="humanFlor('flor',true);closeModal('m-envido')">🌸 Flor<span class="mb-note">tens ${TT_G.envPts.hu}</span></button>`
+      :`<button class="mb mb-yes" onclick="resolveEnvido(true);closeModal('m-envido')">✅ Quero!</button>`}
     <button class="mb mb-no" onclick="resolveEnvido(false);closeModal('m-envido')">Não quero (-${refPts}pt${refPts>1?'s':''})</button>
   </div>`;
 
   // Opções de aumento (só quando é a IA que cantou / subiu), na mesma ordem do jogo online:
   // envido-envido, real envido, falta envido. Se recusarem o aumento, você leva o valor atual.
-  const raises=TT_G.lastEnvChal==='ai'?cpuNextEnvido(chain):[];
+  const raises=TT_G.lastEnvChal==='ai'&&!florAnswer?cpuNextEnvido(chain):[];
   if(raises.length){
     const mine=Math.max(1,cpuEnvidoBet(chain));
     html+=`<hr class="divider"><div class="sec-mini">⬆️ Aumentar:</div>`+raises.map(a=>
@@ -2419,6 +2425,7 @@ function humanCounter(action){
   // (cpuNextEnvido: envido-envido, real envido, falta envido), antes de qualquer efeito (P2-23-12).
   if(TT_G.phase!=='envido_neg'||TT_G.turn!=='hu'||TT_G.lastEnvChal!=='ai'||TT_G.envRes||TT_G._envResolving||stepPending())return;
   if(!cpuNextEnvido(TT_G.envChain).includes(action))return;
+  if(canHumanAnswerEnvidoWithFlor())return; // com Flor não se sobe o Envido: responde-se com a Flor
   if(!markAction('envido-aumentado'))return;
   TT_G.lastEnvChal='hu';TT_G.envChal='hu';
   TT_G.envChain.push(action);
@@ -3368,7 +3375,8 @@ document.addEventListener('keydown',e=>{
     case 'e': case 'E':
       if(TT_G.phase==='playing'&&TT_G.turn==='hu')openEnvidoPick();break;
     case 'f': case 'F':
-      if(canHumanOpenFlor())humanFlor('flor');break;
+      if(canHumanAnswerEnvidoWithFlor())humanFlor('flor',true);
+      else if(canHumanOpenFlor())humanFlor('flor');break;
     case 'Enter':
       // Accept current negotiation
       if(TT_G.phase==='truco_neg'&&TT_G.turn==='hu')acceptTruco();
@@ -11462,6 +11470,21 @@ function onlineHandRef(serverState) {
   const vira = s.vira ? (s.vira.id || String(s.vira.rank) + String(s.vira.suit)) : '';
   return [String(s.roomCode || ''), String(s.handMano || s.mano || ''), vira].join('|');
 }
+// Identidade da negociação em andamento: a mão (mesa, mão e vira) mais o que está pedido (fase, quem pediu, cadeia).
+// O retorno atrasado de uma resposta só mexe na tela se a negociação ainda for a mesma (P3-070-R2-02).
+function onlineNegotiationKey(serverState) {
+  const s = serverState || {};
+  return JSON.stringify([onlineHandRef(s), s.phase || '', s.trucoCaller || null, s.trucoLevel || null,
+    s.envidoCaller || null, s.envidoChain || [], s.florCaller || null, s.florChain || []]);
+}
+// Contexto de uma resposta enviada pela barra (navegação, conta, sala e mão): o retorno só age se continuar o mesmo.
+function onlineAnswerContext() {
+  return { gen: onlineNavigationGen, uid: currentSocketUserId(), room: sioRoom ? String(sioRoom) : null, hand: onlineHandRef(sioGameState) };
+}
+function onlineAnswerContextValid(ctx) {
+  return Boolean(ctx) && ctx.gen === onlineNavigationGen && ctx.uid === currentSocketUserId()
+    && ctx.room === (sioRoom ? String(sioRoom) : null) && ctx.hand === onlineHandRef(sioGameState);
+}
 // A mão do jogador na mesa online. Também é chamada sozinha pelo botão Organizar, sem redesenhar a partida.
 function renderOnlineMyHand(state, isMyTurn, serverState) {
   const handEl = document.getElementById('og-my-hand');
@@ -11706,7 +11729,9 @@ function renderOnlineGame(state) {
   // de a mão jogar (o servidor já aceita a desistência fora da vez). Equipes têm o próprio botão (teamFoldOpen).
   const showFoldOnly = !state.isTeamGame && !showActions && !resolvedTrick && state.phase === 'playing';
   // Pontos de envido (ou de flor) da tua mão, para o botão dizer "tens N".
-  const myHandPts = state.myHand && state.myHand.length ? calcEnvido(state.myHand).pts : 0;
+  // (a mão original: as cartas na mão mais a que já está na mesa; depois da 1ª carta a mão tem só duas).
+  // Do estado do servidor, antes de as duplas serem normalizadas (lá o assento vira p1 e a carta de outro entraria na conta).
+  const myHandPts = onlineMyEnvidoPoints(serverState) ?? 0;
   const trucoCall = document.getElementById('m-online-truco');
   // Equipes: correr é de qualquer integrante, mesmo fora da vez, com a mão em jogo e também com um Truco esperando
   // resposta (botão Correr, mais abaixo). Com Envido ou Flor esperando resposta, não: o servidor manda canFold (PR #59,
@@ -11723,7 +11748,9 @@ function renderOnlineGame(state) {
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
-      ? 'florOnly:' + state.phase + ':' + myHandPts
+      ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
+        // Navegação, conta e sala também identificam a barra: mudou qualquer um, os controles antigos não são reaproveitados.
+        + ':' + onlineNavigationGen + ':' + currentSocketUserId() + ':' + (sioRoom || '')
     : (showActions || teamFoldOpen)
       ? JSON.stringify([state.isTeamGame, showActions, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
     : showFoldOnly
@@ -11742,16 +11769,56 @@ function renderOnlineGame(state) {
     flor.className = 'sb sb-flor';
     flor.id = 'og-flor-only';
     setOnlineBtnLabel(flor, 'Flor', 'tens ' + myHandPts);
+    // Flor e Não quero (Envido) travam juntos enquanto uma das respostas está a caminho, e o retorno fica preso à
+    // negociação que originou o clique: um ACK atrasado não reabilita botões nem mostra erro numa negociação nova.
+    const negotiation = onlineNegotiationKey(serverState);
+    const answerBtns = [flor];
+    const lockAnswers = locked => answerBtns.forEach(button => { button.disabled = locked; });
+    const sameNegotiation = () => onlineNegotiationKey(sioGameState) === negotiation;
+    // O retorno carrega o contexto do clique: navegação, conta, sala e mão. Sucesso: vale na mesma mão mesmo que o
+    // servidor já tenha avançado a negociação (a Flor cantada foi legítima e a narração sai); em outra mão, sala ou
+    // navegação, o retorno antigo é descartado (sem narração, sem sincronização). Erro: só mexe na tela se a barra e a
+    // negociação ainda forem as do clique.
+    const barKey = actionsKey;
+    const sameBar = () => actionsEl.dataset.actionsKey === barKey;
     flor.onclick = () => {
-      flor.disabled = true;
+      if (flor.disabled) return;
+      const clickCtx = onlineAnswerContext(); // capturado no clique, imediatamente antes do envio
+      lockAnswers(true);
       const florCtx = typeof fxFlorCtxNow==='function' ? fxFlorCtxNow() : undefined;
       emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
-        if (result?.ok) { typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(florCtx); syncOnlineStateNow(); return; }
-        flor.disabled = false;
+        if (result?.ok) {
+          if (!onlineAnswerContextValid(clickCtx)) return;
+          typeof fxMyFlorVerse==='function'&&fxMyFlorVerse(florCtx); syncOnlineStateNow(); return;
+        }
+        if (!onlineAnswerContextValid(clickCtx) || !sameBar() || !sameNegotiation()) return;
+        lockAnswers(false);
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
     };
     actionsEl.append(flor);
+    // Envido (equipes): quem tem Flor fora da vez também pode recusar o Envido (o motor permite; recusar perde a Flor).
+    // Quero e aumentos nunca aparecem para ele. A resposta ao Truco segue como estava.
+    if (state.phase === 'envido_neg') {
+      const refuse = document.createElement('button');
+      refuse.type = 'button';
+      refuse.className = 'sb sb-fold';
+      refuse.id = 'og-envido-refuse-only';
+      setOnlineBtnLabel(refuse, 'Não quero', '');
+      answerBtns.push(refuse);
+      refuse.onclick = () => {
+        if (refuse.disabled) return;
+        const clickCtx = onlineAnswerContext(); // capturado no clique, imediatamente antes do envio
+        lockAnswers(true);
+        emitOnlineGameplayAction('refuse_envido', {}, result => {
+          if (result?.ok) { if (onlineAnswerContextValid(clickCtx)) syncOnlineStateNow(); return; }
+          if (!onlineAnswerContextValid(clickCtx) || !sameBar() || !sameNegotiation()) return;
+          lockAnswers(false);
+          toast(result?.error || 'Não foi possível recusar. Tente novamente.', 'warn');
+        });
+      };
+      actionsEl.append(refuse);
+    }
   } else if (showActions || showFoldOnly) {
     // Truco, Envido e Flor só na vez de quem joga; Correr (abaixo) também na vez do adversário (1x1).
     if (showActions && state.canTruco) {
@@ -12158,7 +12225,7 @@ function showOnlineEnvidoModal(data, state = sioGameState) {
     real_envido: [['falta_envido', 'Falta Envido']],
   }[data.action] || []).map(([action, label]) => ({ event: 'call_envido', action, label }));
   // Duplas e trios ficam com o painel de antes: a mudança foi pedida e conferida no 1×1.
-  const florAnswer = onlineCanAnswerFlor(state) && Array.isArray(state?.myHand) && state.myHand.length ? { points: calcEnvido(state.myHand).pts } : null;
+  const florAnswer = onlineCanAnswerFlor(state) && Number.isFinite(onlineMyEnvidoPoints(state)) ? { points: onlineMyEnvidoPoints(state) } : null;
   if (state?.isTeamGame || data?.teamGame) return showOnlineSideBid('envido', title, data, raises, null, florAnswer);
   showOnlineSideBid('envido', title, data, raises, { mine: onlineMyEnvidoPoints(state), sig: onlineEnvidoSignature(data, state) }, florAnswer);
 }
@@ -12427,7 +12494,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAn
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}
-          ${(raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
+          ${florAnswer ? '' : (raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
           ${kind === 'flor' && data.action === 'flor' ? '' : `<button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>`}
         </div>
       </div>

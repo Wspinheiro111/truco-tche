@@ -7,8 +7,7 @@ recarregar. A mão acaba (p2 corre) e só então aparecem as cartas de quem ganh
 SCENARIO=falta: p1 pede Falta Envido e p2 quer: a partida acaba no Envido e as cartas de quem ganhou (p1)
 aparecem dentro da tela de fim, sem nada por cima (rodada 6, P2-028-R5-03).
 
-SCENARIO=flor: p1 sem flor pede Envido; p2 tem flor: a flor dele vale 3 na hora, o envido cai, ninguém
-responde nada. Durante a mão nada das cartas de p2 aparece para p1; no fim da mão, as 3 cartas da flor.
+SCENARIO=flor: p1 sem flor pede Envido; p2 tem flor: o envido espera, ele clica Flor, vale 3 e o envido cai. Durante a mão nada das cartas de p2 aparece para p1; no fim da mão, as 3 cartas da flor.
 
 Precisa do servidor com mãos combinadas (scripts/servidor-baralho-e2e.mjs) e de um banco descartável.
   E2E_DECK_ORDER="$(SCENARIO=envido python3 scripts/e2e-privacidade-1v1-pr28.py --deck)" node dist/index-e2e.js
@@ -16,6 +15,7 @@ Execute com BASE_URL (padrão localhost:3000), CHROMIUM_PATH e SCENARIO.
 """
 import json
 import os
+import re
 import sys
 import uuid
 
@@ -117,7 +117,10 @@ def main():
                 page.wait_for_function("window.sioGameState?.envidoResolved && window.sioGameState.phase === 'playing'")
                 expect(page.locator("#m-online-envido-result")).to_have_count(1)
                 text = page.locator("#m-online-envido-result").inner_text()
-                assert "ganhou 2 pontos" in text and "33" not in text and "29" not in text, f"aviso: {text}"
+                # Desde o PR #51 o aviso mostra os pontos dos dois (33 e 29) depois do Quero; as CARTAS continuam privadas
+                # (conferido por private_ok e pela ausência de cartas no aviso).
+                assert "ganhou 2 pontos" in text and "33" in text and "29" in text, f"aviso: {text}"
+                assert page.locator("#m-online-envido-result .tc, #m-online-envido-result .hc").count() == 0, "cartas no aviso do Envido"
             private_ok(host, p2_hand)
             private_ok(guest, p1_hand)
             assert host.evaluate(STATE)["score"] == {"p1": 2, "p2": 0}
@@ -129,6 +132,18 @@ def main():
             print("envido: p2 recarregou no meio da mão e não recebeu nada privado", flush=True)
             expected_shown = [("p1", "envido", ["6-Copas", "7-Copas"])]
         else:
+            # Flor nunca é automática (Will, 15/12): o Envido fica pendente em envido_neg, nada é cantado sozinho e
+            # p2 (com Flor) vê o botão Flor no lugar de Quero; só o clique canta a Flor.
+            guest.wait_for_function("window.sioGameState?.phase === 'envido_neg' && window.sioGameState.canFlorAnswer === true", timeout=TIMEOUT)
+            pending = guest.evaluate(STATE)
+            assert pending["score"] == {"p1": 0, "p2": 0} and pending["florChain"] == [], f"nada sai sozinho: {pending}"
+            panel = guest.locator("#m-online-envido")
+            expect(panel).to_be_visible()
+            expect(panel.get_by_role("button", name="Flor")).to_be_visible()
+            assert panel.get_by_role("button", name="Quero", exact=True).count() == 0, "Quero para quem tem Flor"
+            expect(host.locator("#m-online-flor")).to_have_count(0)
+            private_ok(host, p2_hand)
+            panel.get_by_role("button", name=re.compile(r"^Flor")).click()
             for page in pages:
                 page.wait_for_function("window.sioGameState?.envidoResolved && window.sioGameState.phase === 'playing'")
             expect(host.locator("#m-online-flor")).to_have_count(0)
@@ -137,7 +152,7 @@ def main():
             st = private_ok(host, p2_hand)
             assert st["score"] == {"p1": 0, "p2": 3} and st["florChain"] == ["flor"], f"flor direta: {st}"
             private_ok(guest, p1_hand)
-            print("flor: o envido caiu e a flor de p2 valeu 3 na hora, sem painel; nenhuma carta de p2 com p1", flush=True)
+            print("flor: o envido caiu e a flor de p2 valeu 3 ao clicar, sem painel; nenhuma carta de p2 com p1", flush=True)
             expected_shown = [("p2", "flor", ["12-Ouros", "4-Ouros", "5-Ouros"])]
 
         # A mão acaba (quem tem a vez corre) e só então aparecem as cartas de quem prova. A mão seguinte sai

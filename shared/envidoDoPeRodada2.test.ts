@@ -64,8 +64,10 @@ describe("P2-064-01: comprovação do Envido com a mão original (1×1)", () => 
 });
 
 describe("P2-064-02: comprovação das três cartas da Flor com cartas na mesa (1×1)", () => {
-  it("flor obrigatória da mão que já jogou: vale 3 e comprova as três cartas, com a da mesa", () => {
-    const state = callEnvido(oneVsOne(MANO_FLOR, PE_29), "p2", "envido");
+  it("flor da mão que já jogou, cantada por clique ao Envido do pé: vale 3 e comprova as três cartas, com a da mesa", () => {
+    const pending = callEnvido(oneVsOne(MANO_FLOR, PE_29), "p2", "envido");
+    expect(pending.phase).toBe("envido_neg");        // a flor não sai sozinha
+    const state = callFlor(pending, "p1", "flor");
     expect(state.phase).toBe("playing");
     expect(state.score).toEqual({ p1: 3, p2: 0 });
     expect(state.showdown).toHaveLength(1);
@@ -100,22 +102,27 @@ describe("P2-064-02: comprovação das três cartas da Flor com cartas na mesa (
 });
 
 describe("P2-064-03: abrir x subir o Envido, a mesma regra no 1×1 e nas equipes", () => {
-  it("1×1: quem tem Flor não abre o Envido, mas sobe um Envido existente (já tendo jogado)", () => {
+  it("1×1: quem tem Flor não abre nem sobe o Envido: responde com a Flor (15/12)", () => {
     const state = oneVsOne(MANO_33, PE_29);
     const called = callEnvido(state, "p2", "envido");
-    // O mão já jogou; com a Flor marcada (estado montado só para a regra), a resposta segue aberta: sobe.
-    const raised = callEnvido({ ...called, hasFlor: { p1: true, p2: false } }, "p1", "real_envido");
-    expect(raised).toMatchObject({ phase: "envido_neg", envidoChain: ["envido", "real_envido"], turn: "p2" });
+    // O mão já jogou; com a Flor marcada (estado montado só para a regra), ele não sobe: canta a Flor, clicando.
+    const withFlor = { ...called, hasFlor: { p1: true, p2: false } };
+    expect(() => callEnvido(withFlor, "p1", "real_envido")).toThrow("Flor has priority");
+    expect(() => acceptEnvido(withFlor, "p1")).toThrow("Flor has priority");
+    expect(callFlor(withFlor, "p1", "flor").phase).toBe("playing");
+    // Sem Flor, sobe como sempre.
+    expect(callEnvido(called, "p1", "real_envido")).toMatchObject({ phase: "envido_neg", envidoChain: ["envido", "real_envido"], turn: "p2" });
     // Abrir com a própria Flor continua proibido.
     expect(() => callEnvido({ ...state, hasFlor: { p1: false, p2: true } }, "p2", "envido")).toThrow("Flor has priority");
   });
 
-  it("equipes: a mesma regra (abrir não, subir sim)", () => {
+  it("equipes: a mesma regra (abrir e subir não, a flor responde)", () => {
     const s = teamAfter("2v2", 3);
     const called = callTeamEnvido(s, "p4", "envido");
     expect(called.turn).toBe("p1");
-    const raised = callTeamEnvido({ ...called, hasFlor: { ...called.hasFlor, p1: true } }, "p1", "real_envido");
-    expect(raised.envidoChain).toEqual(["envido", "real_envido"]);
+    const withFlor = { ...called, hasFlor: { ...called.hasFlor, p1: true } };
+    expect(() => callTeamEnvido(withFlor, "p1", "real_envido")).toThrow("Envido unavailable");
+    expect(callTeamEnvido(called, "p1", "real_envido").envidoChain).toEqual(["envido", "real_envido"]);
     expect(() => callTeamEnvido({ ...s, hasFlor: { ...s.hasFlor, p4: true } }, "p4", "envido")).toThrow("Envido unavailable");
   });
 });
@@ -238,9 +245,11 @@ describe("P2-064-02 e P3-064-02: Flor e Contra-Flor com cartas na mesa (equipes)
     expect(result.state.turn).toBe("p2");
   });
 
-  it("2v2: flor obrigatória de quem já jogou ao receber o Envido do último: 3 cartas na comprovação, vez volta a ele", () => {
+  it("2v2: flor de quem já jogou, cantada por clique ao Envido do último: 3 cartas na comprovação, vez volta a ele", () => {
     const s = teamAfter("2v2", 3, [MANO_FLOR, ...TEAM_HANDS.slice(1)]);
-    const result = callTeamEnvido(s, "p4", "envido");
+    const pending = callTeamEnvido(s, "p4", "envido");
+    expect(pending.phase).toBe("envido_neg");        // a flor não sai sozinha
+    const result = callTeamFlor(pending, "p1", "flor");
     expect(result.phase).toBe("playing");
     expect(result.score.A).toBe(3);
     expect(result.showdown![0]).toMatchObject({ player: "p1", kind: "flor", points: 38 });

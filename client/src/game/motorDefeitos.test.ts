@@ -117,7 +117,7 @@ const hand = (extra: Record<string, unknown> = {}) => ({
 const player = () => ({ games: 0, wins: 0, losses: 0, streak: 0, bestStreak: 0, xp: 0, coins: 0, lv: 1, unlocked: [], advStats: {} });
 
 describe("defeito 1: Envido aceito somado mais de uma vez", () => {
-  const ENVIDO = ["resolveEnvido", "afterEnvido", "guardedTimeout", "markAction", "stepPending"];
+  const ENVIDO = ["resolveEnvido", "canHumanAnswerEnvidoWithFlor", "afterEnvido", "guardedTimeout", "markAction", "stepPending"];
 
   it("Enter repetido durante a revelação soma o Envido uma vez só", () => {
     const w = loadWorld(ENVIDO, { TT_G: hand(), TT_P: player(), envRefusePts: () => 1, endGame: () => {}, aiName: () => "Gauchão", aiNameHtml: () => "Gauchão" });
@@ -187,7 +187,7 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     const names = new Set(Object.keys(world));
     // As condições do atalho são as funções reais do runtime (declaradas logo abaixo), não mudos. P3-064-01: a tecla F
     // usa canHumanOpenFlor, a mesma condição do botão e da execução.
-    const real = ["trucoAnswerOpen", "canHumanOpenFlor", "stepPending"];
+    const real = ["trucoAnswerOpen", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "stepPending"];
     const proxy = new Proxy({ document: fake, CFG: { kbd: true }, ...world } as Record<string, any>, {
       has: (_t, key) => typeof key === "string" && key !== "e" && !real.includes(key),
       get: (target, key) => (key in target ? target[key as string] : typeof key === "symbol" || names.has(String(key)) ? undefined : mute()),
@@ -249,7 +249,7 @@ describe("defeito 2: a tecla F e a Flor depois do fim da partida", () => {
     expect(humanFlor.called).toBe(0);
   });
 
-  const FLOR = ["humanFlor", "canHumanOpenFlor", "resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
+  const FLOR = ["humanFlor", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "resolveFlor", "aiRespondFlor", "cpuNextFlor", "cpuFlorBet", "endGame", "guardedTimeout", "markAction", "stepPending", "trucoAnswerOpen", "showTrucoModal"];
   const florWorld = (state: Record<string, unknown>) => {
     const histories: unknown[] = [];
     const world = loadWorld(FLOR, {
@@ -500,7 +500,7 @@ const ENGINE = [
   "deal", "humanPlay", "aiPlay", "checkRound", "handWinner", "aiTurn", "pickCard", "aiAdaptiveAggression",
   "aiRespondTruco", "aiRespondEnvido", "aiRespondFlor", "aiCallTruco", "aiCallEnvido", "aiCallFlor",
   "humanTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "showTrucoModal", "trucoAnswerOpen",
-  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "canHumanOpenFlor", "resolveFlor", "humanFold", "machineFoldPoints",
+  "humanEnvido", "canHumanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "humanFlor", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "resolveFlor", "humanFold", "machineFoldPoints",
   "endGame", "guardedTimeout", "markAction", "stepPending", "foldBlocked", "dealing", "envRefusePts", "florRefusePts", "aiDelay", "slang",
   // Regra da casa de 06/12: florRefusePts lê o valor de antes do último aumento em cpuFlorBet; a cadeia sai de cpuNextFlor.
   "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
@@ -1176,14 +1176,23 @@ describe("PR #64, rodada 2: contra a máquina, Envido e Flor depois da carta adv
     const w = engineWorld(afterHumanCard({ turn: "hu" }), { extra: PROOF });
     w.humanFlor("flor");
     expect(w.TT_G).toMatchObject({ florChain: [], florChal: null, score: { hu: 4, ai: 4 } });
-    w.humanFlor("flor", true);
+    w.humanFlor("flor", true);                     // sem Envido da máquina pendente, a Flor não é resposta a nada
+    expect(w.TT_G).toMatchObject({ florChain: [], florChal: null, score: { hu: 4, ai: 4 } });
+    Object.assign(w.TT_G, { phase: "envido_neg", envChal: "ai", lastEnvChal: "ai", envChain: ["envido"], turn: "hu" });
+    w.humanFlor("flor", true);                     // com o Envido da máquina pendente, é o clique que a responde
     expect(w.TT_G).toMatchObject({ envRes: true, score: { hu: 7, ai: 4 } });
   });
 
-  it("flor obrigatória do jogador que já jogou: a máquina (pé) pede Envido, a flor dele vale 3 e a vez volta à máquina", () => {
+  it("flor do jogador que já jogou: a máquina (pé) pede Envido, que fica pendente; ao clicar na Flor ela vale 3 e a vez volta à máquina", () => {
     const w = engineWorld(afterHumanCard(), { random: () => 0.99, extra: PROOF });
     w.aiTurn();
-    w.clock.advance(1_200); // a máquina (29 pontos, acima do limiar dela) pede Envido; a flor do jogador cai na hora
+    w.clock.advance(1_200); // a máquina (29 pontos, acima do limiar dela) pede Envido; nada sai sozinho
+    expect(w.TT_G).toMatchObject({ phase: "envido_neg", envChain: ["envido"], florChain: [], score: { hu: 4, ai: 4 } });
+    w.resolveEnvido(true);                         // o Quero não vale para quem tem Flor
+    expect(w.TT_G).toMatchObject({ phase: "envido_neg", envRes: false, score: { hu: 4, ai: 4 } });
+    w.humanCounter("real_envido");                 // nem subir
+    expect(w.TT_G.envChain).toEqual(["envido"]);
+    w.humanFlor("flor", true);                     // o clique no botão Flor
     expect(w.TT_G).toMatchObject({ envRes: true, envChain: [], score: { hu: 7, ai: 4 } });
     expect(w.TT_G.showdown[0]).toMatchObject({ who: "hu", kind: "flor", points: 38 });
     expect(ids(w.TT_G.showdown[0].cards)).toEqual(["5-Copas", "6-Copas", "7-Copas"]);
@@ -1199,7 +1208,7 @@ describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
   const sideBar = (state: Record<string, unknown>) => {
     const html: Record<string, string> = {};
     const sbtns = { set innerHTML(value: string) { html.sbtns = value; }, get innerHTML() { return html.sbtns ?? ""; } };
-    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "canHumanOpenFlor", "cpuNextEnvido", "stepPending", "foldBlocked", "dealing", "hideTrucoCall", "machineFoldPoints"], {
+    const w = loadWorld(["renderSideBtns", "sideBtn", "trucoAnswerOpen", "canHumanEnvido", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "cpuNextEnvido", "stepPending", "foldBlocked", "dealing", "hideTrucoCall", "machineFoldPoints"], {
       TT_G: hand({ char: gauchao(), target: 18, ...state }), TT_P: player(), TT_TN: TRUCO_NAMES, TT_TP: TRUCO_POINTS,
       document: { getElementById: (id: string) => (id === "sbtns" ? sbtns : null) },
     });

@@ -127,6 +127,20 @@ describe("pedido de Envido na mesa online", () => {
     expect(call("onlineMyEnvidoPoints", null)).toBeNull();
   });
 
+  it("P3-070-01: o botão Flor diz os pontos da mão inteira, também depois da própria 1ª carta", () => {
+    const { call, nodes } = load(null);
+    // 20 + 7 + 6 = 33 com a carta jogada; só com as duas que sobram seriam outros pontos.
+    const state = myState({
+      canFlorAnswer: true,
+      myHand: [card(6, "Ouros"), card(4, "Copas")],
+      table: [{ player: "p1", card: card(3, "Espadas") }, { player: "p2", card: card(7, "Ouros") }],
+    });
+    call("showOnlineEnvidoModal", { action: "envido", bet: 2, callerName: "William" }, state);
+    const html = nodes.get("m-online-envido")!.html;
+    expect(html).toContain("Flor<span class=\"mb-note\">tens 33</span>");
+    expect(html).not.toContain("tens 6<");
+  });
+
   it("na volta depois de recarregar ou reconectar, os pontos saem do estado que acabou de chegar", () => {
     // O game_state chama restorePendingOnlineNegotiation antes de guardar o estado novo em
     // sioGameState: depois de recarregar ele é null; depois de reconectar, é o de antes.
