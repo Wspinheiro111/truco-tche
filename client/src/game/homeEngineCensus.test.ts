@@ -1137,7 +1137,9 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // cpuSaveSchedule, presa à partida e à decisão); recebe função, não texto. Somado ao que veio da main (68 e 48).
     // PR #69 (verso fixo da Flor): +2 ArrowFunction, os dois temporizadores do áudio do verso: o teto de 9 s (`() => { if (token === fxFlorToken) fxFlorCut(); }`, que
     // pausa o áudio e libera as vozes) e a espera de até 4 s por uma narração em curso. Recebem função, nunca texto, e não tocam no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 71, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 46 });
+    // Falas gravadas dos cantos (Truco, Quero, Envido...): +1 ArrowFunction, o teto de 5 s da fala em fxCallVoice (pausa o áudio e libera a
+    // narração que esperava). Recebe função, nunca texto, e não toca no jogo (TT_G).
+    expect(timerKinds).toEqual({ ArrowFunction: 72,ConditionalExpression: 2, FunctionExpression: 2, Identifier: 46 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
