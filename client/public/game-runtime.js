@@ -11749,6 +11749,8 @@ function renderOnlineGame(state) {
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
+        // Navegação, conta e sala também identificam a barra: mudou qualquer um, os controles antigos não são reaproveitados.
+        + ':' + onlineNavigationGen + ':' + currentSocketUserId() + ':' + (sioRoom || '')
     : (showActions || teamFoldOpen)
       ? JSON.stringify([state.isTeamGame, showActions, state.trucoLevel, state.canTruco, state.canEnvido, state.canFlor, myHandPts, state.foldPoints])
     : showFoldOnly
@@ -11777,11 +11779,11 @@ function renderOnlineGame(state) {
     // servidor já tenha avançado a negociação (a Flor cantada foi legítima e a narração sai); em outra mão, sala ou
     // navegação, o retorno antigo é descartado (sem narração, sem sincronização). Erro: só mexe na tela se a barra e a
     // negociação ainda forem as do clique.
-    const clickCtx = onlineAnswerContext();
     const barKey = actionsKey;
     const sameBar = () => actionsEl.dataset.actionsKey === barKey;
     flor.onclick = () => {
       if (flor.disabled) return;
+      const clickCtx = onlineAnswerContext(); // capturado no clique, imediatamente antes do envio
       lockAnswers(true);
       const florCtx = typeof fxFlorCtxNow==='function' ? fxFlorCtxNow() : undefined;
       emitOnlineGameplayAction('call_flor', { action: 'flor' }, result => {
@@ -11806,6 +11808,7 @@ function renderOnlineGame(state) {
       answerBtns.push(refuse);
       refuse.onclick = () => {
         if (refuse.disabled) return;
+        const clickCtx = onlineAnswerContext(); // capturado no clique, imediatamente antes do envio
         lockAnswers(true);
         emitOnlineGameplayAction('refuse_envido', {}, result => {
           if (result?.ok) { if (onlineAnswerContextValid(clickCtx)) syncOnlineStateNow(); return; }

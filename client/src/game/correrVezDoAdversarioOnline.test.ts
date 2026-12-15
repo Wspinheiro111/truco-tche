@@ -290,6 +290,36 @@ describe("Correr na vez do adversário (1×1, P2-058-01)", () => {
         expect(toasts).toEqual([]); expect(flor.disabled).toBe(true); expect(refuse.disabled).toBe(true);
       });
 
+      it("P3-070-R4-01: a barra reaproveitada depois de mudar navegação, conta ou sala é refeita; novo clique e ACK legítimo narram", () => {
+        const changes: Array<(b: { store: Record<string, any> }) => void> = [
+          b => { b.store.onlineNavigationGen = 2; }, b => { b.store.currentSocketUserId = () => 8; }, b => { b.store.sioRoom = "SALA2"; },
+        ];
+        for (const change of changes) {
+          const { bar, calls, flor, verses, syncs } = open();
+          const before = bar.actions.children.slice();
+          change(bar);
+          // O mesmo estado (mesma negociação) volta a ser desenhado: a barra antiga não pode ser reaproveitada.
+          const same = raw(["envido"], "p1");
+          bar.store.sioGameState = same;
+          if (bar.store.sioRoom === "SALA2") same.roomCode = "SALA2";
+          bar.render(same);
+          expect(bar.actions.children.every((btn, i) => btn !== before[i])).toBe(true);
+          const [newFlor] = bar.actions.children as unknown as Array<{ onclick: () => void }>;
+          newFlor.onclick();
+          calls[0].cb({ ok: true });
+          expect(verses).toEqual([{ ctx: "da-flor" }]); expect(syncs).toEqual([1]);
+          void flor;
+        }
+      });
+
+      it("P3-070-R4-01: o contexto é lido no clique, não na renderização (barra velha clicada depois da troca, ACK legítimo vale)", () => {
+        const { bar, calls, flor, verses, syncs } = open();
+        bar.store.onlineNavigationGen = 2; // mudou depois de desenhar, sem redesenhar
+        flor.onclick();
+        calls[0].cb({ ok: true });
+        expect(verses).toEqual([{ ctx: "da-flor" }]); expect(syncs).toEqual([1]);
+      });
+
       it("negociação nova com a mesma fase e os mesmos pontos redesenha a barra: botões novos, callbacks antigos inertes", () => {
         const { bar, calls, toasts, flor } = open();
         const before = bar.actions.children.slice();
