@@ -282,30 +282,38 @@ describe.skipIf(!url)("PR A — intenções de Pix e conciliação (MySQL real)"
     const c = await orphan("rc-fail");
     const d = await orphan("rc-pend");
     await conn.query("UPDATE pixPayments SET createdAt = DATE_SUB(NOW(), INTERVAL 1 HOUR) WHERE userId IN (?)", [[a.uid, b.uid, c.uid, d.uid]]);
-    const find = vi.fn(async (ref: string) => {
-      if (ref === a.intent.intentKey) return { id: `${TAG}-rc1`, status: "approved", amount: 10, currency: "BRL" };
-      if (ref === c.intent.intentKey) throw new Error("Mercado Pago fora do ar");
-      if (ref === d.intent.intentKey) return { id: `${TAG}-rc4`, status: "pending", amount: 10, currency: "BRL" };
-      return null;
-    });
-    const mine = (rows: Array<{ id: number; intentKey: string | null }>) => rows.filter(r => [a, b, c, d].some(x => x.intent.id === r.id));
-    const deps = {
-      listOrphans: async (older: number, limit: number) => mine(await db.listOrphanPixIntents(older, limit)),
-      find,
-      update: db.updatePixPaymentStatus,
+    const remoteFor: Record<string, any> = {
+      [a.intent.intentKey as string]: { id: `${TAG}-rc1`, status: "approved", amount: 10, currency: "BRL", externalReference: a.intent.intentKey },
+      [d.intent.intentKey as string]: { id: `${TAG}-rc4`, status: "pending", amount: 10, currency: "BRL", externalReference: d.intent.intentKey },
     };
-    const summary = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, deps);
-    expect(summary).toEqual({ checked: 4, attached: 2, credited: 1, notFound: 1, failed: 1 });
+    const search = vi.fn(async (ref: string) => {
+      if (ref === c.intent.intentKey) throw new Error("Mercado Pago fora do ar");
+      return remoteFor[ref] ? [remoteFor[ref]] : [];
+    });
+    const get = vi.fn(async (id: string) => Object.values(remoteFor).find(r => r.id === id));
+    const mine = <T extends { id: number }>(rows: T[]) => rows.filter(r => [a, b, c, d].some(x => x.intent.id === r.id));
+    const overrides = {
+      list: async (kind: any, options: any) => mine(await db.listPixReconcileBatch(kind, options)),
+      search,
+      get,
+    };
+    const summary = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
+    expect(summary).toEqual({ checked: 4, attached: 2, credited: 1, refunded: 0, notFound: 1, divergent: 0, failed: 1 });
     expect(await count("pilasTransactions", "userId = ? AND type = 'purchase'", [a.uid])).toBe(1);
     expect((await one("SELECT mpPaymentId, status FROM pixPayments WHERE userId = ?", [d.uid]))).toMatchObject({ mpPaymentId: `${TAG}-rc4`, status: "pending" });
-    const again = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, deps);
-    expect(again).toEqual({ checked: 2, attached: 0, credited: 0, notFound: 1, failed: 1 });
+    // as sem resposta foram adiadas: a fila não repete a mesma intenção de imediato
+    const again = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
+    expect(again).toEqual({ checked: 0, attached: 0, credited: 0, refunded: 0, notFound: 0, divergent: 0, failed: 0 });
+    // vencido o adiamento, voltam à fila (e a que falhou continua falhando, sem creditar nada)
+    await conn.query("UPDATE pixPayments SET nextReconcileAt = NULL WHERE userId IN (?)", [[b.uid, c.uid]]);
+    const later = await recon.reconcileOrphanPixIntents({ olderThanMs: 60_000 }, overrides as any);
+    expect(later).toEqual({ checked: 2, attached: 0, credited: 0, refunded: 0, notFound: 1, divergent: 0, failed: 1 });
     expect(await count("pilasTransactions", "userId = ? AND type = 'purchase'", [a.uid])).toBe(1);
   });
 
   it("conciliação ignora intenção recente (a requisição de criação ainda pode estar em curso)", async () => {
     const { intent } = await orphan("rc-new");
-    const listed = await db.listOrphanPixIntents(60_000, 500);
+    const listed = await db.listPixReconcileBatch("orphan", { olderThanMs: 60_000, limit: 500 });
     expect(listed.some(r => r.id === intent.id)).toBe(false);
   });
 

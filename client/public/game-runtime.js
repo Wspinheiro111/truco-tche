@@ -6312,78 +6312,96 @@ function copyPixCode() {
   }
 }
 
+// Cada compra tem a sua rodada de consultas: fechar o modal ou abrir outra compra muda a
+// rodada, e uma resposta atrasada de uma rodada antiga é descartada.
+let _pixPollRun = 0;
+let _pixFirstCheckTimer = null;
+
+/**
+ * Decide o que a tela mostra para uma resposta de `pilas.checkPaymentStatus`. Função pura
+ * (testada): `expected` traz o pagamento e o usuário que originaram a consulta.
+ * `kind`: ignore (resposta de outro pagamento ou outra conta), credited, reconcile,
+ * rejected, cancelled, refunded ou pending. Só `creditedNow === true` confirma o crédito;
+ * `credited` é histórico e continua verdadeiro depois de um estorno. A divergência
+ * (`needsReconciliation`) tem precedência sobre recusado e cancelado, para não escondê-la.
+ */
+function pixStatusView(res, expected) {
+  if (!res || typeof res !== 'object') return { kind: 'ignore' };
+  if (res.paymentId !== expected.paymentId) return { kind: 'ignore' };
+  if (expected.userId !== undefined && expected.currentUserId !== undefined && expected.userId !== expected.currentUserId) return { kind: 'ignore' };
+  if (res.creditedNow === true) return { kind: 'credited', html: '✅ Pagamento confirmado!' };
+  if (res.needsReconciliation) {
+    return { kind: 'reconcile', html: '⚠️ Pagamento recebido, mas as Pilas ainda não foram creditadas. Fale com o suporte informando o código do pagamento.' };
+  }
+  if (res.status === 'rejected') return { kind: 'rejected', html: '❌ Pagamento rejeitado' };
+  if (res.status === 'cancelled') return { kind: 'cancelled', html: '❌ Pagamento cancelado' };
+  if (res.status === 'refunded') return { kind: 'refunded', html: '↩️ Pagamento estornado' };
+  return { kind: 'pending' };
+}
+
 function startPixPolling(paymentId) {
-  if (_pixPollInterval) clearInterval(_pixPollInterval);
+  stopPixPolling();
+  const run = ++_pixPollRun;
+  const userId = (window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null) || {}).id;
   let attempts = 0;
   const maxAttempts = 60; // 30 min (poll every 30s)
 
-  _pixPollInterval = setInterval(async () => {
-    attempts++;
-    if (attempts > maxAttempts) {
-      clearInterval(_pixPollInterval);
-      _pixPollInterval = null;
-      const statusEl = document.getElementById('pix-status');
-      if (statusEl) statusEl.innerHTML = '❌ Pagamento expirado';
-      return;
-    }
+  const stillCurrent = () => run === _pixPollRun
+    && _currentPixPayment && _currentPixPayment.paymentId === paymentId;
 
+  const checkOnce = async () => {
     try {
       const res = await trpcMutation('pilas.checkPaymentStatus', { paymentId });
-      if (res.status === 'approved') {
-        clearInterval(_pixPollInterval);
-        _pixPollInterval = null;
-        const statusEl = document.getElementById('pix-status');
-        if (statusEl) statusEl.innerHTML = '✅ Pagamento confirmado!';
+      if (!stillCurrent()) return; // o modal foi fechado ou outra compra começou
+      const currentUserId = (window.localUser || (typeof AUTH !== 'undefined' ? AUTH.user : null) || {}).id;
+      const view = pixStatusView(res, { paymentId, userId, currentUserId });
+      if (view.kind === 'ignore' || view.kind === 'pending') return;
+      stopPixPolling();
+      const statusEl = document.getElementById('pix-status');
+      if (statusEl) statusEl.innerHTML = view.html;
+      if (view.kind === 'credited') {
         _pilasBalance = res.balance ?? _pilasBalance;
         document.querySelectorAll('.pilas-balance-display').forEach(el => {
           el.textContent = _pilasBalance;
         });
         toast('🎉 Pilas creditadas com sucesso!', 'win');
         SFX.unlock && SFX.unlock();
-        setTimeout(() => closePixModal(), 2000);
-      } else if (res.status === 'rejected' || res.status === 'cancelled') {
-        clearInterval(_pixPollInterval);
-        _pixPollInterval = null;
-        const statusEl = document.getElementById('pix-status');
-        if (statusEl) statusEl.innerHTML = '❌ Pagamento ' + (res.status === 'rejected' ? 'rejeitado' : 'cancelado');
-      } else if (res.needsReconciliation) {
-        // Aprovado no Mercado Pago, mas o servidor não creditou (valor ou situação não conferem).
-        clearInterval(_pixPollInterval);
-        _pixPollInterval = null;
-        const statusEl = document.getElementById('pix-status');
-        if (statusEl) statusEl.innerHTML = '⚠️ Pagamento recebido, mas as Pilas ainda não foram creditadas. Fale com o suporte informando o código do pagamento.';
+        setTimeout(() => { if (run === _pixPollRun) closePixModal(); }, 2000);
       }
     } catch (e) {
       console.warn('[Pilas] poll error:', e);
     }
+  };
+
+  _pixPollInterval = setInterval(() => {
+    attempts++;
+    if (attempts > maxAttempts) {
+      stopPixPolling();
+      const statusEl = document.getElementById('pix-status');
+      if (statusEl && stillCurrent()) statusEl.innerHTML = '❌ Pagamento expirado';
+      return;
+    }
+    checkOnce();
   }, 30000); // Poll every 30 seconds
 
-  // Also do an immediate first check after 5 seconds
-  setTimeout(async () => {
-    try {
-      const res = await trpcMutation('pilas.checkPaymentStatus', { paymentId });
-      if (res.status === 'approved') {
-        clearInterval(_pixPollInterval);
-        _pixPollInterval = null;
-        const statusEl = document.getElementById('pix-status');
-        if (statusEl) statusEl.innerHTML = '✅ Pagamento confirmado!';
-        _pilasBalance = res.balance ?? _pilasBalance;
-        document.querySelectorAll('.pilas-balance-display').forEach(el => {
-          el.textContent = _pilasBalance;
-        });
-        toast('🎉 Pilas creditadas com sucesso!', 'win');
-        SFX.unlock && SFX.unlock();
-        setTimeout(() => closePixModal(), 2000);
-      }
-    } catch (e) {}
-  }, 5000);
+  // Also do an immediate first check after 5 seconds (same handling as the others)
+  _pixFirstCheckTimer = setTimeout(checkOnce, 5000);
 }
 
-function closePixModal() {
+function stopPixPolling() {
   if (_pixPollInterval) {
     clearInterval(_pixPollInterval);
     _pixPollInterval = null;
   }
+  if (_pixFirstCheckTimer) {
+    clearTimeout(_pixFirstCheckTimer);
+    _pixFirstCheckTimer = null;
+  }
+}
+
+function closePixModal() {
+  _pixPollRun++;
+  stopPixPolling();
   const modal = document.getElementById('pix-payment-modal');
   if (modal) modal.classList.add('hidden');
   _currentPixPayment = null;
@@ -13521,7 +13539,7 @@ async function confirmDeleteUser() {
   try {
     const delRes = await trpcMutation('admin.deleteUser', { userId: _adminDeleteUserId });
     toast(delRes && delRes.mode === 'anonymized'
-      ? 'Conta desativada e anonimizada: o hist\u00f3rico financeiro foi mantido'
+      ? 'Conta desativada: dados pessoais removidos ou substitu\u00eddos por "Conta removida"; o hist\u00f3rico financeiro foi mantido'
       : 'Usu\u00e1rio exclu\u00eddo com sucesso', 'success');
     closeModal('m-delete-user');
     _adminDeleteUserId = null;

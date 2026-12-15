@@ -807,12 +807,27 @@ export const pixPayments = mysqlTable("pixPayments", {
   ticketUrl: text("ticketUrl"),
   /** Expiration date of the Pix */
   expiresAt: timestamp("expiresAt"),
+  /**
+   * Corpo da solicitação ao Mercado Pago, congelado na intenção para que toda nova tentativa
+   * com a mesma chave de idempotência envie exatamente o mesmo pedido. A descrição vem do
+   * pacote no momento da compra; o e-mail do pagador é dado pessoal e é apagado assim que o
+   * pagamento externo fica ligado à intenção (ou quando a conta é desativada).
+   */
+  requestDescription: varchar("requestDescription", { length: 255 }),
+  payerEmail: varchar("payerEmail", { length: 320 }),
+  /** Fila da conciliação: próxima conferência com o Mercado Pago e tentativas já feitas. */
+  nextReconcileAt: timestamp("nextReconcileAt"),
+  reconcileAttempts: int("reconcileAttempts").default(0).notNull(),
+  /** Divergência que a conciliação não resolve sozinha (vários pagamentos, valor, referência). */
+  needsReview: boolean("needsReview").default(false).notNull(),
+  reviewNote: varchar("reviewNote", { length: 255 }),
   createdAt: timestamp("createdAt").defaultNow().notNull(),
   updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
 }, (table) => ({
   userIdx: index("pxp_user_idx").on(table.userId),
   mpIdx: index("pxp_mp_idx").on(table.mpPaymentId),
   statusIdx: index("pxp_status_idx").on(table.status),
+  reconcileIdx: index("pxp_reconcile_idx").on(table.status, table.nextReconcileAt),
 }));
 
 export type PixPayment = typeof pixPayments.$inferSelect;

@@ -64,7 +64,7 @@ export const adminRouter = router({
       if (!user) throw new Error("Usuário não encontrado.");
       if (user.role === "admin") throw new Error("Não é possível excluir outro administrador.");
       const { mode } = await deleteUserById(input.userId);
-      // `anonymized`: a conta tinha histórico financeiro, que é conservado (sem dados pessoais).
+      // `anonymized`: a conta tinha histórico financeiro, que é conservado; a conta é desativada com os dados pessoais removidos ou pseudonimizados (não é anonimização integral).
       return { success: true, deletedUser: user.name || user.email, mode };
     }),
 

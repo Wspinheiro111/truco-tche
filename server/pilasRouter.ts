@@ -8,7 +8,10 @@ import {
   getPilasPackageById,
   openPixIntent,
   attachPixPayment,
+  completePixPaymentData,
   getPixPaymentById,
+  listPixReviewItems,
+  AccountInactiveError,
   getPendingPixPayments,
   getPixPaymentByMpId,
   updatePixPaymentStatus,
@@ -23,11 +26,13 @@ import {
 import { createPixPayment, getPaymentStatus } from "./mercadopago";
 import { TRPCError } from "@trpc/server";
 import { createPackageInput, deletePackageInput, updatePackageInput } from "./pilasPackageSchemas";
-import { reconcileOrphanPixIntents } from "./pixReconcile";
+import { reconcilePixPayments, recoverOrphanIntent } from "./pixReconcile";
 
 /** Quanto uma segunda requisição espera a primeira concluir o Pix antes de tentar ela mesma. */
 const PIX_WAIT_MS = 3000;
 const PIX_POLL_MS = 150;
+/** Uma intenção registrada há menos que isto ainda pode estar sendo criada por outra requisição. */
+const PIX_FRESH_MS = 10_000;
 
 type PixRow = NonNullable<Awaited<ReturnType<typeof getPixPaymentById>>>;
 
@@ -43,6 +48,25 @@ function pixView(row: PixRow) {
     expiresAt: (row.expiresAt ?? new Date()).toISOString(),
   };
 }
+
+/**
+ * Pix já ligado ao pagamento externo, mas sem QR Code nem página de pagamento (um aviso ou a
+ * conciliação ligou o pagamento antes da resposta da criação): recupera os dados no Mercado Pago
+ * e completa só o que falta. Falha de rede não impede a resposta: devolve o que está gravado.
+ */
+async function withPaymentData(row: PixRow): Promise<PixRow> {
+  if (!row.mpPaymentId || row.status !== 'pending' || row.qrCode || row.qrCodeBase64) return row;
+  try {
+    const remote = await getPaymentStatus(row.mpPaymentId);
+    if (remote.id !== row.mpPaymentId) return row;
+    return (await completePixPaymentData(row.id, row.mpPaymentId, remote)) ?? row;
+  } catch (error) {
+    console.error('[Pilas] Não foi possível recuperar o QR Code do pagamento', row.mpPaymentId, error);
+    return row;
+  }
+}
+
+const accountInactive = () => new TRPCError({ code: "UNAUTHORIZED", message: "Sessão encerrada. Entre de novo para continuar." });
 
 export const pilasRouter = router({
   /**
@@ -88,31 +112,53 @@ export const pilasRouter = router({
 
       // A intenção é registrada ANTES de falar com o Mercado Pago e reutilizada enquanto o
       // Pix estiver em aberto: duplo clique, nova tentativa e pedidos simultâneos chegam ao
-      // mesmo Pix. A chave da intenção é a chave de idempotência e a referência externa.
-      const { payment: intent, created } = await openPixIntent({
-        userId: ctx.user.id,
-        packageId: pkg.id,
-        amountCents: pkg.priceCents,
-        pilasToCredit: totalPilas,
-      });
-      if (intent.mpPaymentId) return pixView(intent);
+      // mesmo Pix. A chave da intenção é a chave de idempotência e a referência externa, e o
+      // corpo da solicitação (descrição e e-mail do pagador) fica congelado nela.
+      let opened;
+      try {
+        opened = await openPixIntent({
+          userId: ctx.user.id,
+          packageId: pkg.id,
+          amountCents: pkg.priceCents,
+          pilasToCredit: totalPilas,
+          description: `Truco Meu Galo - ${pkg.name} (${totalPilas} pilas)`,
+          payerEmail: ctx.user.email || `user${ctx.user.id}@trucomeugalo.com.br`,
+          sessionVersion: ctx.user.sessionVersion,
+        });
+      } catch (error) {
+        if (error instanceof AccountInactiveError) throw accountInactive();
+        throw error;
+      }
+      const { payment: intent, created } = opened;
+      if (intent.mpPaymentId) return pixView(await withPaymentData(intent));
 
       if (!created) {
-        // Outra requisição está criando este Pix: espera um pouco antes de tentar também.
-        const until = Date.now() + PIX_WAIT_MS;
+        // Outra requisição pode estar criando este Pix agora (intenção recém-registrada): espera
+        // um pouco antes de tentar também. Intenção mais antiga é resposta perdida, sem espera.
+        const fresh = Date.now() - intent.createdAt.getTime() < PIX_FRESH_MS;
+        const until = Date.now() + (fresh ? PIX_WAIT_MS : 0);
         while (Date.now() < until) {
           await new Promise(resolve => setTimeout(resolve, PIX_POLL_MS));
           const current = await getPixPaymentById(intent.id);
-          if (current?.mpPaymentId) return pixView(current);
+          if (current?.mpPaymentId) return pixView(await withPaymentData(current));
+        }
+        // Resposta perdida de uma tentativa anterior: antes de pedir outro pagamento, procura o
+        // que já pode ter sido criado no Mercado Pago (a conciliação tem prioridade sobre criar).
+        try {
+          if (await recoverOrphanIntent(intent)) {
+            const recovered = await getPixPaymentById(intent.id);
+            if (recovered?.mpPaymentId) return pixView(await withPaymentData(recovered));
+          }
+        } catch (error) {
+          console.error("[Pilas] Busca do Pix anterior falhou; segue com a chave de idempotência:", error);
         }
       }
 
-      const userEmail = ctx.user.email || `user${ctx.user.id}@trucomeugalo.com.br`;
       try {
         const mpResult = await createPixPayment({
           amountBRL: intent.amountCents / 100,
-          description: `Truco Meu Galo - ${pkg.name} (${totalPilas} pilas)`,
-          payerEmail: userEmail,
+          description: intent.requestDescription ?? `Truco Meu Galo - ${pkg.name} (${totalPilas} pilas)`,
+          payerEmail: intent.payerEmail ?? (ctx.user.email || `user${ctx.user.id}@trucomeugalo.com.br`),
           idempotencyKey: intent.intentKey as string,
           externalReference: intent.intentKey as string,
           expiresAt: intent.expiresAt ?? undefined,
@@ -143,9 +189,27 @@ export const pilasRouter = router({
         throw new TRPCError({ code: "FORBIDDEN", message: "Acesso negado" });
       }
 
+      // `credited` guarda o crédito HISTÓRICO e continua verdadeiro depois de um estorno;
+      // `creditedNow` é a situação atual: aprovado e creditado, sem estorno.
+      // `paymentId` volta em toda resposta, para o cliente descartar respostas de outro pagamento.
+      const view = (row: typeof payment, externalStatus: string | null, extra: { balance?: number } = {}) => {
+        const creditedNow = row.status === 'approved' && row.credited;
+        return {
+          paymentId: input.paymentId,
+          status: row.status,
+          credited: row.credited,
+          creditedNow,
+          externalStatus,
+          // Aprovado no Mercado Pago, mas as Pilas não estão creditadas aqui: precisa de conferência,
+          // qualquer que seja o estado local (inclusive recusado ou cancelado).
+          needsReconciliation: externalStatus === 'approved' && !creditedNow,
+          ...extra,
+        };
+      };
+
       // Já creditado: devolve o estado gravado.
       if (payment.status === 'approved' && payment.credited) {
-        return { status: 'approved', credited: true, externalStatus: 'approved', needsReconciliation: false, balance: await getPilasBalance(ctx.user.id) };
+        return view(payment, 'approved', { balance: await getPilasBalance(ctx.user.id) });
       }
 
       // Consulta o Mercado Pago, tenta gravar e responde com o que ficou GRAVADO: um
@@ -156,22 +220,15 @@ export const pilasRouter = router({
         // A resposta precisa ser do pagamento consultado; senão, nada é gravado.
         if (mpStatus.id !== input.paymentId) {
           console.error(`[Pix] Mercado Pago devolveu o pagamento ${mpStatus.id} para a consulta de ${input.paymentId}; nada gravado.`);
-          return { status: payment.status, credited: payment.credited, externalStatus: null, needsReconciliation: false };
+          return view(payment, null);
         }
         await updatePixPaymentStatus(mpStatus);
         const persisted = (await getPixPaymentByMpId(input.paymentId)) ?? payment;
-        const externallyApproved = mpStatus.status === 'approved';
-        return {
-          status: persisted.status,
-          credited: persisted.credited,
-          externalStatus: mpStatus.status,
-          // Aprovado no Mercado Pago, mas as Pilas não foram creditadas aqui: precisa de conferência.
-          needsReconciliation: externallyApproved && !persisted.credited,
-          balance: persisted.status === 'approved' && persisted.credited ? await getPilasBalance(ctx.user.id) : undefined,
-        };
+        const creditedNow = persisted.status === 'approved' && persisted.credited;
+        return view(persisted, mpStatus.status, creditedNow ? { balance: await getPilasBalance(ctx.user.id) } : {});
       } catch (error: any) {
         console.error("[Pilas] checkPaymentStatus error:", error);
-        return { status: payment.status, credited: payment.credited, externalStatus: null, needsReconciliation: false };
+        return view(payment, null);
       }
     }),
 
@@ -223,9 +280,11 @@ export const pilasRouter = router({
           input.category,
           input.itemId,
           price,
+          ctx.user.sessionVersion,
         );
         return { success: true, balance: newBalance };
       } catch (error: any) {
+        if (error instanceof AccountInactiveError) throw accountInactive();
         if (error.message.includes('já possui')) {
           throw new TRPCError({ code: 'CONFLICT', message: error.message });
         }
@@ -278,9 +337,12 @@ export const pilasRouter = router({
     }),
 
   /**
-   * Concilia Pix criados no Mercado Pago cuja resposta se perdeu antes de gravar o
-   * identificador (admin). Procura cada intenção sem pagamento pela referência externa,
-   * liga o pagamento achado e credita se estiver aprovado e conferir.
+   * Concilia os Pix com o Mercado Pago (admin): intenções sem identificador (resposta perdida),
+   * Pix pendentes com aviso perdido e Pix creditados recentes (estorno cujo aviso se perdeu).
+   * Liga e credita só o que confere; o que diverge fica anotado em `adminPixDivergences`.
    */
-  adminReconcilePix: adminProcedure.mutation(async () => reconcileOrphanPixIntents()),
+  adminReconcilePix: adminProcedure.mutation(async () => reconcilePixPayments()),
+
+  /** Pix com divergência que a conciliação não resolve sozinha (admin). */
+  adminPixDivergences: adminProcedure.query(async () => listPixReviewItems()),
 });

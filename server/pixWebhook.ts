@@ -1,11 +1,14 @@
 import type { Request, Response } from "express";
 import { checkWebhookTimestamp, parseWebhookSignature, verifyMercadoPagoWebhookSignature } from "./mercadopago";
-import type { RemotePixPayment } from "./db";
+import type { PixUpdateOutcome, RemotePixPayment } from "./db";
+import { PIX_SETTLED_OUTCOMES } from "./pixOutcomes";
 
 type WebhookDeps = {
   /** Recebe o sinal que cancela a consulta quando o prazo vence. */
   getPaymentStatus: (paymentId: string, options: { signal: AbortSignal; timeoutMs: number }) => Promise<RemotePixPayment>;
   updatePixPaymentStatus: (payment: RemotePixPayment) => Promise<boolean>;
+  /** Grava e diz o que aconteceu; sem ele, `updatePixPaymentStatus` verdadeiro conta como creditado e falso como desconhecido. */
+  applyPixPaymentUpdate?: (payment: RemotePixPayment) => Promise<{ outcome: PixUpdateOutcome; credited: boolean }>;
   /** Tempo máximo da consulta ao Mercado Pago antes de responder 500. */
   timeoutMs?: number;
   /** Relógio e janela de validade da assinatura (para teste); o padrão é a política de mercadopago.ts. */
@@ -19,7 +22,10 @@ type WebhookDeps = {
  * Avisos assinados já processados com sucesso, para não consultar o Mercado Pago de novo
  * quando o MESMO aviso (mesma assinatura, que inclui `ts` e `x-request-id`) é repetido ou
  * reproduzido. Só poupa consultas: o processamento já é idempotente, e um aviso novo (por
- * exemplo o de estorno do mesmo pagamento) tem outra assinatura. Por instância e limitada.
+ * exemplo o de estorno do mesmo pagamento) tem outra assinatura. Só entram avisos cujo
+ * tratamento financeiro foi confirmado (`PIX_SETTLED_OUTCOMES`): aviso ignorado, de pagamento
+ * desconhecido ou que divergiu não é lembrado, para não calar uma notificação legítima.
+ * Vale por instância e é limitada; entre instâncias a idempotência do crédito no banco é a garantia.
  */
 export class ProcessedNotifications {
   private readonly entries = new Map<string, number>();
@@ -46,6 +52,7 @@ export class ProcessedNotifications {
 const defaultDeps: WebhookDeps = {
   getPaymentStatus: async (paymentId, options) => (await import("./mercadopago")).getPaymentStatus(paymentId, options),
   updatePixPaymentStatus: async payment => (await import("./db")).updatePixPaymentStatus(payment),
+  applyPixPaymentUpdate: async payment => (await import("./db")).applyPixPaymentUpdate(payment),
   timeoutMs: 10_000,
 };
 
@@ -116,6 +123,14 @@ function assertRemotePayment(payment: unknown): RemotePixPayment {
  */
 export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps) {
   const seen = deps.seen ?? new ProcessedNotifications();
+  // Mesmo aviso chegando de novo ENQUANTO o primeiro ainda é processado: espera o mesmo resultado
+  // em vez de consultar o Mercado Pago em paralelo.
+  const inflight = new Map<string, Promise<unknown>>();
+  const apply = deps.applyPixPaymentUpdate
+    ?? (async (payment: RemotePixPayment) => {
+      const credited = await deps.updatePixPaymentStatus(payment);
+      return { outcome: (credited ? 'credited' : 'unknown-payment') as PixUpdateOutcome, credited };
+    });
   return async (req: Request, res: Response) => {
     try {
       const mpSecret = process.env.MERCADO_PAGO_WEBHOOK_SECRET;
@@ -143,6 +158,11 @@ export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps)
         if (replayKey && seen.has(replayKey, now)) {
           return res.sendStatus(200);
         }
+        const running = replayKey ? inflight.get(replayKey) : undefined;
+        if (running) {
+          await running; // se falhar, este também responde 500 (cai no catch) e o Mercado Pago reenvia
+          return res.sendStatus(200);
+        }
       }
       if (!mpSecret) {
         if (process.env.NODE_ENV === "production") {
@@ -153,6 +173,7 @@ export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps)
       }
 
       const { type } = req.body ?? {};
+      let settled = false;
       if (type === "payment") {
         // Sem segredo (só fora de produção), o identificador ainda precisa ser coerente.
         if ("error" in canonical) {
@@ -160,15 +181,26 @@ export function createMercadoPagoWebhookHandler(deps: WebhookDeps = defaultDeps)
           return res.sendStatus(400);
         }
         const timeoutMs = deps.timeoutMs ?? 10_000;
-        const payment = assertRemotePayment(await fetchWithDeadline(signal => deps.getPaymentStatus(canonical.id, { signal, timeoutMs }), timeoutMs));
-        // A resposta precisa ser exatamente do pagamento assinado e consultado.
-        if (payment.id !== canonical.id) {
-          throw new Error(`Mercado Pago devolveu o pagamento ${payment.id} para a consulta de ${canonical.id}`);
+        const work = (async () => {
+          const payment = assertRemotePayment(await fetchWithDeadline(signal => deps.getPaymentStatus(canonical.id, { signal, timeoutMs }), timeoutMs));
+          // A resposta precisa ser exatamente do pagamento assinado e consultado.
+          if (payment.id !== canonical.id) {
+            throw new Error(`Mercado Pago devolveu o pagamento ${payment.id} para a consulta de ${canonical.id}`);
+          }
+          return apply(payment);
+        })();
+        if (replayKey) inflight.set(replayKey, work);
+        let result: { outcome: PixUpdateOutcome; credited: boolean };
+        try {
+          result = await work;
+        } finally {
+          if (replayKey) inflight.delete(replayKey);
         }
-        const credited = await deps.updatePixPaymentStatus(payment);
-        if (credited) console.log(`[Webhook] Pilas credited for payment ${canonical.id}`);
+        if (result.credited) console.log(`[Webhook] Pilas credited for payment ${canonical.id}`);
+        settled = PIX_SETTLED_OUTCOMES.has(result.outcome);
+        if (!settled) console.warn(`[Webhook] Aviso do pagamento ${canonical.id} tratado sem efeito financeiro definitivo (${result.outcome}); não será lembrado como processado.`);
       }
-      if (replayKey) seen.add(replayKey, deps.now?.() ?? Date.now());
+      if (replayKey && settled) seen.add(replayKey, deps.now?.() ?? Date.now());
       res.sendStatus(200);
     } catch (error) {
       console.error("[Webhook] Error processing MP notification:", error);

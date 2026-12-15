@@ -182,6 +182,13 @@ export async function getPaymentStatus(paymentId: string, options: { signal?: Ab
     throw new Error("Mercado Pago returned a payment without id");
   }
 
+  return toRemotePayment(result);
+}
+
+/** Dados do pagamento como o Mercado Pago os devolve, sem completar nada que a resposta não traga. */
+function toRemotePayment(result: any) {
+  const txData = result.point_of_interaction?.transaction_data;
+  const expires = result.date_of_expiration ? new Date(result.date_of_expiration) : null;
   return {
     id: String(result.id),
     status: result.status ?? "pending",
@@ -189,30 +196,29 @@ export async function getPaymentStatus(paymentId: string, options: { signal?: Ab
     amount: typeof result.transaction_amount === "number" ? result.transaction_amount : null,
     currency: result.currency_id ?? null,
     externalReference: typeof result.external_reference === "string" && result.external_reference ? result.external_reference : null,
+    qrCode: typeof txData?.qr_code === "string" && txData.qr_code ? txData.qr_code : null,
+    qrCodeBase64: typeof txData?.qr_code_base64 === "string" && txData.qr_code_base64 ? txData.qr_code_base64 : null,
+    ticketUrl: typeof txData?.ticket_url === "string" && txData.ticket_url ? txData.ticket_url : null,
+    expiresAt: expires && !Number.isNaN(expires.getTime()) ? expires : null,
   };
 }
 
 /**
- * Procura no Mercado Pago o pagamento criado para uma intenção (pela `external_reference`).
- * Usado na conciliação de intenções cuja resposta se perdeu. Devolve o mais recente, ou null.
+ * Procura no Mercado Pago os pagamentos de uma `external_reference` (a chave da intenção).
+ * Devolve TODOS os resultados da página (até 10), cada um com a referência que o Mercado Pago
+ * realmente informou — ou null, se não informou. Nada é completado nem presumido: quem chama
+ * confere a referência, e mais de um resultado é uma ambiguidade a tratar, não a escolher.
  */
-export async function findPaymentByExternalReference(externalReference: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) {
+export async function searchPaymentsByExternalReference(externalReference: string, options: { signal?: AbortSignal; timeoutMs?: number } = {}) {
   if (!ACCESS_TOKEN) throw new Error("MERCADO_PAGO_ACCESS_TOKEN not configured");
   const client = new MercadoPagoConfig({ accessToken: ACCESS_TOKEN });
   const payment = new Payment(client);
   const requestOptions = { timeout: options.timeoutMs ?? 10_000, ...(options.signal ? { signal: options.signal } : {}), retries: 1 };
   const found = await payment.search({
-    options: { external_reference: externalReference, sort: "date_created", criteria: "desc", limit: 1 } as never,
+    options: { external_reference: externalReference, sort: "date_created", criteria: "desc", limit: 10 } as never,
     requestOptions: requestOptions as never,
   } as never);
-  const result = found.results?.[0];
-  if (!result || result.id === undefined || result.id === null) return null;
-  return {
-    id: String(result.id),
-    status: result.status ?? "pending",
-    statusDetail: result.status_detail ?? "",
-    amount: typeof result.transaction_amount === "number" ? result.transaction_amount : null,
-    currency: result.currency_id ?? null,
-    externalReference: typeof result.external_reference === "string" && result.external_reference ? result.external_reference : externalReference,
-  };
+  return (found.results ?? [])
+    .filter((result: any) => result && result.id !== undefined && result.id !== null)
+    .map(toRemotePayment);
 }

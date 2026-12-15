@@ -86,6 +86,40 @@ describe("webhook do Mercado Pago", () => {
     expect(deps.updatePixPaymentStatus).toHaveBeenCalledWith(approved);
   });
 
+  it("dois avisos idênticos simultâneos consultam o Mercado Pago uma vez só", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const { deps, run } = handler({
+      getPaymentStatus: vi.fn(async () => { await gate; return approved; }),
+      applyPixPaymentUpdate: vi.fn(async () => ({ outcome: "credited" as const, credited: true })),
+      timeoutMs: 2000,
+    } as any);
+    const req = signedRequest("123");
+    const a = response(); const b = response();
+    const p1 = run(req, a); const p2 = run(req, b);
+    await new Promise((r) => setTimeout(r, 5));
+    release();
+    await Promise.all([p1, p2]);
+    expect(deps.getPaymentStatus).toHaveBeenCalledTimes(1);
+    expect(a.statusCode).toBe(200); expect(b.statusCode).toBe(200);
+  });
+
+  it("só lembra aviso liquidado: pendente/desconhecido/divergente é processado de novo", async () => {
+    for (const outcome of ["pending", "unknown-payment", "mismatch", "blocked-state"] as const) {
+      const apply = vi.fn(async () => ({ outcome, credited: false }));
+      const { deps, run } = handler({ applyPixPaymentUpdate: apply } as any);
+      const req = signedRequest("123");
+      await run(req, response()); await run(req, response());
+      expect(apply, outcome).toHaveBeenCalledTimes(2);
+      expect(deps.getPaymentStatus).toHaveBeenCalledTimes(2);
+    }
+    const apply = vi.fn(async () => ({ outcome: "credited" as const, credited: true }));
+    const { run } = handler({ applyPixPaymentUpdate: apply } as any);
+    const req = signedRequest("123");
+    await run(req, response()); await run(req, response());
+    expect(apply).toHaveBeenCalledTimes(1);
+  });
+
   it("responde 401 para assinatura inválida e não consulta a API", async () => {
     const { deps, run } = handler();
     const res = response();
