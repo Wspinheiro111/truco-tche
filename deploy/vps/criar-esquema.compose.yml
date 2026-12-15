@@ -1,0 +1,14 @@
+# Passo único, manual: cria as tabelas do jogo no MySQL novo da VPS (banco vazio) a partir de drizzle/schema.ts.
+# NÃO rodar de novo com o jogo no ar e dados reais: o `push` compara o esquema e pode alterar tabelas.
+# Depois de importar o banco da Manus, este passo não é necessário (o dump já traz as tabelas).
+name: truco-meu-galo-esquema
+services:
+  esquema:
+    image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}
+    network_mode: host
+    restart: "no"
+    user: root
+    working_dir: /app
+    environment:
+      DATABASE_URL: mysql://truco:${MYSQL_PASSWORD:?defina}@127.0.0.1:38502/truco
+    command: ["sh", "-c", "corepack enable && pnpm exec drizzle-kit push --force"]

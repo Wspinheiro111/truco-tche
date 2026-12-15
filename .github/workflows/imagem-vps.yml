@@ -1,0 +1,39 @@
+name: Imagem da VPS
+
+# Gera a imagem Docker do jogo e publica no GitHub Container Registry a cada mudança na main.
+# Em pull request só confere que a imagem constrói (não publica).
+# A VPS puxa por tag (sha-<commit>); nunca por "latest" solto.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [Dockerfile, .dockerignore, package.json, pnpm-lock.yaml, deploy/**, .github/workflows/imagem-vps.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - if: github.event_name != 'pull_request'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Nome da imagem em minúsculas
+        run: echo "IMAGEM=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: |
+            ${{ env.IMAGEM }}:sha-${{ github.sha }}
+            ${{ env.IMAGEM }}:main
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

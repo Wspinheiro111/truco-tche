@@ -9,4 +9,6 @@ export const ENV = {
   isProduction: process.env.NODE_ENV === "production",
   forgeApiUrl: process.env.BUILT_IN_FORGE_API_URL ?? "",
   forgeApiKey: process.env.BUILT_IN_FORGE_API_KEY ?? "",
+  /** Pasta de arquivos no disco do servidor (VPS). Se definida, vale no lugar do armazenamento da Manus. */
+  storageDir: process.env.STORAGE_DIR ?? "",
 };

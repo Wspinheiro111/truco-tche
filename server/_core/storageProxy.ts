@@ -1,6 +1,7 @@
 import type { Express, Request } from "express";
 import { eq } from "drizzle-orm";
 import { ENV } from "./env";
+import { localStorageEnabled, localStorageFilePath } from "../storageLocal";
 
 /**
  * P1-002 (auditoria geral de 2026-12-07): a rota pede ao armazenamento uma URL assinada com a credencial do
@@ -112,6 +113,19 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
           return;
         }
       }
+    }
+
+    if (localStorageEnabled()) {
+      const filePath = localStorageFilePath(key);
+      if (!filePath) {
+        res.status(404).send("Not found");
+        return;
+      }
+      res.set("Cache-Control", "no-store");
+      res.sendFile(filePath, { dotfiles: "deny" }, err => {
+        if (err && !res.headersSent) res.status(404).send("Not found");
+      });
+      return;
     }
 
     if (!ENV.forgeApiUrl || !ENV.forgeApiKey) {

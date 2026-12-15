@@ -35,8 +35,8 @@ function createPool(): mysql.Pool {
     keepAliveInitialDelay: 10000,
     // Reconecta automaticamente em caso de queda
     multipleStatements: false,
-    // SSL obrigatório para TiDB Cloud
-    ssl: {},
+    // SSL obrigatório para TiDB Cloud. DATABASE_SSL=off só para MySQL na mesma máquina (VPS), sem sair da rede interna.
+    ssl: process.env.DATABASE_SSL === 'off' ? undefined : {},
   });
 
   // Testa a conexão ao criar e loga o resultado
