@@ -1,4 +1,5 @@
-# Imagem do Truco Meu Galo para a VPS (Node 22 + pnpm). O build gera dist/index.js (servidor) e dist/public (site).
+# Imagem do Truco Meu Galo para a VPS (Node 22 + pnpm). O build gera dist/index.js (servidor), dist/public (site)
+# e dist/scripts (comandos de operação: criar esquema/usuário do banco e migrar arquivos da Manus).
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
@@ -6,16 +7,18 @@ COPY package.json pnpm-lock.yaml ./
 COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 COPY . .
-RUN pnpm build
+RUN pnpm build \
+ && pnpm exec esbuild scripts/vps-banco.ts scripts/migrar-arquivos-manus.ts --platform=node --packages=external --bundle --format=esm --outdir=dist/scripts --out-extension:.js=.mjs
 
 FROM node:22-bookworm-slim
 WORKDIR /app
-ENV NODE_ENV=production
 RUN corepack enable
 COPY package.json pnpm-lock.yaml ./
 COPY patches ./patches
-# drizzle-kit (devDependency) fica na imagem para criar o esquema do banco por um comando à parte (deploy/vps/README.md).
+# Instala TUDO, inclusive devDependencies, ANTES de definir NODE_ENV=production: o servidor empacotado importa
+# pacotes externos (ex.: vite, usado por server/_core/vite.ts) e `drizzle-kit` é preciso para criar o esquema.
 RUN pnpm install --frozen-lockfile && pnpm store prune
+ENV NODE_ENV=production
 COPY --from=build /app/dist ./dist
 COPY drizzle.config.ts ./
 COPY drizzle ./drizzle
@@ -23,5 +26,5 @@ COPY shared ./shared
 # Pasta dos arquivos enviados (certificados, patrocinadores), dona do usuário node para o volume herdar.
 RUN mkdir -p /dados/arquivos && chown -R node:node /dados
 USER node
-EXPOSE 3000
+EXPOSE 38501
 CMD ["node", "dist/index.js"]

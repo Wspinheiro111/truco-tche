@@ -1,7 +1,7 @@
 import type { Express, Request } from "express";
 import { eq } from "drizzle-orm";
 import { ENV } from "./env";
-import { localStorageEnabled, localStorageFilePath } from "../storageLocal";
+import { localStorageEnabled, localStorageOpen } from "../storageLocal";
 
 /**
  * P1-002 (auditoria geral de 2026-12-07): a rota pede ao armazenamento uma URL assinada com a credencial do
@@ -116,15 +116,20 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
     }
 
     if (localStorageEnabled()) {
-      const filePath = localStorageFilePath(key);
-      if (!filePath) {
+      const file = await localStorageOpen(key).catch(() => null);
+      if (!file) {
         res.status(404).send("Not found");
         return;
       }
       res.set("Cache-Control", "no-store");
-      res.sendFile(filePath, { dotfiles: "deny" }, err => {
-        if (err && !res.headersSent) res.status(404).send("Not found");
+      res.type(key.slice(key.lastIndexOf(".")));
+      res.set("Content-Length", String(file.size));
+      const stream = file.handle.createReadStream();
+      stream.on("error", () => {
+        if (!res.headersSent) res.status(404).send("Not found");
+        else res.destroy();
       });
+      stream.pipe(res);
       return;
     }
 

@@ -5,6 +5,7 @@ import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVeri
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
+import { resolveDatabaseConnection } from './dbSsl';
 
 import mysql from 'mysql2/promise';
 
@@ -19,11 +20,12 @@ function createPool(): mysql.Pool {
   const url = process.env.DATABASE_URL!;
   // Parseia a URL para extrair os parâmetros (mysql://user:pass@host:port/db)
   const parsed = new URL(url);
+  const conn = resolveDatabaseConnection(parsed);
   const pool = mysql.createPool({
     host: parsed.hostname,
     port: parsed.port ? parseInt(parsed.port) : 3306,
-    user: parsed.username,
-    password: parsed.password,
+    user: conn.user,
+    password: conn.password,
     database: parsed.pathname.replace(/^\//, ''),
     // Pool de conexões — evita sobrecarga e permite reuso
     waitForConnections: true,
@@ -35,8 +37,8 @@ function createPool(): mysql.Pool {
     keepAliveInitialDelay: 10000,
     // Reconecta automaticamente em caso de queda
     multipleStatements: false,
-    // SSL obrigatório para TiDB Cloud. DATABASE_SSL=off só para MySQL na mesma máquina (VPS), sem sair da rede interna.
-    ssl: process.env.DATABASE_SSL === 'off' ? undefined : {},
+    // SSL obrigatório para TiDB Cloud. DATABASE_SSL=off só para MySQL em loopback (VPS); ver dbSsl.ts.
+    ssl: conn.ssl,
   });
 
   // Testa a conexão ao criar e loga o resultado

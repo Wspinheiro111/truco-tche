@@ -1,6 +1,9 @@
 # Truco Meu Galo na VPS Hostinger, atrás do Traefik que já roda lá (rede do host, entrada websecure, resolvedor letsencrypt).
 # Mesmo padrão do projeto avaliacao-sistema: processos em network_mode: host ouvindo SÓ em 127.0.0.1, portas próprias:
 #   app 38501, MySQL 38502. Nada fica exposto na internet, a não ser pelo Traefik (80/443).
+# O jogo recebe BIND_HOST=127.0.0.1 e STRICT_PORT=1: escuta só em loopback e FALHA se a porta estiver ocupada.
+# O MySQL usa --bind-address=127.0.0.1. O jogo conecta com o usuário truco_app (sem permissão de alterar tabelas);
+# o administrador (root) só é usado pelos passos manuais (criar-esquema.compose.yml) e pelo backup.
 # Não toca em traefik nem nos outros projetos da VPS.
 # Variáveis do projeto (preenchidas no servidor, nunca no repositório): ver deploy/vps/README.md.
 name: truco-meu-galo
@@ -12,8 +15,6 @@ services:
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
       MYSQL_DATABASE: truco
-      MYSQL_USER: truco
-      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?defina}
     command:
       - --bind-address=127.0.0.1
       - --port=38502
@@ -39,8 +40,10 @@ services:
         condition: service_healthy
     environment:
       NODE_ENV: production
+      BIND_HOST: 127.0.0.1
+      STRICT_PORT: "1"
       PORT: "38501"
-      DATABASE_URL: mysql://truco:${MYSQL_PASSWORD}@127.0.0.1:38502/truco
+      DATABASE_URL: mysql://truco_app:${MYSQL_APP_PASSWORD:?defina}@127.0.0.1:38502/truco
       DATABASE_SSL: "off"
       STORAGE_DIR: /dados/arquivos
       JWT_SECRET: ${JWT_SECRET:?defina}
@@ -57,6 +60,10 @@ services:
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
       VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      # Pix (Mercado Pago): vazio = Pix desligado na homologação (limitação registrada no README).
+      MERCADO_PAGO_ACCESS_TOKEN: ${MERCADO_PAGO_ACCESS_TOKEN:-}
+      MERCADO_PAGO_WEBHOOK_SECRET: ${MERCADO_PAGO_WEBHOOK_SECRET:-}
+      MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS: ${MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS:-}
     volumes:
       - arquivos:/dados/arquivos
     mem_limit: 1g
@@ -67,7 +74,7 @@ services:
       - traefik.http.routers.truco-meu-galo.tls.certresolver=letsencrypt
       - traefik.http.services.truco-meu-galo.loadbalancer.server.port=38501
   backup:
-    image: mysql:8.4
+    image: ghcr.io/wspinheiro111/truco-tche-backup:${IMAGEM_TAG}
     network_mode: host
     restart: unless-stopped
     depends_on:
@@ -75,18 +82,12 @@ services:
         condition: service_healthy
     environment:
       MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: "38502"
     volumes:
       - backups:/backups
-    # Um dump por dia (comprimido), guarda 14. Copiar para fora da VPS é um passo à parte (README).
-    entrypoint: ["/bin/sh", "-c"]
-    command:
-      - |
-        while true; do
-          f=/backups/truco-$$(date -u +%Y%m%d-%H%M%S).sql.gz
-          mysqldump -h 127.0.0.1 -P 38502 -uroot --single-transaction --routines --databases truco | gzip > "$$f.tmp" && mv "$$f.tmp" "$$f"
-          find /backups -name 'truco-*.sql.gz' -mtime +14 -delete
-          sleep 86400
-        done
+      - arquivos:/dados/arquivos:ro
+    mem_limit: 256m
 volumes:
   dadosdb:
   arquivos:
