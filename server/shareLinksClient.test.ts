@@ -67,6 +67,10 @@ function makeSandbox(opts: Opts = {}) {
 }
 
 describe("links de compartilhamento usam o domínio oficial (PR #74)", () => {
+  it("o runtime inteiro continua com sintaxe válida (equivale a node --check)", () => {
+    expect(() => new vm.Script(runtime, { filename: "game-runtime.js" })).not.toThrow();
+  });
+
   it("a constante é exatamente o domínio oficial", () => {
     expect(constLine).toBe(`var SHARE_PUBLIC_URL = '${OFICIAL}';`);
   });
