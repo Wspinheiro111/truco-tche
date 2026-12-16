@@ -9,10 +9,17 @@ import { createHash } from "node:crypto";
  *    ... KEYS que o mysqldump escreve e INSERT com NULL, número e texto); qualquer outra coisa recusa o arquivo inteiro.
  *    Os valores vão para o banco como PARÂMETROS de um INSERT montado aqui, com tabela e colunas conferidas no banco.
  *  - Tudo ou nada: tabelas travadas (LOCK TABLES ... WRITE), uma transação só; qualquer recusa desfaz tudo (ROLLBACK).
+ *    O que o ROLLBACK não devolve são os contadores AUTO_INCREMENT (o InnoDB não os desfaz); as LINHAS voltam todas.
+ *  - Enquanto importa, o jogo não conecta: uma barreira (init_connect) recusa conexões novas do truco_app só enquanto
+ *    a sessão do importador segura a trava nomeada dela; se o importador cair, a trava some e a barreira fica inerte.
  *  - Antes de confirmar, cada tabela é lida de volta e comparada, valor por valor, com o arquivo.
+ *  - O importador só diz o que conseguiu CONFIRMAR: "nada foi alterado" antes de qualquer escrita, "carga desfeita"
+ *    com o ROLLBACK respondido, "importado" com o COMMIT respondido. Sem resposta do ROLLBACK ou do COMMIT, a conexão é
+ *    fechada à força (nunca UNLOCK TABLES, que confirmaria a transação) e o resultado sai como INDETERMINADO.
  *  - A saída nunca traz valor de linha (dados pessoais): só nomes de tabela/coluna/índice, contagens e códigos de erro.
  *
- * Devolve o CÓDIGO DE SAÍDA: 0 = conferido (ou importado e conferido); 1 = recusado, nada alterado; 2 = uso inválido.
+ * Devolve o CÓDIGO DE SAÍDA: 0 = conferido (ou importado e conferido); 1 = recusado, linhas do banco como antes;
+ * 2 = uso inválido; 3 = resultado indeterminado (não deu para confirmar nem o COMMIT nem o ROLLBACK).
  */
 export class ErroDeImportacao extends Error {}
 
@@ -217,7 +224,7 @@ export function lerArquivoDeDados(bytes: Uint8Array): ArquivoDeDados {
 export type Esquema = {
   /** tabela -> colunas na ordem do banco, com o tipo (DATA_TYPE) */
   tabelas: Map<string, Array<{ nome: string; tipo: string }>>;
-  /** pares filha -> mãe das chaves estrangeiras */
+  /** pares filha -> mãe das chaves estrangeiras (as duas tabelas são deste banco: chave para fora dele é recusada antes) */
   dependencias: Array<{ filha: string; mae: string }>;
 };
 
@@ -226,6 +233,8 @@ export const TABELAS_IGNORADAS = ["__drizzle_migrations"];
 
 const INTEIROS = new Set(["tinyint", "smallint", "mediumint", "int", "bigint"]);
 const TEXTOS = new Set(["varchar", "tinytext", "text", "mediumtext", "longtext", "enum"]);
+/** Os únicos tipos de coluna (DATA_TYPE) que o importador carrega e sabe ler de volta. */
+const TIPOS_SUPORTADOS = new Set([...Array.from(INTEIROS), ...Array.from(TEXTOS), "timestamp", "datetime", "date"]);
 const INTEIRO = /^(?:0|-?[1-9]\d*)$/;
 const DATA_HORA = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:\.\d{1,6})?$/;
 const DATA = /^\d{4}-\d\d-\d\d$/;
@@ -250,6 +259,15 @@ export type Plano = {
 
 /** Confere o arquivo contra o esquema do banco e monta a ordem de carga. Não toca no banco. */
 export function montarPlano(arquivo: ArquivoDeDados, esquema: Esquema): Plano {
+  // Os tipos são conferidos no ESQUEMA, coluna por coluna, haja ou não linha para a tabela: uma coluna de tipo que o
+  // importador não conhece não passa só porque o arquivo a traz vazia ou com NULL em todas as linhas.
+  for (const [tabela, colunas] of Array.from(esquema.tabelas)) {
+    for (const coluna of colunas) {
+      if (!TIPOS_SUPORTADOS.has(coluna.tipo)) {
+        throw new ErroDeImportacao(`a coluna ${coluna.nome} da tabela ${tabela} do banco é do tipo ${/^[a-z0-9 ]{1,32}$/.test(coluna.tipo) ? coluna.tipo : "(desconhecido)"}, que o importador não carrega`);
+      }
+    }
+  }
   const porNome = new Map(arquivo.secoes.map(secao => [secao.tabela, secao]));
   const ignoradas: Plano["ignoradas"] = [];
   for (const secao of arquivo.secoes) {
@@ -359,6 +377,11 @@ export type BancoDeImportacao = {
   executar(sql: string, valores: Array<string | null>): Promise<void>;
   /** Lê linhas com TODOS os campos como texto (ou null), na ordem das colunas do SELECT. */
   lerTexto(sql: string): Promise<Array<Array<string | null>>>;
+  /**
+   * Fecha a conexão À FORÇA, sem mandar mais nenhum comando. Ao perder a sessão, o MySQL desfaz a transação que
+   * estiver aberta e solta as travas de tabela e as travas nomeadas dela. Depois disso nenhum outro método é chamado.
+   */
+  encerrar(): Promise<void>;
 };
 
 export type ImportarDadosOptions = {
@@ -390,9 +413,20 @@ async function lerEsquema(db: BancoDeImportacao, database: string): Promise<Esqu
     if (!new RegExp(`^${NOME}$`).test(coluna)) throw new ErroDeImportacao(`a tabela ${String(linha.tabela)} tem coluna com nome fora de letras, números, _ e $`);
     tabelas.get(String(linha.tabela))?.push({ nome: coluna, tipo: String(linha.tipo).toLowerCase() });
   }
-  const dependencias = (await db.consultar(
-    "SELECT DISTINCT TABLE_NAME AS filha, REFERENCED_TABLE_NAME AS mae FROM information_schema.key_column_usage WHERE table_schema = ? AND REFERENCED_TABLE_NAME IS NOT NULL", [database]))
-    .map(linha => ({ filha: String(linha.filha), mae: String(linha.mae) }));
+  // Chave estrangeira que cruza a fronteira do banco é recusada, nos dois sentidos: o NOME da tabela do outro lado pode
+  // coincidir com o de uma tabela daqui, então o que vale é o banco (TABLE_SCHEMA / REFERENCED_TABLE_SCHEMA) de cada lado.
+  const dependencias: Esquema["dependencias"] = [];
+  for (const linha of await db.consultar(
+    "SELECT DISTINCT TABLE_SCHEMA AS bancoDaFilha, TABLE_NAME AS filha, REFERENCED_TABLE_SCHEMA AS bancoDaMae, REFERENCED_TABLE_NAME AS mae FROM information_schema.key_column_usage " +
+    "WHERE (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?) AND REFERENCED_TABLE_NAME IS NOT NULL", [database, database])) {
+    if (String(linha.bancoDaFilha) !== database) {
+      throw new ErroDeImportacao(`uma tabela de OUTRO banco tem chave estrangeira para a tabela ${tabelas.has(String(linha.mae)) ? String(linha.mae) : "(desconhecida)"} deste: o importador só carrega banco sem dependência externa`);
+    }
+    if (String(linha.bancoDaMae) !== database) {
+      throw new ErroDeImportacao(`a tabela ${tabelas.has(String(linha.filha)) ? String(linha.filha) : "(desconhecida)"} tem chave estrangeira para uma tabela de OUTRO banco: o importador só carrega banco sem dependência externa`);
+    }
+    dependencias.push({ filha: String(linha.filha), mae: String(linha.mae) });
+  }
   return { tabelas, dependencias };
 }
 
@@ -434,9 +468,21 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const q = (nome: string) => `\`${database}\`.\`${nome}\``;
   const nomeBloqueio = `truco_esquema_${database}`;
+  // Barreira de manutenção: enquanto ESTA sessão segurar a trava nomeada, toda conexão nova do usuário do jogo falha no
+  // init_connect (a soma estoura de propósito, erro 1690) e o MySQL a derruba antes do primeiro comando. A trava é da
+  // sessão: se o importador cair, ela some sozinha e a mesma linha de init_connect deixa de recusar quem quer que seja.
+  const nomeBarreira = `truco_importacao_${database}`;
+  const barreira = `SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = '${USUARIO_DO_JOGO}' AND IS_FREE_LOCK('${nomeBarreira}') = 0)`;
+  // Até onde a importação foi. As marcas de escrita, de COMMIT e da barreira são postas ANTES de o comando ser enviado
+  // (na dúvida, vale o lado seguro); as das travas, DEPOIS da resposta (só conta o que o banco confirmou).
   let bloqueio = false;
+  let travaDaBarreira = false;
+  let barreiraPosta = false;
   let travadas = false;
+  let escritaEnviada = false;
+  let commitEnviado = false;
   let confirmado = false;
+  let motivo = "erro inesperado";
   try {
     if (modo === "importar" && sha256 !== sha256Esperado) {
       throw new ErroDeImportacao("o SHA-256 do arquivo não é o de --sha256: este não é o arquivo que foi conferido");
@@ -477,7 +523,26 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
       return { code: 0 };
     }
 
-    const doJogo = (await db.consultar("SHOW PROCESSLIST")).filter(linha => String(linha.User) === USUARIO_DO_JOGO).length;
+    // A barreira entra ANTES da primeira verificação: daqui até o fim nenhuma conexão nova do jogo se completa, então não
+    // sobra intervalo entre "ninguém do jogo conectado" e "tabelas travadas". Um init_connect que não seja o deste
+    // importador não é substituído, e uma conta do jogo com privilégio que pula o init_connect é recusada.
+    const atual = String((await db.consultar("SELECT @@GLOBAL.init_connect AS atual"))[0]?.atual ?? "");
+    if (atual !== "" && atual !== barreira) {
+      throw new ErroDeImportacao("o MySQL já tem um init_connect que não é a barreira deste importador, e ele não é substituído: importe com o init_connect vazio");
+    }
+    const privilegiadas = Number((await db.consultar(
+      "SELECT COUNT(*) AS n FROM information_schema.user_privileges WHERE GRANTEE LIKE ? AND PRIVILEGE_TYPE IN ('SUPER', 'CONNECTION_ADMIN')",
+      [`'${USUARIO_DO_JOGO.replace(/_/g, "\\_")}'@%`]))[0]?.n);
+    if (privilegiadas !== 0) {
+      throw new ErroDeImportacao(`a conta ${USUARIO_DO_JOGO} tem privilégio administrativo de conexão (SUPER ou CONNECTION_ADMIN): a barreira de manutenção não vale para ela`);
+    }
+    const [trava] = await db.consultar("SELECT GET_LOCK(?, 0) AS ok", [nomeBarreira]);
+    if (Number(trava?.ok) !== 1) throw new ErroDeImportacao(`outra importação do banco "${database}" está em andamento (bloqueio ${nomeBarreira})`);
+    travaDaBarreira = true;
+    barreiraPosta = true;
+    await db.consultar("SET GLOBAL init_connect = ?", [barreira]);
+    const conexoesDoJogo = async () => (await db.consultar("SHOW PROCESSLIST")).filter(linha => String(linha.User) === USUARIO_DO_JOGO).length;
+    const doJogo = await conexoesDoJogo();
     if (doJogo > 0) throw new ErroDeImportacao(`o jogo está ligado (${doJogo} conexão(ões) do ${USUARIO_DO_JOGO}): pare o serviço app antes de importar`);
     try {
       await db.consultar(`LOCK TABLES ${plano.ordem.map(nome => `${q(nome)} WRITE`).join(", ")}`);
@@ -485,6 +550,11 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
       throw new ErroDeImportacao(`não deu para travar as tabelas, o banco está em uso (${descreverErroDoBanco(erro)})`);
     }
     travadas = true;
+    // Segunda verificação, já com as tabelas travadas: defesa a mais, para o caso de a barreira não ter valido.
+    const depoisDasTravas = await conexoesDoJogo();
+    if (depoisDasTravas > 0) {
+      throw new ErroDeImportacao(`o jogo conectou durante a preparação (${depoisDasTravas} conexão(ões) do ${USUARIO_DO_JOGO} com as tabelas já travadas): pare o serviço app antes de importar`);
+    }
     const antes = await contar();
     const totalAntes = Array.from(antes.values()).reduce((a, b) => a + b, 0);
     if (!substituir && totalAntes > 0) {
@@ -494,6 +564,7 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
     if (substituir && String(totalAntes) !== apagarLinhas) {
       throw new ErroDeImportacao(`--apagar-linhas ${apagarLinhas} não confere: o banco tem ${totalAntes} linha(s). Rode conferir de novo`);
     }
+    escritaEnviada = true;
     if (substituir) {
       for (const nome of [...plano.ordem].reverse()) await db.consultar(`DELETE FROM ${q(nome)}`);
     }
@@ -520,19 +591,72 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
           (resultado.colunas.length ? ` nas colunas ${resultado.colunas.join(", ")}` : ""));
       }
     }
+    commitEnviado = true;
     await db.consultar("COMMIT");
     confirmado = true;
     tabela("banco", nome => plano.tabelas.get(nome)!.linhas.length);
     out(`IMPORTADO E CONFERIDO: ${plano.totalLinhas} linha(s) em ${comLinhas} tabela(s), lidas de volta do banco e iguais às do arquivo` +
       (substituir ? `; ${totalAntes} linha(s) anteriores apagadas.` : "."));
-    return { code: 0 };
   } catch (erro) {
-    const motivo = erro instanceof ErroDeImportacao ? erro.message : `erro do banco: ${descreverErroDoBanco(erro)}`;
-    err(`RECUSADO: ${motivo}. Nada foi alterado.`);
-    return { code: 1 };
-  } finally {
-    if (travadas && !confirmado) await db.consultar("ROLLBACK").catch(() => undefined);
-    if (travadas) await db.consultar("UNLOCK TABLES").catch(() => undefined);
-    if (bloqueio) await db.consultar("SELECT RELEASE_LOCK(?)", [nomeBloqueio]).catch(() => undefined);
+    motivo = erro instanceof ErroDeImportacao ? erro.message : `erro do banco: ${descreverErroDoBanco(erro)}`;
   }
+
+  // Desfecho: só é afirmado o que o banco CONFIRMOU.
+  const fechar = () => db.encerrar().catch(() => undefined);
+  // Solta as travas e tira a barreira, nesta ordem. Só é chamada com a transação já encerrada (COMMIT ou ROLLBACK
+  // respondido) ou sem tabela travada. Se um passo falhar, fecha a conexão à força: é o que solta o que tiver sobrado.
+  const soltar = async (): Promise<string | null> => {
+    try {
+      if (travadas) await db.consultar("UNLOCK TABLES");
+      if (barreiraPosta) await db.consultar("SET GLOBAL init_connect = ''");
+      if (travaDaBarreira) await db.consultar("SELECT RELEASE_LOCK(?)", [nomeBarreira]);
+      if (bloqueio) await db.consultar("SELECT RELEASE_LOCK(?)", [nomeBloqueio]);
+      return null;
+    } catch (erro) {
+      await fechar();
+      return descreverErroDoBanco(erro);
+    }
+  };
+  const sobrou = (codigo: string) => ` A limpeza das travas falhou (${codigo}) e a conexão foi fechada à força, o que solta as travas e deixa a barreira sem efeito.`;
+  const ORIENTACAO = "Não ligue o jogo: rode conferir e repita o importar com o comando que ele mostrar, até terminar com código 0.";
+
+  if (confirmado) {
+    // COMMIT respondido: os dados estão no banco. Uma falha daqui em diante não muda isso e não vira recusa.
+    const sobra = await soltar();
+    if (sobra !== null) err(`AVISO: a importação está CONFIRMADA no banco.${sobrou(sobra)}`);
+    return { code: 0 };
+  }
+  if (commitEnviado) {
+    // O COMMIT saiu daqui e a resposta não chegou: o banco pode ter confirmado ou não. Nada mais é enviado.
+    await fechar();
+    err(`RESULTADO INDETERMINADO: o COMMIT foi enviado e a confirmação não chegou (${motivo}). O banco pode estar com as linhas do arquivo ou com as de antes. A conexão foi fechada à força. ${ORIENTACAO}`);
+    return { code: 3 };
+  }
+  if (travadas) {
+    let semResposta: string | null = null;
+    try {
+      await db.consultar("ROLLBACK");
+    } catch (erro) {
+      semResposta = descreverErroDoBanco(erro);
+    }
+    if (semResposta !== null) {
+      // Sem a resposta do ROLLBACK, NADA mais é enviado: com LOCK TABLES, um UNLOCK TABLES confirmaria (COMMIT implícito)
+      // a transação que ainda estivesse aberta. Fechar a conexão é o que faz o MySQL desfazê-la.
+      await fechar();
+      if (escritaEnviada) {
+        err(`RESULTADO INDETERMINADO: ${motivo}; e o ROLLBACK não foi confirmado (${semResposta}). A conexão foi fechada à força, sem UNLOCK TABLES: o MySQL desfaz a transação aberta quando a sessão acaba, mas o importador não conseguiu conferir. ${ORIENTACAO}`);
+        return { code: 3 };
+      }
+      err(`RECUSADO: ${motivo}. Nada foi alterado: nenhuma escrita tinha sido enviada. O ROLLBACK não respondeu (${semResposta}) e a conexão foi fechada à força, o que solta as travas e deixa a barreira sem efeito.`);
+      return { code: 1 };
+    }
+    const sobra = await soltar();
+    err(`RECUSADO: ${motivo}. ` +
+      (escritaEnviada ? "A carga foi desfeita (ROLLBACK confirmado): as linhas do banco são as de antes; os contadores AUTO_INCREMENT podem ter avançado." : "Nada foi alterado.") +
+      (sobra === null ? "" : sobrou(sobra)));
+    return { code: 1 };
+  }
+  const sobra = await soltar();
+  err(`RECUSADO: ${motivo}. Nada foi alterado.${sobra === null ? "" : sobrou(sobra)}`);
+  return { code: 1 };
 }

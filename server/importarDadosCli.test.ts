@@ -8,7 +8,8 @@ import {
 /**
  * Importador dos dados da Manus (arquivo do mysqldump). Tudo aqui é fictício e o banco é falso; a carga num MySQL de
  * verdade é conferida em scripts/vps-importar-smoke.sh. O que estes testes travam: a gramática fechada do arquivo,
- * as recusas (código e mensagem), a ordem dos comandos no banco, o desfazer em qualquer recusa e a saída sem dados.
+ * as recusas (código e mensagem), a ordem dos comandos no banco, o desfazer em qualquer recusa, a barreira de
+ * manutenção, o que o importador afirma quando COMMIT ou ROLLBACK ficam sem resposta e a saída sem dados.
  */
 const CABECALHO = [
   "-- MySQL dump 10.13  Distrib 8.0.46, for Linux (aarch64)",
@@ -201,9 +202,27 @@ describe("montarPlano: o arquivo contra as tabelas do banco", () => {
     expect(() => montarPlano(arquivo, ESQUEMA)).toThrow(`tabela users, linha 2, coluna ${coluna}: o valor do arquivo não serve para o tipo ${tipo}`);
   });
 
-  it("recusa coluna de tipo que o importador não conhece (binário, decimal...) quando há valor para ela", () => {
-    const esquema: Esquema = { tabelas: new Map([["t", [{ nome: "a", tipo: "blob" }]]]), dependencias: [] };
-    expect(() => montarPlano(ler(dump(secao("t", "INSERT INTO `t` (`a`) VALUES ('x');"))), esquema)).toThrow("tabela t, linha 1, coluna a: o valor do arquivo não serve para o tipo blob");
+  it("confere os tipos no ESQUEMA: coluna de tipo que o importador não carrega recusa com valor, só com NULL e em tabela vazia", () => {
+    const com = (tipo: string): Esquema => ({ tabelas: new Map([["t", [{ nome: "id", tipo: "int" }, { nome: "a", tipo }]]]), dependencias: [] });
+    const recusado = (tipo: string) => `a coluna a da tabela t do banco é do tipo ${tipo}, que o importador não carrega`;
+    const soNulos = dump(secao("t", "INSERT INTO `t` (`id`, `a`) VALUES (1,NULL),(2,NULL);"));
+    expect(() => montarPlano(ler(dump(secao("t", "INSERT INTO `t` (`id`, `a`) VALUES (1,'x');"))), com("blob"))).toThrow(recusado("blob"));
+    // Coluna BLOB e coluna DECIMAL só com NULL: antes passavam, porque NULL "servia" para qualquer tipo.
+    expect(() => montarPlano(ler(soNulos), com("blob"))).toThrow(recusado("blob"));
+    expect(() => montarPlano(ler(soNulos), com("decimal"))).toThrow(recusado("decimal"));
+    // Tabela sem nenhuma linha no arquivo: antes nem os tipos dela eram olhados.
+    expect(() => montarPlano(ler(dump(secao("t"))), com("json"))).toThrow(recusado("json"));
+    for (const tipo of ["blob", "tinyblob", "decimal", "json", "char", "float", "double", "bit", "binary", "varbinary", "time", "year", "set", "geometry"]) {
+      expect(() => montarPlano(ler(soNulos), com(tipo))).toThrow(recusado(tipo));
+      expect(() => montarPlano(ler(dump(secao("t"))), com(tipo))).toThrow(recusado(tipo));
+    }
+    // Um "tipo" fora do formato do MySQL não é repetido na mensagem.
+    expect(() => montarPlano(ler(dump(secao("t"))), com(SEGREDO))).toThrow(recusado("(desconhecido)"));
+    // Os tipos que o importador carrega continuam aceitando NULL e tabela vazia.
+    for (const tipo of ["tinyint", "smallint", "mediumint", "int", "bigint", "varchar", "tinytext", "text", "mediumtext", "longtext", "enum", "timestamp", "datetime", "date"]) {
+      expect(montarPlano(ler(soNulos), com(tipo)).totalLinhas).toBe(2);
+      expect(montarPlano(ler(dump(secao("t"))), com(tipo)).totalLinhas).toBe(0);
+    }
   });
 
   it("ordemDeCarga recusa ciclo, auto-referência e chave para fora do banco", () => {
@@ -244,41 +263,88 @@ describe("compararLinhas e descreverErroDoBanco", () => {
   });
 });
 
-type Falso = BancoDeImportacao & { comandos: string[]; dados: Map<string, Array<Array<string | null>>> };
+type Falso = BancoDeImportacao & {
+  comandos: string[];
+  dados: Map<string, Array<Array<string | null>>>;
+  /** Valor de @@GLOBAL.init_connect no banco falso. */
+  initConnect: () => string;
+};
 type Ajustes = {
   linhas?: Record<string, Array<Array<string | null>>>;
-  processos?: string[];
+  /** Usuários no SHOW PROCESSLIST; como função, recebe a vez (1 = antes de travar, 2 = com as tabelas já travadas). */
+  processos?: string[] | ((vez: number) => string[]);
   bloqueioOcupado?: boolean;
+  barreiraOcupada?: boolean;
   semTabelas?: boolean;
+  /** init_connect que o servidor já tem quando o importador chega. */
+  initConnect?: string;
+  /** Quantas contas truco_app têm SUPER ou CONNECTION_ADMIN. */
+  privilegiadas?: number;
+  /** Linhas a mais de information_schema.key_column_usage (chaves que cruzam a fronteira do banco). */
+  chaves?: Array<Record<string, string>>;
+  /** Colunas a mais em information_schema.columns. */
+  colunas?: Array<{ tabela: string; coluna: string; tipo: string }>;
   aoInserir?: (sql: string, valores: Array<string | null>) => void;
   aoTravar?: () => void;
   aoLer?: (tabela: string, linhas: Array<Array<string | null>>) => Array<Array<string | null>>;
+  /** Chamado ANTES de o comando valer no banco falso: lançar aqui é o comando falhar. */
+  antes?: (sql: string) => void;
+  /** Chamado DEPOIS de o comando valer: lançar aqui é o comando ter valido e a resposta ter se perdido. */
+  depois?: (sql: string) => void;
 };
-/** Banco falso com as tabelas de ESQUEMA: guarda as linhas, desfaz no ROLLBACK e anota cada comando recebido. */
+const BARREIRA = "SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = 'truco_app' AND IS_FREE_LOCK('truco_importacao_truco') = 0)";
+const FECHADA = "(conexão fechada à força)";
+/** Banco falso com as tabelas de ESQUEMA: guarda as linhas, desfaz no ROLLBACK (e quando a conexão é fechada) e anota cada comando recebido. */
 function bancoFalso(ajustes: Ajustes = {}): Falso {
   const comandos: string[] = [];
   const dados = new Map<string, Array<Array<string | null>>>();
   for (const tabela of Array.from(ESQUEMA.tabelas.keys())) dados.set(tabela, (ajustes.linhas?.[tabela] ?? []).map(linha => [...linha]));
   let confirmado = new Map(Array.from(dados, ([tabela, linhas]) => [tabela, linhas.map(linha => [...linha])]));
+  let initConnect = ajustes.initConnect ?? "";
+  let vez = 0;
+  let fechada = false;
+  const aberta = () => { if (fechada) throw new Error("comando enviado depois de a conexão ser fechada"); };
+  const desfazer = () => { for (const [tabela, linhas] of Array.from(confirmado)) dados.set(tabela, linhas.map(linha => [...linha])); };
   const tabelaDe = (sql: string) => /`truco`\.`([A-Za-z0-9_$]+)`/.exec(sql)![1];
   const colunasDe = (tabela: string) => ESQUEMA.tabelas.get(tabela)!.map(coluna => coluna.nome);
+  const valer = (sql: string, params?: unknown[]): Array<Record<string, unknown>> => {
+    if (sql.startsWith("SELECT GET_LOCK")) return [{ ok: (params?.[0] === "truco_importacao_truco" ? ajustes.barreiraOcupada : ajustes.bloqueioOcupado) ? 0 : 1 }];
+    if (sql.includes("information_schema.tables")) return ajustes.semTabelas ? [] : Array.from(ESQUEMA.tabelas.keys()).map(tabela => ({ tabela, classe: "BASE TABLE", motor: "InnoDB" }));
+    if (sql.includes("information_schema.columns")) {
+      return ajustes.semTabelas ? [] : [...Array.from(ESQUEMA.tabelas).flatMap(([tabela, colunas]) => colunas.map(coluna => ({ tabela, coluna: coluna.nome, tipo: coluna.tipo }))), ...(ajustes.colunas ?? [])];
+    }
+    if (sql.includes("information_schema.key_column_usage")) {
+      return ajustes.semTabelas ? [] : [...ESQUEMA.dependencias.map(d => ({ bancoDaFilha: "truco", filha: d.filha, bancoDaMae: "truco", mae: d.mae })), ...(ajustes.chaves ?? [])];
+    }
+    if (sql.includes("information_schema.user_privileges")) return [{ n: ajustes.privilegiadas ?? 0 }];
+    if (sql === "SELECT @@GLOBAL.init_connect AS atual") return [{ atual: initConnect }];
+    if (sql === "SET GLOBAL init_connect = ?") initConnect = String(params?.[0]);
+    if (sql === "SET GLOBAL init_connect = ''") initConnect = "";
+    if (sql === "SHOW PROCESSLIST") {
+      vez++;
+      const outros = typeof ajustes.processos === "function" ? ajustes.processos(vez) : ajustes.processos ?? [];
+      return ["root", ...outros].map(User => ({ User }));
+    }
+    if (sql.startsWith("LOCK TABLES")) ajustes.aoTravar?.();
+    if (sql.startsWith("SELECT COUNT(*)")) return [{ n: dados.get(tabelaDe(sql))!.length }];
+    if (sql.startsWith("DELETE FROM")) dados.set(tabelaDe(sql), []);
+    if (sql === "COMMIT") confirmado = new Map(Array.from(dados, ([tabela, linhas]) => [tabela, linhas.map(linha => [...linha])]));
+    if (sql === "ROLLBACK") desfazer();
+    return [];
+  };
   return {
     comandos, dados,
+    initConnect: () => initConnect,
     async consultar(sql, params) {
+      aberta();
       comandos.push(sql + (params ? ` -- ${JSON.stringify(params)}` : ""));
-      if (sql.startsWith("SELECT GET_LOCK")) return [{ ok: ajustes.bloqueioOcupado ? 0 : 1 }];
-      if (sql.includes("information_schema.tables")) return ajustes.semTabelas ? [] : Array.from(ESQUEMA.tabelas.keys()).map(tabela => ({ tabela, classe: "BASE TABLE", motor: "InnoDB" }));
-      if (sql.includes("information_schema.columns")) return ajustes.semTabelas ? [] : Array.from(ESQUEMA.tabelas).flatMap(([tabela, colunas]) => colunas.map(coluna => ({ tabela, coluna: coluna.nome, tipo: coluna.tipo })));
-      if (sql.includes("information_schema.key_column_usage")) return ajustes.semTabelas ? [] : ESQUEMA.dependencias;
-      if (sql === "SHOW PROCESSLIST") return ["root", ...(ajustes.processos ?? [])].map(User => ({ User }));
-      if (sql.startsWith("LOCK TABLES")) ajustes.aoTravar?.();
-      if (sql.startsWith("SELECT COUNT(*)")) return [{ n: dados.get(tabelaDe(sql))!.length }];
-      if (sql.startsWith("DELETE FROM")) dados.set(tabelaDe(sql), []);
-      if (sql === "COMMIT") confirmado = new Map(Array.from(dados, ([tabela, linhas]) => [tabela, linhas.map(linha => [...linha])]));
-      if (sql === "ROLLBACK") for (const [tabela, linhas] of Array.from(confirmado)) dados.set(tabela, linhas.map(linha => [...linha]));
-      return [];
+      ajustes.antes?.(sql);
+      const linhas = valer(sql, params);
+      ajustes.depois?.(sql);
+      return linhas;
     },
     async executar(sql, valores) {
+      aberta();
       comandos.push(sql);
       ajustes.aoInserir?.(sql, valores);
       const tabela = tabelaDe(sql);
@@ -286,11 +352,19 @@ function bancoFalso(ajustes: Ajustes = {}): Falso {
       dados.get(tabela)!.push(colunasDe(tabela).map(coluna => valores[doInsert.indexOf(coluna)]));
     },
     async lerTexto(sql) {
+      aberta();
       comandos.push(sql);
       const tabela = tabelaDe(sql);
       const pedidas = Array.from(sql.slice(0, sql.indexOf(" FROM ")).matchAll(/`([A-Za-z0-9_$]+)`/g), m => m[1]);
       const linhas = dados.get(tabela)!.map(linha => pedidas.map(coluna => linha[colunasDe(tabela).indexOf(coluna)]));
       return ajustes.aoLer ? ajustes.aoLer(tabela, linhas) : linhas;
+    },
+    async encerrar() {
+      // Como no MySQL: sessão perdida desfaz a transação aberta. Um segundo fechamento seria erro do importador.
+      aberta();
+      comandos.push(FECHADA);
+      fechada = true;
+      desfazer();
     },
   };
 }
@@ -305,9 +379,20 @@ async function rodar(args: string[], db: Falso = bancoFalso(), opcoes: { arquivo
   });
   return { code, saida, erros, db, tudo: [...saida, ...erros].join("\n") };
 }
+const CONFERIR = ["conferir", "--arquivo", "/importacao/dados.sql"];
 const IMPORTAR = ["importar", "--arquivo", "/importacao/dados.sql", "--sha256", SHA];
 const ANTIGAS = { users: [["7", "antigo", null, "2025-01-01 00:00:00"]], matches: [["70", "7", "cpu"]] };
 const escritas = (db: Falso) => db.comandos.filter(sql => /^(INSERT|DELETE|COMMIT|LOCK|UPDATE)/.test(sql));
+/** Fim normal, com a transação já encerrada: solta as tabelas, tira a barreira e solta as duas travas nomeadas, nesta ordem. */
+const SOLTA = ["UNLOCK TABLES", "SET GLOBAL init_connect = ''", 'SELECT RELEASE_LOCK(?) -- ["truco_importacao_truco"]', 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]'];
+const DESFEITA = "A carga foi desfeita (ROLLBACK confirmado): as linhas do banco são as de antes; os contadores AUTO_INCREMENT podem ter avançado.";
+const ORIENTACAO = "Não ligue o jogo: rode conferir e repita o importar com o comando que ele mostrar, até terminar com código 0.";
+const SOBROU = (codigo: string) => `A limpeza das travas falhou (${codigo}) e a conexão foi fechada à força, o que solta as travas e deixa a barreira sem efeito.`;
+const perdida = () => Object.assign(new Error(SEGREDO), { code: "PROTOCOL_CONNECTION_LOST", sqlMessage: SEGREDO });
+const duplicada = () => Object.assign(new Error(`Duplicate entry '${SEGREDO}'`), { code: "ER_DUP_ENTRY", errno: 1062, sqlMessage: `Duplicate entry '${SEGREDO}' for key 'users.users_openId_unique'`, sql: SEGREDO });
+/** Faz a terceira linha de users ser recusada pelo banco (a carga já apagou e inseriu linhas quando isso acontece). */
+const terceiraLinhaRecusada = () => { let n = 0; return (sql: string) => { if (sql.includes("`users`") && ++n === 3) throw duplicada(); }; };
+const LINHA_3 = "a linha 3 da tabela users não entrou no banco: ER_DUP_ENTRY (1062), índice users.users_openId_unique";
 
 describe("runImportarDadosCli: uso", () => {
   it.each([
@@ -347,7 +432,7 @@ describe("runImportarDadosCli: uso", () => {
 
 describe("runImportarDadosCli: conferir", () => {
   it("só lê: mostra o SHA-256, as contagens e o comando de importar; nenhum comando de escrita vai ao banco", async () => {
-    const r = await rodar(["conferir", "--arquivo", "/importacao/dados.sql"]);
+    const r = await rodar(CONFERIR);
     expect(r.code).toBe(0);
     expect(r.erros).toEqual([]);
     expect(r.saida[0]).toBe(`[importar-dados] arquivo: ${bytes(VALIDO).length} bytes, sha256 ${SHA}, dump concluído em 2026-12-16 19:45:21`);
@@ -357,26 +442,62 @@ describe("runImportarDadosCli: conferir", () => {
     expect(r.saida.at(-1)).toBe(`[importar-dados] Para importar: importar --arquivo <caminho> --sha256 ${SHA}`);
     expect(r.db.comandos.every(sql => sql.startsWith("SELECT "))).toBe(true);
     expect(r.db.comandos.some(sql => sql.includes("GET_LOCK"))).toBe(false);
+    // O conferir não põe barreira nem olha o init_connect: quem só lê não mexe em nada do servidor.
+    expect(r.db.comandos.join("\n")).not.toContain("init_connect");
     expect(r.tudo).not.toContain(SEGREDO);
   });
 
   it("com linhas no banco, mostra o total e o comando com --substituir --apagar-linhas <total>", async () => {
-    const r = await rodar(["conferir", "--arquivo", "/importacao/dados.sql"], bancoFalso({ linhas: ANTIGAS }));
+    const r = await rodar(CONFERIR, bancoFalso({ linhas: ANTIGAS }));
     expect(r.code).toBe(0);
     expect(r.saida.at(-1)).toBe(`[importar-dados] Para trocar as 2 linha(s) do banco pelas do arquivo: importar --arquivo <caminho> --sha256 ${SHA} --substituir --apagar-linhas 2`);
   });
 
   it("recusa (1) arquivo fora da gramática, tabela desconhecida e banco sem tabelas, sem escrever nada", async () => {
-    const ruim = await rodar(["conferir", "--arquivo", "/importacao/dados.sql"], bancoFalso(), { arquivo: VALIDO.replace("UNLOCK TABLES;", "DROP TABLE `users`;") });
+    const ruim = await rodar(CONFERIR, bancoFalso(), { arquivo: VALIDO.replace("UNLOCK TABLES;", "DROP TABLE `users`;") });
     expect(ruim.code).toBe(1);
     expect(ruim.erros).toEqual([expect.stringMatching(/^\[importar-dados\] RECUSADO: linha \d+ do arquivo: instrução não reconhecida\. Nada foi alterado\.$/)]);
     expect(ruim.db.comandos).toEqual([]);
-    const vazio = await rodar(["conferir", "--arquivo", "/importacao/dados.sql"], bancoFalso({ semTabelas: true }));
+    const vazio = await rodar(CONFERIR, bancoFalso({ semTabelas: true }));
     expect(vazio.code).toBe(1);
     expect(vazio.erros).toEqual(['[importar-dados] RECUSADO: o banco "truco" não tem tabelas: crie o esquema antes (serviço esquema). Nada foi alterado.']);
-    const outra = await rodar(["conferir", "--arquivo", "/importacao/dados.sql"], bancoFalso(), { arquivo: dump(secao("matches"), secao("sponsors"), secao("users"), secao("extra")) });
+    const outra = await rodar(CONFERIR, bancoFalso(), { arquivo: dump(secao("matches"), secao("sponsors"), secao("users"), secao("extra")) });
     expect(outra.code).toBe(1);
     expect(outra.erros).toEqual(["[importar-dados] RECUSADO: a tabela extra do arquivo não existe no banco. Nada foi alterado."]);
+  });
+});
+
+describe("runImportarDadosCli: o esquema do banco (tipos e chaves estrangeiras)", () => {
+  it("recusa, no conferir e no importar, tabela VAZIA no arquivo com coluna de tipo que o importador não carrega", async () => {
+    // sponsors não tem linha nenhuma no arquivo; a coluna blob dela é recusada pelo esquema, não pelos valores.
+    for (const args of [CONFERIR, IMPORTAR]) {
+      const r = await rodar(args, bancoFalso({ colunas: [{ tabela: "sponsors", coluna: "logo", tipo: "blob" }] }));
+      expect(r.code).toBe(1);
+      expect(r.erros).toEqual(["[importar-dados] RECUSADO: a coluna logo da tabela sponsors do banco é do tipo blob, que o importador não carrega. Nada foi alterado."]);
+      expect(r.db.comandos.some(sql => /^(LOCK|SET GLOBAL|INSERT|DELETE)/.test(sql))).toBe(false);
+    }
+  });
+
+  it.each([
+    ["para uma tabela de OUTRO banco com o mesmo nome de uma daqui", { bancoDaFilha: "truco", filha: "matches", bancoDaMae: SEGREDO, mae: "users" },
+      "a tabela matches tem chave estrangeira para uma tabela de OUTRO banco: o importador só carrega banco sem dependência externa"],
+    ["que vem de uma tabela de OUTRO banco", { bancoDaFilha: SEGREDO, filha: "matches", bancoDaMae: "truco", mae: "users" },
+      "uma tabela de OUTRO banco tem chave estrangeira para a tabela users deste: o importador só carrega banco sem dependência externa"],
+    ["que vem de outro banco com nome de tabela que não é daqui", { bancoDaFilha: SEGREDO, filha: SEGREDO, bancoDaMae: "truco", mae: SEGREDO },
+      "uma tabela de OUTRO banco tem chave estrangeira para a tabela (desconhecida) deste: o importador só carrega banco sem dependência externa"],
+  ])("recusa chave estrangeira %s, no conferir e no importar, sem tocar em nada", async (_nome, chave, motivo) => {
+    for (const args of [CONFERIR, IMPORTAR]) {
+      const r = await rodar(args, bancoFalso({ chaves: [chave] }));
+      expect(r.code).toBe(1);
+      expect(r.erros).toEqual([`[importar-dados] RECUSADO: ${motivo}. Nada foi alterado.`]);
+      expect(r.db.comandos.some(sql => /^(LOCK|SET GLOBAL|INSERT|DELETE)/.test(sql))).toBe(false);
+      // O banco é conferido dos DOIS lados da chave; o nome do outro banco não vai para a saída.
+      const consulta = r.db.comandos.find(sql => sql.includes("information_schema.key_column_usage"))!;
+      expect(consulta).toContain("REFERENCED_TABLE_SCHEMA AS bancoDaMae");
+      expect(consulta).toContain("WHERE (TABLE_SCHEMA = ? OR REFERENCED_TABLE_SCHEMA = ?) AND REFERENCED_TABLE_NAME IS NOT NULL");
+      expect(consulta.endsWith('-- ["truco","truco"]')).toBe(true);
+      expect(r.tudo).not.toContain(SEGREDO);
+    }
   });
 });
 
@@ -389,18 +510,29 @@ describe("runImportarDadosCli: importar", () => {
     const pos = (inicio: string) => c.findIndex(sql => sql.startsWith(inicio));
     expect(c[0]).toBe('SELECT GET_LOCK(?, 0) AS ok -- ["truco_esquema_truco"]');
     expect(c[1]).toBe("SET SESSION time_zone = '+00:00', sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 1, unique_checks = 1, lock_wait_timeout = 30, autocommit = 0");
-    expect(c[pos("LOCK TABLES")]).toBe("LOCK TABLES `truco`.`sponsors` WRITE, `truco`.`users` WRITE, `truco`.`matches` WRITE");
-    expect(pos("SHOW PROCESSLIST")).toBeLessThan(pos("LOCK TABLES"));
+    // A barreira entra ANTES da primeira verificação; a segunda verificação é feita com as tabelas já travadas.
+    const barreira = pos("SELECT @@GLOBAL.init_connect");
+    expect(c.slice(barreira, barreira + 7)).toEqual([
+      "SELECT @@GLOBAL.init_connect AS atual",
+      `SELECT COUNT(*) AS n FROM information_schema.user_privileges WHERE GRANTEE LIKE ? AND PRIVILEGE_TYPE IN ('SUPER', 'CONNECTION_ADMIN') -- ${JSON.stringify(["'truco\\_app'@%"])}`,
+      'SELECT GET_LOCK(?, 0) AS ok -- ["truco_importacao_truco"]',
+      `SET GLOBAL init_connect = ? -- ${JSON.stringify([BARREIRA])}`,
+      "SHOW PROCESSLIST",
+      "LOCK TABLES `truco`.`sponsors` WRITE, `truco`.`users` WRITE, `truco`.`matches` WRITE",
+      "SHOW PROCESSLIST",
+    ]);
+    expect(c.filter(sql => sql === "SHOW PROCESSLIST")).toHaveLength(2);
     const inserts = c.filter(sql => sql.startsWith("INSERT"));
     expect(inserts).toEqual([
       ...Array(3).fill("INSERT INTO `truco`.`users` (`id`, `openId`, `name`, `createdAt`) VALUES (?, ?, ?, ?)"),
       ...Array(2).fill("INSERT INTO `truco`.`matches` (`id`, `userId`, `mode`) VALUES (?, ?, ?)"),
     ]);
-    expect(pos("LOCK TABLES")).toBeLessThan(pos("INSERT"));
+    expect(c.lastIndexOf("SHOW PROCESSLIST")).toBeLessThan(pos("INSERT"));
     expect(c.lastIndexOf(inserts[4])).toBeLessThan(pos("SELECT `id`, `openId`, `name`, `createdAt` FROM `truco`.`users`"));
     expect(pos("SELECT `id`, `userId`, `mode` FROM `truco`.`matches`")).toBeLessThan(pos("COMMIT"));
-    expect(c.slice(pos("COMMIT"))).toEqual(["COMMIT", "UNLOCK TABLES", 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]']);
-    expect(c.some(sql => sql === "ROLLBACK" || sql.startsWith("DELETE"))).toBe(false);
+    expect(c.slice(pos("COMMIT"))).toEqual(["COMMIT", ...SOLTA]);
+    expect(c.some(sql => sql === "ROLLBACK" || sql.startsWith("DELETE") || sql === FECHADA)).toBe(false);
+    expect(r.db.initConnect()).toBe("");
     expect(r.db.dados.get("users")).toEqual([["1", "a1", "Ana", "2026-01-02 03:04:05"], ["2", "b2", null, "2026-01-02 03:04:06"], ["3", SEGREDO, "Zé 'O Galo'", "2026-01-02 03:04:07"]]);
     expect(r.db.dados.get("matches")).toEqual([["10", "1", "cpu"], ["11", "3", "online"]]);
     expect(r.saida.at(-1)).toBe("[importar-dados] IMPORTADO E CONFERIDO: 5 linha(s) em 2 tabela(s), lidas de volta do banco e iguais às do arquivo.");
@@ -429,19 +561,22 @@ describe("runImportarDadosCli: importar", () => {
     expect(r.db.comandos).toEqual(['SELECT GET_LOCK(?, 0) AS ok -- ["truco_esquema_truco"]']);
   });
 
-  it("recusa com o jogo ligado (conexão do truco_app), sem travar tabela, e solta o bloqueio", async () => {
+  it("recusa com o jogo ligado (conexão do truco_app), sem travar tabela, e tira a barreira e solta os bloqueios", async () => {
     const r = await rodar(IMPORTAR, bancoFalso({ processos: ["truco_app", "truco_app"] }));
     expect(r.code).toBe(1);
     expect(r.erros).toEqual(["[importar-dados] RECUSADO: o jogo está ligado (2 conexão(ões) do truco_app): pare o serviço app antes de importar. Nada foi alterado."]);
     expect(escritas(r.db)).toEqual([]);
-    expect(r.db.comandos.at(-1)).toBe('SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]');
+    expect(r.db.comandos.slice(-4)).toEqual(["SHOW PROCESSLIST", ...SOLTA.slice(1)]);
+    expect(r.db.initConnect()).toBe("");
   });
 
   it("recusa quando não consegue travar as tabelas (banco em uso), sem repetir a mensagem do MySQL", async () => {
     const r = await rodar(IMPORTAR, bancoFalso({ aoTravar: () => { throw Object.assign(new Error(SEGREDO), { code: "ER_LOCK_WAIT_TIMEOUT", errno: 1205, sqlMessage: SEGREDO }); } }));
     expect(r.code).toBe(1);
     expect(r.erros).toEqual(["[importar-dados] RECUSADO: não deu para travar as tabelas, o banco está em uso (ER_LOCK_WAIT_TIMEOUT (1205)). Nada foi alterado."]);
-    expect(r.db.comandos.some(sql => sql.startsWith("INSERT") || sql === "UNLOCK TABLES")).toBe(false);
+    expect(r.db.comandos.some(sql => sql.startsWith("INSERT") || sql === "UNLOCK TABLES" || sql === "ROLLBACK")).toBe(false);
+    expect(r.db.comandos.slice(-3)).toEqual(SOLTA.slice(1));
+    expect(r.db.initConnect()).toBe("");
   });
 
   it("recusa banco que já tem linhas sem --substituir: nada é apagado nem inserido", async () => {
@@ -449,7 +584,7 @@ describe("runImportarDadosCli: importar", () => {
     expect(r.code).toBe(1);
     expect(r.erros).toEqual(["[importar-dados] RECUSADO: o banco já tem 2 linha(s). Para trocá-las pelas do arquivo: --substituir --apagar-linhas 2. Nada foi alterado."]);
     expect(escritas(r.db)).toEqual(["LOCK TABLES `truco`.`sponsors` WRITE, `truco`.`users` WRITE, `truco`.`matches` WRITE"]);
-    expect(r.db.comandos.slice(-3)).toEqual(["ROLLBACK", "UNLOCK TABLES", 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]']);
+    expect(r.db.comandos.slice(-5)).toEqual(["ROLLBACK", ...SOLTA]);
     expect(r.db.dados.get("users")).toEqual(ANTIGAS.users);
   });
 
@@ -475,21 +610,19 @@ describe("runImportarDadosCli: importar", () => {
     expect(r.saida.at(-1)).toBe("[importar-dados] IMPORTADO E CONFERIDO: 5 linha(s) em 2 tabela(s), lidas de volta do banco e iguais às do arquivo; 2 linha(s) anteriores apagadas.");
   });
 
-  it("linha recusada pelo banco desfaz tudo (inclusive o que --substituir apagou) e a saída não traz o valor", async () => {
-    let n = 0;
-    const db = bancoFalso({
-      linhas: ANTIGAS,
-      aoInserir: sql => {
-        if (sql.includes("`users`") && ++n === 3) throw Object.assign(new Error(`Duplicate entry '${SEGREDO}'`), { code: "ER_DUP_ENTRY", errno: 1062, sqlMessage: `Duplicate entry '${SEGREDO}' for key 'users.users_openId_unique'`, sql: SEGREDO });
-      },
-    });
+  it("linha recusada pelo banco desfaz a carga (inclusive o que --substituir apagou), avisa dos contadores e a saída não traz o valor", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, aoInserir: terceiraLinhaRecusada() });
     const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
     expect(r.code).toBe(1);
-    expect(r.erros).toEqual(["[importar-dados] RECUSADO: a linha 3 da tabela users não entrou no banco: ER_DUP_ENTRY (1062), índice users.users_openId_unique. Nada foi alterado."]);
-    expect(db.comandos.slice(-3)).toEqual(["ROLLBACK", "UNLOCK TABLES", 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]']);
+    // Depois de uma escrita o importador não diz mais "nada foi alterado": diz o que o ROLLBACK devolve (as linhas) e
+    // o que ele não devolve (os contadores AUTO_INCREMENT).
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: ${LINHA_3}. ${DESFEITA}`]);
+    expect(r.tudo).not.toContain("Nada foi alterado");
+    expect(db.comandos.slice(-5)).toEqual(["ROLLBACK", ...SOLTA]);
     expect(db.comandos).not.toContain("COMMIT");
     expect(db.dados.get("users")).toEqual(ANTIGAS.users);
     expect(db.dados.get("matches")).toEqual(ANTIGAS.matches);
+    expect(db.initConnect()).toBe("");
     expect(r.tudo).not.toContain(SEGREDO);
   });
 
@@ -506,9 +639,9 @@ describe("runImportarDadosCli: importar", () => {
     const db = bancoFalso({ aoLer });
     const r = await rodar(IMPORTAR, db);
     expect(r.code).toBe(1);
-    expect(r.erros).toEqual([`[importar-dados] RECUSADO: ${motivo}. Nada foi alterado.`]);
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: ${motivo}. ${DESFEITA}`]);
     expect(db.comandos).not.toContain("COMMIT");
-    expect(db.comandos.slice(-3)).toEqual(["ROLLBACK", "UNLOCK TABLES", 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]']);
+    expect(db.comandos.slice(-5)).toEqual(["ROLLBACK", ...SOLTA]);
     expect(Array.from(db.dados.values()).every(linhas => linhas.length === 0)).toBe(true);
     expect(r.tudo).not.toContain("Galo");
   });
@@ -526,16 +659,159 @@ describe("runImportarDadosCli: importar", () => {
     db.executar = async (sql, valores) => { cargaFeita = true; return executar(sql, valores); };
     const r = await rodar(IMPORTAR, db);
     expect(r.code).toBe(1);
-    expect(r.erros).toEqual(["[importar-dados] RECUSADO: conferência da tabela sponsors: 0 linha(s) no arquivo, 1 lida(s) do banco, 1 diferente(s). Nada foi alterado."]);
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: conferência da tabela sponsors: 0 linha(s) no arquivo, 1 lida(s) do banco, 1 diferente(s). ${DESFEITA}`]);
     expect(db.comandos).not.toContain("COMMIT");
   });
 
-  it("erro inesperado do banco sai com 1, desfaz e não repete a mensagem", async () => {
-    const db = bancoFalso({ aoLer: () => { throw Object.assign(new Error(SEGREDO), { code: "PROTOCOL_CONNECTION_LOST", sqlMessage: SEGREDO }); } });
+  it("erro inesperado do banco no meio da carga, com o ROLLBACK respondido: sai com 1, carga desfeita, sem repetir a mensagem", async () => {
+    const db = bancoFalso({ aoLer: () => { throw perdida(); } });
     const r = await rodar(IMPORTAR, db);
     expect(r.code).toBe(1);
-    expect(r.erros).toEqual(["[importar-dados] RECUSADO: erro do banco: PROTOCOL_CONNECTION_LOST. Nada foi alterado."]);
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: erro do banco: PROTOCOL_CONNECTION_LOST. ${DESFEITA}`]);
     expect(db.comandos).not.toContain("COMMIT");
-    expect(db.comandos).toContain("ROLLBACK");
+    expect(db.comandos.slice(-5)).toEqual(["ROLLBACK", ...SOLTA]);
+    expect(r.tudo).not.toContain(SEGREDO);
+  });
+});
+
+describe("runImportarDadosCli: barreira de manutenção (o jogo não conecta durante a importação)", () => {
+  it("o jogo aparecendo só na SEGUNDA verificação (tabelas já travadas) recusa sem escrever nada e tira a barreira", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ processos: vez => (vez === 2 ? ["truco_app"] : []) }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: o jogo conectou durante a preparação (1 conexão(ões) do truco_app com as tabelas já travadas): pare o serviço app antes de importar. Nada foi alterado."]);
+    expect(r.db.comandos.some(sql => /^(INSERT|DELETE|COMMIT|SELECT COUNT\(\*\) AS n FROM `truco`)/.test(sql))).toBe(false);
+    expect(r.db.comandos.slice(-6)).toEqual(["SHOW PROCESSLIST", "ROLLBACK", ...SOLTA]);
+    expect(r.db.initConnect()).toBe("");
+  });
+
+  it("não substitui um init_connect que o servidor já tenha e não seja a barreira: recusa sem tocar nele", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ initConnect: "SET @de_outra_ferramenta = 1" }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: o MySQL já tem um init_connect que não é a barreira deste importador, e ele não é substituído: importe com o init_connect vazio. Nada foi alterado."]);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("truco_importacao_truco"))).toBe(false);
+    expect(r.db.initConnect()).toBe("SET @de_outra_ferramenta = 1");
+    expect(r.db.comandos.at(-1)).toBe('SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]');
+    // O texto do init_connect alheio não vai para a saída.
+    expect(r.tudo).not.toContain("de_outra_ferramenta");
+  });
+
+  it("a barreira que sobrou de um importador derrubado é reconhecida, reposta e tirada no fim", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ initConnect: BARREIRA }));
+    expect(r.code).toBe(0);
+    expect(r.db.comandos).toContain(`SET GLOBAL init_connect = ? -- ${JSON.stringify([BARREIRA])}`);
+    expect(r.db.initConnect()).toBe("");
+  });
+
+  it("recusa quando a conta do jogo tem privilégio que pula o init_connect (a barreira não valeria)", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ privilegiadas: 1 }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: a conta truco_app tem privilégio administrativo de conexão (SUPER ou CONNECTION_ADMIN): a barreira de manutenção não vale para ela. Nada foi alterado."]);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("truco_importacao_truco"))).toBe(false);
+  });
+
+  it("recusa com a trava da barreira presa por outra sessão, sem mexer no init_connect", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ barreiraOcupada: true }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(['[importar-dados] RECUSADO: outra importação do banco "truco" está em andamento (bloqueio truco_importacao_truco). Nada foi alterado.']);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("RELEASE_LOCK(?) -- [\"truco_importacao_truco\"]"))).toBe(false);
+    expect(r.db.comandos.at(-1)).toBe('SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]');
+  });
+
+  it("falha ao tirar a barreira numa recusa sem tabela travada: fecha a conexão à força (é o que deixa a barreira sem efeito)", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ processos: ["truco_app"], antes: sql => { if (sql === "SET GLOBAL init_connect = ''") throw perdida(); } }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: o jogo está ligado (1 conexão(ões) do truco_app): pare o serviço app antes de importar. Nada foi alterado. ${SOBROU("PROTOCOL_CONNECTION_LOST")}`]);
+    expect(r.db.comandos.slice(-2)).toEqual(["SET GLOBAL init_connect = ''", FECHADA]);
+    expect(r.tudo).not.toContain(SEGREDO);
+  });
+});
+
+describe("runImportarDadosCli: só afirma o que o banco confirmou (COMMIT, ROLLBACK e o que vem depois)", () => {
+  it("ROLLBACK sem resposta depois de escrita: NÃO manda UNLOCK TABLES, fecha a conexão à força e sai com 3 (indeterminado)", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, aoInserir: terceiraLinhaRecusada(), antes: sql => { if (sql === "ROLLBACK") throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
+    expect(r.code).toBe(3);
+    expect(r.erros).toEqual([`[importar-dados] RESULTADO INDETERMINADO: ${LINHA_3}; e o ROLLBACK não foi confirmado (PROTOCOL_CONNECTION_LOST). ` +
+      `A conexão foi fechada à força, sem UNLOCK TABLES: o MySQL desfaz a transação aberta quando a sessão acaba, mas o importador não conseguiu conferir. ${ORIENTACAO}`]);
+    // Depois do ROLLBACK sem resposta, NENHUM comando: nem UNLOCK TABLES (confirmaria a transação), nem barreira, nem travas.
+    expect(db.comandos.slice(-2)).toEqual(["ROLLBACK", FECHADA]);
+    expect(db.comandos.some(sql => sql === "UNLOCK TABLES" || sql === "SET GLOBAL init_connect = ''" || sql.includes("RELEASE_LOCK") || sql === "COMMIT")).toBe(false);
+    expect(r.tudo).not.toContain("Nada foi alterado");
+    expect(r.tudo).not.toContain("RECUSADO");
+    expect(r.tudo).not.toContain(SEGREDO);
+  });
+
+  it("ROLLBACK sem resposta ANTES de qualquer escrita: também sem UNLOCK TABLES e com a conexão fechada à força; sai com 1 porque nada tinha sido escrito", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, antes: sql => { if (sql === "ROLLBACK") throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "1"], db);
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: --apagar-linhas 1 não confere: o banco tem 2 linha(s). Rode conferir de novo. Nada foi alterado: nenhuma escrita tinha sido enviada. " +
+      "O ROLLBACK não respondeu (PROTOCOL_CONNECTION_LOST) e a conexão foi fechada à força, o que solta as travas e deixa a barreira sem efeito."]);
+    expect(db.comandos.slice(-2)).toEqual(["ROLLBACK", FECHADA]);
+    expect(db.comandos.some(sql => sql === "UNLOCK TABLES" || sql.startsWith("DELETE") || sql.startsWith("INSERT"))).toBe(false);
+    expect(db.dados.get("users")).toEqual(ANTIGAS.users);
+  });
+
+  it("COMMIT executado e resposta PERDIDA: sai com 3, sem ROLLBACK nem UNLOCK TABLES, e não diz que nada foi alterado", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, depois: sql => { if (sql === "COMMIT") throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
+    expect(r.code).toBe(3);
+    expect(r.erros).toEqual(["[importar-dados] RESULTADO INDETERMINADO: o COMMIT foi enviado e a confirmação não chegou (erro do banco: PROTOCOL_CONNECTION_LOST). " +
+      `O banco pode estar com as linhas do arquivo ou com as de antes. A conexão foi fechada à força. ${ORIENTACAO}`]);
+    expect(db.comandos.slice(-2)).toEqual(["COMMIT", FECHADA]);
+    expect(db.comandos.some(sql => sql === "ROLLBACK" || sql === "UNLOCK TABLES" || sql.includes("RELEASE_LOCK"))).toBe(false);
+    // Neste caso o banco FICOU com as linhas do arquivo: dizer "recusado, nada foi alterado" seria falso.
+    expect(db.dados.get("users")!.map(linha => linha[0])).toEqual(["1", "2", "3"]);
+    expect(r.tudo).not.toContain("Nada foi alterado");
+    expect(r.tudo).not.toContain("RECUSADO");
+    expect(r.tudo).not.toContain("IMPORTADO E CONFERIDO");
+    expect(r.tudo).not.toContain(SEGREDO);
+  });
+
+  it("COMMIT que falha sem ter valido: o importador não tem como saber, então também é indeterminado (3) e nada mais é enviado", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, antes: sql => { if (sql === "COMMIT") throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
+    expect(r.code).toBe(3);
+    expect(r.erros[0]).toContain("RESULTADO INDETERMINADO: o COMMIT foi enviado e a confirmação não chegou");
+    expect(db.comandos.slice(-2)).toEqual(["COMMIT", FECHADA]);
+    // Aqui o banco ficou com as linhas de antes (a sessão perdida desfaz a transação): os dois desfechos têm o mesmo aviso.
+    expect(db.dados.get("users")).toEqual(ANTIGAS.users);
+  });
+
+  it.each([
+    ["UNLOCK TABLES"],
+    ["SET GLOBAL init_connect = ''"],
+    ["SELECT RELEASE_LOCK(?)"],
+  ])("falha DEPOIS do COMMIT confirmado (%s) não vira recusa: código 0, aviso e conexão fechada à força", async alvo => {
+    const db = bancoFalso({ linhas: ANTIGAS, antes: sql => { if (sql === alvo) throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
+    expect(r.code).toBe(0);
+    expect(r.saida.at(-1)).toBe("[importar-dados] IMPORTADO E CONFERIDO: 5 linha(s) em 2 tabela(s), lidas de volta do banco e iguais às do arquivo; 2 linha(s) anteriores apagadas.");
+    expect(r.erros).toEqual([`[importar-dados] AVISO: a importação está CONFIRMADA no banco. ${SOBROU("PROTOCOL_CONNECTION_LOST")}`]);
+    expect(db.comandos.at(-1)).toBe(FECHADA);
+    expect(db.comandos.at(-2)!.startsWith(alvo)).toBe(true);
+    expect(db.comandos).not.toContain("ROLLBACK");
+    expect(db.dados.get("users")!.map(linha => linha[0])).toEqual(["1", "2", "3"]);
+    expect(r.tudo).not.toContain("RECUSADO");
+    expect(r.tudo).not.toContain("INDETERMINADO");
+    expect(r.tudo).not.toContain(SEGREDO);
+  });
+
+  it("falha ao soltar as travas DEPOIS de um ROLLBACK confirmado: continua recusa (1) com a carga desfeita, e a conexão é fechada à força", async () => {
+    const db = bancoFalso({ linhas: ANTIGAS, aoInserir: terceiraLinhaRecusada(), antes: sql => { if (sql === "UNLOCK TABLES") throw perdida(); } });
+    const r = await rodar([...IMPORTAR, "--substituir", "--apagar-linhas", "2"], db);
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual([`[importar-dados] RECUSADO: ${LINHA_3}. ${DESFEITA} ${SOBROU("PROTOCOL_CONNECTION_LOST")}`]);
+    expect(db.comandos.slice(-3)).toEqual(["ROLLBACK", "UNLOCK TABLES", FECHADA]);
+    expect(db.dados.get("users")).toEqual(ANTIGAS.users);
+  });
+
+  it("a conexão nunca é fechada à força quando tudo responde (sucesso e recusas comuns)", async () => {
+    for (const db of [bancoFalso(), bancoFalso({ linhas: ANTIGAS }), bancoFalso({ processos: ["truco_app"] }), bancoFalso({ aoInserir: terceiraLinhaRecusada() })]) {
+      const r = await rodar(IMPORTAR, db);
+      expect([0, 1]).toContain(r.code);
+      expect(db.comandos).not.toContain(FECHADA);
+      expect(db.initConnect()).toBe("");
+    }
   });
 });
