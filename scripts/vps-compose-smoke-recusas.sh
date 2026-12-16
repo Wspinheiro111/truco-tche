@@ -220,13 +220,12 @@ else
 fi
 ALVO="$ESTE" espera_recusa "estas recusas com DOCKER_HOST=tcp://127.0.0.1:2375" "o Docker precisa ser o desta máquina" "" "${AUT[@]}" DOCKER_HOST=tcp://127.0.0.1:2375
 
-# 8. Consulta ao Docker ou ao ss falhando (docker e ss falsos no PATH; o docker falso falha só no subcomando pedido e
-# passa o resto ao docker de verdade). Os filhos herdam a trava para chegar até a consulta.
-mkdir -p "$SAIDA/falso"
+# 8. Consulta ao Docker ou ao ss falhando (um falso de cada vez no PATH: o docker falso falha só no subcomando pedido e
+# passa o resto ao docker de verdade; o ss falso sempre falha). Os filhos herdam a trava para chegar até a consulta.
+mkdir -p "$SAIDA/falso" "$SAIDA/so-ss"
 printf '%s\n' '#!/bin/sh' 'case "$1 ${2:-}" in "$DOCKER_FALHAR"*) echo "docker falso: falha simulada em: $*" >&2; exit 1 ;; esac' 'exec "$DOCKER_REAL" "$@"' > "$SAIDA/falso/docker"
-printf '%s\n' '#!/bin/sh' 'echo "ss falso: falha simulada" >&2' 'exit 1' > "$SAIDA/falso/ss"
-chmod +x "$SAIDA/falso/docker" "$SAIDA/falso/ss"
-mkdir -p "$SAIDA/so-ss"; cp "$SAIDA/falso/ss" "$SAIDA/so-ss/ss"
+printf '%s\n' '#!/bin/sh' 'echo "ss falso: falha simulada" >&2' 'exit 1' > "$SAIDA/so-ss/ss"
+chmod +x "$SAIDA/falso/docker" "$SAIDA/so-ss/ss"
 FALSO=(PATH="$SAIDA/falso:$PATH" DOCKER_REAL="$(command -v docker)")
 SS_FALSO=(PATH="$SAIDA/so-ss:$PATH")
 espera_recusa "smoke com 'docker ps' falhando" "não listou os containers" "" "${AUT[@]}" "${FALSO[@]}" DOCKER_FALHAR=ps
