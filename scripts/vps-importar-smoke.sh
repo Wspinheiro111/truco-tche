@@ -400,6 +400,11 @@ done
 confere "com o importador entre a verificação e as travas, $tentativas tentativas de conexão do jogo: $entraram entraram" test "$tentativas/$entraram" = "5/0"
 confere "o MySQL registrou as 5 recusas do truco_app pelo init_connect" test "$(($(recusas_no_servidor) - R0))" = 5
 confere "nenhuma conexão do jogo ficou aberta" esperar "SELECT COUNT(*) FROM information_schema.processlist WHERE USER='truco_app'" 0
+# Outra conta sem privilégios (que não é a do jogo) não é afetada pela barreira enquanto ela vale.
+um "CREATE USER 'outra_conta'@'%' IDENTIFIED BY 'senha-ficticia-da-outra-conta'" >/dev/null
+confere "com a barreira ativa, outra conta (que não é a do jogo) conecta normalmente" \
+  test "$(docker exec -e MYSQL_PWD='senha-ficticia-da-outra-conta' "$DB" mysql -h 127.0.0.1 -P "$DBP" -uoutra_conta -N -e 'SELECT 1' 2>/dev/null)" = 1
+um "DROP USER 'outra_conta'@'%'" >/dev/null
 matar_sessoes
 fim_do_importador "${RUN}-espera"
 if [ "$c" = 0 ] && grep -qF "IMPORTADO E CONFERIDO: $((LINHAS + 30000)) linha(s)" "$LOGS/saida.txt" && [ "$(retrato truco)" = "$GRANDE" ] && sem_travas && jogo_conecta; then
