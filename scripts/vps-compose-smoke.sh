@@ -1,30 +1,84 @@
 #!/usr/bin/env bash
 # Teste do deploy/vps PELOS ARQUIVOS COMPOSE (os mesmos que a VPS usa), com as imagens construídas no CI.
-# Uso: scripts/vps-compose-smoke.sh <imagem-jogo> <imagem-backup>
+# Uso: VPS_COMPOSE_SMOKE_DESCARTAVEL=sim scripts/vps-compose-smoke.sh <imagem-jogo> <imagem-backup>
 #
-# Usa os nomes reais (projeto truco-meu-galo, portas 38501/38502). Só roda em máquina descartável: recusa (código 2)
-# se já existir qualquer volume truco-meu-galo_* nesta máquina, e só apaga o que ele mesmo criou.
-# Confere: arquivos válidos; passos manuais recusados antes dos segredos existirem; senhas geradas no servidor (0400,
-# dono 1000, 64 hex, diferentes entre si) e nunca trocadas numa nova rodada; db saudável só entrando com a senha do
-# arquivo; esquema recusado sem a variável, criado com ela e recusado de novo com tabelas; jogo pronto
-# (/api/health/ready 200) sem senha nenhuma nas variáveis do container e sem o volume da senha do root; db e backup sem
-# senha nas variáveis; backup publicado com a senha lida do volume; recriar tudo mantém senhas e banco.
-# Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
+# DESTRUTIVO: cria e APAGA o projeto truco-meu-galo com os nomes e as portas reais (38501/38502). NUNCA rodar na VPS.
+# Seguro por construção (P2-075-02). Antes de criar qualquer coisa, recusa com código 2 se: faltar
+# VPS_COMPOSE_SMOKE_DESCARTAVEL=sim; COMPOSE_PROJECT_NAME ou COMPOSE_FILE estiverem definidas (os nomes são sempre
+# -p truco-meu-galo e -p truco-meu-galo-banco); outro teste destes estiver rodando (trava com flock); existir container
+# ou volume dos dois projetos (por nome ou por rótulo do compose); as portas 38501 ou 38502 estiverem em uso. Só depois
+# disso instala a limpeza, que apaga apenas o que esta execução criou: os containers e volumes dos dois projetos (que não
+# existiam), o volume da senha errada e a tag de imagem única desta execução. Saída em pasta temporária exclusiva.
+# Confere: arquivos válidos; passos manuais recusados antes dos segredos existirem; dois geradores simultâneos (um espera
+# a trava, 3 gerados, nada sobrescrito); segredo válido que aparece durante a geração é mantido; trava ocupada = recusa
+# sem tocar em nada; senhas 0400, dono 1000, 64 hex, diferentes entre si e mantidas; db saudável, healthcheck do compose
+# falhando com senha errada (controle negativo); esquema e usuario; com o banco criado, cada segredo ausente, vazio,
+# curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
+# 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
+# conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; recriar tudo
+# mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
 set -uo pipefail
 
-if [ $# -ne 2 ]; then echo "uso: $0 <imagem-jogo> <imagem-backup>" >&2; exit 2; fi
-JOGO="$1"; BKP="$2"; TAG="ci-compose"
-cd "$(dirname "$0")/../deploy/vps" || exit 2
+PROJ=truco-meu-galo
+PROJ_BANCO=truco-meu-galo-banco
+TRAVA=/tmp/truco-vps-compose-smoke.lock
+VOLUMES="dadosdb arquivos backups segredos-root segredos-app"
+REPO_JOGO=ghcr.io/wspinheiro111/truco-tche
+REPO_BKP=ghcr.io/wspinheiro111/truco-tche-backup
 
-if [ -n "$(docker volume ls -q --filter name=truco-meu-galo_)" ]; then
-  echo "já existe volume truco-meu-galo_* nesta máquina; este teste só roda em máquina descartável" >&2
-  exit 2
+recusa() { echo "vps-compose-smoke: RECUSADO: $*" >&2; exit 2; }
+if [ $# -ne 2 ]; then echo "uso: VPS_COMPOSE_SMOKE_DESCARTAVEL=sim $0 <imagem-jogo> <imagem-backup>" >&2; exit 2; fi
+JOGO="$1"; BKP="$2"
+
+# ---- Recusas antes de criar qualquer coisa (código 2) ----
+[ "${VPS_COMPOSE_SMOKE_DESCARTAVEL:-}" = "sim" ] || recusa "este teste cria e APAGA o projeto $PROJ com os nomes e as portas reais; só em máquina descartável, com VPS_COMPOSE_SMOKE_DESCARTAVEL=sim (nunca na VPS)"
+[ -z "${COMPOSE_PROJECT_NAME+x}" ] || recusa "COMPOSE_PROJECT_NAME definida; o teste usa só os nomes fixos $PROJ e $PROJ_BANCO"
+[ -z "${COMPOSE_FILE+x}" ] || recusa "COMPOSE_FILE definida; o teste usa só os arquivos de deploy/vps"
+for cmd in docker flock jq curl ss mktemp; do command -v "$cmd" >/dev/null 2>&1 || recusa "falta o comando $cmd"; done
+cd "$(dirname "$0")/../deploy/vps" || recusa "não achou deploy/vps"
+exec 9>>"$TRAVA" || recusa "não abriu a trava $TRAVA"
+flock -n 9 || recusa "outro vps-compose-smoke está rodando nesta máquina (trava $TRAVA)"
+docker info >/dev/null 2>&1 || recusa "docker indisponível"
+SUDO=""; [ "$(id -u)" = "0" ] || SUDO="sudo -n"
+# Porta em uso em qualquer endereço; erro do ss conta como ocupada.
+porta_ocupada() { local s; s="$(ss -Hltn "sport = :$1")" || return 0; [ -n "$s" ]; }
+cont="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJ")" || recusa "não listou os containers"
+cont_b="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJ_BANCO")" || recusa "não listou os containers"
+[ -z "$cont$cont_b" ] || recusa "já existem containers dos projetos $PROJ/$PROJ_BANCO nesta máquina"
+vols="$(docker volume ls -q)" || recusa "não listou os volumes"
+vols_rot="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJ")" || recusa "não listou os volumes"
+vols_rot_b="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJ_BANCO")" || recusa "não listou os volumes"
+if grep -Eq "^($PROJ|$PROJ_BANCO)_" <<<"$vols" || [ -n "$vols_rot$vols_rot_b" ]; then
+  recusa "já existem volumes dos projetos $PROJ/$PROJ_BANCO nesta máquina"
 fi
+for p in 38501 38502; do porta_ocupada "$p" && recusa "a porta $p já está em uso nesta máquina"; done
+TAG="smoke-$(date +%s)-$$-$RANDOM"
+VOL_ERRADA="truco-smoke-senha-errada-$TAG"
+for i in "$REPO_JOGO:$TAG" "$REPO_BKP:$TAG"; do docker image inspect "$i" >/dev/null 2>&1 && recusa "a imagem $i já existe"; done
+docker volume inspect "$VOL_ERRADA" >/dev/null 2>&1 && recusa "o volume $VOL_ERRADA já existe"
+SAIDA="$(mktemp -d)" || recusa "mktemp falhou"
 
-docker tag "$JOGO" "ghcr.io/wspinheiro111/truco-tche:$TAG" || exit 2
-docker tag "$BKP" "ghcr.io/wspinheiro111/truco-tche-backup:$TAG" || exit 2
+# ---- Daqui em diante, tudo o que existir dos dois projetos foi criado por esta execução ----
+AUX_PIDS=""
+limpar() {
+  local p v
+  for p in $AUX_PIDS; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+  docker compose -p "$PROJ_BANCO" -f criar-esquema.compose.yml down --remove-orphans >/dev/null 2>&1
+  docker compose -p "$PROJ" -f compose.yml down -v --remove-orphans >/dev/null 2>&1
+  for p in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ") $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ_BANCO"); do
+    docker rm -f "$p" >/dev/null 2>&1
+  done
+  for v in $VOLUMES; do docker volume rm "${PROJ}_$v" >/dev/null 2>&1; done
+  docker volume rm "$VOL_ERRADA" >/dev/null 2>&1
+  docker image rm "$REPO_JOGO:$TAG" "$REPO_BKP:$TAG" >/dev/null 2>&1
+  rm -rf -- "$SAIDA"
+}
+trap limpar EXIT
+
+docker tag "$JOGO" "$REPO_JOGO:$TAG" || exit 2
+docker tag "$BKP" "$REPO_BKP:$TAG" || exit 2
 export IMAGEM_TAG="$TAG" TRUCO_HOST="teste.exemplo"
-unset INICIALIZAR_BANCO_VAZIO
+unset INICIALIZAR_BANCO_VAZIO SEGREDOS_PAUSA_TESTE MIGRACAO_BANCO_DESTINO
 
 pontos=0; falhas=0
 ok() { pontos=$((pontos + 1)); echo "ok $pontos - $1"; }
@@ -39,21 +93,27 @@ essencial() {
   exit 1
 }
 
-limpar() {
-  docker compose -f criar-esquema.compose.yml down --remove-orphans >/dev/null 2>&1
-  docker compose -f compose.yml down -v --remove-orphans >/dev/null 2>&1
-  # Sobra só se o compose falhou: nenhum volume truco-meu-galo_* existia antes deste teste (conferido acima).
-  local v
-  for v in $(docker volume ls -q --filter name=truco-meu-galo_); do docker volume rm "$v" >/dev/null 2>&1; done
-}
-trap limpar EXIT
-
-dc() { docker compose -f compose.yml "$@"; }
-de() { docker compose -f criar-esquema.compose.yml "$@"; }
-# Lê um volume num container descartável (só leitura); nada do conteúdo vai para o log.
+dc() { docker compose -p "$PROJ" -f compose.yml "$@"; }
+de() { docker compose -p "$PROJ_BANCO" -f criar-esquema.compose.yml "$@"; }
+vol_existe() { docker volume inspect "$1" >/dev/null 2>&1; }
+# Lê os volumes de segredos (/r e /a) num container descartável, só leitura; nada do conteúdo vai para o log.
+# Confere antes que os volumes existem (docker run -v criaria um volume vazio).
 ler_volumes() {
-  docker run --rm -v truco-meu-galo_segredos-root:/r:ro -v truco-meu-galo_segredos-app:/a:ro --entrypoint sh mysql:8.4 -c "$1"
+  vol_existe "${PROJ}_segredos-root" && vol_existe "${PROJ}_segredos-app" || { echo "volume de segredos ausente" >&2; return 1; }
+  docker run --rm -v "${PROJ}_segredos-root:/r:ro" -v "${PROJ}_segredos-app:/a:ro" --entrypoint sh mysql:8.4 -c "$1"
 }
+# Como ler_volumes, com escrita (só para preparar os casos de teste). Opções extras do docker run antes do comando.
+mexer_volumes() {
+  vol_existe "${PROJ}_segredos-root" && vol_existe "${PROJ}_segredos-app" || { echo "volume de segredos ausente" >&2; return 1; }
+  local cmd="${*: -1}"; local extras=("${@:1:$#-1}")
+  docker run --rm "${extras[@]}" -v "${PROJ}_segredos-root:/r" -v "${PROJ}_segredos-app:/a" --entrypoint sh mysql:8.4 -c "$cmd"
+}
+hashes() { ler_volumes 'sha256sum /r/mysql_root /a/mysql_app /a/jwt' | awk '{print $1}'; }
+# Tudo o que há nos dois volumes: tipo, tamanho, modo, dono e SHA-256 (ou o alvo do link). Só hashes e metadados.
+RETRATO='for d in /r /a; do for x in $(ls -A "$d"); do p="$d/$x"; if [ -L "$p" ]; then echo "$p link $(readlink "$p")"; elif [ -f "$p" ]; then echo "$p $(stat -c "%s %a %u" "$p") $(sha256sum < "$p")"; else echo "$p $(stat -c "%F %a %u" "$p")"; fi; done; done'
+retrato() { ler_volumes "$RETRATO"; }
+# Só os 3 segredos, sem trava nem temporário sobrando.
+sem_sobras() { [ "$(ler_volumes 'ls -A /r; echo /; ls -A /a' | tr '\n' ' ')" = "mysql_root / jwt mysql_app " ]; }
 esperar_db() {
   local id; id="$(dc ps -q db)"
   for _ in $(seq 1 90); do
@@ -62,80 +122,202 @@ esperar_db() {
   done
   return 1
 }
+http_ready() { curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:38501/api/health/ready; }
 esperar_pronto() {
-  for _ in $(seq 1 60); do
-    [ "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:38501/api/health/ready)" = "200" ] && return 0
-    sleep 2
-  done
+  for _ in $(seq 1 60); do [ "$(http_ready)" = "200" ] && return 0; sleep 2; done
   return 1
 }
-codigo() { "$@" >/tmp/vps-compose-saida.txt 2>&1; echo $?; }
+esperar_texto() { for _ in $(seq 1 120); do grep -qF -- "$2" "$1" 2>/dev/null && return 0; sleep 0.5; done; return 1; }
+codigo() { "$@" >"$SAIDA/saida.txt" 2>&1; echo $?; }
+mostra() { sed 's/^/    | /' "${1:-$SAIDA/saida.txt}"; }
+conta() { local n; n="$(grep -c -- "$1" "$2")"; echo "${n:-0}"; }
 
 # 1. Arquivos válidos.
 essencial "compose.yml válido" dc config -q
 essencial "criar-esquema.compose.yml válido" de config -q
 
-# 2. Passo manual antes de existir segredo: recusado pelo compose (volume externo inexistente), nada criado.
-c="$(codigo de run --rm usuario)"
-if [ "$c" != "0" ] && grep -q "external volume" /tmp/vps-compose-saida.txt; then ok "usuario recusado sem os volumes de segredos (código $c)"; else falha "usuario sem volumes de segredos (código $c)"; cat /tmp/vps-compose-saida.txt; fi
+# 2. Passos manuais antes de existir segredo: recusados pelo compose (volume externo inexistente), nada criado.
+for s in usuario migrar-arquivos; do
+  c="$(codigo de run --rm -T "$s")"
+  if [ "$c" != "0" ] && grep -q "external volume" "$SAIDA/saida.txt"; then ok "$s recusado sem os volumes de segredos (código $c)"; else falha "$s sem volumes de segredos (código $c)"; mostra; fi
+done
 
-# 3. Segredos e MySQL.
+# 3. Dois geradores ao mesmo tempo em volumes vazios (P2-075-03): um espera a trava; 3 gerados, nada sobrescrito.
+essencial "cria volumes e containers de segredos e db (sem iniciar)" dc create segredos db
+dc run --rm -T -e SEGREDOS_PAUSA_TESTE=8 segredos >"$SAIDA/g1.txt" 2>&1 & g1=$!
+dc run --rm -T -e SEGREDOS_PAUSA_TESTE=8 segredos >"$SAIDA/g2.txt" 2>&1 & g2=$!
+AUX_PIDS="$g1 $g2"
+wait "$g1"; c1=$?; wait "$g2"; c2=$?; AUX_PIDS=""
+cat "$SAIDA/g1.txt" "$SAIDA/g2.txt" >"$SAIDA/g12.txt"
+confere "dois geradores simultâneos saem com 0" test "$c1 $c2" = "0 0"
+confere "um gerador esperou a trava do outro" test "$(conta 'aguardando a trava' "$SAIDA/g12.txt")" = "1"
+r="$(conta ' gerado$' "$SAIDA/g12.txt") $(conta 'já existe, mantido$' "$SAIDA/g12.txt") $(conta 'apareceu' "$SAIDA/g12.txt")"
+if [ "$r" = "3 3 0" ]; then ok "geradores simultâneos: 3 gerados por um, 3 mantidos pelo outro, nenhum sobrescrito"; else falha "geradores simultâneos (gerado/mantido/apareceu = $r)"; mostra "$SAIDA/g12.txt"; fi
+formato="$(ler_volumes 'for f in /r/mysql_root /a/mysql_app /a/jwt; do printf "%s %s " "$(stat -c "%a %u" "$f")" "$(wc -c < "$f")"; done')"
+confere "3 segredos com modo 0400, dono 1000 e 64 bytes" test "$formato" = "400 1000 64 400 1000 64 400 1000 64 "
+hex="$(ler_volumes 'for f in /r/mysql_root /a/mysql_app /a/jwt; do tr -d "0-9a-f" < "$f" | wc -c; done' | tr -d ' \n')"
+confere "segredos só com 0-9a-f" test "$hex" = "000"
+hashes1="$(hashes)"
+confere "3 segredos diferentes entre si" test "$(sort -u <<<"$hashes1" | wc -l)" = "3"
+confere "sem trava nem temporário sobrando" sem_sobras
+
+# 4. Segredo válido que aparece durante a geração (escrito por fora da trava) nunca é sobrescrito.
+mexer_volumes 'mv /a/jwt /a/jwt.guardado'
+dc run --rm -T -e SEGREDOS_PAUSA_TESTE=8 segredos >"$SAIDA/g3.txt" 2>&1 & g3=$!
+AUX_PIDS="$g3"
+if esperar_texto "$SAIDA/g3.txt" "pausa de teste"; then mexer_volumes 'ln /a/jwt.guardado /a/jwt && rm /a/jwt.guardado'; fi
+wait "$g3"; c3=$?; AUX_PIDS=""
+r="$c3 $(conta '/segredos-app/jwt apareceu durante a geração, mantido' "$SAIDA/g3.txt") $(conta ' gerado$' "$SAIDA/g3.txt")"
+if [ "$r" = "0 1 0" ]; then ok "jwt que apareceu durante a geração foi mantido (nada sobrescrito)"; else falha "publicação sem sobrescrever (código/apareceu/gerado = $r)"; mostra "$SAIDA/g3.txt"; fi
+confere "segredos iguais aos de antes depois da corrida" test "$(hashes)" = "$hashes1"
+confere "sem trava nem temporário sobrando depois da corrida" sem_sobras
+
+# 5. Trava ocupada (outro gerador, ou uma trava esquecida): espera 60 s e recusa sem tocar em nada nem na trava.
+mexer_volumes 'mkdir /r/.trava-segredos'
+antes="$(retrato)"; t0=$SECONDS
+c="$(codigo dc run --rm -T segredos)"; dt=$((SECONDS - t0))
+if [ "$c" = "1" ] && grep -q "trava /segredos-root/.trava-segredos ocupada há mais de 60 s" "$SAIDA/saida.txt" && [ "$dt" -ge 60 ] && [ "$(retrato)" = "$antes" ]; then
+  ok "trava ocupada: recusa (1) depois de ${dt}s, sem mudar nada nem apagar a trava alheia"
+else
+  falha "trava ocupada (código $c, ${dt}s)"; mostra
+fi
+mexer_volumes 'rmdir /r/.trava-segredos'
+
+# 6. Segredos e MySQL.
 essencial "sobe segredos e db" dc up -d segredos db
 essencial "db saudável (o healthcheck entra com a senha do arquivo)" esperar_db
 c="$(docker inspect -f '{{.State.ExitCode}}' "$(dc ps -a -q segredos)")"
 essencial "segredos saiu com código 0" test "$c" = "0"
 env_db="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$(dc ps -q db)")"
 confere "variáveis do db sem a senha (só o caminho do arquivo)" bash -c '! grep -Eq "^MYSQL_ROOT_PASSWORD=" <<<"$1" && grep -qx "MYSQL_ROOT_PASSWORD_FILE=/segredos-root/mysql_root" <<<"$1"' _ "$env_db"
-formato="$(ler_volumes 'for f in /r/mysql_root /a/mysql_app /a/jwt; do printf "%s %s " "$(stat -c "%a %u" "$f")" "$(wc -c < "$f")"; done')"
-confere "3 segredos com modo 0400, dono 1000 e 64 bytes" test "$formato" = "400 1000 64 400 1000 64 400 1000 64 "
-hex="$(ler_volumes 'for f in /r/mysql_root /a/mysql_app /a/jwt; do tr -d "0-9a-f" < "$f" | wc -c; done' | tr -d ' \n')"
-confere "segredos só com 0-9a-f" test "$hex" = "000"
-hashes1="$(ler_volumes 'sha256sum /r/mysql_root /a/mysql_app /a/jwt' | awk '{print $1}')"
-confere "3 segredos diferentes entre si" test "$(sort -u <<<"$hashes1" | wc -l)" = "3"
+confere "segredos roda de novo com o banco criado" dc run --rm -T segredos
+confere "segredos mantidos na nova rodada" test "$(hashes)" = "$hashes1"
 
-# 4. Nova rodada do gerador não troca nada.
-confere "segredos roda de novo" dc run --rm segredos
-hashes2="$(ler_volumes 'sha256sum /r/mysql_root /a/mysql_app /a/jwt' | awk '{print $1}')"
-confere "segredos mantidos na nova rodada" test "$hashes1" = "$hashes2"
+# 7. Controle negativo do healthcheck: o comando do compose (lido do config) falha com senha errada e passa com a certa.
+cfg="$(dc config --format json)"
+hc_tipo="$(jq -r '.services.db.healthcheck.test[0]' <<<"$cfg")"
+hc="$(jq -r '.services.db.healthcheck.test[1]' <<<"$cfg" | sed 's/\$\$/$/g')"
+docker volume create "$VOL_ERRADA" >/dev/null
+docker run --rm -v "$VOL_ERRADA:/r" --entrypoint sh mysql:8.4 -c 'umask 077; head -c 32 /dev/urandom | od -An -v -tx1 | tr -d " \n" > /r/mysql_root'
+hc_rodar() { docker run --rm --network host -v "$1:/segredos-root:ro" --entrypoint sh mysql:8.4 -c "$hc" >/dev/null 2>&1; }
+confere "healthcheck do compose é CMD-SHELL" test "$hc_tipo" = "CMD-SHELL"
+if hc_rodar "$VOL_ERRADA"; then falha "healthcheck do compose passou com senha ERRADA"; else ok "healthcheck do compose falha com senha errada (controle negativo)"; fi
+confere "healthcheck do compose passa com a senha do volume" hc_rodar "${PROJ}_segredos-root"
 
-# 5. Esquema pelo compose: recusado sem a variável (2), criado com ela (0), recusado com tabelas (1).
-c="$(codigo de run --rm esquema)"
-if [ "$c" = "2" ] && grep -q "INICIALIZAR_BANCO_VAZIO=sim" /tmp/vps-compose-saida.txt; then ok "esquema sem INICIALIZAR_BANCO_VAZIO recusado (2)"; else falha "esquema sem a variável (código $c)"; cat /tmp/vps-compose-saida.txt; fi
-c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm esquema)"
-if [ "$c" = "0" ]; then ok "esquema criado em banco vazio (0)"; else falha "esquema em banco vazio (código $c)"; cat /tmp/vps-compose-saida.txt; fi
-c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm esquema)"
-if [ "$c" = "1" ] && grep -q "já tem .* tabela(s). Recusado" /tmp/vps-compose-saida.txt; then ok "esquema recusado com tabelas (1)"; else falha "esquema de novo (código $c)"; cat /tmp/vps-compose-saida.txt; fi
-c="$(codigo de run --rm usuario)"
+# 8. Esquema pelo compose: recusado sem a variável (2), criado com ela (0), recusado com tabelas (1).
+c="$(codigo de run --rm -T esquema)"
+if [ "$c" = "2" ] && grep -q "INICIALIZAR_BANCO_VAZIO=sim" "$SAIDA/saida.txt"; then ok "esquema sem INICIALIZAR_BANCO_VAZIO recusado (2)"; else falha "esquema sem a variável (código $c)"; mostra; fi
+c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm -T esquema)"
+if [ "$c" = "0" ]; then ok "esquema criado em banco vazio (0)"; else falha "esquema em banco vazio (código $c)"; mostra; fi
+c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm -T esquema)"
+if [ "$c" = "1" ] && grep -q "já tem .* tabela(s). Recusado" "$SAIDA/saida.txt"; then ok "esquema recusado com tabelas (1)"; else falha "esquema de novo (código $c)"; mostra; fi
+c="$(codigo de run --rm -T usuario)"
 confere "usuario com os segredos (0)" test "$c" = "0"
 
-# 6. Jogo e backup.
+# 9. Banco criado (P2-075-01): cada segredo ausente, vazio, curto, fora de 0-9a-f, com byte NUL ou link é recusado
+# (código 1) sem mudar nenhum arquivo dos volumes, as tabelas, o MySQL (mesmo início) nem a saúde do db.
+tabelas() { dc exec -T db sh -c 'MYSQL_PWD="$(cat /segredos-root/mysql_root)" mysql -h 127.0.0.1 -P 38502 -uroot -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE()" truco' 2>/dev/null | tr -d '\r'; }
+inicio_db() { docker inspect -f '{{.State.StartedAt}} {{.State.Health.Status}}' "$(dc ps -q db)"; }
+tab0="$(tabelas)"; db0="$(inicio_db)"
+essencial "banco com tabelas antes dos casos de recusa ($tab0)" test "${tab0:-0}" -gt 0
+recusa_com_banco() {  # $1 = r/mysql_root | a/mysql_app | a/jwt ; $2 = nome do caso ; $3 = como estragar ; $4 = trecho esperado (@ = arquivo)
+  local f="$1" caso="$2" estraga="$3" esperado="$4" c antes depois real
+  case "$f" in r/*) real="/segredos-root/${f#r/}" ;; *) real="/segredos-app/${f#a/}" ;; esac
+  if ! mexer_volumes -e "ALVO=/$f" -e "GUARDADO=/$f.guardado" 'mv "$ALVO" "$GUARDADO" && '"$estraga"; then falha "preparar $caso em $f"; return; fi
+  antes="$(retrato)"
+  c="$(codigo dc run --rm -T segredos)"
+  depois="$(retrato)"
+  mexer_volumes -e "ALVO=/$f" -e "GUARDADO=/$f.guardado" 'rm -f "$ALVO" && mv "$GUARDADO" "$ALVO"'
+  if [ "$c" = "1" ] && grep -qF "RECUSADO: ${esperado/@/$real}" "$SAIDA/saida.txt" && [ "$antes" = "$depois" ] \
+     && [ "$(hashes)" = "$hashes1" ] && [ "$(tabelas)" = "$tab0" ] && [ "$(inicio_db)" = "$db0" ]; then
+    ok "banco criado + $f $caso: recusado (1), nada mudou"
+  else
+    falha "banco criado + $f $caso (código $c)"; mostra
+  fi
+}
+for f in r/mysql_root a/mysql_app a/jwt; do
+  recusa_com_banco "$f" "ausente" 'true' "o banco já existe (volume dadosdb não vazio) e falta: @"
+  recusa_com_banco "$f" "vazio" ': > "$ALVO"' "@ existe mas é inválido"
+  recusa_com_banco "$f" "com 63 caracteres" 'head -c 63 "$GUARDADO" > "$ALVO"' "@ existe mas é inválido"
+  recusa_com_banco "$f" "fora de 0-9a-f" 'printf "%064d" 0 | tr 0 g > "$ALVO"' "@ existe mas é inválido"
+  recusa_com_banco "$f" "com byte NUL" 'head -c 63 "$GUARDADO" > "$ALVO" && printf "\000" >> "$ALVO"' "@ existe mas é inválido"
+  recusa_com_banco "$f" "link para o arquivo válido" 'ln -s "${GUARDADO##*/}" "$ALVO"' "@ existe mas é inválido"
+done
+confere "segredos intactos depois dos casos de recusa" test "$(hashes)" = "$hashes1"
+confere "sem trava nem temporário sobrando depois dos casos de recusa" sem_sobras
+
+# 10. Jogo: o 200 vem do processo do jogo iniciado por este teste.
+if porta_ocupada 38501; then falha "porta 38501 ocupada antes de subir o jogo"; else ok "porta 38501 livre antes de subir o jogo"; fi
 essencial "sobe o projeto inteiro" dc up -d
 essencial "jogo pronto (/api/health/ready 200)" esperar_pronto
 app="$(dc ps -q app)"
+# Endereço e PID de quem escuta em 38501 (ss -p precisa de root para ver processos de outro usuário).
+ouvinte() { local s; s="$($SUDO ss -Hltnp "sport = :38501")" || return 1; echo "$s" | awk '{print $4}' | sort -u | tr '\n' ' '; grep -o 'pid=[0-9]*' <<<"$s" | sort -u | tr '\n' ' '; }
+confere "quem escuta em 38501 é o processo do container do jogo, só em 127.0.0.1" test "$(ouvinte)" = "127.0.0.1:38501 pid=$(docker inspect -f '{{.State.Pid}}' "$app") "
+confere "para o jogo" dc stop app
+confere "jogo parado: porta 38501 fechada e /api/health/ready sem resposta" bash -c '[ -z "$(ss -Hltn "sport = :38501")" ] && [ "$(curl -s -o /dev/null -w "%{http_code}" http://127.0.0.1:38501/api/health/ready)" = "000" ]'
+confere "inicia o jogo de novo" dc start app
+confere "jogo pronto de novo" esperar_pronto
+confere "o novo ouvinte é o novo processo do jogo" test "$(ouvinte)" = "127.0.0.1:38501 pid=$(docker inspect -f '{{.State.Pid}}' "$app") "
 env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
 confere "variáveis do jogo sem senha nem segredo" bash -c '! grep -Eq "^(JWT_SECRET|DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" <<<"$1"' _ "$env_app"
 montagens_app="$(docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$app")"
 confere "jogo não monta o volume da senha do root" bash -c 'grep -qx truco-meu-galo_segredos-app <<<"$1" && ! grep -q segredos-root <<<"$1"' _ "$montagens_app"
 confere "jogo não enxerga a senha do root" dc exec -T app sh -c 'test ! -e /segredos-root && test ! -e /segredos/mysql_root'
 confere "jogo roda como usuário 1000" test "$(dc exec -T app id -u | tr -d '\r')" = "1000"
+
+# 11. Backup: sem senha nas variáveis; conjunto publicado válido pelo critério único (backup/conjunto.sh).
 bkp="$(dc ps -q backup)"
 env_bkp="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$bkp")"
 confere "variáveis do backup sem senha" bash -c '! grep -Eq "^(MYSQL_PWD|MYSQL_ROOT_PASSWORD)=" <<<"$1"' _ "$env_bkp"
 publicado=""
 for _ in $(seq 1 60); do
-  publicado="$(docker run --rm -v truco-meu-galo_backups:/b:ro --entrypoint sh mysql:8.4 -c 'ls -d /b/conjunto-* 2>/dev/null | head -1')"
+  publicado="$(docker run --rm -v "${PROJ}_backups:/b:ro" --entrypoint sh mysql:8.4 -c 'ls -d /b/conjunto-* 2>/dev/null | head -1')"
   [ -n "$publicado" ] && break
   sleep 2
 done
 confere "backup publicou um conjunto com a senha lida do volume" test -n "$publicado"
+validar_conjunto() {  # $1 = comando que altera uma cópia do conjunto antes de validar (vazio = valida o publicado)
+  docker run --rm -v "${PROJ}_backups:/b:ro" --entrypoint sh "$REPO_BKP:$TAG" -c '
+    . /usr/local/bin/conjunto.sh || exit 3
+    alvo="/b/${1##*/}"
+    if [ -n "$2" ]; then cp -a "$alvo" /tmp/conjunto-copia || exit 3; alvo=/tmp/conjunto-copia; sh -c "$2" _ "$alvo" || exit 3; fi
+    conjunto_publicado_valido "$alvo" || { echo "$CONJUNTO_MOTIVO" >&2; exit 1; }' _ "$publicado" "$1"
+}
+confere "conjunto publicado é válido por conjunto_publicado_valido" validar_conjunto ""
+c=0; validar_conjunto 'printf x >> "$1/COMPLETO"' 2>/dev/null || c=$?
+confere "controle: a mesma validação recusa uma cópia com o manifesto alterado" test "$c" = "1"
 
-# 7. Recriar tudo (como uma atualização de imagem): senhas e banco mantidos, jogo pronto de novo.
+# 12. Migração de arquivos pelo compose (P3-075-02): senha do truco_app lida do volume, nunca exposta.
+nome_mig="truco-smoke-migrar-$TAG"
+c="$(codigo de run -T --name "$nome_mig" migrar-arquivos --origem http://127.0.0.1:9 --simular)"
+cp "$SAIDA/saida.txt" "$SAIDA/mig-saida.txt"
+if [ "$c" = "0" ] && grep -q "SIMULAÇÃO: nada foi baixado" "$SAIDA/mig-saida.txt" && grep -q '"simulados": [1-9]' "$SAIDA/mig-saida.txt"; then
+  ok "migrar-arquivos --simular pelo compose (0), com o banco lido pela senha do volume"
+else
+  falha "migrar-arquivos --simular (código $c)"; mostra "$SAIDA/mig-saida.txt"
+fi
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$nome_mig" >"$SAIDA/mig-env.txt" 2>&1
+docker inspect -f '{{.Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$nome_mig" >"$SAIDA/mig-args.txt" 2>&1
+docker logs "$nome_mig" >"$SAIDA/mig-logs.txt" 2>&1
+docker rm -f "$nome_mig" >/dev/null 2>&1
+confere "variáveis do container da migração sem DATABASE_URL nem senha" bash -c '! grep -Eq "^(DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" "$1"' _ "$SAIDA/mig-env.txt"
+# Procura a senha nos arquivos sem imprimi-la; o mesmo container prova antes que a busca a encontraria (controle).
+sem_senha_app() {
+  docker run --rm -v "${PROJ}_segredos-app:/a:ro" -v "$SAIDA:/t:ro" --entrypoint sh mysql:8.4 -c '
+    s="$(cat /a/mysql_app)"; [ "${#s}" -eq 64 ] || exit 3
+    printf "x%sy\n" "$s" > /tmp/controle; [ "$(grep -cF -- "$s" /tmp/controle)" = 1 ] || exit 3
+    for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
+}
+confere "senha do truco_app fora da saída, das variáveis, dos argumentos e dos logs da migração" sem_senha_app mig-saida.txt mig-env.txt mig-args.txt mig-logs.txt
+
+# 13. Recriar tudo (como uma atualização de imagem): senhas e banco mantidos, jogo pronto de novo.
 confere "recria o projeto" dc up -d --force-recreate
 confere "jogo pronto depois de recriar" esperar_pronto
-hashes3="$(ler_volumes 'sha256sum /r/mysql_root /a/mysql_app /a/jwt' | awk '{print $1}')"
-confere "segredos mantidos depois de recriar" test "$hashes1" = "$hashes3"
-c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm esquema)"
-if [ "$c" = "1" ] && grep -q "já tem .* tabela(s). Recusado" /tmp/vps-compose-saida.txt; then ok "banco mantido depois de recriar (esquema recusado com tabelas)"; else falha "banco depois de recriar (código $c)"; cat /tmp/vps-compose-saida.txt; fi
+confere "segredos mantidos depois de recriar" test "$(hashes)" = "$hashes1"
+c="$(INICIALIZAR_BANCO_VAZIO=sim codigo de run --rm -T esquema)"
+if [ "$c" = "1" ] && grep -q "já tem .* tabela(s). Recusado" "$SAIDA/saida.txt"; then ok "banco mantido depois de recriar (esquema recusado com tabelas)"; else falha "banco depois de recriar (código $c)"; mostra; fi
+confere "sem trava nem temporário sobrando no fim" sem_sobras
 
 echo "$pontos ok, $falhas falha(s)"
 if [ "$falhas" -ne 0 ]; then

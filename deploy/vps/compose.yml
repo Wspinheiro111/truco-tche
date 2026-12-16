@@ -12,8 +12,15 @@
 name: truco-meu-galo
 services:
   segredos:
-    # Roda e sai. Gera só o que falta (arquivo vazio ou ausente); o que já existe nunca é trocado.
-    # Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o root dos containers do MySQL e do backup lê assim mesmo.
+    # Roda e sai. Uma trava (pasta .trava-segredos no volume segredos-root) impede dois geradores ao mesmo tempo.
+    # Com a trava, avalia os 3 arquivos ANTES de mudar qualquer coisa. Válido = arquivo comum (não link) com exatamente
+    # 64 caracteres 0-9a-f. RECUSA (código 1, nada gerado nem alterado): arquivo presente e inválido (vazio, curto, fora
+    # de 0-9a-f, byte NUL, link); ou banco já criado (volume dadosdb não vazio) com algum segredo ausente: uma senha nova
+    # não abriria o MySQL existente (ver README, "Recuperar segredos"). Sem banco, gera só o que falta num arquivo
+    # temporário exclusivo (mktemp) e o publica com ln, que nunca sobrescreve: se um arquivo válido aparecer antes, fica
+    # o que apareceu. O que já existe nunca é trocado. Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o
+    # root dos containers do MySQL e do backup lê assim mesmo.
+    # SEGREDOS_PAUSA_TESTE (1 a 30 s, só por "run -e"): pausa depois da avaliação, com a trava; usada só pelo teste.
     image: mysql:8.4
     network_mode: none
     restart: "no"
@@ -24,25 +31,67 @@ services:
       - |
         set -eu
         umask 077
-        gerar() {
-          if [ ! -s "$$1" ]; then
-            valor="$$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')"
-            [ "$${#valor}" -eq 64 ] || { echo "segredos: falha ao gerar $$1" >&2; exit 1; }
-            printf '%s' "$$valor" > "$$1.novo"
-            mv -f "$$1.novo" "$$1"
-            echo "segredos: $$1 gerado"
-          else
-            echo "segredos: $$1 já existe, mantido"
+        T=/segredos-root/.trava-segredos
+        ARQS="/segredos-root/mysql_root /segredos-app/mysql_app /segredos-app/jwt"
+        recusa() { echo "segredos: RECUSADO: $$*" >&2; exit 1; }
+        valido() { [ ! -L "$$1" ] && [ -f "$$1" ] && [ "$$(wc -c < "$$1")" -eq 64 ] && [ "$$(tr -d '0-9a-f' < "$$1" | wc -c)" -eq 0 ]; }
+        [ -d /dadosdb ] || recusa "volume do banco não montado em /dadosdb"
+        n=0
+        until mkdir "$$T" 2>/dev/null; do
+          if [ "$$n" -eq 0 ]; then echo "segredos: aguardando a trava $$T"; fi
+          n=$$((n + 1))
+          if [ "$$n" -gt 60 ]; then
+            recusa "trava $$T ocupada há mais de 60 s (criada em $$(stat -c %y "$$T" 2>/dev/null || echo '?')). Se nenhum outro segredos estiver rodando, apague a pasta (README, Recuperar segredos). Nada foi alterado."
           fi
-          chown 1000:1000 "$$1"
-          chmod 0400 "$$1"
-        }
-        gerar /segredos-root/mysql_root
-        gerar /segredos-app/mysql_app
-        gerar /segredos-app/jwt
+          sleep 1
+        done
+        trap 'rmdir "$$T" 2>/dev/null || true' EXIT
+        trap 'exit 1' INT TERM HUP
+        rm -f /segredos-root/.novo.* /segredos-app/.novo.*
+        banco=nao
+        if [ -n "$$(ls -A /dadosdb)" ]; then banco=sim; fi
+        faltam=""
+        for f in $$ARQS; do
+          if [ -L "$$f" ] || [ -e "$$f" ]; then
+            valido "$$f" || recusa "$$f existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f). Nada foi gerado nem alterado."
+          else
+            faltam="$$faltam $$f"
+          fi
+        done
+        if [ -n "$$faltam" ] && [ "$$banco" = sim ]; then
+          recusa "o banco já existe (volume dadosdb não vazio) e falta:$$faltam. Uma senha nova não abriria o MySQL nem as sessões atuais. Nada foi gerado nem alterado. Recupere pelo README (Recuperar segredos)."
+        fi
+        case "$${SEGREDOS_PAUSA_TESTE:-}" in
+          "") ;;
+          [1-9]|[12][0-9]|30) echo "segredos: pausa de teste de $$SEGREDOS_PAUSA_TESTE s"; sleep "$$SEGREDOS_PAUSA_TESTE" ;;
+          *) recusa "SEGREDOS_PAUSA_TESTE precisa ser de 1 a 30" ;;
+        esac
+        for f in $$ARQS; do
+          case " $$faltam " in
+            *" $$f "*)
+              tmp="$$(mktemp "$${f%/*}/.novo.XXXXXX")"
+              head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$tmp"
+              valido "$$tmp" || { rm -f "$$tmp"; recusa "falha ao gerar $$f"; }
+              chown 1000:1000 "$$tmp"
+              chmod 0400 "$$tmp"
+              if ln "$$tmp" "$$f" 2>/dev/null; then
+                rm -f "$$tmp"
+                echo "segredos: $$f gerado"
+              else
+                rm -f "$$tmp"
+                valido "$$f" || recusa "$$f apareceu durante a geração e é inválido. Nada foi sobrescrito."
+                echo "segredos: $$f apareceu durante a geração, mantido"
+              fi
+              ;;
+            *) echo "segredos: $$f já existe, mantido" ;;
+          esac
+          chown 1000:1000 "$$f"
+          chmod 0400 "$$f"
+        done
     volumes:
       - segredos-root:/segredos-root
       - segredos-app:/segredos-app
+      - dadosdb:/dadosdb:ro
   db:
     image: mysql:8.4
     network_mode: host
