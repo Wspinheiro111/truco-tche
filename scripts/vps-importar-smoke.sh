@@ -231,6 +231,17 @@ ruim enum.sql "ALTER TABLE matches MODIFY result varchar(10) NOT NULL; INSERT IN
   "DELETE FROM matches WHERE id = 50; ALTER TABLE matches MODIFY result enum('win','lose') NOT NULL;"
 recusa 1 "valor fora da lista de um enum" "RECUSADO: a linha 2 da tabela matches não entrou no banco: WARN_DATA_TRUNCATED (1265), coluna result. Nada foi alterado." \
   importar --arquivo /importacao/enum.sql --sha256 "$(sha enum.sql)" "${SUBST[@]}"
+# 9d2. O que o MySQL aceita calado, mesmo em modo estrito, e guarda DIFERENTE do arquivo: só a leitura de volta pega.
+# Enum que só difere na caixa: o MySQL guarda o valor da lista ('win'), não o do arquivo ('WIN').
+ruim enum-caixa.sql "ALTER TABLE matches MODIFY result varchar(10) NOT NULL; INSERT INTO matches (id, userId, result, score) VALUES (51,1,'WIN','2 x 0');" \
+  "DELETE FROM matches WHERE id = 51; ALTER TABLE matches MODIFY result enum('win','lose') NOT NULL;"
+recusa 1 "enum que só difere na caixa (o MySQL aceita e guarda outro valor): pego pela leitura de volta" "RECUSADO: conferência da tabela matches: 2 linha(s) no arquivo, 2 lida(s) do banco, 1 diferente(s) nas colunas result. Nada foi alterado." \
+  importar --arquivo /importacao/enum-caixa.sql --sha256 "$(sha enum-caixa.sql)" "${SUBST[@]}"
+# Data com milésimos numa coluna sem milésimos: o MySQL arredonda para o segundo seguinte sem erro nem aviso.
+ruim fracao.sql "ALTER TABLE users MODIFY lastSignedIn timestamp(3) NULL; INSERT INTO users (id, openId, name, lastSignedIn) VALUES (61,'ficticio-fracao','sentinela-fracao','2026-01-05 12:00:00.600');" \
+  "DELETE FROM users WHERE id = 61; ALTER TABLE users MODIFY lastSignedIn timestamp NULL;"
+recusa 1 "data com milésimos em coluna sem milésimos (o MySQL arredonda calado): pego pela leitura de volta" "RECUSADO: conferência da tabela users: 3 linha(s) no arquivo, 3 lida(s) do banco, 1 diferente(s) nas colunas lastSignedIn. Nada foi alterado." \
+  importar --arquivo /importacao/fracao.sql --sha256 "$(sha fracao.sql)" "${SUBST[@]}"
 # 9e. Arquivo de outra versão do jogo: coluna a mais, tabela a menos, tabela desconhecida.
 ruim coluna.sql "ALTER TABLE users ADD COLUMN extra int NULL;" "ALTER TABLE users DROP COLUMN extra;"
 recusa 1 "coluna que o banco não tem" "RECUSADO: as colunas da tabela users não são as do banco; só no arquivo: extra. Nada foi alterado." \
