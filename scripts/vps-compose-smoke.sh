@@ -20,8 +20,9 @@
 # falhando com senha errada (controle negativo); esquema e usuario; com o banco criado, cada segredo ausente, vazio,
 # curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
 # 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
-# conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; recriar tudo
-# mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
+# conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; importador dos
+# dados da Manus (recusa com o jogo ligado, importa com o jogo parado, banco igual ao arquivo, senha do root não vaza);
+# recriar tudo mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
 set -uo pipefail
 
 PROJ=truco-meu-galo
@@ -423,6 +424,53 @@ sem_senha_app() {
     for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
 }
 confere "senha do truco_app fora da saída, das variáveis, dos argumentos e dos logs da migração" sem_senha_app mig-saida.txt mig-env.txt mig-args.txt mig-logs.txt
+
+# 12b. Importador dos dados da Manus pelo compose (serviço importar-dados): senha do root lida do volume, arquivo numa
+# pasta da máquina montada só para leitura. O arquivo é o banco deste teste, tirado com o mesmo mysqldump da Manus.
+IMP="$SAIDA/importacao"; mkdir -m 755 "$IMP"
+despejo() { dc exec -T db sh -c 'MYSQL_PWD="$(cat /segredos-root/mysql_root)" mysqldump -h 127.0.0.1 -P 38502 -uroot --no-create-info --skip-lock-tables --complete-insert --hex-blob truco' 2>/dev/null; }
+linhas_insert() { grep '^INSERT INTO' | sha256sum | cut -d' ' -f1; }
+total_no_banco() { sed -n 's/.*O banco tem hoje \([0-9][0-9]*\) linha(s)\..*/\1/p' "$SAIDA/saida.txt"; }
+c="$(IMPORTACAO_DIR="$SAIDA/nao-existe" codigo de run --rm -T importar-dados conferir --arquivo /importacao/dados.sql)"
+if [ "$c" != "0" ] && [ ! -e "$SAIDA/nao-existe" ]; then ok "importar-dados recusado sem a pasta do arquivo (código $c, pasta não criada)"; else falha "importar-dados sem a pasta do arquivo (código $c)"; mostra; fi
+confere "linha fictícia para o arquivo de dados" dc exec -T db sh -c 'MYSQL_PWD="$(cat /segredos-root/mysql_root)" mysql -h 127.0.0.1 -P 38502 -uroot -e "INSERT INTO truco.users (openId, name) VALUES (\"ficticio-linha-do-teste\", \"Linha Ficticia\")"'
+despejo > "$IMP/dados.sql"; chmod 644 "$IMP/dados.sql"
+sha_imp="$(sha256sum "$IMP/dados.sql" | cut -d' ' -f1)"
+c="$(IMPORTACAO_DIR="$IMP" codigo de run --rm -T importar-dados conferir --arquivo /importacao/dados.sql)"
+total="$(total_no_banco)"
+if [ "$c" = "0" ] && grep -qF "sha256 $sha_imp," "$SAIDA/saida.txt" && [ "${total:-0}" -gt 0 ]; then ok "importar-dados conferir pelo compose (0), SHA-256 igual ao do sha256sum, $total linha(s) no banco"; else falha "importar-dados conferir (código $c)"; mostra; fi
+c="$(IMPORTACAO_DIR="$IMP" codigo de run --rm -T importar-dados importar --arquivo /importacao/dados.sql --sha256 "$sha_imp" --substituir --apagar-linhas "${total:-0}")"
+if [ "$c" = "1" ] && grep -q "RECUSADO: o jogo está ligado (.* conexão(ões) do truco_app): pare o serviço app antes de importar. Nada foi alterado." "$SAIDA/saida.txt"; then ok "importar-dados recusado com o jogo ligado (1)"; else falha "importar-dados com o jogo ligado (código $c)"; mostra; fi
+confere "para o jogo para importar" dc stop app
+c="$(IMPORTACAO_DIR="$IMP" codigo de run --rm -T importar-dados conferir --arquivo /importacao/dados.sql)"
+total="$(total_no_banco)"
+nome_imp="truco-smoke-importar-$TAG"
+c="$(IMPORTACAO_DIR="$IMP" codigo de run -T --name "$nome_imp" importar-dados importar --arquivo /importacao/dados.sql --sha256 "$sha_imp" --substituir --apagar-linhas "${total:-0}")"
+cp "$SAIDA/saida.txt" "$SAIDA/imp-saida.txt"
+if [ "$c" = "0" ] && grep -q "IMPORTADO E CONFERIDO: .* linha(s) em .* tabela(s), lidas de volta do banco e iguais às do arquivo; $total linha(s) anteriores apagadas." "$SAIDA/imp-saida.txt"; then
+  ok "importar-dados importar pelo compose com o jogo parado (0)"
+else
+  falha "importar-dados importar (código $c)"; mostra "$SAIDA/imp-saida.txt"
+fi
+confere "banco igual ao arquivo importado (linhas INSERT de um novo mysqldump, byte a byte)" test "$(despejo | linhas_insert)" = "$(linhas_insert < "$IMP/dados.sql")"
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$nome_imp" >"$SAIDA/imp-env.txt" 2>&1
+docker inspect -f '{{.Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$nome_imp" >"$SAIDA/imp-args.txt" 2>&1
+docker logs "$nome_imp" >"$SAIDA/imp-logs.txt" 2>&1
+confere "importar-dados roda como o usuário node da imagem (1000) e monta o arquivo só para leitura" test "$(docker inspect -f '{{.Config.User}}|{{range .Mounts}}{{if eq .Destination "/importacao"}}{{.RW}}{{end}}{{end}}' "$nome_imp")" = "node|false"
+docker rm -f "$nome_imp" >/dev/null 2>&1
+confere "variáveis do container do importador sem senha" bash -c '! grep -Eq "^(DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" "$1"' _ "$SAIDA/imp-env.txt"
+# Procura a senha do root nos arquivos sem imprimi-la; o mesmo container prova antes que a busca a encontraria (controle).
+sem_senha_root() {
+  docker run --rm -v "${PROJ}_segredos-root:/r:ro" -v "$SAIDA:/t:ro" --entrypoint sh mysql:8.4 -c '
+    s="$(cat /r/mysql_root)"; [ "${#s}" -eq 64 ] || exit 3
+    printf "x%sy\n" "$s" > /tmp/controle; [ "$(grep -cF -- "$s" /tmp/controle)" = 1 ] || exit 3
+    for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
+}
+confere "senha do root fora da saída, das variáveis, dos argumentos e dos logs do importador" sem_senha_root imp-saida.txt imp-env.txt imp-args.txt imp-logs.txt
+confere "dados da linha fictícia fora da saída do importador" bash -c '! grep -q "ficticio-linha-do-teste\|Linha Ficticia" "$1" "$2"' _ "$SAIDA/imp-saida.txt" "$SAIDA/imp-logs.txt"
+confere "inicia o jogo depois de importar" dc start app
+confere "jogo pronto depois de importar" esperar_pronto
+confere "senhas mantidas depois de importar" test "$(hashes)" = "$hashes1"
 
 # 13. Recriar tudo (como uma atualização de imagem): senhas e banco mantidos, jogo pronto de novo.
 confere "recria o projeto" dc up -d --force-recreate

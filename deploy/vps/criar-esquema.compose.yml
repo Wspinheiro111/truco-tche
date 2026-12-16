@@ -7,6 +7,7 @@
 #             e exige INICIALIZAR_BANCO_VAZIO=sim.
 #   usuario : depois de restaurar o dump da Manus -> só cria/atualiza o usuário truco_app (SELECT/INSERT/UPDATE/DELETE).
 #   migrar-arquivos : copia os arquivos da Manus para o volume de arquivos do jogo (ver o serviço e o README).
+#   importar-dados  : leva para o banco os dados que a Manus entregou num arquivo (ver o serviço e o README).
 name: truco-meu-galo-banco
 x-comum: &comum
   image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
@@ -65,6 +66,36 @@ services:
         export DATABASE_URL
         exec node dist/scripts/migrar-arquivos-manus.mjs "$$@"
       - migrar-arquivos
+  importar-dados:
+    # Leva para o banco da VPS os dados que a Manus entregou num ARQUIVO (README, "Dados da Manus"). Não conecta na Manus.
+    # O arquivo fica numa pasta da própria VPS (IMPORTACAO_DIR, padrão /root/truco-importacao), montada só para leitura;
+    # se a pasta não existir, o docker recusa (não cria pasta vazia). A senha do root vem do volume, só no ambiente do
+    # processo. A saída nunca traz valor de linha: só nomes de tabela/coluna/índice, contagens e códigos de erro.
+    #   conferir : só lê. Ex.: docker compose -f criar-esquema.compose.yml run --rm importar-dados conferir --arquivo /importacao/<arquivo>.sql
+    #   importar : com o serviço app PARADO e o SHA-256 que o conferir mostrou. Uma transação só; qualquer recusa desfaz tudo.
+    image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
+    network_mode: host
+    restart: "no"
+    environment:
+      MYSQL_HOST: 127.0.0.1
+      MYSQL_PORT: "38502"
+    volumes:
+      - segredos-root:/segredos-root:ro
+      - type: bind
+        source: ${IMPORTACAO_DIR:-/root/truco-importacao}
+        target: /importacao
+        read_only: true
+        bind:
+          create_host_path: false
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        MYSQL_ROOT_PASSWORD="$$(cat /segredos-root/mysql_root)"
+        export MYSQL_ROOT_PASSWORD
+        exec node dist/scripts/importar-dados-manus.mjs "$$@"
+      - importar-dados
 volumes:
   segredos-root:
     external: true
