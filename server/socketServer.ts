@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard, trucoClosedEnvido,
+  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard, trucoClosedEnvido, assertEnvidoIntent,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -1793,7 +1793,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (error) { throw asSocketError(error); }
     }));
 
-    socket.on("team_action", (data: { type: string; action?: string }, cb) => inRoom(socket.id, cb, async ctx => {
+    socket.on("team_action", (data: { type: string; action?: string; intent?: string }, cb) => inRoom(socket.id, cb, async ctx => {
       const room = ctx.teamRoom;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
       if (!room || !room.state || !player) return cb?.({ error: "No team game" });
@@ -1810,7 +1810,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
           case "accept_truco": room.state = acceptTeamTruco(room.state, player); { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_accepted", { roomCode: room.code, level: st0.trucoLevel }); } break;
           case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_refused", { roomCode: room.code, winnerName: `Equipe ${r0!.handWinner}` }); } break;
-          case "call_envido": { room.state = callTeamEnvido(room.state, player, data.action || "envido"); const st0 = room.state!;
+          case "call_envido": { assertEnvidoIntent(room.state.phase, data.intent); room.state = callTeamEnvido(room.state, player, data.action || "envido"); const st0 = room.state!;
             // A Flor nunca sai sozinha: o Envido fica pendente e quem tem Flor responde clicando nela.
             announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
           case "accept_envido": { const envidoPoints = { A: bestTeamPoint(room.state, "A"), B: bestTeamPoint(room.state, "B") }; result = acceptTeamEnvido(room.state, player); room.state = result.state; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, envidoPoints, teamGame: true }); } break;
@@ -1970,12 +1970,13 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("call_envido", (data: { action: string }, cb) => inRoom(socket.id, cb, async ctx => {
+    socket.on("call_envido", (data: { action: string; intent?: string }, cb) => inRoom(socket.id, cb, async ctx => {
       const room = ctx.room;
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        assertEnvidoIntent(room.state.phase, data.intent);
         room.state = callEnvido(room.state, player, data.action);
         if (!await persistAndEmitGameState(io, room, `call_envido:${data.action}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const other: Player = player === "p1" ? "p2" : "p1";

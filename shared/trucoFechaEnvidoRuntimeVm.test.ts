@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { assertEnvidoIntent } from './gameEngine';
 
 // P2-076-R3-01 / P3-076-02: executa as funções REAIS do runtime (vm + DOM mínimo) para provar o ciclo de vida do seletor
 // de Envido e a barra de resposta ao Truco com o botão Envido. Padrão dos outros testes de cliente do projeto.
@@ -51,7 +52,7 @@ function makeSandbox() {
     onlineNavigationGen: 1,
     currentSocketUserId: () => 7,
     sioRoom: 'R1',
-    sioGameState: { roomCode: 'R1', handMano: 'p1', vira: { id: '4-oros' }, phase: 'truco_neg', trucoCaller: 'p1', trucoLevel: 2, envidoCaller: null, envidoChain: [], florCaller: null, florChain: [] },
+    sioGameState: { roomCode: 'R1', handMano: 'p1', vira: { id: '4-oros' }, phase: 'truco_neg', trucoCaller: 'p1', trucoLevel: 2, envidoCaller: null, envidoChain: [], florCaller: null, florChain: [], canEnvido: true },
     toast: vi.fn(),
     syncOnlineStateNow: vi.fn(),
     renderOnlineGame: vi.fn(),
@@ -82,8 +83,48 @@ describe('seletor de Envido: ciclo de vida (P2-076-R3-01)', () => {
     expect(t.registry.has('m-online-envido-pick')).toBe(true);
     t.run("requestOnlineEnvido('envido')");
     expect(t.emitted).toHaveLength(1);
-    expect(t.emitted[0]).toMatchObject({ type: 'call_envido', payload: { action: 'envido' } });
+    expect(t.emitted[0]).toMatchObject({ type: 'call_envido', payload: { action: 'envido', intent: 'open' } });
     expect(t.registry.has('m-online-envido-pick')).toBe(false);
+  });
+
+  it('P3-076-02: a elegibilidade atual vale: sem canEnvido (vez passou, Truco aceito...) o seletor fecha e o clique não envia', () => {
+    const t = makeSandbox();
+    t.run('openOnlineEnvidoPicker()');
+    // mesma fase e mesma cadeia, mas o servidor já não libera o Envido
+    Object.assign(t.state(), { canEnvido: false });
+    t.run('closeStaleEnvidoPicker(sioGameState)');
+    expect(t.registry.has('m-online-envido-pick')).toBe(false);
+    t.run('openOnlineEnvidoPicker()');
+    t.run("requestOnlineEnvido('envido')");
+    expect(t.emitted).toHaveLength(0);
+    expect(t.toast).toHaveBeenCalledWith('A negociação mudou. Escolha de novo.', 'warn');
+  });
+
+  it('P2-076-R4-01: corrida com estado atrasado: o clique sai do cliente defasado e o servidor (já em envido_neg) o recusa', () => {
+    const t = makeSandbox();
+    t.run('openOnlineEnvidoPicker()');
+    t.run("requestOnlineEnvido('real_envido')");
+    expect(t.emitted).toHaveLength(1);
+    const { intent } = t.emitted[0].payload as { intent: string };
+    // no servidor a negociação já avançou (o parceiro abriu): a mesma ação, vista como aumento, seria aceita sem a intenção
+    let serverError: string | null = null;
+    try { assertEnvidoIntent('envido_neg', intent); } catch (e) { serverError = (e as Error).message; }
+    expect(serverError).toBe('A negociação mudou. Escolha de novo.');
+    // o ACK de erro chega com o cliente ainda na negociação de origem: avisa e não envia nada além
+    t.emitted[0].cb({ error: serverError });
+    expect(t.toast).toHaveBeenCalledWith('A negociação mudou. Escolha de novo.', 'warn');
+    expect(t.emitted).toHaveLength(1);
+  });
+
+  it('P2-076-R4-01: o pedido para abrir sempre leva a intenção open, nunca um pedido neutro', () => {
+    const t = makeSandbox();
+    for (const action of ['envido', 'real_envido', 'falta_envido']) {
+      t.run('openOnlineEnvidoPicker()');
+      t.run(`requestOnlineEnvido('${action}')`);
+    }
+    expect(t.emitted.map(e => e.payload)).toEqual([
+      { action: 'envido', intent: 'open' }, { action: 'real_envido', intent: 'open' }, { action: 'falta_envido', intent: 'open' },
+    ]);
   });
 
   it('corrida entre parceiros: B1 pede Envido e A sobe; o seletor antigo de B2 fecha e nada é transmitido', () => {

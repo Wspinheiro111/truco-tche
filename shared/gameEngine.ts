@@ -674,6 +674,19 @@ export function trucoClosedEnvido(phase: string, trucoLevel: number): boolean {
   return accepted >= 2;
 }
 
+/**
+ * P2-076-R4-01: a intenção do pedido de Envido. `open` abre um Envido; `raise` sobe o do adversário. O servidor interpreta
+ * a ação pela fase em que a sala está AGORA; sem a intenção, um pedido para abrir que chega depois de o estado ter
+ * avançado seria lido como aumento. Com a intenção, o pedido obsoleto é recusado e nada muda. Sem intenção (clientes
+ * antigos) o comportamento é o de sempre.
+ */
+export type EnvidoIntent = 'open' | 'raise';
+export function assertEnvidoIntent(phase: string, intent: unknown): void {
+  if (intent === undefined || intent === null) return;
+  if (intent !== 'open' && intent !== 'raise') throw new GameRuleError('Invalid envido intent');
+  if ((intent === 'raise') !== (phase === 'envido_neg')) throw new GameRuleError('A negociação mudou. Escolha de novo.');
+}
+
 export function canSingBeforeOwnCard(state: GameState, player: Player): boolean {
   return state.roundWins.length === 0 && !state.playedFirst[player];
 }

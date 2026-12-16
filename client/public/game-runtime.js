@@ -12737,7 +12737,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAn
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}
-          ${florAnswer ? '' : (raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
+          ${florAnswer ? '' : (raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'${raise.event === 'call_envido' ? ",intent:'raise'" : ''}})">${raise.label}</button>`).join('')}
           ${kind === 'flor' && data.action === 'flor' ? '' : `<button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>`}
         </div>
       </div>
@@ -13079,7 +13079,9 @@ function speakOnlineNegotiation(cue) {
 // conta mudarem (um parceiro pediu Envido, a outra equipe subiu...), ele fecha sozinho e nenhuma ação antiga sai dele.
 let ONLINE_ENVIDO_PICK = null;
 function onlineEnvidoPickStale(pick, state) {
-  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key;
+  // Elegibilidade atual: se a vez passou ou o Envido deixou de estar liberado (carta jogada, Truco aceito, Flor...),
+  // o seletor não vale mais, mesmo que a fase e a cadeia de cantos sejam as mesmas.
+  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key || !state || state.canEnvido !== true;
 }
 function closeStaleEnvidoPicker(state) {
   if (!document.getElementById('m-online-envido-pick')) { ONLINE_ENVIDO_PICK = null; return; }
@@ -13114,7 +13116,7 @@ function requestOnlineEnvido(action) {
     toast('A negociação mudou. Escolha de novo.', 'warn');
     return;
   }
-  emitOnlineGameplayAction('call_envido', { action }, result => {
+  emitOnlineGameplayAction('call_envido', { action, intent: 'open' }, result => {
     // Sucesso: vale na mesma mão e contexto, mesmo que a negociação já tenha avançado. Erro: só fala se ainda for a
     // negociação de origem (um erro de uma negociação antiga não polui a nova).
     if (!onlineAnswerContextValid(pick.ctx)) return;
