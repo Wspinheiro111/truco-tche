@@ -76,8 +76,12 @@ espera_recusa "COMPOSE_FILE definida" "COMPOSE_FILE definida" "" "${AUT[@]}" COM
 # 2. Trava ocupada por outra execução.
 python3 -c 'import fcntl, sys, time
 f = open(sys.argv[1], "a"); fcntl.flock(f, fcntl.LOCK_EX); open(sys.argv[2], "w").close(); time.sleep(300)' "$TRAVA_SMOKE" "$SAIDA/trava-pronta" & AUX_PIDS+=($!)
-for _ in $(seq 1 50); do [ -e "$SAIDA/trava-pronta" ] && break; sleep 0.1; done
-espera_recusa "trava ocupada por outro teste" "outro vps-compose-smoke está rodando" "" "${AUT[@]}"
+for _ in $(seq 1 300); do [ -e "$SAIDA/trava-pronta" ] && break; kill -0 "${AUX_PIDS[-1]}" 2>/dev/null || break; sleep 0.1; done
+if [ -e "$SAIDA/trava-pronta" ]; then
+  espera_recusa "trava ocupada por outro teste" "outro vps-compose-smoke está rodando" "" "${AUT[@]}"
+else
+  falha "não deu para ocupar a trava para o caso (o teste do compose não foi chamado)"
+fi
 kill "${AUX_PIDS[-1]}" 2>/dev/null; wait "${AUX_PIDS[-1]}" 2>/dev/null; unset 'AUX_PIDS[-1]'
 
 # 3. Volumes sentinela (nome real, outro nome do projeto do banco, e só o rótulo do compose).
@@ -118,10 +122,20 @@ done
 
 # 5. Portas ocupadas.
 for PORTA_ATUAL in 38501 38502; do
-  python3 -m http.server --bind 127.0.0.1 "$PORTA_ATUAL" >/dev/null 2>&1 & AUX_PIDS+=($!)
-  for _ in $(seq 1 50); do [ -n "$(ss -Hltn "sport = :$PORTA_ATUAL")" ] && break; sleep 0.1; done
-  porta_intacta() { kill -0 "${AUX_PIDS[-1]}" 2>/dev/null && [ -n "$(ss -Hltn "sport = :$PORTA_ATUAL")" ]; }
-  espera_recusa "porta $PORTA_ATUAL ocupada" "a porta $PORTA_ATUAL já está em uso" porta_intacta "${AUT[@]}"
+  python3 -m http.server --bind 127.0.0.1 "$PORTA_ATUAL" >"$SAIDA/porta-$PORTA_ATUAL.txt" 2>&1 & AUX_PIDS+=($!)
+  # Só chama o teste com a porta de fato ocupada: sem isso o caso rodaria o teste destrutivo inteiro.
+  ocupada=nao
+  for _ in $(seq 1 300); do
+    if [ -n "$(ss -Hltn "sport = :$PORTA_ATUAL")" ]; then ocupada=sim; break; fi
+    kill -0 "${AUX_PIDS[-1]}" 2>/dev/null || break
+    sleep 0.1
+  done
+  if [ "$ocupada" = sim ]; then
+    porta_intacta() { kill -0 "${AUX_PIDS[-1]}" 2>/dev/null && [ -n "$(ss -Hltn "sport = :$PORTA_ATUAL")" ]; }
+    espera_recusa "porta $PORTA_ATUAL ocupada" "a porta $PORTA_ATUAL já está em uso" porta_intacta "${AUT[@]}"
+  else
+    falha "não deu para ocupar a porta $PORTA_ATUAL para o caso (o teste do compose não foi chamado): $(head -c 300 "$SAIDA/porta-$PORTA_ATUAL.txt")"
+  fi
   kill "${AUX_PIDS[-1]}" 2>/dev/null; wait "${AUX_PIDS[-1]}" 2>/dev/null; unset 'AUX_PIDS[-1]'
 done
 
