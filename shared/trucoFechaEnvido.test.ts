@@ -1,10 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import {
-  createGameState, dealHand, callTruco, acceptTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido, playCard,
+  createGameState, dealHand, makeDeckSeeded, callTruco, acceptTruco, raiseTruco, callEnvido, callFlor, acceptEnvido, refuseEnvido, playCard,
   foldPoints, envidoChanceOpen, trucoClosedEnvido, GameRuleError, type GameState, type Player,
 } from './gameEngine';
 import {
-  createTeamGameState, dealTeamHand, callTeamTruco, acceptTeamTruco, callTeamEnvido, acceptTeamEnvido, refuseTeamEnvido,
+  createTeamGameState, dealTeamHand, callTeamTruco, acceptTeamTruco, callTeamEnvido, callTeamFlor, acceptTeamEnvido, refuseTeamEnvido,
   playTeamCard, raiseTeamTruco, type TeamGameState,
 } from './teamGameEngine';
 
@@ -13,20 +13,23 @@ import {
 const other = (p: Player): Player => (p === 'p1' ? 'p2' : 'p1');
 const CLOSED = /closed|Envido/;
 
-function semFlor(): GameState {
-  for (let seed = 1; seed < 500; seed++) {
-    const s = dealHand(createGameState(seed));
-    if (!s.hasFlor.p1 && !s.hasFlor.p2) return s;
+// Baralhos conhecidos: makeDeckSeeded(seed) é determinístico (a 1ª semente que serve é sempre a mesma).
+function maoDoMotor(ok: (s: GameState) => boolean): GameState {
+  for (let seed = 1; seed < 2000; seed++) {
+    const s = dealHand(createGameState(seed), makeDeckSeeded(seed));
+    if (ok(s)) return s;
   }
-  throw new Error('sem mão sem Flor');
+  throw new Error('nenhuma mão serve');
 }
-function equipesSemFlor(mode: '2v2' | '3v3'): TeamGameState {
-  for (let seed = 1; seed < 800; seed++) {
-    const s = dealTeamHand(createTeamGameState(mode, seed));
-    if (s.playerOrder.every(p => !s.hasFlor[p])) return s;
+const semFlor = () => maoDoMotor(s => !s.hasFlor.p1 && !s.hasFlor.p2);
+function equipesMao(mode: '2v2' | '3v3', ok: (s: TeamGameState) => boolean): TeamGameState {
+  for (let seed = 1; seed < 4000; seed++) {
+    const s = dealTeamHand(createTeamGameState(mode, seed), makeDeckSeeded(seed));
+    if (ok(s)) return s;
   }
-  throw new Error('sem mão sem Flor');
+  throw new Error('nenhuma mão serve');
 }
+const equipesSemFlor = (mode: '2v2' | '3v3') => equipesMao(mode, s => s.playerOrder.every(p => !s.hasFlor[p]));
 
 describe('1x1: Truco aceito fecha o Envido', () => {
   it('Truco direto aceito: nem quem pediu nem quem aceitou pedem Envido (nem o pé depois da carta do mão)', () => {
@@ -137,5 +140,77 @@ describe.each(['2v2', '3v3'] as const)('equipes %s', mode => {
     // um adversário do que pediu, mas que já jogou, não consegue: procura quem da equipe que responde já jogou
     const jaJogou = pedido.playerOrder.filter(p => pedido.teams[p] !== pedido.teams[pedido.trucoCaller!] && pedido.playedFirst[p]);
     for (const p of jaJogou) expect(() => callTeamEnvido(pedido, p, 'envido')).toThrow(GameRuleError);
+  });
+});
+
+describe('1x1: casos de borda do Envido sob o Truco pendente', () => {
+  it('Flor que encobre o Envido (mão com Flor, pé sem): volta a pergunta do Truco ao pé, sem Envido', () => {
+    const s0 = maoDoMotor(s => s.hasFlor[s.turn] && !s.hasFlor[other(s.turn)]);
+    const mano = s0.turn, pe = other(mano);
+    const envido = callEnvido(callTruco(s0, mano), pe, 'envido');
+    const flor = callFlor(envido, mano, 'flor'); // direta: o pé não tem Flor, os 3 pontos saem na hora
+    expect(flor).toMatchObject({ phase: 'truco_neg', turn: pe, envidoResolved: true, trucoPendingEnvido: false });
+    expect(flor.envidoChain).toEqual([]);
+    const aceito = acceptTruco(flor, pe);
+    expect(aceito).toMatchObject({ phase: 'playing', turn: mano });
+  });
+
+  it('Envido recusado que fecha a partida não restaura o Truco', () => {
+    const s0 = semFlor();
+    const mano = s0.turn, pe = other(mano);
+    const quase: GameState = { ...s0, score: { ...s0.score, [pe]: s0.target - 1 } };
+    const envido = callEnvido(callTruco(quase, mano), pe, 'envido');
+    const { state, gameWinner } = refuseEnvido(envido, mano);
+    expect(gameWinner).toBe(pe);
+    expect(state.phase).toBe('game_over');
+  });
+
+  it('reset: a mão nova começa sem Envido pendente sob Truco', () => {
+    const s0 = semFlor();
+    const envido = callEnvido(callTruco(s0, s0.turn), other(s0.turn), 'envido');
+    expect(envido.trucoPendingEnvido).toBe(true);
+    expect(dealHand(envido, makeDeckSeeded(7)).trucoPendingEnvido).toBe(false);
+  });
+});
+
+describe.each(['2v2', '3v3'] as const)('equipes %s: Envido sob o Truco pendente', mode => {
+  it('aceite do Envido devolve a pergunta do Truco, e subir o Envido continua permitido', () => {
+    const s0 = equipesSemFlor(mode);
+    const pedido = callTeamTruco(s0, s0.turn);
+    const responder = pedido.turn;
+    const envido = callTeamEnvido(pedido, responder, 'envido');
+    const subiu = callTeamEnvido(envido, envido.turn, 'real_envido'); // quem pediu o Truco sobe
+    expect(subiu).toMatchObject({ phase: 'envido_neg', trucoPendingEnvido: true });
+    const res = acceptTeamEnvido(subiu, subiu.turn);
+    expect(res.state).toMatchObject({ phase: 'truco_neg', trucoPendingEnvido: false, envidoResolved: true });
+    expect(res.state.turn).toBe(pedido.turn);
+    expect(acceptTeamTruco(res.state, res.state.turn)).toMatchObject({ phase: 'playing', trucoLevel: 2 });
+  });
+
+  it('a mão nova das equipes começa com trucoPendingEnvido falso', () => {
+    const s0 = equipesSemFlor(mode);
+    const envido = callTeamEnvido(callTeamTruco(s0, s0.turn), callTeamTruco(s0, s0.turn).turn, 'envido');
+    expect(envido.trucoPendingEnvido).toBe(true);
+    expect(dealTeamHand(envido, makeDeckSeeded(9)).trucoPendingEnvido).toBe(false);
+    expect(createTeamGameState(mode, 1).trucoPendingEnvido).toBe(false);
+  });
+
+  it('Flor de quem pediu o Truco encobre o Envido do parceiro adversário e a pergunta do Truco volta', () => {
+    // quem pediu o Truco tem Flor; a equipe que responde não tem nenhuma
+    let achou = false;
+    for (let seed = 1; seed < 6000 && !achou; seed++) {
+      const s0 = dealTeamHand(createTeamGameState(mode, seed), makeDeckSeeded(seed));
+      const caller = s0.turn;
+      const pedido = callTeamTruco(s0, caller);
+      const resp = pedido.playerOrder.filter(p => pedido.teams[p] !== pedido.teams[caller]);
+      if (!s0.hasFlor[caller] || resp.some(p => s0.hasFlor[p])) continue;
+      const envido = callTeamEnvido(pedido, pedido.turn, 'envido');
+      const flor = callTeamFlor(envido, caller, 'flor');
+      expect(flor.phase).toBe('truco_neg');
+      expect(flor.envidoResolved).toBe(true);
+      expect(flor.trucoPendingEnvido).toBe(false);
+      achou = true;
+    }
+    expect(achou).toBe(true);
   });
 });

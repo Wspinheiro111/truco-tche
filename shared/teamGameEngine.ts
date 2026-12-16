@@ -184,7 +184,7 @@ export function createTeamGameState(mode: TeamMode, seed = Date.now()): TeamGame
     score: { A: 0, B: 0 }, target,
     hands: emptyRecord(playerOrder, []), table: [], roundWins: [],
     trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
-    envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false,
+    envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false, trucoPendingEnvido: false,
     envidoPoints: emptyRecord(playerOrder, 0), hasFlor: emptyRecord(playerOrder, false),
     florChain: [], florBet: 0, florCaller: null, showdown: [],
     playedFirst: emptyRecord(playerOrder, false), winner: null, seed, vira: null,
@@ -211,7 +211,7 @@ export function dealTeamHand(state: TeamGameState, deck: Card[] = makeDeckSecure
     ...state, phase: "playing", hands, envidoPoints, hasFlor, vira,
     handMano, mano: nextPlayer(state, handMano), turn: handMano,
     table: [], roundWins: [], trucoLevel: 1, trucoCaller: null, lastTrucoCaller: null,
-    envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false,
+    envidoChain: [], envidoBet: 0, envidoCaller: null, envidoResolved: false, trucoPendingEnvido: false,
     florChain: [], florBet: 0, florCaller: null, florResumeTurn: null, showdown: [], playedFirst: emptyRecord(state.playerOrder, false),
     turnStartedAt: Date.now(),
   };

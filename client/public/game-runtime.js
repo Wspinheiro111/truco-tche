@@ -8964,7 +8964,9 @@ function ensureSocket() {
     }
     rememberOnlineTableRole(data);
     // A Flor cantada em resposta ao Truco devolve a pergunta do Truco a quem respondia.
-    const backFromFlor = sioGameState && sioGameState.phase === 'flor_neg' && data
+    // Também o Envido pedido em resposta ao Truco (envido_neg -> truco_neg, Will 16/12): resolvido o Envido (aceito,
+    // recusado ou encoberto por uma Flor), a pergunta do Truco volta sem esperar a sincronização periódica.
+    const backFromFlor = sioGameState && (sioGameState.phase === 'flor_neg' || sioGameState.phase === 'envido_neg') && data
       && sioGameState.roomCode === data.roomCode && data.phase === 'truco_neg' && data.turn === data.myRole;
     syncOnlineTrickHistory(data);
     sioGameState = data;
@@ -11957,13 +11959,18 @@ function renderOnlineGame(state) {
     && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
-  const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
+  const canFlorOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
+  // Will (16/12): com o 1º Truco da equipe adversária pendente, qualquer integrante elegível da equipe que responde
+  // (sem Flor, sem ter jogado a própria carta: o servidor decide por canEnvido) vê o botão Envido, mesmo fora da vez pública.
+  const envidoOnly = !trucoCall && !document.getElementById('m-online-envido') && Boolean(state.isTeamGame)
+    && state.phase === 'truco_neg' && state.canEnvido === true;
+  const florOnly = canFlorOnly || envidoOnly;
   const actionsKey = (trucoCall
     ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '') + (state.canEnvido ? ':envido' + myHandPts : '')
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
-      ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
+      ? 'florOnly:' + state.phase + ':' + (canFlorOnly ? 'f' : '') + (envidoOnly ? 'e' : '') + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
         // Navegação, conta e sala também identificam a barra: mudou qualquer um, os controles antigos não são reaproveitados.
         + ':' + onlineNavigationGen + ':' + currentSocketUserId() + ':' + (sioRoom || '')
     : (showActions || teamFoldOpen)
@@ -11987,7 +11994,7 @@ function renderOnlineGame(state) {
     // Flor e Não quero (Envido) travam juntos enquanto uma das respostas está a caminho, e o retorno fica preso à
     // negociação que originou o clique: um ACK atrasado não reabilita botões nem mostra erro numa negociação nova.
     const negotiation = onlineNegotiationKey(serverState);
-    const answerBtns = [flor];
+    const answerBtns = canFlorOnly ? [flor] : [];
     const lockAnswers = locked => answerBtns.forEach(button => { button.disabled = locked; });
     const sameNegotiation = () => onlineNegotiationKey(sioGameState) === negotiation;
     // O retorno carrega o contexto do clique: navegação, conta, sala e mão. Sucesso: vale na mesma mão mesmo que o
@@ -12011,7 +12018,18 @@ function renderOnlineGame(state) {
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
     };
-    actionsEl.append(flor);
+    if (canFlorOnly) actionsEl.append(flor);
+    // Parceiro elegível ao Envido fora da vez pública (Will, 16/12): o servidor decide (canEnvido); o seletor abre a
+    // negociação e o retorno fica preso ao contexto do clique (requestOnlineEnvido).
+    if (envidoOnly) {
+      const envidoBtn = document.createElement('button');
+      envidoBtn.type = 'button';
+      envidoBtn.className = 'sb sb-envido';
+      envidoBtn.id = 'og-envido-only';
+      setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
+      envidoBtn.onclick = openOnlineEnvidoPicker;
+      actionsEl.append(envidoBtn);
+    }
     // Envido (equipes): quem tem Flor fora da vez também pode recusar o Envido (o motor permite; recusar perde a Flor).
     // Quero e aumentos nunca aparecem para ele. A resposta ao Truco segue como estava.
     if (state.phase === 'envido_neg') {
@@ -13074,7 +13092,9 @@ function openOnlineEnvidoPicker() {
 
 function requestOnlineEnvido(action) {
   closeOnlineModal('m-online-envido-pick');
+  const clickCtx = onlineAnswerContext(); // capturado no clique: um retorno atrasado não mexe em outra mão, sala ou conta
   emitOnlineGameplayAction('call_envido', { action }, result => {
+    if (!onlineAnswerContextValid(clickCtx)) return;
     if (result?.error) return toast(result.error, 'warn');
     syncOnlineStateNow();
   });
