@@ -2802,7 +2802,7 @@ function aiRespondFlor(){
 // ══════════════════════════════════════════════════════════════
 function shareResult(){
   const hw=TT_G.score.hu>=TT_G.target;
-  const msg=`${hw?'Ganhei':'Perdi'} no Truco Meu Galo! ${TT_G.score.hu}×${TT_G.score.ai} contra ${TT_G.char.name} | Nível ${TT_P.lv} | ${TT_P.wins} vitórias 🤠🃏`;
+  const msg=`${hw?'Ganhei':'Perdi'} no Truco Meu Galo! ${TT_G.score.hu}×${TT_G.score.ai} contra ${TT_G.char.name} | Nível ${TT_P.lv} | ${TT_P.wins} vitórias 🤠🃏 ${SHARE_PUBLIC_URL}`;
   try{
     if(navigator.share)navigator.share({title:'Truco Meu Galo',text:msg}).catch(()=>copyText(msg));
     else copyText(msg);
@@ -9712,9 +9712,12 @@ function copyRoomCode() {
   } catch(e) { prompt('Copie:', sioRoom); }
   SFX.click && SFX.click();
 }
+// Link público de divulgação: todo convite/compartilhamento aponta para o domínio
+// oficial, nunca para o endereço de onde o jogador abriu o jogo (ex.: manus.space).
+var SHARE_PUBLIC_URL = 'https://www.trucomeugalo.com.br';
 function shareRoomGeneric() {
   var code = sioRoom || document.getElementById('sio-rcode').textContent;
-  var url = window.location.origin;
+  var url = SHARE_PUBLIC_URL;
   var text = '🃏 Me desafia no Truco Meu Galo! Código da sala: ' + code + ' — ' + url;
   if (navigator.share) {
     navigator.share({ title: 'Truco Meu Galo', text: text, url: url })
@@ -9743,7 +9746,7 @@ function appendLobbyChat(name, msg, isMine) {
 }
 function shareRoomWhatsApp() {
   var code = sioRoom || document.getElementById('sio-rcode').textContent;
-  var url = window.location.origin;
+  var url = SHARE_PUBLIC_URL;
   var msg = '🃏 Me desafia no Truco Meu Galo!\n\n'
     + 'Código da sala: *' + code + '*\n'
     + 'Entre pelo link: ' + url + '\n\n'
