@@ -13,13 +13,13 @@ name: truco-meu-galo
 services:
   segredos:
     # Roda e sai. Uma trava (pasta .trava-segredos no volume segredos-root) impede dois geradores ao mesmo tempo.
-    # Com a trava, avalia os 3 arquivos ANTES de mudar qualquer coisa. Válido = arquivo comum (não link) com exatamente
-    # 64 caracteres 0-9a-f. RECUSA (código 1, nada gerado nem alterado): arquivo presente e inválido (vazio, curto, fora
-    # de 0-9a-f, byte NUL, link); ou banco já criado (volume dadosdb não vazio) com algum segredo ausente: uma senha nova
-    # não abriria o MySQL existente (ver README, "Recuperar segredos"). Sem banco, gera só o que falta num arquivo
-    # temporário exclusivo (mktemp) e o publica com ln, que nunca sobrescreve: se um arquivo válido aparecer antes, fica
-    # o que apareceu. O que já existe nunca é trocado. Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o
-    # root dos containers do MySQL e do backup lê assim mesmo.
+    # Com a trava, avalia os 3 arquivos ANTES de mudar qualquer coisa. Com o banco já criado (volume dadosdb não vazio),
+    # RECUSA (código 1, nada gerado nem alterado) se algum segredo estiver ausente ou inválido (válido = arquivo comum,
+    # não link, com exatamente 64 caracteres 0-9a-f): uma senha nova não abriria o MySQL existente (ver README,
+    # "Recuperar segredos"). Sem banco, gera só o que está ausente ou vazio, num arquivo temporário exclusivo (mktemp),
+    # e o publica com ln, que nunca sobrescreve: se um arquivo aparecer antes, fica o que apareceu. Arquivo não vazio
+    # nunca é trocado. Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o root dos containers do MySQL e do
+    # backup lê assim mesmo.
     # SEGREDOS_PAUSA_TESTE (1 a 30 s, só por "run -e"): pausa depois da avaliação, com a trava; usada só pelo teste.
     image: mysql:8.4
     network_mode: none
@@ -52,9 +52,13 @@ services:
         if [ -n "$$(ls -A /dadosdb)" ]; then banco=sim; fi
         faltam=""
         for f in $$ARQS; do
-          if [ -L "$$f" ] || [ -e "$$f" ]; then
-            valido "$$f" || recusa "$$f existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f). Nada foi gerado nem alterado."
-          else
+          if [ "$$banco" = sim ]; then
+            if [ -L "$$f" ] || [ -e "$$f" ]; then
+              valido "$$f" || recusa "$$f existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f) e o banco já existe. Nada foi gerado nem alterado. Recupere pelo README (Recuperar segredos)."
+            else
+              faltam="$$faltam $$f"
+            fi
+          elif [ ! -s "$$f" ]; then
             faltam="$$faltam $$f"
           fi
         done
@@ -74,6 +78,7 @@ services:
               valido "$$tmp" || { rm -f "$$tmp"; recusa "falha ao gerar $$f"; }
               chown 1000:1000 "$$tmp"
               chmod 0400 "$$tmp"
+              if { [ -L "$$f" ] || [ -e "$$f" ]; } && [ ! -s "$$f" ]; then rm -f "$$f"; fi
               if ln "$$tmp" "$$f" 2>/dev/null; then
                 rm -f "$$tmp"
                 echo "segredos: $$f gerado"

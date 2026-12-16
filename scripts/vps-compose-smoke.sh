@@ -193,6 +193,17 @@ else
 fi
 mexer_volumes 'rmdir /r/.trava-segredos'
 
+# 5b. Sem banco, segredo vazio é gerado de novo (como na rodada 1) e os outros ficam.
+mexer_volumes ': > /a/jwt'
+c="$(codigo dc run --rm -T segredos)"; h="$(hashes)"
+if [ "$c" = "0" ] && grep -q '/segredos-app/jwt gerado$' "$SAIDA/saida.txt" && [ "$(sed -n 1,2p <<<"$h")" = "$(sed -n 1,2p <<<"$hashes1")" ] \
+   && [ "$(sed -n 3p <<<"$h")" != "$(sed -n 3p <<<"$hashes1")" ] && [ "$(ler_volumes 'stat -c "%a %u %s" /a/jwt; tr -d 0-9a-f < /a/jwt | wc -c')" = "$(printf '400 1000 64\n0')" ] && sem_sobras; then
+  ok "sem banco: jwt vazio é gerado de novo (0400, 64 hex) e os outros ficam"
+else
+  falha "sem banco: jwt vazio (código $c)"; mostra
+fi
+hashes1="$h"
+
 # 6. Segredos e MySQL.
 essencial "sobe segredos e db" dc up -d segredos db
 essencial "db saudável (o healthcheck entra com a senha do arquivo)" esperar_db
