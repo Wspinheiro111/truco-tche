@@ -32,7 +32,7 @@ services:
       retries: 40
     mem_limit: 1g
   app:
-    image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina, ex.: sha-<commit>}
+    image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina, ex.: sha-<commit>}"
     network_mode: host
     restart: unless-stopped
     depends_on:
