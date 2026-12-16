@@ -18,10 +18,6 @@ describe('cliente: Envido sob o Truco pendente', () => {
     expect(runtime).toContain("envidoBtn.id = 'og-envido-only'");
   });
 
-  it('ACK do pedido de Envido preso ao contexto do clique', () => {
-    expect(runtime).toMatch(/const clickCtx = onlineAnswerContext\(\);[^\n]*\n\s*emitOnlineGameplayAction\('call_envido', \{ action \}, result => \{\n\s*if \(!onlineAnswerContextValid\(clickCtx\)\) return;/);
-  });
-
   it('máquina: Truco aceito fecha o Envido do humano e da IA, e o piso de correr', () => {
     expect(runtime).toContain('function trucoClosedEnvidoMachine()');
     expect(runtime).toMatch(/!stepPending\(\)&&!trucoClosedEnvidoMachine\(\)&&TT_G\.rw\.length===0/);

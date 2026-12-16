@@ -8984,6 +8984,7 @@ function ensureSocket() {
       if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
     onlinePlayLockReconcile(data);
+    closeStaleEnvidoPicker(data);
     renderOnlineGame(data);
   });
 
@@ -13074,8 +13075,22 @@ function speakOnlineNegotiation(cue) {
   if (onlineVoiceEnabled) playOnlineVoice(cue.text);
 }
 
+// P2-076-R3-01: o seletor nasce preso à negociação e ao contexto em que foi aberto. Se a negociação, a mão, a sala ou a
+// conta mudarem (um parceiro pediu Envido, a outra equipe subiu...), ele fecha sozinho e nenhuma ação antiga sai dele.
+let ONLINE_ENVIDO_PICK = null;
+function onlineEnvidoPickStale(pick, state) {
+  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key;
+}
+function closeStaleEnvidoPicker(state) {
+  if (!document.getElementById('m-online-envido-pick')) { ONLINE_ENVIDO_PICK = null; return; }
+  if (onlineEnvidoPickStale(ONLINE_ENVIDO_PICK, state)) {
+    ONLINE_ENVIDO_PICK = null;
+    closeOnlineModal('m-online-envido-pick');
+  }
+}
 function openOnlineEnvidoPicker() {
   if (document.getElementById('m-online-envido-pick')) return;
+  ONLINE_ENVIDO_PICK = { ctx: onlineAnswerContext(), key: onlineNegotiationKey(sioGameState) };
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal" id="m-online-envido-pick" role="dialog" aria-modal="true" aria-labelledby="envido-pick-title">
       <div class="sheet">
@@ -13091,11 +13106,22 @@ function openOnlineEnvidoPicker() {
 }
 
 function requestOnlineEnvido(action) {
+  const pick = ONLINE_ENVIDO_PICK;
+  ONLINE_ENVIDO_PICK = null;
   closeOnlineModal('m-online-envido-pick');
-  const clickCtx = onlineAnswerContext(); // capturado no clique: um retorno atrasado não mexe em outra mão, sala ou conta
+  // Seletor aberto para outra negociação (ou outra mão, sala, conta): nada é enviado.
+  if (onlineEnvidoPickStale(pick, sioGameState)) {
+    toast('A negociação mudou. Escolha de novo.', 'warn');
+    return;
+  }
   emitOnlineGameplayAction('call_envido', { action }, result => {
-    if (!onlineAnswerContextValid(clickCtx)) return;
-    if (result?.error) return toast(result.error, 'warn');
+    // Sucesso: vale na mesma mão e contexto, mesmo que a negociação já tenha avançado. Erro: só fala se ainda for a
+    // negociação de origem (um erro de uma negociação antiga não polui a nova).
+    if (!onlineAnswerContextValid(pick.ctx)) return;
+    if (result?.error) {
+      if (onlineNegotiationKey(sioGameState) !== pick.key) return;
+      return toast(result.error, 'warn');
+    }
     syncOnlineStateNow();
   });
 }
