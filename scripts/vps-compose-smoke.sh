@@ -5,13 +5,18 @@
 # DESTRUTIVO: cria e APAGA o projeto truco-meu-galo com os nomes e as portas reais (38501/38502). NUNCA rodar na VPS.
 # Seguro por construção (P2-075-02). Antes de criar qualquer coisa, recusa com código 2 se: faltar
 # VPS_COMPOSE_SMOKE_DESCARTAVEL=sim; COMPOSE_PROJECT_NAME ou COMPOSE_FILE estiverem definidas (os nomes são sempre
-# -p truco-meu-galo e -p truco-meu-galo-banco); outro teste destes estiver rodando (trava com flock); existir container
-# ou volume dos dois projetos (por nome ou por rótulo do compose); as portas 38501 ou 38502 estiverem em uso. Só depois
+# -p truco-meu-galo e -p truco-meu-galo-banco); o Docker não for o desta máquina (DOCKER_HOST ou o contexto atual fora
+# de um socket unix); outro teste destes estiver rodando (trava com flock, a mesma do vps-compose-smoke-recusas.sh, que
+# a passa travada no descritor 9 com VPS_COMPOSE_SMOKE_TRAVA_HERDADA=sim); uma consulta ao Docker ou ao ss falhar;
+# existir container ou volume dos dois projetos (por nome ou por rótulo do compose); as portas 38501 ou 38502 estiverem
+# em uso. Só depois
 # disso instala a limpeza, que apaga apenas o que esta execução criou: os containers e volumes dos dois projetos (que não
 # existiam), o volume da senha errada e a tag de imagem única desta execução. Saída em pasta temporária exclusiva.
 # Confere: arquivos válidos; passos manuais recusados antes dos segredos existirem; dois geradores simultâneos (um espera
 # a trava, 3 gerados, nada sobrescrito); segredo válido que aparece durante a geração é mantido; trava ocupada = recusa
-# sem tocar em nada; senhas 0400, dono 1000, 64 hex, diferentes entre si e mantidas; db saudável, healthcheck do compose
+# sem tocar em nada; sem banco, ausente ou vazio é gerado e o que existe e é inválido (curto, fora de 0-9a-f, byte NUL,
+# link) é RECUSADO (código 1) sem mudar nada; sem conseguir ler o volume do banco, recusa (código 1) e não gera nada;
+# senhas 0400, dono 1000, 64 hex, diferentes entre si e mantidas; db saudável, healthcheck do compose
 # falhando com senha errada (controle negativo); esquema e usuario; com o banco criado, cada segredo ausente, vazio,
 # curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
 # 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
@@ -36,15 +41,31 @@ JOGO="$1"; BKP="$2"
 [ -z "${COMPOSE_FILE+x}" ] || recusa "COMPOSE_FILE definida; o teste usa só os arquivos de deploy/vps"
 for cmd in docker flock jq curl ss mktemp; do command -v "$cmd" >/dev/null 2>&1 || recusa "falta o comando $cmd"; done
 cd "$(dirname "$0")/../deploy/vps" || recusa "não achou deploy/vps"
-exec 9>>"$TRAVA" || recusa "não abriu a trava $TRAVA"
-flock -n 9 || recusa "outro vps-compose-smoke está rodando nesta máquina (trava $TRAVA)"
+# Só o Docker desta máquina (socket unix): nunca um daemon remoto escolhido por DOCKER_HOST ou pelo contexto atual.
+docker_local() {
+  local h
+  if [ -n "${DOCKER_HOST+x}" ]; then case "$DOCKER_HOST" in unix://?*) ;; *) return 1 ;; esac; fi
+  h="$(docker context inspect --format '{{.Endpoints.docker.Host}}' 2>/dev/null)" || return 1
+  case "$h" in unix://?*) return 0 ;; *) return 1 ;; esac
+}
+docker_local || recusa "o Docker precisa ser o desta máquina (socket unix); DOCKER_HOST ou o contexto do docker apontam para outro lugar"
+if [ "${VPS_COMPOSE_SMOKE_TRAVA_HERDADA:-}" = "sim" ]; then
+  # Chamado pelo vps-compose-smoke-recusas.sh, que segura a trava a execução inteira e a passa no descritor 9.
+  { [ /proc/self/fd/9 -ef "$TRAVA" ] && flock -n 9; } || recusa "VPS_COMPOSE_SMOKE_TRAVA_HERDADA=sim, mas o descritor 9 não é a trava $TRAVA travada"
+else
+  exec 9>>"$TRAVA" || recusa "não abriu a trava $TRAVA"
+  flock -n 9 || recusa "outro teste do compose está rodando nesta máquina (vps-compose-smoke ou vps-compose-smoke-recusas; trava $TRAVA)"
+fi
 docker info >/dev/null 2>&1 || recusa "docker indisponível"
 SUDO=""; [ "$(id -u)" = "0" ] || SUDO="sudo -n"
 # Porta em uso em qualquer endereço; erro do ss conta como ocupada.
 porta_ocupada() { local s; s="$(ss -Hltn "sport = :$1")" || return 0; [ -n "$s" ]; }
 cont="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJ")" || recusa "não listou os containers"
 cont_b="$(docker ps -aq --filter "label=com.docker.compose.project=$PROJ_BANCO")" || recusa "não listou os containers"
-[ -z "$cont$cont_b" ] || recusa "já existem containers dos projetos $PROJ/$PROJ_BANCO nesta máquina"
+nomes="$(docker ps -a --format '{{.Names}}')" || recusa "não listou os containers"
+if [ -n "$cont$cont_b" ] || grep -Eq "^($PROJ|$PROJ_BANCO)[-_]" <<<"$nomes"; then
+  recusa "já existem containers dos projetos $PROJ/$PROJ_BANCO nesta máquina (por rótulo ou por nome)"
+fi
 vols="$(docker volume ls -q)" || recusa "não listou os volumes"
 vols_rot="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJ")" || recusa "não listou os volumes"
 vols_rot_b="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJ_BANCO")" || recusa "não listou os volumes"
@@ -201,6 +222,74 @@ if [ "$c" = "0" ] && grep -q '/segredos-app/jwt gerado$' "$SAIDA/saida.txt" && [
   ok "sem banco: jwt vazio é gerado de novo (0400, 64 hex) e os outros ficam"
 else
   falha "sem banco: jwt vazio (código $c)"; mostra
+fi
+hashes1="$h"
+
+# 5c. Sem banco (P2-075-R2-01): o que existe e é inválido é RECUSADO (código 1) sem mudar nada; ausente ou arquivo
+# comum vazio é gerado e os outros ficam; sem conseguir ler o dadosdb, recusa e não gera nada.
+dadosdb_vazio() { docker run --rm -v "${PROJ}_dadosdb:/d:ro" --entrypoint sh mysql:8.4 -c '[ -z "$(ls -A /d)" ]'; }
+recusa_sem_banco() {  # $1 = r/mysql_root | a/mysql_app | a/jwt ; $2 = nome do caso ; $3 = como estragar
+  local f="$1" caso="$2" estraga="$3" c antes depois real
+  case "$f" in r/*) real="/segredos-root/${f#r/}" ;; *) real="/segredos-app/${f#a/}" ;; esac
+  if ! mexer_volumes -e "ALVO=/$f" -e "GUARDADO=/$f.guardado" 'mv "$ALVO" "$GUARDADO" && '"$estraga"; then falha "preparar $caso em $f"; return; fi
+  antes="$(retrato)"
+  c="$(codigo dc run --rm -T segredos)"
+  depois="$(retrato)"
+  mexer_volumes -e "ALVO=/$f" -e "GUARDADO=/$f.guardado" 'rm -f "$ALVO" && mv "$GUARDADO" "$ALVO"'
+  if [ "$c" = "1" ] && grep -qF "RECUSADO: $real existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f). Nada foi gerado nem alterado." "$SAIDA/saida.txt" \
+     && [ "$antes" = "$depois" ] && [ "$(hashes)" = "$hashes1" ] && dadosdb_vazio; then
+    ok "sem banco + $f $caso: recusado (1), nada mudou"
+  else
+    falha "sem banco + $f $caso (código $c)"; mostra
+  fi
+}
+gera_sem_banco() {  # $1 = arquivo ; $2 = nome do caso ; $3 = como preparar
+  local f="$1" caso="$2" prepara="$3" c h real n i outros=sim
+  case "$f" in r/*) real="/segredos-root/${f#r/}"; n=1 ;; a/mysql_app) real="/segredos-app/mysql_app"; n=2 ;; *) real="/segredos-app/jwt"; n=3 ;; esac
+  if ! mexer_volumes -e "ALVO=/$f" "$prepara"; then falha "preparar $caso em $f"; return; fi
+  c="$(codigo dc run --rm -T segredos)"; h="$(hashes)"
+  for i in 1 2 3; do
+    [ "$i" = "$n" ] && continue
+    [ "$(sed -n "${i}p" <<<"$h")" = "$(sed -n "${i}p" <<<"$hashes1")" ] || outros=nao
+  done
+  if [ "$c" = "0" ] && grep -q "$real gerado\$" "$SAIDA/saida.txt" && [ "$outros" = sim ] && [ "$(sed -n "${n}p" <<<"$h")" != "$(sed -n "${n}p" <<<"$hashes1")" ] \
+     && [ "$(ler_volumes "stat -c '%a %u %s' /$f; tr -d 0-9a-f < /$f | wc -c")" = "$(printf '400 1000 64\n0')" ] && sem_sobras; then
+    ok "sem banco: $f $caso é gerado (0400, 64 hex) e os outros ficam"
+  else
+    falha "sem banco: $f $caso (código $c)"; mostra
+  fi
+  hashes1="$h"
+}
+for f in r/mysql_root a/mysql_app a/jwt; do
+  recusa_sem_banco "$f" "com 1 caractere" 'printf a > "$ALVO"'
+  recusa_sem_banco "$f" "com 63 caracteres" 'head -c 63 "$GUARDADO" > "$ALVO"'
+  recusa_sem_banco "$f" "fora de 0-9a-f" 'printf "%064d" 0 | tr 0 g > "$ALVO"'
+  recusa_sem_banco "$f" "com byte NUL" 'head -c 63 "$GUARDADO" > "$ALVO" && printf "\000" >> "$ALVO"'
+  recusa_sem_banco "$f" "link para o arquivo válido" 'ln -s "${GUARDADO##*/}" "$ALVO"'
+done
+for f in r/mysql_root a/mysql_app a/jwt; do gera_sem_banco "$f" "ausente" 'rm -f "$ALVO"'; done
+for f in r/mysql_root a/mysql_app; do gera_sem_banco "$f" "vazio" ': > "$ALVO"'; done
+# Volume do banco ilegível (modo 000 e segredos sem CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH): com o jwt ausente, um
+# segredos que tomasse a falha por "banco vazio" geraria um jwt novo. Tem de recusar sem mudar nada.
+modo_db="$(docker run --rm -v "${PROJ}_dadosdb:/d:ro" --entrypoint stat mysql:8.4 -c %a /d)"
+mexer_volumes 'rm -f /a/jwt'
+docker run --rm -v "${PROJ}_dadosdb:/d" --entrypoint chmod mysql:8.4 000 /d
+antes="$(retrato)"
+c="$(codigo dc run --rm -T --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH segredos)"
+depois="$(retrato)"
+docker run --rm -v "${PROJ}_dadosdb:/d" --entrypoint chmod mysql:8.4 "$modo_db" /d
+if [ "$c" = "1" ] && grep -qF "RECUSADO: não deu para ler o volume do banco (/dadosdb); sem saber se o banco existe, nada foi gerado nem alterado." "$SAIDA/saida.txt" \
+   && [ "$antes" = "$depois" ] && ! grep -q '^/a/jwt ' <<<"$depois" && [ "$(sed -n 1,2p <<<"$(ler_volumes 'sha256sum /r/mysql_root /a/mysql_app' | awk '{print $1}')")" = "$(sed -n 1,2p <<<"$hashes1")" ]; then
+  ok "dadosdb ilegível: recusado (1), jwt ausente não foi gerado, nada mudou"
+else
+  falha "dadosdb ilegível (código $c)"; mostra
+fi
+c="$(codigo dc run --rm -T segredos)"; h="$(hashes)"
+if [ "$c" = "0" ] && grep -q '/segredos-app/jwt gerado$' "$SAIDA/saida.txt" && [ "$(sed -n 1,2p <<<"$h")" = "$(sed -n 1,2p <<<"$hashes1")" ] && sem_sobras && dadosdb_vazio \
+   && [ "$(docker run --rm -v "${PROJ}_dadosdb:/d:ro" --entrypoint stat mysql:8.4 -c %a /d)" = "$modo_db" ]; then
+  ok "controle: com o dadosdb legível de novo, o jwt ausente é gerado (0)"
+else
+  falha "controle com o dadosdb legível (código $c)"; mostra
 fi
 hashes1="$h"
 
