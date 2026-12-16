@@ -13081,7 +13081,14 @@ let ONLINE_ENVIDO_PICK = null;
 function onlineEnvidoPickStale(pick, state) {
   // Elegibilidade atual: se a vez passou ou o Envido deixou de estar liberado (carta jogada, Truco aceito, Flor...),
   // o seletor não vale mais, mesmo que a fase e a cadeia de cantos sejam as mesmas.
-  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key || !state || state.canEnvido !== true;
+  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key || !onlineCanOpenEnvido(state);
+}
+// P2-076-R5-01: a mesma elegibilidade que desenha o botão. No 1×1 o servidor manda canEnvido; nas duplas e trios o estado
+// que chega pela rede não o traz e a mesa o calcula em normalizeTeamStateForTable (a fonte única do botão).
+function onlineCanOpenEnvido(state) {
+  if (!state) return false;
+  if (state.isTeamGame) return normalizeTeamStateForTable(state).canEnvido === true;
+  return state.canEnvido === true;
 }
 function closeStaleEnvidoPicker(state) {
   if (!document.getElementById('m-online-envido-pick')) { ONLINE_ENVIDO_PICK = null; return; }

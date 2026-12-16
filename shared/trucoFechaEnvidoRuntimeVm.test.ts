@@ -2,7 +2,11 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import vm from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
-import { assertEnvidoIntent } from './gameEngine';
+import { assertEnvidoIntent, makeDeckSeeded } from './gameEngine';
+import {
+  acceptTeamTruco, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco,
+  type TeamGameState, type TeamMode, type TeamPlayer,
+} from './teamGameEngine';
 
 // P2-076-R3-01 / P3-076-02: executa as funções REAIS do runtime (vm + DOM mínimo) para provar o ciclo de vida do seletor
 // de Envido e a barra de resposta ao Truco com o botão Envido. Padrão dos outros testes de cliente do projeto.
@@ -24,7 +28,7 @@ type FakeEl = { id?: string; className?: string; textContent?: string; children:
   append: (...c: FakeEl[]) => void; replaceChildren: (...c: FakeEl[]) => void; setAttribute: (k: string, v: string) => void;
   remove: () => void; type?: string };
 
-function makeSandbox() {
+function makeSandbox(initial?: Record<string, unknown>) {
   const registry = new Map<string, FakeEl>();
   const makeEl = (): FakeEl => {
     const el: FakeEl = {
@@ -52,7 +56,7 @@ function makeSandbox() {
     onlineNavigationGen: 1,
     currentSocketUserId: () => 7,
     sioRoom: 'R1',
-    sioGameState: { roomCode: 'R1', handMano: 'p1', vira: { id: '4-oros' }, phase: 'truco_neg', trucoCaller: 'p1', trucoLevel: 2, envidoCaller: null, envidoChain: [], florCaller: null, florChain: [], canEnvido: true },
+    sioGameState: initial ?? { roomCode: 'R1', handMano: 'p1', vira: { id: '4-oros' }, phase: 'truco_neg', trucoCaller: 'p1', trucoLevel: 2, envidoCaller: null, envidoChain: [], florCaller: null, florChain: [], canEnvido: true },
     toast: vi.fn(),
     syncOnlineStateNow: vi.fn(),
     renderOnlineGame: vi.fn(),
@@ -68,7 +72,7 @@ function makeSandbox() {
     'let ONLINE_ENVIDO_PICK = null;',
     ...['onlineHandRef', 'onlineNegotiationKey', 'onlineAnswerContext', 'onlineAnswerContextValid', 'onlineEnvidoPickStale',
       'closeStaleEnvidoPicker', 'openOnlineEnvidoPicker', 'requestOnlineEnvido', 'closeOnlineModal', 'setOnlineBtnLabel',
-      'renderOnlineTrucoAnswer'].map(extractFunction),
+      'renderOnlineTrucoAnswer', 'onlineCanOpenEnvido', 'normalizeTeamStateForTable', 'onlineCanAnswerFlor'].map(extractFunction),
   ].join('\n');
   vm.runInContext(code, ctx);
   const run = (src: string) => vm.runInContext(src, ctx);
@@ -215,5 +219,71 @@ describe('barra de resposta ao Truco com Envido (P2-076-R2-02)', () => {
   it('sem liberação do servidor (Flor própria, já jogou, Truco aceito) não há botão Envido', () => {
     const { actions } = render(null);
     expect(labels(actions).some(s => s.startsWith('Envido'))).toBe(false);
+  });
+});
+
+// P2-076-R5-01 / P3-076-02: o estado que o cliente recebe nas duplas e trios é o de getTeamPlayerView + os campos do
+// emitTeamGameState, SEM canEnvido (a mesa o calcula em normalizeTeamStateForTable). Estes testes usam esse estado real.
+function wire(st: TeamGameState, role: TeamPlayer): Record<string, unknown> {
+  const v = getTeamPlayerView(st, role);
+  return { ...v, isTeamGame: true, myRole: role, currentPlayer: v.turn, roomCode: 'R1' };
+}
+function semFlor(mode: TeamMode): TeamGameState {
+  for (let seed = 1; seed < 4000; seed += 1) {
+    const s = dealTeamHand(createTeamGameState(mode, seed), makeDeckSeeded(seed));
+    if (s.playerOrder.every(p => !s.hasFlor[p])) return s;
+  }
+  throw new Error('nenhuma mão serve');
+}
+const pickerStale = (t: ReturnType<typeof makeSandbox>) => {
+  t.run('openOnlineEnvidoPicker()');
+  t.run('closeStaleEnvidoPicker(sioGameState)');
+  return !t.registry.has('m-online-envido-pick');
+};
+
+describe.each(['2v2', '3v3'] as const)('seletor de Envido com o estado real das equipes (%s) (P2-076-R5-01)', mode => {
+  it('o estado de rede das equipes não traz canEnvido (a fixture é fiel)', () => {
+    const st = semFlor(mode);
+    expect('canEnvido' in wire(st, st.turn)).toBe(false);
+  });
+
+  it('pedido normal: quem está na vez abre o seletor, ele fica aberto e o pedido sai com a intenção open', () => {
+    const st = semFlor(mode);
+    const t = makeSandbox(wire(st, st.turn));
+    expect(pickerStale(t)).toBe(false);
+    t.run("requestOnlineEnvido('envido')");
+    expect(t.emitted).toHaveLength(1);
+    expect(t.emitted[0].payload).toEqual({ action: 'envido', intent: 'open' });
+  });
+
+  it('1º Truco pendente: quem responde, e o parceiro dele fora da vez pública, pedem Envido', () => {
+    const st0 = semFlor(mode);
+    const caller = st0.turn;
+    const st = callTeamTruco(st0, caller);
+    expect(st.phase).toBe('truco_neg');
+    const answering = st.playerOrder.filter(p => st.teams[p] !== st.teams[caller]);
+    expect(answering.length).toBeGreaterThan(1);
+    for (const role of answering) {
+      const t = makeSandbox(wire(st, role));
+      expect(pickerStale(t)).toBe(false);
+    }
+    // a equipe que pediu o Truco não pede Envido
+    const t = makeSandbox(wire(st, caller));
+    expect(pickerStale(t)).toBe(true);
+  });
+
+  it('bloqueios: Truco aceito, Retruco pendente e quem já jogou a própria carta não abrem o seletor', () => {
+    const st0 = semFlor(mode);
+    const caller = st0.turn;
+    const answering = callTeamTruco(st0, caller);
+    const responder = answering.turn;
+    const aceito = acceptTeamTruco(answering, responder);
+    expect(pickerStale(makeSandbox(wire(aceito, aceito.turn)))).toBe(true);
+    const retruco = raiseTeamTruco(callTeamTruco(st0, caller), st0.playerOrder.find(p => callTeamTruco(st0, caller).teams[p] !== st0.teams[caller])!);
+    expect(retruco.trucoLevel).toBe(3);
+    expect(pickerStale(makeSandbox(wire(retruco, retruco.turn)))).toBe(true);
+    // quem já jogou a própria carta abre mão do Envido
+    const jogou = playTeamCard(st0, caller, st0.hands[caller][0].id).state;
+    expect(pickerStale(makeSandbox(wire(jogou, caller)))).toBe(true);
   });
 });
