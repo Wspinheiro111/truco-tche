@@ -270,14 +270,17 @@ done
 for f in r/mysql_root a/mysql_app a/jwt; do gera_sem_banco "$f" "ausente" 'rm -f "$ALVO"'; done
 for f in r/mysql_root a/mysql_app; do gera_sem_banco "$f" "vazio" ': > "$ALVO"'; done
 # Volume do banco ilegível (modo 000 e segredos sem CAP_DAC_OVERRIDE/CAP_DAC_READ_SEARCH): com o jwt ausente, um
-# segredos que tomasse a falha por "banco vazio" geraria um jwt novo. Tem de recusar sem mudar nada.
+# segredos que tomasse a falha por "banco vazio" geraria um jwt novo. Tem de recusar sem mudar nada. Durante o caso, os
+# dois segredos que ficam ganham 0444 (o root sem aquelas capacidades lê pelo bit "outros"), para que a ÚNICA leitura
+# que falha seja a do volume do banco; o modo 0400 volta logo depois.
 modo_db="$(docker run --rm -v "${PROJ}_dadosdb:/d:ro" --entrypoint stat mysql:8.4 -c %a /d)"
-mexer_volumes 'rm -f /a/jwt'
+mexer_volumes 'rm -f /a/jwt; chmod 0444 /r/mysql_root /a/mysql_app'
 docker run --rm -v "${PROJ}_dadosdb:/d" --entrypoint chmod mysql:8.4 000 /d
 antes="$(retrato)"
 c="$(codigo dc run --rm -T --cap-drop DAC_OVERRIDE --cap-drop DAC_READ_SEARCH segredos)"
 depois="$(retrato)"
 docker run --rm -v "${PROJ}_dadosdb:/d" --entrypoint chmod mysql:8.4 "$modo_db" /d
+mexer_volumes 'chmod 0400 /r/mysql_root /a/mysql_app'
 if [ "$c" = "1" ] && grep -qF "RECUSADO: não deu para ler o volume do banco (/dadosdb); sem saber se o banco existe, nada foi gerado nem alterado." "$SAIDA/saida.txt" \
    && [ "$antes" = "$depois" ] && ! grep -q '^/a/jwt ' <<<"$depois" && [ "$(sed -n 1,2p <<<"$(ler_volumes 'sha256sum /r/mysql_root /a/mysql_app' | awk '{print $1}')")" = "$(sed -n 1,2p <<<"$hashes1")" ]; then
   ok "dadosdb ilegível: recusado (1), jwt ausente não foi gerado, nada mudou"
