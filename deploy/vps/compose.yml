@@ -65,7 +65,8 @@ services:
       - dadosdb:/var/lib/mysql
       - segredos-root:/segredos-root:ro
     healthcheck:
-      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /segredos-root/mysql_root)\" mysqladmin ping -h 127.0.0.1 -P 38502 -uroot --silent"]
+      # Entra de verdade com a senha do arquivo (mysqladmin ping responderia 0 mesmo com acesso negado).
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /segredos-root/mysql_root)\" mysql -h 127.0.0.1 -P 38502 -uroot -N -e 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 5s
       retries: 40
