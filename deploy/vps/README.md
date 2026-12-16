@@ -19,44 +19,83 @@ Não são variáveis. O serviço `segredos` do `compose.yml` roda na subida e sa
 ## Recuperar segredos
 Os segredos **não** entram no backup diário (o dump é só do banco `truco`, sem as senhas do MySQL, e o volume de backups nunca recebe os arquivos de segredo). Os comandos abaixo rodam no terminal da VPS (Hostinger, VPS, terminal do navegador), nunca pelo chat; nenhum deles mostra um segredo na tela. Nomes dos containers e volumes como na VPS (`truco-meu-galo-<serviço>-1`, `truco-meu-galo_<volume>`).
 
-**Cópia cifrada (recomendada, logo depois da primeira subida).** Tudo acontece numa pasta temporária em memória do próprio container (`--tmpfs`, some com ele); nada em claro vai para o disco. Cada passo é conferido (`set -e`, sem pipes): confere os três segredos, monta o `tar` com um manifesto SHA-256 dos três, cifra (o `openssl` pede a frase duas vezes, sem mostrar), **decifra de novo para conferir** (pede a frase uma terceira vez) e só então grava o arquivo em `/root/segredos-truco`, com nome novo e `ln` (nunca sobrescreve outra cópia). Se qualquer passo falhar, nenhuma cópia é gravada. Guarde a frase fora da VPS (gerenciador de senhas) e copie o `.tar.enc` para fora da VPS; sem a frase ele não serve para nada. Um `.parcial.*` na pasta é só de uma cópia que caiu no meio (por exemplo, queda da VPS): apague.
+**Cópia cifrada (recomendada, logo depois da primeira subida).** Tudo acontece numa pasta temporária em memória do próprio container (`--tmpfs`, some com ele); nada em claro vai para o disco. Cada passo é conferido (`set -e`, sem pipes): confere os três segredos, monta o `tar` com um manifesto SHA-256 dos três, pede a frase duas vezes (sem mostrar; ela fica só na pasta em memória e nunca aparece nos argumentos de um processo), cifra (AES-256-CBC, PBKDF2 com 600 mil iterações) e **sela o arquivo inteiro** com HMAC-SHA256 (P3-075-R3-01). A chave do selo é derivada da mesma frase por PBKDF2 (600 mil iterações) com um sal próprio, e o selo cobre cada byte da cópia, do cabeçalho ao último bloco cifrado. Formato: `TMG-SEGREDOS-v2` e uma quebra de linha (16 bytes), o sal do selo (8 bytes), a saída do `openssl enc` (`Salted__`...) e o selo (32 bytes). O HMAC é montado como na RFC 2104 com `openssl dgst -sha256` e o `printf` do próprio shell, para que a chave não passe pelos argumentos de nenhum processo. Depois **confere a cópia do mesmo jeito que a restauração** (selo, decifragem e o mesmo `tar`) e só então grava o arquivo em `/root/segredos-truco`, com nome novo e `ln` (nunca sobrescreve outra cópia). Se qualquer passo falhar, nenhuma cópia é gravada. Guarde a frase fora da VPS (gerenciador de senhas) e copie o `.tar.enc` para fora da VPS; sem a frase ele não serve para nada. Um `.parcial.*` na pasta é só de uma cópia que caiu no meio (por exemplo, queda da VPS): apague.
 ```
 mkdir -p -m 700 /root/segredos-truco
 docker run --rm -it --network none --tmpfs /trabalho:rw,nosuid,nodev,noexec,size=1m,mode=0700 \
   -v truco-meu-galo_segredos-root:/r:ro -v truco-meu-galo_segredos-app:/a:ro -v /root/segredos-truco:/saida mysql:8.4 sh -c 'set -eu; umask 077; export LC_ALL=C; W=/trabalho; t=""
-  trap "rm -f -- \"\$t\"" EXIT; trap "exit 1" INT TERM HUP; cd /
+  trap "[ ! -t 0 ] || stty echo; rm -f -- \"\$t\"" EXIT; trap "exit 1" INT TERM HUP; cd /
+  erro() { echo "ERRO: $*. Nenhuma cópia gravada." >&2; exit 1; }
+  chave() { od -An -v -tx1 "$1" > "$W/sx"; openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -S "$(tr -d " \n" < "$W/sx")" -pass "file:$W/frase" -P > "$W/kdf"
+    sed -n "s/^key=//p" "$W/kdf" > "$W/chave"; [ "$(wc -c < "$W/chave")" -eq 65 ] || erro "não derivou a chave do selo"; }
+  hmac() { k="$(cat "$W/chave")"; : > "$W/ip"; : > "$W/op"; i=0
+    while [ "$i" -lt 64 ]; do b=0; if [ -n "$k" ]; then b=$((0x${k%"${k#??}"})); k="${k#??}"; fi
+      printf "\\$(printf %o $((b ^ 54)))" >> "$W/ip"; printf "\\$(printf %o $((b ^ 92)))" >> "$W/op"; i=$((i + 1)); done
+    cat "$W/ip" "$1" > "$W/in"; openssl dgst -sha256 -binary -out "$W/h" "$W/in"; cat "$W/op" "$W/h" > "$W/ex"; openssl dgst -sha256 -binary -out "$2" "$W/ex"; }
+  abrir() { n="$(wc -c < "$1")"; [ "$n" -ge 88 ] || erro "o arquivo é curto demais (cortado)"
+    head -c 16 "$1" > "$W/m"; printf "TMG-SEGREDOS-v2\n" > "$W/mv2"; [ "$(sha256sum < "$W/m")" = "$(sha256sum < "$W/mv2")" ] || erro "não é uma cópia selada destes comandos"
+    head -c $((n - 32)) "$1" > "$W/corpo"; tail -c 32 "$1" > "$W/selo-lido"; head -c 24 "$W/corpo" > "$W/h24"; tail -c 8 "$W/h24" > "$W/sal-lido"
+    chave "$W/sal-lido"; hmac "$W/corpo" "$W/selo-calc"
+    [ "$(sha256sum < "$W/selo-lido")" = "$(sha256sum < "$W/selo-calc")" ] || erro "o selo não confere (frase errada, ou arquivo cortado ou alterado)"
+    tail -c +25 "$W/corpo" > "$W/cifra"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$W/frase" -in "$W/cifra" -out "$2" || erro "não decifrou"; }
   for f in r/mysql_root a/mysql_app a/jwt; do
-    [ ! -L "$f" ] && [ -f "$f" ] && [ "$(wc -c < "$f")" -eq 64 ] && [ "$(tr -d 0-9a-f < "$f" | wc -c)" -eq 0 ] || { echo "ERRO: $f ausente ou inválido. Nenhuma cópia gravada." >&2; exit 1; }
+    [ ! -L "$f" ] && [ -f "$f" ] && [ "$(wc -c < "$f")" -eq 64 ] && [ "$(tr -d 0-9a-f < "$f" | wc -c)" -eq 0 ] || erro "$f ausente ou inválido"
   done
   sha256sum r/mysql_root a/mysql_app a/jwt > "$W/SHA256SUMS"
   tar -cf "$W/s.tar" r/mysql_root a/mysql_app a/jwt -C "$W" SHA256SUMS
-  openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -in "$W/s.tar" -out "$W/s.enc"
-  echo "Conferência: digite a frase de novo."
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$W/s.enc" -out "$W/conferido.tar"
-  [ "$(sha256sum < "$W/conferido.tar")" = "$(sha256sum < "$W/s.tar")" ] || { echo "ERRO: a conferência não bateu. Nenhuma cópia gravada." >&2; exit 1; }
+  [ ! -t 0 ] || stty -echo; printf "Frase: "; IFS= read -r f1; printf "\nDe novo: "; IFS= read -r f2; echo; [ ! -t 0 ] || stty echo
+  [ -n "$f1" ] && [ "$f1" = "$f2" ] || erro "a frase está vazia ou as duas não batem"
+  printf "%s" "$f1" > "$W/frase"; f1=""; f2=""
+  openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -salt -pass "file:$W/frase" -in "$W/s.tar" -out "$W/s.enc"
+  printf "TMG-SEGREDOS-v2\n" > "$W/c"; head -c 8 /dev/urandom > "$W/sal"; cat "$W/sal" "$W/s.enc" >> "$W/c"
+  chave "$W/sal"; hmac "$W/c" "$W/selo"; cat "$W/selo" >> "$W/c"
+  abrir "$W/c" "$W/conferido.tar"
+  [ "$(sha256sum < "$W/conferido.tar")" = "$(sha256sum < "$W/s.tar")" ] || erro "a conferência não bateu"
   d="/saida/segredos-$(date +%Y%m%d-%H%M%S).tar.enc"; t="$(mktemp /saida/.parcial.XXXXXX)"
-  cat "$W/s.enc" > "$t"; ln "$t" "$d"; echo "cópia gravada: ${d#/saida/}"'
+  cat "$W/c" > "$t"; ln "$t" "$d"; echo "cópia gravada: ${d#/saida/}"'
 ```
-**Restaurar**, com o projeto parado: ponha de lado o arquivo inválido (ver abaixo), troque `AAAAMMDD-HHMMSS` pelo nome da cópia, rode e suba de novo. A restauração decifra na pasta temporária em memória e, **antes de publicar qualquer coisa**, confere: decifragem sem erro (frase errada, arquivo cortado ou alterado = recusa), exatamente os três segredos e o manifesto, o manifesto SHA-256 batendo com os três, cada segredo válido, e que o que já existe nos volumes é igual à cópia (se for diferente, recusa: nunca sobrescreve). Só então pega a trava do `segredos` e publica o que falta como ele (temporário exclusivo + `ln`). Interrompida antes de publicar, nada muda; interrompida durante a publicação, rode de novo (o que já foi publicado é igual à cópia e fica; se a trava ficou, ver "Trava esquecida").
+**Restaurar**, com o projeto parado: ponha de lado o arquivo inválido (ver abaixo), troque `AAAAMMDD-HHMMSS` pelo nome da cópia, rode e suba de novo. A restauração copia o arquivo para a pasta temporária em memória, pede a frase uma vez e, **antes de decifrar**, confere o selo do arquivo inteiro: frase errada, arquivo cortado, com algo a mais ou alterado em qualquer byte (inclusive no enchimento do `tar`, que o manifesto não cobre) = recusa. Depois confere, **antes de publicar qualquer coisa**: decifragem sem erro, exatamente os três segredos e o manifesto, o manifesto SHA-256 batendo com os três, cada segredo válido, e que o que já existe nos volumes é igual à cópia (se for diferente, recusa: nunca sobrescreve). Só então pega a trava do `segredos`, **confere de novo, já com a trava, o que existe nos volumes** (se algo apareceu ou mudou nesse meio tempo, recusa e solta a trava) e publica o que falta como ele (temporário exclusivo + `ln`). Interrompida antes de publicar, nada muda; interrompida durante a publicação, rode de novo (o que já foi publicado é igual à cópia e fica; se a trava ficou, ver "Trava esquecida").
 ```
 docker run --rm -it --network none --tmpfs /trabalho:rw,nosuid,nodev,noexec,size=1m,mode=0700 \
   -v truco-meu-galo_segredos-root:/r -v truco-meu-galo_segredos-app:/a -v /root/segredos-truco:/entrada:ro mysql:8.4 sh -c 'set -eu; umask 077; export LC_ALL=C; W=/trabalho
   E=/entrada/segredos-AAAAMMDD-HHMMSS.tar.enc
   erro() { echo "ERRO: $*. Nada foi publicado." >&2; exit 1; }
+  trap "[ ! -t 0 ] || stty echo" EXIT; trap "exit 1" INT TERM HUP
   valido() { [ ! -L "$1" ] && [ -f "$1" ] && [ "$(wc -c < "$1")" -eq 64 ] && [ "$(tr -d 0-9a-f < "$1" | wc -c)" -eq 0 ]; }
-  openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -in "$E" -out "$W/s.tar" || erro "não decifrou (frase errada, ou arquivo cortado ou alterado)"
+  chave() { od -An -v -tx1 "$1" > "$W/sx"; openssl enc -aes-256-cbc -pbkdf2 -iter 600000 -md sha256 -S "$(tr -d " \n" < "$W/sx")" -pass "file:$W/frase" -P > "$W/kdf"
+    sed -n "s/^key=//p" "$W/kdf" > "$W/chave"; [ "$(wc -c < "$W/chave")" -eq 65 ] || erro "não derivou a chave do selo"; }
+  hmac() { k="$(cat "$W/chave")"; : > "$W/ip"; : > "$W/op"; i=0
+    while [ "$i" -lt 64 ]; do b=0; if [ -n "$k" ]; then b=$((0x${k%"${k#??}"})); k="${k#??}"; fi
+      printf "\\$(printf %o $((b ^ 54)))" >> "$W/ip"; printf "\\$(printf %o $((b ^ 92)))" >> "$W/op"; i=$((i + 1)); done
+    cat "$W/ip" "$1" > "$W/in"; openssl dgst -sha256 -binary -out "$W/h" "$W/in"; cat "$W/op" "$W/h" > "$W/ex"; openssl dgst -sha256 -binary -out "$2" "$W/ex"; }
+  abrir() { n="$(wc -c < "$1")"; [ "$n" -ge 88 ] || erro "o arquivo é curto demais (cortado)"
+    head -c 16 "$1" > "$W/m"; printf "TMG-SEGREDOS-v2\n" > "$W/mv2"; [ "$(sha256sum < "$W/m")" = "$(sha256sum < "$W/mv2")" ] || erro "não é uma cópia selada destes comandos"
+    head -c $((n - 32)) "$1" > "$W/corpo"; tail -c 32 "$1" > "$W/selo-lido"; head -c 24 "$W/corpo" > "$W/h24"; tail -c 8 "$W/h24" > "$W/sal-lido"
+    chave "$W/sal-lido"; hmac "$W/corpo" "$W/selo-calc"
+    [ "$(sha256sum < "$W/selo-lido")" = "$(sha256sum < "$W/selo-calc")" ] || erro "o selo não confere (frase errada, ou arquivo cortado ou alterado)"
+    tail -c +25 "$W/corpo" > "$W/cifra"; openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$W/frase" -in "$W/cifra" -out "$2" || erro "não decifrou"; }
+  cat "$E" > "$W/c" || erro "não leu a cópia"
+  [ ! -t 0 ] || stty -echo; printf "Frase: "; IFS= read -r f1; echo; [ ! -t 0 ] || stty echo
+  [ -n "$f1" ] || erro "a frase está vazia"; printf "%s" "$f1" > "$W/frase"; f1=""
+  if [ "$(head -c 15 "$W/c")" = TMG-SEGREDOS-v2 ]; then abrir "$W/c" "$W/s.tar"
+  elif [ "$(head -c 8 "$W/c")" != Salted__ ]; then erro "não é uma cópia feita por estes comandos"
+  elif [ "${FORMATO_ANTIGO:-}" != sim ]; then erro "cópia no formato antigo, sem selo (ver Cópia no formato antigo)"
+  else echo "AVISO: cópia no formato antigo, sem selo; só o manifesto e a validação a conferem." >&2
+    openssl enc -d -aes-256-cbc -pbkdf2 -iter 600000 -pass "file:$W/frase" -in "$W/c" -out "$W/s.tar" || erro "não decifrou (frase errada, ou arquivo cortado ou alterado)"; fi
   [ "$(tar -tf "$W/s.tar" | sort | tr "\n" " ")" = "SHA256SUMS a/jwt a/mysql_app r/mysql_root " ] || erro "a cópia não tem exatamente os três segredos e o manifesto"
   mkdir "$W/x"; tar -C "$W/x" -xf "$W/s.tar" || erro "não abriu a cópia"
   cd "$W/x"
   { [ "$(cut -c67- SHA256SUMS | sort | tr "\n" " ")" = "a/jwt a/mysql_app r/mysql_root " ] && sha256sum -c --quiet --strict SHA256SUMS; } || erro "o manifesto SHA-256 não confere"
   for f in r/mysql_root a/mysql_app a/jwt; do valido "$f" || erro "$f inválido na cópia"; done
-  for f in r/mysql_root a/mysql_app a/jwt; do
+  existentes() { for f in r/mysql_root a/mysql_app a/jwt; do
     if [ -e "/$f" ] || [ -L "/$f" ]; then
-      { valido "/$f" && [ "$(sha256sum < "/$f")" = "$(sha256sum < "$f")" ]; } || erro "/$f existe e é diferente da cópia (ponha de lado antes, se for ele o inválido)"
+      { valido "/$f" && [ "$(sha256sum < "/$f")" = "$(sha256sum < "$f")" ]; } || erro "/$f existe e é diferente da cópia ($1)"
     fi
-  done
+  done; }
+  existentes "ponha de lado antes, se for ele o inválido"
   mkdir /r/.trava-segredos 2>/dev/null || erro "a trava /r/.trava-segredos existe (segredos rodando ou trava esquecida, ver abaixo)"
   trap "rmdir /r/.trava-segredos" EXIT; trap "exit 1" INT TERM HUP
+  existentes "mudou depois da primeira conferência; conferido de novo com a trava"
   for f in r/mysql_root a/mysql_app a/jwt; do
     if [ -e "/$f" ]; then echo "$f: igual à cópia, mantido"; continue; fi
     t="$(mktemp "/${f%/*}/.novo.XXXXXX")"; cat "$f" > "$t"; chown 1000:1000 "$t"; chmod 0400 "$t"
@@ -64,6 +103,7 @@ docker run --rm -it --network none --tmpfs /trabalho:rw,nosuid,nodev,noexec,size
     rm -f "$t"; echo "$f: restaurado"
   done'
 ```
+**Cópia no formato antigo** (feita com os comandos anteriores a 16/12/2026: o arquivo começa com `Salted__` e não tem selo). A restauração acima recusa esse formato ("cópia no formato antigo, sem selo"). Só se for a única cópia: rode a mesma restauração acrescentando `-e FORMATO_ANTIGO=sim` depois de `--rm -it`. Sem o selo, só o manifesto e a validação conferem a cópia (um byte alterado fora dos três segredos passaria), mas todas as outras conferências continuam, e nada existente é sobrescrito. Assim que o jogo voltar, faça uma cópia nova (bloco acima), confira que ela foi gravada e apague as antigas.
 
 **Sem cópia: gerar de novo só o segredo perdido.** O comando abaixo põe de lado o arquivo atual (se houver) e publica um novo, do mesmo jeito que o `segredos` (temporário exclusivo + `ln`). Troque `ARQ` e o volume conforme o caso:
 ```
