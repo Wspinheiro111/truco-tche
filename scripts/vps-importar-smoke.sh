@@ -61,15 +61,15 @@ imp() {
   cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
 }
 # Nenhuma tabela travada e nenhuma das duas travas nomeadas do importador presa.
-tabelas_soltas() { [ "$(um "SELECT CONCAT(IS_FREE_LOCK('truco_esquema_truco'), IS_FREE_LOCK('truco_importacao_truco'))")" = 11 ] && [ -z "$(um "SHOW OPEN TABLES FROM truco WHERE In_use > 0")" ]; }
+tabelas_soltas() { [ "$(um "SELECT CONCAT(IS_FREE_LOCK('truco_esquema_truco'), IS_FREE_LOCK('truco_importacao_instancia'))")" = 11 ] && [ -z "$(um "SHOW OPEN TABLES FROM truco WHERE In_use > 0")" ]; }
 # Além disso, a barreira de manutenção foi tirada (init_connect vazio de novo).
 sem_travas() { tabelas_soltas && [ "$(um "SELECT CONCAT('[', @@GLOBAL.init_connect, ']')")" = "[]" ]; }
 # O jogo (truco_app) consegue conectar e rodar um comando.
 jogo_conecta() { [ "$(docker exec -e MYSQL_PWD="$APPPW" "$DB" mysql -h 127.0.0.1 -P "$DBP" -utruco_app -N -e 'SELECT 1' 2>/dev/null)" = 1 ]; }
 # A barreira está valendo: o importador segura a trava nomeada dela e o init_connect está posto.
-barreira_ativa() { [ "$(um "SELECT IS_USED_LOCK('truco_importacao_truco') IS NOT NULL AND @@GLOBAL.init_connect <> ''")" = 1 ]; }
+barreira_ativa() { [ "$(um "SELECT IS_USED_LOCK('truco_importacao_instancia') IS NOT NULL AND @@GLOBAL.init_connect <> ''")" = 1 ]; }
 # A barreira ficou escrita no init_connect, mas sem a trava do importador: não recusa ninguém.
-barreira_inerte() { [ "$(um "SELECT CONCAT(IS_FREE_LOCK('truco_importacao_truco'), @@GLOBAL.init_connect LIKE 'SET @truco_manutencao = %')")" = 11 ] && jogo_conecta; }
+barreira_inerte() { [ "$(um "SELECT CONCAT(IS_FREE_LOCK('truco_importacao_instancia'), @@GLOBAL.init_connect LIKE 'SET @truco_manutencao = %')")" = 11 ] && jogo_conecta; }
 # recusa <código> <descrição> <mensagem exata> <argumentos do importador...>: código e mensagem certos, banco de destino
 # IGUAL ao de antes (retrato), nenhuma trava nem barreira sobrando e o jogo conseguindo conectar de novo.
 recusa() {
@@ -385,12 +385,16 @@ tenta_jogo() { docker exec -e MYSQL_PWD="$APPPW" "$DB" mysql -h 127.0.0.1 -P "$D
 recusas_no_servidor() { docker logs "$DB" 2>&1 | grep -c "user: 'truco_app'.*init_connect command failed"; }
 # 13a. Conexão do jogo iniciada DEPOIS da primeira verificação: outra sessão (root) segura truco.users, o importador
 # passa pela verificação e fica esperando no LOCK TABLES. Era a janela do achado: aqui toda tentativa do jogo é recusada.
+# Banco de destino da importação concorrente de 13a, criado já (o importador só espera 30 s pelo LOCK TABLES).
+sql -e "CREATE DATABASE outrobanco" >/dev/null 2>&1
+for t in $(um "SELECT table_name FROM information_schema.tables WHERE table_schema = 'truco' AND table_type = 'BASE TABLE'"); do sql -e "CREATE TABLE outrobanco.\`$t\` LIKE truco.\`$t\`" >/dev/null 2>&1; done
+confere "banco de destino de outra importação criado na mesma instância (sem dados)" test "$(um "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'outrobanco'")" = "$TABELAS"
 sessao root "$ROOTPW" "LOCK TABLES truco.users READ; SELECT SLEEP(300)"
 confere "outra sessão segurando truco.users" esperar "SELECT COUNT(*) FROM information_schema.processlist WHERE INFO LIKE '%SLEEP(300)%' AND ID <> CONNECTION_ID()" 1
 R0="$(recusas_no_servidor)"
 imp_fundo "${RUN}-espera" "$DBP" importar --arquivo /importacao/grande.sql --sha256 "$(sha grande.sql)" "${GR[@]}"
 confere "importador parado no LOCK TABLES, depois da primeira verificação, já com a barreira posta" \
-  esperar "SELECT COUNT(*) FROM information_schema.processlist WHERE INFO LIKE 'LOCK TABLES%' AND IS_USED_LOCK('truco_importacao_truco') = ID" 1
+  esperar "SELECT COUNT(*) FROM information_schema.processlist WHERE INFO LIKE 'LOCK TABLES%' AND IS_USED_LOCK('truco_importacao_instancia') = ID" 1
 tentativas=0; entraram=0
 for _ in 1 2 3 4 5; do
   barreira_ativa || break
@@ -399,6 +403,20 @@ for _ in 1 2 3 4 5; do
 done
 confere "com o importador entre a verificação e as travas, $tentativas tentativas de conexão do jogo: $entraram entraram" test "$tentativas/$entraram" = "5/0"
 confere "o MySQL registrou as 5 recusas do truco_app pelo init_connect" test "$(($(recusas_no_servidor) - R0))" = 5
+# A trava e o init_connect são da INSTÂNCIA: uma segunda importação, para OUTRO banco da mesma instância, é recusada na trava
+# e não mexe na barreira da primeira (que segue valendo).
+docker run --rm --network host -e MYSQL_HOST=127.0.0.1 -e MYSQL_PORT="$DBP" -e MYSQL_ROOT_PASSWORD="$ROOTPW" -e MYSQL_DATABASE=outrobanco -v "$DIR:/importacao:ro" \
+  "$IMG" node dist/scripts/importar-dados-manus.mjs importar --arquivo /importacao/dados.sql --sha256 "$SHA" >"$LOGS/saida.txt" 2>&1
+c=$?; cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
+if [ "$c" = 1 ] && grep -qF "RECUSADO: outra importação está em andamento nesta instância do MySQL (bloqueio truco_importacao_instancia). Nada foi alterado." "$LOGS/saida.txt" \
+   && barreira_ativa && [ "$(um "SELECT COUNT(*) FROM outrobanco.users")" = 0 ] && [ "$(um "SELECT IS_FREE_LOCK('truco_esquema_outrobanco')")" = 1 ]; then
+  ok "importação concorrente para outro banco da mesma instância: recusada (1), a barreira da primeira continua valendo, o outro banco intacto e sem trava sobrando"
+else
+  falha "importação concorrente em outro banco (código $c)"; mostra
+fi
+jogo_recusado() { ! jogo_conecta; }
+confere "depois da recusa da segunda, o jogo continua sendo recusado pela barreira da primeira" jogo_recusado
+sql -e "DROP DATABASE outrobanco" >/dev/null 2>&1
 confere "nenhuma conexão do jogo ficou aberta" esperar "SELECT COUNT(*) FROM information_schema.processlist WHERE USER='truco_app'" 0
 # Outra conta sem privilégios (que não é a do jogo) não é afetada pela barreira enquanto ela vale.
 um "CREATE USER 'outra_conta'@'%' IDENTIFIED BY 'senha-ficticia-da-outra-conta'" >/dev/null
@@ -433,7 +451,7 @@ fi
 antes="$(retrato truco)"
 imp_fundo "${RUN}-corte" "$DBP" importar --arquivo /importacao/grande.sql --sha256 "$(sha grande.sql)" "${GR[@]}"
 confere "carga em andamento antes do corte" carga_em_andamento
-um "KILL $(um "SELECT IS_USED_LOCK('truco_importacao_truco')")" >/dev/null
+um "KILL $(um "SELECT IS_USED_LOCK('truco_importacao_instancia')")" >/dev/null
 fim_do_importador "${RUN}-corte"
 if [ "$c" = 3 ] && grep -qF "RESULTADO INDETERMINADO: " "$LOGS/saida.txt" && grep -qF "e o ROLLBACK não foi confirmado (" "$LOGS/saida.txt" && grep -qF "sem UNLOCK TABLES" "$LOGS/saida.txt" \
    && ! grep -qF "Nada foi alterado" "$LOGS/saida.txt" && ! grep -qF "RECUSADO" "$LOGS/saida.txt"; then
@@ -561,6 +579,27 @@ um "GRANT CONNECTION_ADMIN ON *.* TO $CONTA" >/dev/null
 recusa 1 "conta do jogo com CONNECTION_ADMIN (pularia a barreira)" "RECUSADO: a conta truco_app tem privilégio administrativo de conexão (SUPER ou CONNECTION_ADMIN): a barreira de manutenção não vale para ela. Nada foi alterado." \
   importar --arquivo /importacao/dados.sql --sha256 "$SHA" "${SUBST[@]}"
 um "REVOKE CONNECTION_ADMIN ON *.* FROM $CONTA" >/dev/null
+# 15c. Papéis (roles): um papel com CONNECTION_ADMIN, ativado no login, também pula o init_connect e não aparece nos privilégios
+# diretos da conta. Primeiro a prova de que pula; depois as recusas, antes de qualquer escrita.
+BARR="SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = 'truco_app' AND IS_FREE_LOCK('truco_importacao_instancia') = 0)"
+um "CREATE ROLE papel_adm; GRANT CONNECTION_ADMIN ON *.* TO papel_adm; GRANT papel_adm TO $CONTA; SET DEFAULT ROLE papel_adm TO $CONTA" >/dev/null
+sessao root "$ROOTPW" "SELECT GET_LOCK('truco_importacao_instancia', 0), SLEEP(300)"
+confere "trava da barreira tomada à mão" esperar "SELECT IS_FREE_LOCK('truco_importacao_instancia')" 0
+um "SET GLOBAL init_connect = \"$BARR\"" >/dev/null
+confere "PROVA: com a barreira valendo, a conta com papel administrativo padrão conecta mesmo assim (o papel pula o init_connect)" jogo_conecta
+matar_sessoes
+confere "trava da barreira solta" esperar "SELECT IS_FREE_LOCK('truco_importacao_instancia')" 1
+um "SET GLOBAL init_connect = ''" >/dev/null
+recusa 1 "papel administrativo padrão da conta do jogo" "RECUSADO: a conta truco_app tem papel (role) atribuído: um papel pode trazer privilégio que pula a barreira de manutenção, e o jogo não usa papéis. Nada foi alterado." \
+  importar --arquivo /importacao/dados.sql --sha256 "$SHA" "${SUBST[@]}"
+um "SET DEFAULT ROLE NONE TO $CONTA; SET GLOBAL activate_all_roles_on_login = ON" >/dev/null
+recusa 1 "papel atribuído e ativado automaticamente no login (activate_all_roles_on_login)" "RECUSADO: a conta truco_app tem papel (role) atribuído: um papel pode trazer privilégio que pula a barreira de manutenção, e o jogo não usa papéis. Nada foi alterado." \
+  importar --arquivo /importacao/dados.sql --sha256 "$SHA" "${SUBST[@]}"
+um "SET GLOBAL activate_all_roles_on_login = OFF; REVOKE papel_adm FROM $CONTA; SET GLOBAL mandatory_roles = 'papel_adm'" >/dev/null
+recusa 1 "papel obrigatório global (mandatory_roles) com privilégio administrativo" "RECUSADO: o MySQL tem papéis obrigatórios (mandatory_roles) que valem para todas as contas, inclusive a do jogo, e podem pular a barreira de manutenção. Nada foi alterado." \
+  importar --arquivo /importacao/dados.sql --sha256 "$SHA" "${SUBST[@]}"
+um "SET GLOBAL mandatory_roles = ''; DROP ROLE papel_adm" >/dev/null
+confere "papéis desfeitos: nenhum papel na conta e mandatory_roles vazio" test "$(um "SELECT COUNT(*) FROM mysql.role_edges")/$(um "SELECT @@GLOBAL.mandatory_roles")" = "0/"
 confere "no fim: destino igual ao arquivo, nenhuma trava nem barreira sobrando, jogo lendo o banco" \
   test "$(retrato truco)/$(sem_travas && echo limpo)/$(docker exec -e MYSQL_PWD="$APPPW" "$DB" mysql -h 127.0.0.1 -P "$DBP" -utruco_app -N -e 'SELECT COUNT(*) FROM truco.users' 2>/dev/null)" = "$ORIGEM/limpo/8"
 

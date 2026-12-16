@@ -471,7 +471,7 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
   // Barreira de manutenção: enquanto ESTA sessão segurar a trava nomeada, toda conexão nova do usuário do jogo falha no
   // init_connect (a soma estoura de propósito, erro 1690) e o MySQL a derruba antes do primeiro comando. A trava é da
   // sessão: se o importador cair, ela some sozinha e a mesma linha de init_connect deixa de recusar quem quer que seja.
-  const nomeBarreira = `truco_importacao_${database}`;
+  const nomeBarreira = "truco_importacao_instancia";
   const barreira = `SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = '${USUARIO_DO_JOGO}' AND IS_FREE_LOCK('${nomeBarreira}') = 0)`;
   // Até onde a importação foi. As marcas de escrita, de COMMIT e da barreira são postas ANTES de o comando ser enviado
   // (na dúvida, vale o lado seguro); as das travas, DEPOIS da resposta (só conta o que o banco confirmou).
@@ -526,6 +526,11 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
     // A barreira entra ANTES da primeira verificação: daqui até o fim nenhuma conexão nova do jogo se completa, então não
     // sobra intervalo entre "ninguém do jogo conectado" e "tabelas travadas". Um init_connect que não seja o deste
     // importador não é substituído, e uma conta do jogo com privilégio que pula o init_connect é recusada.
+    // A trava da barreira é da INSTÂNCIA do MySQL, como o init_connect: vale para todos os bancos e é pega ANTES de ler ou
+    // mexer no init_connect. Uma execução que não a consegue (ou que recusa depois dela) nunca toca na barreira de outra.
+    const [trava] = await db.consultar("SELECT GET_LOCK(?, 0) AS ok", [nomeBarreira]);
+    if (Number(trava?.ok) !== 1) throw new ErroDeImportacao(`outra importação está em andamento nesta instância do MySQL (bloqueio ${nomeBarreira})`);
+    travaDaBarreira = true;
     const atual = String((await db.consultar("SELECT @@GLOBAL.init_connect AS atual"))[0]?.atual ?? "");
     if (atual !== "" && atual !== barreira) {
       throw new ErroDeImportacao("o MySQL já tem um init_connect que não é a barreira deste importador, e ele não é substituído: importe com o init_connect vazio");
@@ -536,9 +541,16 @@ export async function runImportarDadosCli(options: ImportarDadosOptions): Promis
     if (privilegiadas !== 0) {
       throw new ErroDeImportacao(`a conta ${USUARIO_DO_JOGO} tem privilégio administrativo de conexão (SUPER ou CONNECTION_ADMIN): a barreira de manutenção não vale para ela`);
     }
-    const [trava] = await db.consultar("SELECT GET_LOCK(?, 0) AS ok", [nomeBarreira]);
-    if (Number(trava?.ok) !== 1) throw new ErroDeImportacao(`outra importação do banco "${database}" está em andamento (bloqueio ${nomeBarreira})`);
-    travaDaBarreira = true;
+    // Papéis podem trazer SUPER/CONNECTION_ADMIN no login e pular o init_connect, e os privilégios deles não aparecem na
+    // consulta acima. O jogo não usa papéis: qualquer papel dado à conta, ou obrigatório para todas, é recusado (nada é revogado).
+    const papeis = Number((await db.consultar("SELECT COUNT(*) AS n FROM mysql.role_edges WHERE TO_USER = ?", [USUARIO_DO_JOGO]))[0]?.n);
+    if (papeis !== 0) {
+      throw new ErroDeImportacao(`a conta ${USUARIO_DO_JOGO} tem papel (role) atribuído: um papel pode trazer privilégio que pula a barreira de manutenção, e o jogo não usa papéis`);
+    }
+    const obrigatorios = String((await db.consultar("SELECT @@GLOBAL.mandatory_roles AS m"))[0]?.m ?? "");
+    if (obrigatorios !== "") {
+      throw new ErroDeImportacao("o MySQL tem papéis obrigatórios (mandatory_roles) que valem para todas as contas, inclusive a do jogo, e podem pular a barreira de manutenção");
+    }
     barreiraPosta = true;
     await db.consultar("SET GLOBAL init_connect = ?", [barreira]);
     const conexoesDoJogo = async () => (await db.consultar("SHOW PROCESSLIST")).filter(linha => String(linha.User) === USUARIO_DO_JOGO).length;

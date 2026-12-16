@@ -280,6 +280,10 @@ type Ajustes = {
   initConnect?: string;
   /** Quantas contas truco_app têm SUPER ou CONNECTION_ADMIN. */
   privilegiadas?: number;
+  /** Quantos papéis (roles) estão atribuídos ao truco_app em mysql.role_edges. */
+  papeis?: number;
+  /** Valor de @@GLOBAL.mandatory_roles. */
+  obrigatorios?: string;
   /** Linhas a mais de information_schema.key_column_usage (chaves que cruzam a fronteira do banco). */
   chaves?: Array<Record<string, string>>;
   /** Colunas a mais em information_schema.columns. */
@@ -292,7 +296,7 @@ type Ajustes = {
   /** Chamado DEPOIS de o comando valer: lançar aqui é o comando ter valido e a resposta ter se perdido. */
   depois?: (sql: string) => void;
 };
-const BARREIRA = "SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = 'truco_app' AND IS_FREE_LOCK('truco_importacao_truco') = 0)";
+const BARREIRA = "SET @truco_manutencao = 18446744073709551615 + (SUBSTRING_INDEX(USER(), '@', 1) = 'truco_app' AND IS_FREE_LOCK('truco_importacao_instancia') = 0)";
 const FECHADA = "(conexão fechada à força)";
 /** Banco falso com as tabelas de ESQUEMA: guarda as linhas, desfaz no ROLLBACK (e quando a conexão é fechada) e anota cada comando recebido. */
 function bancoFalso(ajustes: Ajustes = {}): Falso {
@@ -308,7 +312,7 @@ function bancoFalso(ajustes: Ajustes = {}): Falso {
   const tabelaDe = (sql: string) => /`truco`\.`([A-Za-z0-9_$]+)`/.exec(sql)![1];
   const colunasDe = (tabela: string) => ESQUEMA.tabelas.get(tabela)!.map(coluna => coluna.nome);
   const valer = (sql: string, params?: unknown[]): Array<Record<string, unknown>> => {
-    if (sql.startsWith("SELECT GET_LOCK")) return [{ ok: (params?.[0] === "truco_importacao_truco" ? ajustes.barreiraOcupada : ajustes.bloqueioOcupado) ? 0 : 1 }];
+    if (sql.startsWith("SELECT GET_LOCK")) return [{ ok: (params?.[0] === "truco_importacao_instancia" ? ajustes.barreiraOcupada : ajustes.bloqueioOcupado) ? 0 : 1 }];
     if (sql.includes("information_schema.tables")) return ajustes.semTabelas ? [] : Array.from(ESQUEMA.tabelas.keys()).map(tabela => ({ tabela, classe: "BASE TABLE", motor: "InnoDB" }));
     if (sql.includes("information_schema.columns")) {
       return ajustes.semTabelas ? [] : [...Array.from(ESQUEMA.tabelas).flatMap(([tabela, colunas]) => colunas.map(coluna => ({ tabela, coluna: coluna.nome, tipo: coluna.tipo }))), ...(ajustes.colunas ?? [])];
@@ -317,6 +321,8 @@ function bancoFalso(ajustes: Ajustes = {}): Falso {
       return ajustes.semTabelas ? [] : [...ESQUEMA.dependencias.map(d => ({ bancoDaFilha: "truco", filha: d.filha, bancoDaMae: "truco", mae: d.mae })), ...(ajustes.chaves ?? [])];
     }
     if (sql.includes("information_schema.user_privileges")) return [{ n: ajustes.privilegiadas ?? 0 }];
+    if (sql.includes("mysql.role_edges")) return [{ n: ajustes.papeis ?? 0 }];
+    if (sql === "SELECT @@GLOBAL.mandatory_roles AS m") return [{ m: ajustes.obrigatorios ?? "" }];
     if (sql === "SELECT @@GLOBAL.init_connect AS atual") return [{ atual: initConnect }];
     if (sql === "SET GLOBAL init_connect = ?") initConnect = String(params?.[0]);
     if (sql === "SET GLOBAL init_connect = ''") initConnect = "";
@@ -384,7 +390,8 @@ const IMPORTAR = ["importar", "--arquivo", "/importacao/dados.sql", "--sha256", 
 const ANTIGAS = { users: [["7", "antigo", null, "2025-01-01 00:00:00"]], matches: [["70", "7", "cpu"]] };
 const escritas = (db: Falso) => db.comandos.filter(sql => /^(INSERT|DELETE|COMMIT|LOCK|UPDATE)/.test(sql));
 /** Fim normal, com a transação já encerrada: solta as tabelas, tira a barreira e solta as duas travas nomeadas, nesta ordem. */
-const SOLTA = ["UNLOCK TABLES", "SET GLOBAL init_connect = ''", 'SELECT RELEASE_LOCK(?) -- ["truco_importacao_truco"]', 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]'];
+const SO_TRAVAS = ['SELECT RELEASE_LOCK(?) -- ["truco_importacao_instancia"]', 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]'];
+const SOLTA = ["UNLOCK TABLES", "SET GLOBAL init_connect = ''", 'SELECT RELEASE_LOCK(?) -- ["truco_importacao_instancia"]', 'SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]'];
 const DESFEITA = "A carga foi desfeita (ROLLBACK confirmado): as linhas do banco são as de antes; os contadores AUTO_INCREMENT podem ter avançado.";
 const ORIENTACAO = "Não ligue o jogo: rode conferir e repita o importar com o comando que ele mostrar, até terminar com código 0.";
 const SOBROU = (codigo: string) => `A limpeza das travas falhou (${codigo}) e a conexão foi fechada à força, o que solta as travas e deixa a barreira sem efeito.`;
@@ -511,11 +518,13 @@ describe("runImportarDadosCli: importar", () => {
     expect(c[0]).toBe('SELECT GET_LOCK(?, 0) AS ok -- ["truco_esquema_truco"]');
     expect(c[1]).toBe("SET SESSION time_zone = '+00:00', sql_mode = 'ONLY_FULL_GROUP_BY,STRICT_TRANS_TABLES,NO_ZERO_IN_DATE,NO_ZERO_DATE,ERROR_FOR_DIVISION_BY_ZERO,NO_ENGINE_SUBSTITUTION,NO_AUTO_VALUE_ON_ZERO', foreign_key_checks = 1, unique_checks = 1, lock_wait_timeout = 30, autocommit = 0");
     // A barreira entra ANTES da primeira verificação; a segunda verificação é feita com as tabelas já travadas.
-    const barreira = pos("SELECT @@GLOBAL.init_connect");
-    expect(c.slice(barreira, barreira + 7)).toEqual([
+    const barreira = pos('SELECT GET_LOCK(?, 0) AS ok -- ["truco_importacao_instancia"]');
+    expect(c.slice(barreira, barreira + 9)).toEqual([
+      'SELECT GET_LOCK(?, 0) AS ok -- ["truco_importacao_instancia"]',
       "SELECT @@GLOBAL.init_connect AS atual",
       `SELECT COUNT(*) AS n FROM information_schema.user_privileges WHERE GRANTEE LIKE ? AND PRIVILEGE_TYPE IN ('SUPER', 'CONNECTION_ADMIN') -- ${JSON.stringify(["'truco\\_app'@%"])}`,
-      'SELECT GET_LOCK(?, 0) AS ok -- ["truco_importacao_truco"]',
+      'SELECT COUNT(*) AS n FROM mysql.role_edges WHERE TO_USER = ? -- ["truco_app"]',
+      "SELECT @@GLOBAL.mandatory_roles AS m",
       `SET GLOBAL init_connect = ? -- ${JSON.stringify([BARREIRA])}`,
       "SHOW PROCESSLIST",
       "LOCK TABLES `truco`.`sponsors` WRITE, `truco`.`users` WRITE, `truco`.`matches` WRITE",
@@ -688,9 +697,9 @@ describe("runImportarDadosCli: barreira de manutenção (o jogo não conecta dur
     const r = await rodar(IMPORTAR, bancoFalso({ initConnect: "SET @de_outra_ferramenta = 1" }));
     expect(r.code).toBe(1);
     expect(r.erros).toEqual(["[importar-dados] RECUSADO: o MySQL já tem um init_connect que não é a barreira deste importador, e ele não é substituído: importe com o init_connect vazio. Nada foi alterado."]);
-    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("truco_importacao_truco"))).toBe(false);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK"))).toBe(false);
     expect(r.db.initConnect()).toBe("SET @de_outra_ferramenta = 1");
-    expect(r.db.comandos.at(-1)).toBe('SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]');
+    expect(r.db.comandos.slice(-2)).toEqual(SO_TRAVAS);
     // O texto do init_connect alheio não vai para a saída.
     expect(r.tudo).not.toContain("de_outra_ferramenta");
   });
@@ -706,14 +715,40 @@ describe("runImportarDadosCli: barreira de manutenção (o jogo não conecta dur
     const r = await rodar(IMPORTAR, bancoFalso({ privilegiadas: 1 }));
     expect(r.code).toBe(1);
     expect(r.erros).toEqual(["[importar-dados] RECUSADO: a conta truco_app tem privilégio administrativo de conexão (SUPER ou CONNECTION_ADMIN): a barreira de manutenção não vale para ela. Nada foi alterado."]);
-    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("truco_importacao_truco"))).toBe(false);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK"))).toBe(false);
+    expect(r.db.comandos.slice(-2)).toEqual(SO_TRAVAS);
+  });
+
+  it("recusa quando a conta do jogo tem um papel (role) atribuído: o papel pode trazer privilégio que pula a barreira", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ papeis: 1 }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: a conta truco_app tem papel (role) atribuído: um papel pode trazer privilégio que pula a barreira de manutenção, e o jogo não usa papéis. Nada foi alterado."]);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.startsWith("INSERT") || sql.startsWith("DELETE"))).toBe(false);
+    expect(r.db.comandos.slice(-2)).toEqual(SO_TRAVAS);
+    expect(r.db.initConnect()).toBe("");
+  });
+
+  it("recusa quando o MySQL tem papéis obrigatórios (mandatory_roles): valem para todas as contas", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ obrigatorios: "`administrador`@`%`" }));
+    expect(r.code).toBe(1);
+    expect(r.erros).toEqual(["[importar-dados] RECUSADO: o MySQL tem papéis obrigatórios (mandatory_roles) que valem para todas as contas, inclusive a do jogo, e podem pular a barreira de manutenção. Nada foi alterado."]);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.startsWith("INSERT") || sql.startsWith("DELETE"))).toBe(false);
+    expect(r.db.comandos.slice(-2)).toEqual(SO_TRAVAS);
+    expect(r.tudo).not.toContain("administrador");
+  });
+
+  it("a trava da barreira é da instância: vale para qualquer banco e é pega antes de ler o init_connect", async () => {
+    const r = await rodar(IMPORTAR, bancoFalso({ barreiraOcupada: true, initConnect: BARREIRA }));
+    expect(r.code).toBe(1);
+    expect(r.db.comandos.some(sql => sql.includes("init_connect"))).toBe(false);
+    expect(r.db.initConnect()).toBe(BARREIRA);
   });
 
   it("recusa com a trava da barreira presa por outra sessão, sem mexer no init_connect", async () => {
     const r = await rodar(IMPORTAR, bancoFalso({ barreiraOcupada: true }));
     expect(r.code).toBe(1);
-    expect(r.erros).toEqual(['[importar-dados] RECUSADO: outra importação do banco "truco" está em andamento (bloqueio truco_importacao_truco). Nada foi alterado.']);
-    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("RELEASE_LOCK(?) -- [\"truco_importacao_truco\"]"))).toBe(false);
+    expect(r.erros).toEqual(['[importar-dados] RECUSADO: outra importação está em andamento nesta instância do MySQL (bloqueio truco_importacao_instancia). Nada foi alterado.']);
+    expect(r.db.comandos.some(sql => sql.startsWith("SET GLOBAL") || sql.startsWith("LOCK") || sql.includes("RELEASE_LOCK(?) -- [\"truco_importacao_instancia\"]"))).toBe(false);
     expect(r.db.comandos.at(-1)).toBe('SELECT RELEASE_LOCK(?) -- ["truco_esquema_truco"]');
   });
 
