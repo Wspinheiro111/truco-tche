@@ -61,14 +61,24 @@ SAIDA="$(mktemp -d)" || recusa "mktemp falhou"
 # ---- Daqui em diante, tudo o que existir dos dois projetos foi criado por esta execução ----
 AUX_PIDS=""
 limpar() {
-  local p v
+  local p v anonimos
   for p in $AUX_PIDS; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
+  # Volumes anônimos (VOLUME /var/lib/mysql das imagens mysql e backup) montados pelos containers
+  # desta execução. Um container recriado herda o volume anônimo do anterior e o down -v não o apaga.
+  anonimos="$(for p in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ") $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ_BANCO"); do
+    docker inspect -f '{{range .Mounts}}{{if eq .Type "volume"}}{{println .Name}}{{end}}{{end}}' "$p" 2>/dev/null
+  done | sort -u)"
   docker compose -p "$PROJ_BANCO" -f criar-esquema.compose.yml down --remove-orphans >/dev/null 2>&1
   docker compose -p "$PROJ" -f compose.yml down -v --remove-orphans >/dev/null 2>&1
   for p in $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ") $(docker ps -aq --filter "label=com.docker.compose.project=$PROJ_BANCO"); do
     docker rm -f "$p" >/dev/null 2>&1
   done
   for v in $VOLUMES; do docker volume rm "${PROJ}_$v" >/dev/null 2>&1; done
+  for v in $anonimos; do
+    case "$(docker volume inspect -f '{{json .Labels}}' "$v" 2>/dev/null)" in
+      *'"com.docker.volume.anonymous"'*) docker volume rm "$v" >/dev/null 2>&1;;
+    esac
+  done
   docker volume rm "$VOL_ERRADA" >/dev/null 2>&1
   docker image rm "$REPO_JOGO:$TAG" "$REPO_BKP:$TAG" >/dev/null 2>&1
   rm -rf -- "$SAIDA"
