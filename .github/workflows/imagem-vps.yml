@@ -23,7 +23,7 @@ jobs:
         run: |
           set -euo pipefail
           cd deploy/vps
-          export IMAGEM_TAG=sha-teste TRUCO_HOST=teste.exemplo MYSQL_ROOT_PASSWORD=a MYSQL_APP_PASSWORD=b JWT_SECRET=c
+          export IMAGEM_TAG=sha-teste TRUCO_HOST=teste.exemplo
           docker compose -f compose.yml config -q
           docker compose -f criar-esquema.compose.yml config -q
           # Sem IMAGEM_TAG o compose precisa recusar (mensagem do :?), não subir com imagem vazia.
@@ -49,6 +49,8 @@ jobs:
           tags: truco-bkp-test
       - name: Teste de ponta a ponta (MySQL descartável, portas de teste)
         run: bash scripts/vps-smoke.sh truco-vps-test truco-bkp-test
+      - name: Teste pelos arquivos compose (senhas geradas no servidor, esquema, jogo, backup)
+        run: bash scripts/vps-compose-smoke.sh truco-vps-test truco-bkp-test
 
   publicar:
     # Só a main publica; depende do teste acima.

@@ -5,16 +5,17 @@ Nada daqui roda sozinho nem mexe na produção da Manus. Tudo o que é novo só 
 Arquivos: `compose.yml` (jogo + MySQL + backup), `criar-esquema.compose.yml` (passos manuais do banco), `backup/` (imagem do backup e teste de restauração).
 As imagens vêm de `.github/workflows/imagem-vps.yml` (GitHub Container Registry, tag `sha-<commit>`; só a main publica). Os dois pacotes (`truco-tche` e `truco-tche-backup`) precisam estar públicos para a Hostinger puxar.
 
-## Variáveis (preencher no servidor; nunca no repositório nem no chat)
-Senhas do MySQL: só letras e números, 24 ou mais (`openssl rand -hex 24`). O script recusa outro formato.
+## Senhas do MySQL e segredo do login (geradas na própria VPS)
+Não são variáveis. O serviço `segredos` do `compose.yml` roda na subida, gera o que falta e sai; o que já existe **nunca** é trocado (nova subida, atualização de imagem ou `--force-recreate` mantêm as mesmas). Cada valor: 32 bytes de `/dev/urandom` em 64 caracteres hexadecimais, arquivo modo 0400, dono 1000 (usuário `node` da imagem do jogo).
+- Volume `truco-meu-galo_segredos-root`: `mysql_root` (administrador do MySQL). Só o `db` (`MYSQL_ROOT_PASSWORD_FILE`), o `backup` e os passos manuais o montam. O jogo **não** monta este volume.
+- Volume `truco-meu-galo_segredos-app`: `mysql_app` (usuário `truco_app`, só SELECT/INSERT/UPDATE/DELETE) e `jwt` (login). O jogo lê os dois ao iniciar e monta `DATABASE_URL` e `JWT_SECRET` só no ambiente do próprio processo; nada disso aparece nas variáveis do container.
+- Nenhuma senha passa por variável do projeto na Hostinger, chat ou repositório. Apagar um volume de segredos com o banco já criado faz o `segredos` gerar senhas novas que o MySQL não conhece, e o jogo, o backup ou os passos manuais deixam de entrar: os volumes de segredos andam junto com o `dadosdb`.
 
+## Variáveis (preencher no servidor; nunca no repositório nem no chat)
 | Variável | Valor |
 |---|---|
 | `IMAGEM_TAG` | `sha-<commit completo>` da main publicada |
 | `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br` |
-| `MYSQL_ROOT_PASSWORD` | senha do administrador do MySQL (usada só nos passos manuais e no backup) |
-| `MYSQL_APP_PASSWORD` | senha do usuário `truco_app` (só SELECT/INSERT/UPDATE/DELETE) que o jogo usa |
-| `JWT_SECRET` | segredo novo e longo |
 | `INICIALIZAR_BANCO_VAZIO` | só `sim` no passo de criar o esquema; senão `nao` |
 | `RESEND_API_KEY`, `EMAIL_FROM` | e-mail de cadastro (domínio do remetente verificado no Resend) |
 | `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL` | os mesmos da Manus |
@@ -28,7 +29,7 @@ Senhas do MySQL: só letras e números, 24 ou mais (`openssl rand -hex 24`). O s
 - Login: e-mail e senha. O Google passa pelo OAuth da Manus e fica de fora por enquanto.
 
 ## Ordem (cada passo só com o OK do Will)
-1. Subir só o MySQL do `compose.yml`.
+1. Subir só `segredos` e `db` do `compose.yml` (`docker compose up -d segredos db`). Os passos manuais abaixo usam os volumes de segredos como externos: antes deles existirem, o compose recusa.
 2. Banco novo: `docker compose -f criar-esquema.compose.yml run --rm esquema` com `INICIALIZAR_BANCO_VAZIO=sim`. O script pega um bloqueio do MySQL (`GET_LOCK('truco_esquema_<banco>')`) e o mantém até o fim; uma segunda execução ao mesmo tempo é recusada ("já está em andamento"). Com o bloqueio, confere de novo que o banco está vazio (**recusa**, código 1, se tiver tabela), cria as tabelas e o usuário `truco_app`.
    Banco com os dados da Manus: restaurar o dump (com o usuário administrador) e rodar `run --rm usuario`, que só cria/atualiza o `truco_app`.
 3. Subir o jogo e o backup (`compose.yml`).
@@ -59,5 +60,7 @@ Senhas do MySQL: só letras e números, 24 ou mais (`openssl rand -hex 24`). O s
 
 ## Teste da imagem
 `scripts/vps-smoke.sh <imagem> <imagem-backup>` sobe um MySQL descartável em portas de teste (48xxx) e confere 45 pontos, entre eles: esquema recusado sem a variável e em banco com tabelas; duas inicializações simultâneas (códigos exatamente 0 e 1); usuário da aplicação com CREATE/DROP negados (código 1 e erro 1142 com o comando); health; escuta só em 127.0.0.1; porta ocupada derruba o processo; modo Manus preservado; SSL off com host remoto (503); migração com origem falsa local e dados fictícios (patrocinador sem chave, certificado sem Forge, `--aceitar-pulados` sem reescrita, reescrita com tudo verificado); `/manus-storage/` com recusa de link simbólico e de certificado sem sessão; backup de dump grande (150 mil linhas); backup com senha errada, sem `FILES_DIR` e com tar falhando; processo do backup morto (`kill -9`) depois do dump e na publicação; limpeza de montagem antiga; duas rodadas no mesmo segundo; retenção com TAR órfão e tar solto; retenção com manifesto só do dump + TAR corrompido, com entrada duplicada, com byte NUL e com a quarentena falhando (os 3 conjuntos válidos ficam); restauração recusada em porta de produção, sem confirmação, com conjunto adulterado, com montagem interrompida, com manifesto só do dump + TAR corrompido, com entrada duplicada ou inesperada, com byte NUL no manifesto, com arquivo a mais, com `.parcial-*` e `incompleto-*` íntegras, com link simbólico e em servidor com dados; restauração em servidor vazio. Cada negativo exige o código de saída E a mensagem esperados, a criação do registro de controle não pode falhar e, depois de cada operação recusada, confere-se que as tabelas e o registro de controle continuam lá. O CI roda isso a cada PR.
+
+`scripts/vps-compose-smoke.sh <imagem> <imagem-backup>` testa pelos **próprios arquivos compose** (nomes e portas reais, por isso só em máquina descartável: recusa, código 2, se já existir volume `truco-meu-galo_*`, e só apaga o que criou). Confere 26 pontos: os dois arquivos válidos; passo manual recusado antes de existirem os segredos; senhas geradas (0400, dono 1000, 64 hex, diferentes entre si) e mantidas numa nova rodada; esquema recusado sem a variável (2), criado (0) e recusado com tabelas (1); `usuario` (0); jogo pronto (`/api/health/ready` 200) sem senha nem segredo nas variáveis do container, sem enxergar a senha do root e rodando como 1000; backup sem senha nas variáveis e publicando um conjunto; recriar tudo mantém senhas e banco. O CI roda isso a cada PR, e antes dele confere `docker compose config` nos dois arquivos.
 
 Rollback: voltar o DNS para a Manus (ela continua intacta até o Will desligar).

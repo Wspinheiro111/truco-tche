@@ -5,15 +5,53 @@
 # O MySQL usa --bind-address=127.0.0.1. O jogo conecta com o usuário truco_app (sem permissão de alterar tabelas);
 # o administrador (root) só é usado pelos passos manuais (criar-esquema.compose.yml) e pelo backup.
 # Não toca em traefik nem nos outros projetos da VPS.
-# Variáveis do projeto (preenchidas no servidor, nunca no repositório): ver deploy/vps/README.md.
+# Senhas do MySQL e segredo do login: o serviço "segredos" as gera NA PRÓPRIA VPS na primeira subida e nunca as troca depois;
+# nenhuma senha passa por variável do projeto, chat ou repositório. Volume segredos-root: senha do root (só db, backup e passos
+# manuais). Volume segredos-app: senha do truco_app e segredo do login (jogo e passos manuais). O jogo nunca vê a senha do root.
+# Variáveis do projeto (sem senha nenhuma): ver deploy/vps/README.md.
 name: truco-meu-galo
 services:
+  segredos:
+    # Roda e sai. Gera só o que falta (arquivo vazio ou ausente); o que já existe nunca é trocado.
+    # Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o root dos containers do MySQL e do backup lê assim mesmo.
+    image: mysql:8.4
+    network_mode: none
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        gerar() {
+          if [ ! -s "$$1" ]; then
+            valor="$$(head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n')"
+            [ "$${#valor}" -eq 64 ] || { echo "segredos: falha ao gerar $$1" >&2; exit 1; }
+            printf '%s' "$$valor" > "$$1.novo"
+            mv -f "$$1.novo" "$$1"
+            echo "segredos: $$1 gerado"
+          else
+            echo "segredos: $$1 já existe, mantido"
+          fi
+          chown 1000:1000 "$$1"
+          chmod 0400 "$$1"
+        }
+        gerar /segredos-root/mysql_root
+        gerar /segredos-app/mysql_app
+        gerar /segredos-app/jwt
+    volumes:
+      - segredos-root:/segredos-root
+      - segredos-app:/segredos-app
   db:
     image: mysql:8.4
     network_mode: host
     restart: unless-stopped
+    depends_on:
+      segredos:
+        condition: service_completed_successfully
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
+      MYSQL_ROOT_PASSWORD_FILE: /segredos-root/mysql_root
       MYSQL_DATABASE: truco
     command:
       - --bind-address=127.0.0.1
@@ -25,8 +63,9 @@ services:
       - --max-connections=60
     volumes:
       - dadosdb:/var/lib/mysql
+      - segredos-root:/segredos-root:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P 38502 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /segredos-root/mysql_root)\" mysqladmin ping -h 127.0.0.1 -P 38502 -uroot --silent"]
       interval: 5s
       timeout: 5s
       retries: 40
@@ -36,17 +75,29 @@ services:
     network_mode: host
     restart: unless-stopped
     depends_on:
+      segredos:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
+    # Lê a senha do truco_app e o segredo do login do volume segredos-app e só então inicia o jogo (o CMD da imagem).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        JWT_SECRET="$$(cat /segredos/jwt)"
+        senha_app="$$(cat /segredos/mysql_app)"
+        [ -n "$$JWT_SECRET" ] && [ -n "$$senha_app" ] || { echo "segredos vazios em /segredos" >&2; exit 1; }
+        DATABASE_URL="mysql://truco_app:$$senha_app@127.0.0.1:38502/truco"
+        export JWT_SECRET DATABASE_URL
+        exec node dist/index.js
     environment:
       NODE_ENV: production
       BIND_HOST: 127.0.0.1
       STRICT_PORT: "1"
       PORT: "38501"
-      DATABASE_URL: mysql://truco_app:${MYSQL_APP_PASSWORD:?defina}@127.0.0.1:38502/truco
       DATABASE_SSL: "off"
       STORAGE_DIR: /dados/arquivos
-      JWT_SECRET: ${JWT_SECRET:?defina}
       PUBLIC_APP_URL: https://${TRUCO_HOST:?defina}
       OAUTH_ALLOWED_ORIGINS: https://${TRUCO_HOST}
       SOCKET_ALLOWED_ORIGINS: https://${TRUCO_HOST}
@@ -66,6 +117,7 @@ services:
       MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS: ${MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS:-}
     volumes:
       - arquivos:/dados/arquivos
+      - segredos-app:/segredos:ro
     mem_limit: 1g
     labels:
       - traefik.enable=true
@@ -78,17 +130,31 @@ services:
     network_mode: host
     restart: unless-stopped
     depends_on:
+      segredos:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
+    # Lê a senha do root do volume segredos-root (MYSQL_PWD só no ambiente do processo) e inicia o backup.sh da imagem.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        MYSQL_PWD="$$(cat /segredos-root/mysql_root)"
+        [ -n "$$MYSQL_PWD" ] || { echo "senha do root vazia em /segredos-root" >&2; exit 1; }
+        export MYSQL_PWD
+        exec /usr/local/bin/backup.sh
     environment:
-      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_HOST: 127.0.0.1
       MYSQL_PORT: "38502"
     volumes:
       - backups:/backups
       - arquivos:/dados/arquivos:ro
+      - segredos-root:/segredos-root:ro
     mem_limit: 256m
 volumes:
   dadosdb:
   arquivos:
   backups:
+  segredos-root:
+  segredos-app:
