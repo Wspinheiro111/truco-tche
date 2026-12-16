@@ -3492,7 +3492,11 @@ function computeCanActions(state: GameState, player: Player) {
     !state.envidoResolved && canSingBeforeOwnCard(state, player);
   // Quem tem Flor canta Flor, não Envido. Só a própria flor tira o Envido: a flor do adversário não pode aparecer
   // pelo botão (privacidade); se só o adversário tem Flor, o Envido pode ser pedido.
-  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel);
+  // Will (16/12): quem responde ao 1º Truco pode pedir Envido antes de responder (a pergunta do Truco volta depois).
+  const canEnvidoAnsweringTruco = state.phase === 'truco_neg' && isMyTurn && !state.envidoResolved
+    && canSingBeforeOwnCard(state, player) && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel);
+  const canEnvido = (canBidBeforeFirstCard && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel))
+    || canEnvidoAnsweringTruco;
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   // A Flor vale como resposta ao Truco e ao Envido do adversário (a vez é de quem responde).
   // Ao Envido responde-se com a Flor mesmo depois da própria primeira carta (o pé pede o Envido depois da carta do mão);

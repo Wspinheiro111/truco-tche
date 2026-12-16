@@ -172,9 +172,12 @@ describe("Envido pendente", () => {
     expect(fold(aceito, "p2").state.score.p1).toBe(2);
   });
 
-  it("a regra de disponibilidade do Envido não mudou: no online não se pede Envido com o Truco esperando resposta", () => {
+  it("Envido primeiro (Will, 16/12): quem responde ao 1º Truco pede Envido; correr nessa negociação vale o Truco pendente (1) ou 2 com o Envido aberto", () => {
     const truco = callTruco(maoSemFlor(), "p1");
-    expect(() => callEnvido(truco, "p2", "envido")).toThrow(GameRuleError);
+    const envido = callEnvido(truco, "p2", "envido");
+    expect(envido).toMatchObject({ phase: "envido_neg", trucoPendingEnvido: true });
+    expect(foldPoints(envido)).toBe(1);
+    expect(() => callEnvido(truco, "p1", "envido")).toThrow(GameRuleError); // quem pediu o Truco espera
   });
 
   it("defensivo (inalcançável hoje no 1×1): estado com Envido pendurado num Retruco vale o nível anterior, 2", () => {

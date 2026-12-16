@@ -11660,7 +11660,11 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
     // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
-    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor && !(state.trucoLevel >= 2),
+    // Truco aceito fecha o Envido (nível >= 2 com a mão em jogo); com o 1º Truco da equipe adversária pendente, qualquer
+    // um da equipe que responde pode pedi-lo antes de responder (Will, 16/12).
+    canEnvido: (isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor && !(state.trucoLevel >= 2))
+      || (state.phase === 'truco_neg' && state.trucoLevel === 2 && state.trucoCaller && state.teams?.[state.trucoCaller] !== myTeam
+        && !state.envidoResolved && ownSingOpen && !hasOwnFlor),
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && ownSingOpen && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };
@@ -11956,7 +11960,7 @@ function renderOnlineGame(state) {
   const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
   const actionsKey = (trucoCall
-    ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
+    ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '') + (state.canEnvido ? ':envido' + myHandPts : '')
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
       ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
@@ -11973,7 +11977,7 @@ function renderOnlineGame(state) {
   actionsEl.replaceChildren();
   if (trucoCall) {
     renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null,
-      state.isTeamGame ? state.foldPoints : null);
+      state.isTeamGame ? state.foldPoints : null, state.canEnvido === true ? myHandPts : null);
   } else if (florOnly) {
     const flor = document.createElement('button');
     flor.type = 'button';
@@ -12194,7 +12198,7 @@ function showOnlineTrucoModal(data) {
 }
 
 // Botões da resposta ao Truco na barra do online.
-function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null) {
+function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null, envidoPoints = null) {
   const nextName = TT_TN[level + 1];
   // 1×1: "Não quero" ao Truco entrega 1; ao Retruco e ao Vale Quatro, o nível anterior. Equipes: o servidor manda o
   // mesmo valor do Correr (foldPoints: o maior entre o Truco aceito e 2 com a chance de Envido aberta; P2-059-03).
@@ -12217,6 +12221,15 @@ function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefuse
     setOnlineBtnLabel(flor, 'Flor', 'tens ' + florPoints);
     flor.onclick = () => answerOnlineWithFlor('m-online-truco');
     actionsEl.append(flor);
+  }
+  // Envido primeiro (Will, 16/12): quem responde ao 1º Truco pode pedir Envido e ir até o fim; depois volta o Truco.
+  if (envidoPoints !== null) {
+    const envido = document.createElement('button');
+    envido.type = 'button';
+    envido.className = 'sb sb-envido';
+    setOnlineBtnLabel(envido, 'Envido', 'tens ' + envidoPoints);
+    envido.onclick = openOnlineEnvidoPicker;
+    actionsEl.append(envido);
   }
   actionsEl.append(make('sb-fold', 'Não quero', 'perde ' + refusePoints, 'refuse_truco'));
 }

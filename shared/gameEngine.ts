@@ -664,6 +664,10 @@ export function isBeforeFirstCard(state: GameState): boolean {
  * Retruco pedido já supõe o primeiro Truco aceito. Só vale para a negociação nova: subir um Envido já pedido segue
  * normal. Também serve às equipes (teamGameEngine).
  */
+function otherPlayer(p: Player): Player {
+  return p === 'p1' ? 'p2' : 'p1';
+}
+
 export function trucoClosedEnvido(phase: string, trucoLevel: number): boolean {
   if (phase !== 'playing' && phase !== 'truco_neg') return false;
   const accepted = phase === 'truco_neg' ? trucoLevel - 1 : trucoLevel;
@@ -687,7 +691,10 @@ export function callEnvido(
 ): GameState {
   // Quem responde ao envido também pode subir (envido-envido, real envido, falta envido).
   const raising = state.phase === 'envido_neg';
-  if ((state.phase !== 'playing' && !raising) || state.turn !== caller) {
+  // Will (16/12): com o 1º Truco pendente, quem responde pode pedir Envido e ir até o fim dele; só depois a pergunta
+  // do Truco volta (trucoPendingEnvido). Truco aceito, ou Retruco pendente, já fechou o Envido (trucoClosedEnvido).
+  const answeringTruco = state.phase === 'truco_neg';
+  if ((state.phase !== 'playing' && !raising && !answeringTruco) || state.turn !== caller) {
     throw new GameRuleError(`Not ${caller}'s turn`);
   }
   if (raising && caller === state.envidoCaller) {
@@ -713,6 +720,7 @@ export function callEnvido(
   return {
     ...state,
     phase: 'envido_neg',
+    trucoPendingEnvido: answeringTruco ? true : state.trucoPendingEnvido,
     envidoChain: newChain,
     envidoBet: bet === -1 ? faltaEnvidoValue(state.score.p1, state.score.p2, state.target) : bet,
     envidoCaller: caller,
@@ -765,7 +773,8 @@ export function acceptEnvido(
       envidoWinner: winner,
       showdown,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
-      turn: turnAfterSong(state),
+      trucoPendingEnvido: false,
+      turn: state.trucoPendingEnvido && state.trucoCaller ? otherPlayer(state.trucoCaller) : turnAfterSong(state),
       turnStartedAt: Date.now(),
     },
     envidoWinner: winner,
@@ -802,7 +811,8 @@ export function refuseEnvido(
       score: newScore,
       envidoResolved: true,
       phase: state.trucoPendingEnvido ? 'truco_neg' : 'playing',
-      turn: turnAfterSong(state),
+      trucoPendingEnvido: false,
+      turn: state.trucoPendingEnvido && state.trucoCaller ? otherPlayer(state.trucoCaller) : turnAfterSong(state),
       turnStartedAt: Date.now(),
     },
     points: pts,
@@ -854,13 +864,17 @@ function singFlor(state: GameState, caller: Player, action: string): GameState {
   const next: GameState = {
     ...state,
     // A Flor encobre o Envido pendente: ele cai, sem pontos (a negociação do Envido sai do estado).
-    ...(isEnvidoAnswer && { envidoChain: [], envidoBet: 0, envidoCaller: null }),
+    ...(isEnvidoAnswer && { envidoChain: [], envidoBet: 0, envidoCaller: null, trucoPendingEnvido: false }),
     phase: 'flor_neg',
     florChain: newChain,
     florBet: bet === -1 ? state.target : bet,
     florCaller: caller,
     florSungBy,
-    florResumeTurn: isTrucoAnswer ? caller : state.florResumeTurn ?? null,
+    florResumeTurn: isTrucoAnswer
+      ? caller
+      : isEnvidoAnswer && state.trucoPendingEnvido && state.trucoCaller
+        ? otherPlayer(state.trucoCaller) // a Flor encobre o Envido; depois volta a pergunta do Truco
+        : state.florResumeTurn ?? null,
     turn: other,
     turnStartedAt: Date.now(),
   };
