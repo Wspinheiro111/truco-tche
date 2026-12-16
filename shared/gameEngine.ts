@@ -658,6 +658,18 @@ export function isBeforeFirstCard(state: GameState): boolean {
  * primeira carta. O pé ainda canta depois de o mão ter jogado. Quem já jogou não abre canto, mas responde ao que
  * já foi cantado (subir o Envido, Contra-Flor).
  */
+/**
+ * Regra do Will (16/12): Truco aceito antes do Envido fecha o Envido da mão, porque o Truco vem sempre depois dele:
+ * quem passou ao Truco pulou o Envido. Um Truco ainda sem resposta não fecha (o Envido responde primeiro); um
+ * Retruco pedido já supõe o primeiro Truco aceito. Só vale para a negociação nova: subir um Envido já pedido segue
+ * normal. Também serve às equipes (teamGameEngine).
+ */
+export function trucoClosedEnvido(phase: string, trucoLevel: number): boolean {
+  if (phase !== 'playing' && phase !== 'truco_neg') return false;
+  const accepted = phase === 'truco_neg' ? trucoLevel - 1 : trucoLevel;
+  return accepted >= 2;
+}
+
 export function canSingBeforeOwnCard(state: GameState, player: Player): boolean {
   return state.roundWins.length === 0 && !state.playedFirst[player];
 }
@@ -680,6 +692,9 @@ export function callEnvido(
   }
   if (raising && caller === state.envidoCaller) {
     throw new GameRuleError('Caller cannot raise own envido');
+  }
+  if (!raising && trucoClosedEnvido(state.phase, state.trucoLevel)) {
+    throw new GameRuleError('Envido is closed: truco was accepted first');
   }
   if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canSingBeforeOwnCard(state, caller))) {
     throw new GameRuleError('Envido is no longer available after the first card');
@@ -959,6 +974,7 @@ export function refuseFlor(
 export function envidoChanceOpen(state: GameState): boolean {
   return (state.phase === 'playing' || state.phase === 'truco_neg')
     && !state.envidoResolved
+    && !trucoClosedEnvido(state.phase, state.trucoLevel)
     && isBeforeFirstCard(state);
 }
 

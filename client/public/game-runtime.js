@@ -2133,9 +2133,15 @@ function sideBtn(cls,onclick,title,sub){
 // cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
 // Pedido de 2026-12-14 ("funcionava até ontem"): quando a máquina é mão e já jogou a primeira carta, o jogador
 // (pé) ainda pede Envido antes da própria carta. Só a carta do próprio jogador fecha o Envido dele.
+// Regra do Will (16/12): Truco aceito antes do Envido fecha o Envido da mão (o Truco vem sempre depois dele).
+// Truco ainda sem resposta não fecha; espelha trucoClosedEnvido do motor.
+function trucoClosedEnvidoMachine(){
+  if(!TT_G||(TT_G.phase!=='playing'&&TT_G.phase!=='truco_neg'))return false;
+  return (TT_G.phase==='truco_neg'?TT_G.truLvl-1:TT_G.truLvl)>=2;
+}
 function canHumanEnvido(){
   const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
+  return !!canSing&&!stepPending()&&!trucoClosedEnvidoMachine()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
     &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
 }
 // P3-064-01: a mesma condição para o botão Flor, a tecla F e a execução de humanFlor. A Flor por conta própria
@@ -2157,7 +2163,7 @@ function hideTrucoCall(){
 // vale 2, e o maior dos dois manda (regra do Will, 2026-12-13). Espelha foldPoints do motor.
 function machineFoldPoints(){
   const byTruco=TT_TP[TT_G.truLvl]||1;
-  const open=TT_G.phase==='playing'&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
+  const open=TT_G.phase==='playing'&&!trucoClosedEnvidoMachine()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
   return open?Math.max(byTruco,2):byTruco;
 }
 function renderSideBtns(){
@@ -2645,7 +2651,7 @@ function aiTurn(){
     // em todos os modos; antes ela jogava direto e a flor dela se perdia).
     if(TT_G.rw.length===0&&!TT_G.pfirst.ai){
       if(TT_G.hFlor.ai&&!TT_G.envRes&&TT_G.florChal===null){bubbleSay(slang());aiCallFlor();return;}
-      if(!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
+      if(!trucoClosedEnvidoMachine()&&!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
         if(TT_G.envPts.ai>=ch.eThr){bubbleSay(slang());aiCallEnvido();return;}
       }
     }
@@ -11654,7 +11660,7 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
     // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
-    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor,
+    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor && !(state.trucoLevel >= 2),
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && ownSingOpen && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };

@@ -164,12 +164,12 @@ describe("Envido pendente", () => {
     expect(fold(envido, "p2").state.score.p1).toBe(1);
   });
 
-  it("alcançável: Truco aceito antes da 1ª carta e depois Envido: correr na negociação do Envido vale 2", () => {
+  it("Truco aceito antes da 1ª carta fecha o Envido (Will, 16/12): ninguém mais o pede, correr vale o Truco", () => {
     const aceito = acceptTruco(callTruco(maoSemFlor(), "p1"), "p2");
     expect(aceito).toMatchObject({ phase: "playing", turn: "p1", trucoLevel: 2 });
-    const envido = callEnvido(aceito, "p1", "envido");
-    expect(envido).toMatchObject({ phase: "envido_neg", trucoPendingEnvido: false });
-    expect(fold(envido, "p2").state.score.p1).toBe(2);
+    expect(() => callEnvido(aceito, "p1", "envido")).toThrow(GameRuleError);
+    expect(envidoChanceOpen(aceito)).toBe(false);
+    expect(fold(aceito, "p2").state.score.p1).toBe(2);
   });
 
   it("a regra de disponibilidade do Envido não mudou: no online não se pede Envido com o Truco esperando resposta", () => {
@@ -244,7 +244,7 @@ describe("correr com a chance de Envido aberta", () => {
 
   it("não soma com o Truco: Truco aceito antes da primeira carta continua 2; Retruco aceito, 3", () => {
     const { state } = trucoAceito();
-    expect(envidoChanceOpen(state)).toBe(true);
+    expect(envidoChanceOpen(state)).toBe(false); // Truco aceito fechou o Envido; o 2 vem do Truco
     expect(foldPoints(state)).toBe(2);
     const s = hand();
     const caller = s.turn;

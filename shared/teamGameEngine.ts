@@ -18,6 +18,7 @@ import {
   nextFlorActions,
   TRUCO_POINTS,
   TURN_TIMEOUT_MS,
+  trucoClosedEnvido,
 } from "./gameEngine";
 
 export type Team = "A" | "B";
@@ -329,6 +330,7 @@ export function callTeamEnvido(state: TeamGameState, caller: TeamPlayer, action:
   // Quem tem flor canta a flor, não o envido. Só a flor de quem pede conta aqui: nem a dos adversários nem a
   // do parceiro (W9, 06/12: privacidade também entre parceiros) pode tornar o Envido indisponível.
   // Quem tem flor também não sobe o envido do adversário: responde com a flor, clicando nela.
+  if (!raising && trucoClosedEnvido(state.phase, state.trucoLevel)) throw new GameRuleError("Envido is closed: truco was accepted first");
   if (state.envidoResolved || (raising ? state.roundWins.length > 0 : !canTeamPlayerSing(state, caller)) || state.hasFlor[caller]) throw new GameRuleError("Envido unavailable");
   if (!nextEnvidoActions(raising ? state.envidoChain : []).includes(action)) throw new GameRuleError("Invalid envido action");
   // A Flor nunca sai sozinha (Will, 15/12): o Envido fica pendente e quem tem flor na equipe que responde a canta clicando.
@@ -453,7 +455,8 @@ function isBeforeFirstTeamCard(state: TeamGameState): boolean {
 }
 
 export function teamEnvidoChanceOpen(state: TeamGameState): boolean {
-  return (state.phase === "playing" || state.phase === "truco_neg") && !state.envidoResolved && isBeforeFirstTeamCard(state);
+  return (state.phase === "playing" || state.phase === "truco_neg") && !state.envidoResolved
+    && !trucoClosedEnvido(state.phase, state.trucoLevel) && isBeforeFirstTeamCard(state);
 }
 
 /**

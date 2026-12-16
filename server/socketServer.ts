@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard,
+  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard, trucoClosedEnvido,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -3492,7 +3492,7 @@ function computeCanActions(state: GameState, player: Player) {
     !state.envidoResolved && canSingBeforeOwnCard(state, player);
   // Quem tem Flor canta Flor, não Envido. Só a própria flor tira o Envido: a flor do adversário não pode aparecer
   // pelo botão (privacidade); se só o adversário tem Flor, o Envido pode ser pedido.
-  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player];
+  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel);
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   // A Flor vale como resposta ao Truco e ao Envido do adversário (a vez é de quem responde).
   // Ao Envido responde-se com a Flor mesmo depois da própria primeira carta (o pé pede o Envido depois da carta do mão);
