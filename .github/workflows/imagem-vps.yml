@@ -19,6 +19,17 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Arquivos compose da VPS válidos (YAML e variáveis obrigatórias)
+        run: |
+          set -euo pipefail
+          cd deploy/vps
+          export IMAGEM_TAG=sha-teste TRUCO_HOST=teste.exemplo
+          docker compose -f compose.yml config -q
+          docker compose -f criar-esquema.compose.yml config -q
+          # Sem IMAGEM_TAG o compose precisa recusar (mensagem do :?), não subir com imagem vazia.
+          if env -u IMAGEM_TAG docker compose -f compose.yml config -q 2>/dev/null; then
+            echo "compose.yml aceitou subir sem IMAGEM_TAG"; exit 1
+          fi
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - name: Imagem do jogo (local, não publica)
         uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
@@ -38,6 +49,14 @@ jobs:
           tags: truco-bkp-test
       - name: Teste de ponta a ponta (MySQL descartável, portas de teste)
         run: bash scripts/vps-smoke.sh truco-vps-test truco-bkp-test
+      - name: Recusas do teste pelos arquivos compose (sentinelas com os nomes reais ficam intactas)
+        env:
+          VPS_COMPOSE_SMOKE_DESCARTAVEL: sim
+        run: bash scripts/vps-compose-smoke-recusas.sh truco-vps-test truco-bkp-test
+      - name: Teste pelos arquivos compose (senhas geradas no servidor, esquema, jogo, backup)
+        env:
+          VPS_COMPOSE_SMOKE_DESCARTAVEL: sim
+        run: bash scripts/vps-compose-smoke.sh truco-vps-test truco-bkp-test
 
   publicar:
     # Só a main publica; depende do teste acima.

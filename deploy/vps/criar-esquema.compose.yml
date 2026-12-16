@@ -1,23 +1,77 @@
 # Passos MANUAIS de preparação do banco (P2-073-01). Nada disto roda na subida do jogo.
-# Rode UM destes, com `docker compose -f criar-esquema.compose.yml run --rm <serviço>`; use as mesmas variáveis do compose.yml.
+# Rode UM destes, com `docker compose -f criar-esquema.compose.yml run --rm <serviço>`, DEPOIS de subir ao menos `segredos` e `db`
+# do compose.yml: as senhas vêm dos volumes truco-meu-galo_segredos-root e truco-meu-galo_segredos-app (gerados na VPS);
+# sem eles o compose recusa (volume externo inexistente). Variáveis: IMAGEM_TAG e, só para `esquema`, INICIALIZAR_BANCO_VAZIO=sim.
+# Use sempre `-p truco-meu-galo-banco` (o nome deste arquivo) e nunca COMPOSE_PROJECT_NAME.
 #   esquema : banco VAZIO -> cria as tabelas e o usuário truco_app. O script RECUSA (código 1) se o banco já tem tabelas,
 #             e exige INICIALIZAR_BANCO_VAZIO=sim.
 #   usuario : depois de restaurar o dump da Manus -> só cria/atualiza o usuário truco_app (SELECT/INSERT/UPDATE/DELETE).
+#   migrar-arquivos : copia os arquivos da Manus para o volume de arquivos do jogo (ver o serviço e o README).
 name: truco-meu-galo-banco
 x-comum: &comum
-  image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}
+  image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
   network_mode: host
   restart: "no"
   environment:
     MYSQL_HOST: 127.0.0.1
     MYSQL_PORT: "38502"
-    MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
-    MYSQL_APP_PASSWORD: ${MYSQL_APP_PASSWORD:?defina}
     INICIALIZAR_BANCO_VAZIO: ${INICIALIZAR_BANCO_VAZIO:-nao}
+  volumes:
+    - segredos-root:/segredos-root:ro
+    - segredos-app:/segredos-app:ro
+  # Lê as duas senhas dos volumes e roda vps-banco.mjs com o modo do serviço (esquema ou usuario); o código de saída é o dele.
+  entrypoint:
+    - sh
+    - -c
+    - |
+      set -eu
+      MYSQL_ROOT_PASSWORD="$$(cat /segredos-root/mysql_root)"
+      MYSQL_APP_PASSWORD="$$(cat /segredos-app/mysql_app)"
+      export MYSQL_ROOT_PASSWORD MYSQL_APP_PASSWORD
+      exec node dist/scripts/vps-banco.mjs "$$@"
+    - vps-banco
 services:
   esquema:
     <<: *comum
-    command: ["node", "dist/scripts/vps-banco.mjs", "esquema"]
+    command: ["esquema"]
   usuario:
     <<: *comum
-    command: ["node", "dist/scripts/vps-banco.mjs", "usuario"]
+    command: ["usuario"]
+  migrar-arquivos:
+    # Copia os arquivos da Manus para o volume truco-meu-galo_arquivos (README, "Arquivos que estão na armazenagem da
+    # Manus"). Lê a senha do truco_app do volume e monta DATABASE_URL só no ambiente do próprio processo: a senha não
+    # aparece nas variáveis do container, nos argumentos, na saída nem nos logs. Credenciais do Forge (certificados
+    # privados) só com "run -e BUILT_IN_FORGE_API_URL -e BUILT_IN_FORGE_API_KEY" (sem "=valor"), nunca em arquivo.
+    # Ex.: docker compose -f criar-esquema.compose.yml run --rm migrar-arquivos --origem https://<domínio-da-manus> --simular
+    image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
+    network_mode: host
+    restart: "no"
+    environment:
+      DATABASE_SSL: "off"
+      STORAGE_DIR: /dados/arquivos
+      MIGRACAO_BANCO_DESTINO: ${MIGRACAO_BANCO_DESTINO:-}
+    volumes:
+      - segredos-app:/segredos-app:ro
+      - arquivos:/dados/arquivos
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        senha_app="$$(cat /segredos-app/mysql_app)"
+        [ -n "$$senha_app" ] || { echo "senha do truco_app vazia em /segredos-app" >&2; exit 1; }
+        DATABASE_URL="mysql://truco_app:$$senha_app@127.0.0.1:38502/truco"
+        unset senha_app
+        export DATABASE_URL
+        exec node dist/scripts/migrar-arquivos-manus.mjs "$$@"
+      - migrar-arquivos
+volumes:
+  segredos-root:
+    external: true
+    name: truco-meu-galo_segredos-root
+  segredos-app:
+    external: true
+    name: truco-meu-galo_segredos-app
+  arquivos:
+    external: true
+    name: truco-meu-galo_arquivos

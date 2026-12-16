@@ -5,15 +5,110 @@
 # O MySQL usa --bind-address=127.0.0.1. O jogo conecta com o usuário truco_app (sem permissão de alterar tabelas);
 # o administrador (root) só é usado pelos passos manuais (criar-esquema.compose.yml) e pelo backup.
 # Não toca em traefik nem nos outros projetos da VPS.
-# Variáveis do projeto (preenchidas no servidor, nunca no repositório): ver deploy/vps/README.md.
+# Senhas do MySQL e segredo do login: o serviço "segredos" as gera NA PRÓPRIA VPS na primeira subida e nunca as troca depois;
+# nenhuma senha passa por variável do projeto, chat ou repositório. Volume segredos-root: senha do root (só db, backup e passos
+# manuais). Volume segredos-app: senha do truco_app e segredo do login (jogo e passos manuais). O jogo nunca vê a senha do root.
+# Variáveis do projeto (sem senha nenhuma): ver deploy/vps/README.md.
 name: truco-meu-galo
 services:
+  segredos:
+    # Roda e sai. Uma trava (pasta .trava-segredos no volume segredos-root) impede dois geradores ao mesmo tempo.
+    # Com a trava, avalia os 3 arquivos ANTES de mudar qualquer coisa (válido = arquivo comum, não link, com exatamente
+    # 64 caracteres 0-9a-f). Se não conseguir ler o volume dadosdb, RECUSA (código 1): sem saber se o banco existe, não
+    # gera nada. Com o banco já criado (dadosdb não vazio), RECUSA se algum segredo estiver ausente ou inválido: uma
+    # senha nova não abriria o MySQL existente (ver README, "Recuperar segredos"). Sem banco, gera só o que está ausente
+    # ou é arquivo comum vazio e RECUSA o que existe e é inválido (link, curto, fora de 0-9a-f...). Gera num arquivo
+    # temporário exclusivo (mktemp) e publica com ln, que nunca sobrescreve: se um arquivo aparecer antes, fica o que
+    # apareceu. Segredo válido nunca é trocado. Arquivos 0400, dono 1000 (usuário node da imagem do jogo); o root dos
+    # containers do MySQL e do backup lê assim mesmo.
+    # SEGREDOS_PAUSA_TESTE (1 a 30 s, só por "run -e"): pausa depois da avaliação, com a trava; usada só pelo teste.
+    image: mysql:8.4
+    network_mode: none
+    restart: "no"
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        umask 077
+        T=/segredos-root/.trava-segredos
+        ARQS="/segredos-root/mysql_root /segredos-app/mysql_app /segredos-app/jwt"
+        recusa() { echo "segredos: RECUSADO: $$*" >&2; exit 1; }
+        valido() { [ ! -L "$$1" ] && [ -f "$$1" ] && [ "$$(wc -c < "$$1")" -eq 64 ] && [ "$$(tr -d '0-9a-f' < "$$1" | wc -c)" -eq 0 ]; }
+        [ -d /dadosdb ] || recusa "volume do banco não montado em /dadosdb"
+        n=0
+        until mkdir "$$T" 2>/dev/null; do
+          if [ "$$n" -eq 0 ]; then echo "segredos: aguardando a trava $$T"; fi
+          n=$$((n + 1))
+          if [ "$$n" -gt 60 ]; then
+            recusa "trava $$T ocupada há mais de 60 s (criada em $$(stat -c %y "$$T" 2>/dev/null || echo '?')). Se nenhum outro segredos estiver rodando, apague a pasta (README, Recuperar segredos). Nada foi alterado."
+          fi
+          sleep 1
+        done
+        trap 'rmdir "$$T" 2>/dev/null || true' EXIT
+        trap 'exit 1' INT TERM HUP
+        rm -f /segredos-root/.novo.* /segredos-app/.novo.*
+        conteudo_db="$$(ls -A /dadosdb)" || recusa "não deu para ler o volume do banco (/dadosdb); sem saber se o banco existe, nada foi gerado nem alterado."
+        banco=nao
+        if [ -n "$$conteudo_db" ]; then banco=sim; fi
+        faltam=""
+        for f in $$ARQS; do
+          if [ ! -L "$$f" ] && [ ! -e "$$f" ]; then
+            faltam="$$faltam $$f"
+          elif [ "$$banco" = nao ] && [ ! -L "$$f" ] && [ -f "$$f" ] && [ ! -s "$$f" ]; then
+            faltam="$$faltam $$f"
+          elif ! valido "$$f"; then
+            if [ "$$banco" = sim ]; then
+              recusa "$$f existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f) e o banco já existe. Nada foi gerado nem alterado. Recupere pelo README (Recuperar segredos)."
+            fi
+            recusa "$$f existe mas é inválido (precisa ser arquivo comum com 64 caracteres 0-9a-f). Nada foi gerado nem alterado. Sem banco, apague o arquivo e suba de novo (README, Como o segredos decide)."
+          fi
+        done
+        if [ -n "$$faltam" ] && [ "$$banco" = sim ]; then
+          recusa "o banco já existe (volume dadosdb não vazio) e falta:$$faltam. Uma senha nova não abriria o MySQL nem as sessões atuais. Nada foi gerado nem alterado. Recupere pelo README (Recuperar segredos)."
+        fi
+        case "$${SEGREDOS_PAUSA_TESTE:-}" in
+          "") ;;
+          [1-9]|[12][0-9]|30) echo "segredos: pausa de teste de $$SEGREDOS_PAUSA_TESTE s"; sleep "$$SEGREDOS_PAUSA_TESTE" ;;
+          *) recusa "SEGREDOS_PAUSA_TESTE precisa ser de 1 a 30" ;;
+        esac
+        for f in $$ARQS; do
+          case " $$faltam " in
+            *" $$f "*)
+              tmp="$$(mktemp "$${f%/*}/.novo.XXXXXX")"
+              head -c 32 /dev/urandom | od -An -v -tx1 | tr -d ' \n' > "$$tmp"
+              valido "$$tmp" || { rm -f "$$tmp"; recusa "falha ao gerar $$f"; }
+              chown 1000:1000 "$$tmp"
+              chmod 0400 "$$tmp"
+              if [ ! -L "$$f" ] && [ -f "$$f" ] && [ ! -s "$$f" ]; then rm -f "$$f"; fi
+              if ln "$$tmp" "$$f" 2>/dev/null; then
+                rm -f "$$tmp"
+                echo "segredos: $$f gerado"
+              else
+                rm -f "$$tmp"
+                valido "$$f" || recusa "$$f apareceu durante a geração e é inválido. Nada foi sobrescrito."
+                echo "segredos: $$f apareceu durante a geração, mantido"
+              fi
+              ;;
+            *) echo "segredos: $$f já existe, mantido" ;;
+          esac
+          chown 1000:1000 "$$f"
+          chmod 0400 "$$f"
+        done
+    volumes:
+      - segredos-root:/segredos-root
+      - segredos-app:/segredos-app
+      - dadosdb:/dadosdb:ro
   db:
     image: mysql:8.4
     network_mode: host
     restart: unless-stopped
+    depends_on:
+      segredos:
+        condition: service_completed_successfully
     environment:
-      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?defina}
+      MYSQL_ROOT_PASSWORD_FILE: /segredos-root/mysql_root
       MYSQL_DATABASE: truco
     command:
       - --bind-address=127.0.0.1
@@ -25,28 +120,42 @@ services:
       - --max-connections=60
     volumes:
       - dadosdb:/var/lib/mysql
+      - segredos-root:/segredos-root:ro
     healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -P 38502 -uroot -p$$MYSQL_ROOT_PASSWORD --silent"]
+      # Entra de verdade com a senha do arquivo (mysqladmin ping responderia 0 mesmo com acesso negado).
+      test: ["CMD-SHELL", "MYSQL_PWD=\"$$(cat /segredos-root/mysql_root)\" mysql -h 127.0.0.1 -P 38502 -uroot -N -e 'SELECT 1' >/dev/null"]
       interval: 5s
       timeout: 5s
       retries: 40
     mem_limit: 1g
   app:
-    image: ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina, ex.: sha-<commit>}
+    image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina, ex.: sha-<commit>}"
     network_mode: host
     restart: unless-stopped
     depends_on:
+      segredos:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
+    # Lê a senha do truco_app e o segredo do login do volume segredos-app e só então inicia o jogo (o CMD da imagem).
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        JWT_SECRET="$$(cat /segredos/jwt)"
+        senha_app="$$(cat /segredos/mysql_app)"
+        [ -n "$$JWT_SECRET" ] && [ -n "$$senha_app" ] || { echo "segredos vazios em /segredos" >&2; exit 1; }
+        DATABASE_URL="mysql://truco_app:$$senha_app@127.0.0.1:38502/truco"
+        export JWT_SECRET DATABASE_URL
+        exec node dist/index.js
     environment:
       NODE_ENV: production
       BIND_HOST: 127.0.0.1
       STRICT_PORT: "1"
       PORT: "38501"
-      DATABASE_URL: mysql://truco_app:${MYSQL_APP_PASSWORD:?defina}@127.0.0.1:38502/truco
       DATABASE_SSL: "off"
       STORAGE_DIR: /dados/arquivos
-      JWT_SECRET: ${JWT_SECRET:?defina}
       PUBLIC_APP_URL: https://${TRUCO_HOST:?defina}
       OAUTH_ALLOWED_ORIGINS: https://${TRUCO_HOST}
       SOCKET_ALLOWED_ORIGINS: https://${TRUCO_HOST}
@@ -66,6 +175,7 @@ services:
       MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS: ${MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS:-}
     volumes:
       - arquivos:/dados/arquivos
+      - segredos-app:/segredos:ro
     mem_limit: 1g
     labels:
       - traefik.enable=true
@@ -78,17 +188,31 @@ services:
     network_mode: host
     restart: unless-stopped
     depends_on:
+      segredos:
+        condition: service_completed_successfully
       db:
         condition: service_healthy
+    # Lê a senha do root do volume segredos-root (MYSQL_PWD só no ambiente do processo) e inicia o backup.sh da imagem.
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        MYSQL_PWD="$$(cat /segredos-root/mysql_root)"
+        [ -n "$$MYSQL_PWD" ] || { echo "senha do root vazia em /segredos-root" >&2; exit 1; }
+        export MYSQL_PWD
+        exec /usr/local/bin/backup.sh
     environment:
-      MYSQL_PWD: ${MYSQL_ROOT_PASSWORD}
       MYSQL_HOST: 127.0.0.1
       MYSQL_PORT: "38502"
     volumes:
       - backups:/backups
       - arquivos:/dados/arquivos:ro
+      - segredos-root:/segredos-root:ro
     mem_limit: 256m
 volumes:
   dadosdb:
   arquivos:
   backups:
+  segredos-root:
+  segredos-app:
