@@ -63,8 +63,20 @@ subir_jogo() {
   VARS=("$@")
   dct up -d --no-deps app >/dev/null 2>&1 || return 1
   for _ in $(seq 1 30); do [ "$(curl -s --noproxy '*' http://127.0.0.1:38501/x)" = "jogo 127.0.0.1:38501 /x" ] && break; sleep 0.5; done
-  sleep 3  # o Traefik lê os rótulos pelo socket do Docker
+  # O Traefik lê os rótulos pelo socket do Docker, no tempo dele. Espera os dois roteadores com as regras DESTE caso
+  # (até 30 s) em vez de um tempo fixo: com 3 s fixos, num executor lento o caso começava antes e via 404.
+  local esperado; esperado="$(regras_esperadas)"
+  for _ in $(seq 1 60); do [ "$(regras_no_traefik)" = "$esperado" ] && return 0; sleep 0.5; done
+  echo "o Traefik não carregou as regras deste caso em 30 s: esperado [$esperado], visto [$(regras_no_traefik)]" >&2
+  return 1
 }
+# Regras que o compose gera com as variáveis do caso (TRUCO_HOST_REDIRECIONAR vazio = o próprio TRUCO_HOST).
+regras_esperadas() {
+  local v host="" redir=""
+  for v in "${VARS[@]}"; do case "$v" in TRUCO_HOST=*) host="${v#*=}" ;; TRUCO_HOST_REDIRECIONAR=*) redir="${v#*=}" ;; esac; done
+  printf 'truco-meu-galo-redirecionar@docker enabled Host(`%s`);truco-meu-galo@docker enabled Host(`%s`)' "${redir:-$host}" "$host"
+}
+regras_no_traefik() { curl -s --noproxy '*' http://127.0.0.1:48081/api/http/routers | jq -r '[.[] | select(.name | startswith("truco-meu-galo")) | "\(.name) \(.status) \(.rule)"] | sort | join(";")'; }
 pedidos_no_jogo() { docker logs "$(dct ps -q app)" 2>&1 | grep -c "^pedido $1 " || true; }
 pedir() {  # $1 = host, $2 = caminho; imprime "código|Location|corpo"
   curl -sk --noproxy "*" --max-time 5 -o "$SAIDA_CORPO" -D "$SAIDA_CAB" --resolve "$1:48443:127.0.0.1" "https://$1:48443$2" >/dev/null
