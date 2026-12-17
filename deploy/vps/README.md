@@ -39,9 +39,9 @@ Gravar, trocar, voltar e desligar a chave é sempre pela ferramenta `chave-resen
 
 No terminal da VPS (a chave é digitada sem aparecer na tela; `printf` é interno do bash, então ela não aparece na lista de processos). `<tag>` é a `IMAGEM_TAG` do projeto; a função confere que o volume do projeto existe, para o `docker run` nunca criar um volume novo e vazio com esse nome:
 ```
-chave() { docker volume inspect truco-meu-galo_chaves-externas >/dev/null && docker run --rm -i -v truco-meu-galo_chaves-externas:/c --entrypoint /usr/local/bin/chave-resend.sh ghcr.io/wspinheiro111/truco-tche-backup:<tag> "$@"; }
-chave estado </dev/null
-read -rs CHAVE && printf '%s\n' "$CHAVE" | chave gravar; unset CHAVE
+chave_resend() { docker volume inspect truco-meu-galo_chaves-externas >/dev/null && docker run --rm -i -v truco-meu-galo_chaves-externas:/c --entrypoint /usr/local/bin/chave-resend.sh ghcr.io/wspinheiro111/truco-tche-backup:<tag> "$@"; }
+chave_resend estado </dev/null
+read -rs CHAVE && printf '%s\n' "$CHAVE" | chave_resend gravar; unset CHAVE
 docker restart truco-meu-galo-app-1
 docker logs --since 2m truco-meu-galo-app-1 2>&1 | grep -E '^chaves:|\[Email\]'
 ```
@@ -49,12 +49,12 @@ Pelo conector da Hostinger (sem terminal), o mesmo comando roda num projeto auxi
 
 ### Troca de chave sem ficar sem e-mail (P2-079-02)
 1. No painel do Resend, criar a chave nova (só envio, restrita ao domínio do `EMAIL_FROM`). A chave antiga **continua válida**: não revogar agora. Ela é o caminho de volta e é a que a Manus usa enquanto estiver no ar.
-2. `chave gravar` (a que estava em uso fica em `resend_api_key.anterior`), reiniciar o `app` e conferir no log `chaves: chave do Resend lida` e `[Email] Resend configurado`.
+2. `chave_resend gravar` (a que estava em uso fica em `resend_api_key.anterior`), reiniciar o `app` e conferir no log `chaves: chave do Resend lida` e `[Email] Resend configurado`.
 3. **Envio real**: no jogo, "Esqueci minha senha" para uma conta cujo e-mail o operador lê. O e-mail precisa **chegar** à caixa de entrada, e o painel do Resend precisa mostrar esse envio como entregue (`delivered`) e a chave nova com uso recente. Log sem erro não basta. O CI nunca faz envio real: lá só há chave fictícia.
-4. Chegou: `chave apagar-anterior`. Revogar a chave antiga no painel do Resend só quando nada mais a usa; a da Manus, só depois que a Manus estiver fora do ar (ver "Virada para a produção").
-5. Não chegou: `chave voltar` e reiniciar o `app`. O jogo volta para a chave anterior, que segue válida no Resend (passo 1). Revogar a nova no painel e investigar.
-- Na **primeira** instalação não há chave anterior no volume. Se a nova falhar no envio real, `chave desligar` e reiniciar o `app`: o jogo segue sem e-mail, como hoje. A chave da Manus não é tocada, então a Manus continua mandando e-mail enquanto estiver no ar. Depois, `chave apagar-anterior` e uma chave nova.
-- Desligar de vez (ex.: chave vazada): com uma troca pendente, primeiro `voltar` ou `apagar-anterior`; depois `chave desligar`, reiniciar o `app` e revogar a chave no painel.
+4. Chegou: `chave_resend apagar-anterior`. Revogar a chave antiga no painel do Resend só quando nada mais a usa; a da Manus, só depois que a Manus estiver fora do ar (ver "Virada para a produção").
+5. Não chegou: `chave_resend voltar` e reiniciar o `app`. O jogo volta para a chave anterior, que segue válida no Resend (passo 1). Revogar a nova no painel e investigar.
+- Na **primeira** instalação não há chave anterior no volume. Se a nova falhar no envio real, `chave_resend desligar` e reiniciar o `app`: o jogo segue sem e-mail, como hoje. A chave da Manus não é tocada, então a Manus continua mandando e-mail enquanto estiver no ar. Depois, `chave_resend apagar-anterior` e uma chave nova.
+- Desligar de vez (ex.: chave vazada): com uma troca pendente, primeiro `voltar` ou `apagar-anterior`; depois `chave_resend desligar`, reiniciar o `app` e revogar a chave no painel.
 
 ## Recuperar segredos
 Os segredos **não** entram no backup diário (o dump é só do banco `truco`, sem as senhas do MySQL, e o volume de backups nunca recebe os arquivos de segredo). Os comandos abaixo rodam no terminal da VPS (Hostinger, VPS, terminal do navegador), nunca pelo chat; nenhum deles mostra um segredo na tela. Nomes dos containers e volumes como na VPS (`truco-meu-galo-<serviço>-1`, `truco-meu-galo_<volume>`).
@@ -296,11 +296,11 @@ linha() { docker exec truco-meu-galo-db-1 sh -c 'export MYSQL_PWD="$(cat /segred
 linha > /root/linha-de-base.txt && wc -l /root/linha-de-base.txt
 ```
    Uma linha por tabela: o total tem de ser o número de tabelas do banco.
-10. **Abrir:** o Will troca na HostGator o apex para um A só, `179.197.67.44` (sai os dois da Manus), e o `www` para CNAME `trucomeugalo.com.br` (ou A `179.197.67.44`). Conferir pela VPS (no autoritativo `ns00164.hostgator.com.br`, em `8.8.8.8` e em `1.1.1.1`) que os dois apontam para a VPS. Só então trocar no projeto `TRUCO_HOST=trucomeugalo.com.br` e `TRUCO_HOST_REDIRECIONAR=www.trucomeugalo.com.br` e subir: o desafio TLS do Let's Encrypt só passa com o DNS já na VPS. Conferências que não gravam nada: certificado válido nos dois endereços; `https://trucomeugalo.com.br/api/health/ready` 200; `www` com 301 no `GET` e 308 no `POST` para o domínio sem `www`; o Socket.IO responde pelo Traefik (`curl -H 'Origin: https://trucomeugalo.com.br' 'https://trucomeugalo.com.br/api/socketio/?EIO=4&transport=polling'`: 200). Então anunciar a volta.
+10. **Abrir:** o Will troca na HostGator o apex para um A só, `179.197.67.44` (saem os dois da Manus), e o `www` para CNAME `trucomeugalo.com.br` (ou A `179.197.67.44`). Conferir pela VPS (no autoritativo `ns00164.hostgator.com.br`, em `8.8.8.8` e em `1.1.1.1`) que os dois apontam para a VPS. Só então trocar no projeto `TRUCO_HOST=trucomeugalo.com.br` e `TRUCO_HOST_REDIRECIONAR=www.trucomeugalo.com.br` e subir: o desafio TLS do Let's Encrypt só passa com o DNS já na VPS. Conferências que não gravam nada: certificado válido nos dois endereços; `https://trucomeugalo.com.br/api/health/ready` 200; `www` com 301 no `GET` e 308 no `POST` para o domínio sem `www`; o Socket.IO responde pelo Traefik (`curl -H 'Origin: https://trucomeugalo.com.br' 'https://trucomeugalo.com.br/api/socketio/?EIO=4&transport=polling'`: 200). Então anunciar a volta.
 11. **Depois:** a Manus fica congelada, não desligada, até o Will autorizar desligar. A chave do Resend que a Manus usa só é revogada depois disso.
 
 **Rollback**
-Primeiro parar o jogo da VPS (`docker compose -p truco-meu-galo stop app`): a partir daí ninguém mais grava nela. Depois comparar com a linha de base: `linha > /root/linha-agora.txt && diff /root/linha-de-base.txt /root/linha-agora.txt`.
+Primeiro parar o jogo da VPS (`docker compose -p truco-meu-galo stop app`), que fica parado: a partir daí ninguém mais grava nela, nem quem ainda tiver o DNS antigo no cache. Depois comparar com a linha de base: `linha > /root/linha-agora.txt && diff /root/linha-de-base.txt /root/linha-agora.txt`.
 - **A, antes da primeira escrita na VPS** (o `diff` não mostra nada): voltar é seguro. O Will volta os registros anotados no passo 2 na HostGator e descongela a Manus. Nada de jogador se perde: a Manus está como estava ao congelar e a VPS não gravou nada depois da linha de base. Só os testes do Will do passo 8 ficam para trás, na VPS.
 - **B, depois da primeira escrita** (o `diff` mostra tabelas diferentes): **é proibido voltar só o DNS.** A Manus não tem essas escritas (contas, partidas, moedas); voltar para ela as apagaria sem aviso e deixaria saldos divergentes. Saídas, sempre com decisão do Will:
   - **Corrigir na VPS** (o normal): o DNS fica onde está e o problema é resolvido nela.
