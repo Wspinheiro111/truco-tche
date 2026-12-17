@@ -9,12 +9,55 @@ As imagens vêm de `.github/workflows/imagem-vps.yml` (GitHub Container Registry
 Não são variáveis. O serviço `segredos` do `compose.yml` roda na subida e sai; o que já existe **nunca** é trocado (nova subida, atualização de imagem ou `--force-recreate` mantêm as mesmas). Cada valor: 32 bytes de `/dev/urandom` em 64 caracteres hexadecimais, arquivo modo 0400, dono 1000 (usuário `node` da imagem do jogo).
 - Volume `truco-meu-galo_segredos-root`: `mysql_root` (administrador do MySQL). Além do `segredos`, que grava, só o `db` (`MYSQL_ROOT_PASSWORD_FILE`; o healthcheck entra com ela, então senha errada deixa o `db` não saudável), o `backup` e os passos manuais o montam, só para leitura. O jogo **não** monta este volume.
 - Volume `truco-meu-galo_segredos-app`: `mysql_app` (usuário `truco_app`, só SELECT/INSERT/UPDATE/DELETE) e `jwt` (login). O jogo e a migração de arquivos leem `mysql_app` ao iniciar e montam `DATABASE_URL` (e o jogo, `JWT_SECRET`) só no ambiente do próprio processo; nada disso aparece nas variáveis do container.
-- Essas três nunca passam por variável do projeto na Hostinger, chat ou repositório. As chaves de terceiros da tabela abaixo (Resend, VAPID, Mercado Pago) continuam como variáveis do projeto e aparecem nas variáveis do container do jogo.
+- Essas três nunca passam por variável do projeto na Hostinger, chat ou repositório. A chave do Resend também não: fica num arquivo do volume `chaves-externas` (ver "Chave do Resend", abaixo). As chaves de VAPID e Mercado Pago da tabela abaixo continuam como variáveis do projeto e aparecem nas variáveis do container do jogo.
 - **Como o `segredos` decide** (P2-075-01 e P2-075-03): primeiro pega uma trava (pasta `.trava-segredos` no volume `segredos-root`; um segundo gerador espera até 60 s e, se a trava não sair, recusa sem mexer em nada). Com a trava, avalia os três arquivos **antes** de mudar qualquer coisa.
   - Sem conseguir ler o volume `dadosdb` (montagem ausente, permissão, erro de leitura): **recusa** (código 1) e nada é gerado. A falha nunca conta como "banco vazio".
   - Banco já criado (volume `dadosdb` não vazio, montado só para leitura) e algum segredo ausente ou inválido (válido = arquivo comum, não link, com exatamente 64 caracteres `0-9a-f`; inválido = vazio, curto, fora de `0-9a-f`, com byte NUL, link): **recusa** (código 1), nada é gerado nem alterado. Uma senha nova não abriria o MySQL existente; ver "Recuperar segredos".
   - Sem banco: gera só o que está ausente ou é arquivo comum vazio (como antes), num arquivo temporário exclusivo (`mktemp`) na mesma pasta, e publica com `ln`, que nunca sobrescreve. Se um arquivo aparecer nesse meio tempo, fica o que apareceu ("apareceu durante a geração, mantido"). O que existe e é inválido (link, curto, fora de `0-9a-f`, com byte NUL) é **recusado** (código 1) sem mudar nada: sem banco nada depende dele, então apague-o e suba de novo (por exemplo `docker run --rm -v truco-meu-galo_segredos-app:/s mysql:8.4 rm /s/jwt`). Segredo válido nunca é trocado.
   - Com recusa, `db`, jogo e backup não sobem (dependem do `segredos` terminar com 0): o projeto fica parado, sem senha nova, até a recuperação.
+
+## Chave do Resend (volume `chaves-externas`)
+O e-mail (confirmação, boas-vindas, recuperação de senha e "primeira senha" de quem só entrava pelo Google) sai pelo Resend. A chave **não** é variável do projeto: o `compose.yml` não repassa mais `RESEND_API_KEY` ao jogo (uma variável com esse nome no projeto é ignorada). O jogo lê a chave só do arquivo `resend_api_key` do volume `truco-meu-galo_chaves-externas`, montado só para leitura em `/chaves` e só no serviço `app` (segredos, db, backup e os passos manuais do `criar-esquema.compose.yml` não montam). O remetente (`EMAIL_FROM`) não é segredo e segue como variável.
+- Formato: arquivo comum (não link), legível pelo usuário 1000, com `re_` seguido só de letras, números e `_`, de 10 a 200 caracteres, e **no máximo uma** quebra de linha, no fim. O entrypoint conta as quebras de linha do arquivo antes de ler o valor, porque o `$(cat ...)` do shell tiraria todas as do fim e esconderia um arquivo com duas ou mais (P3-079-01). Recomendado: dono 1000, modo 0400 (a ferramenta abaixo grava assim).
+- Sem o arquivo: o jogo sobe sem e-mail (como antes) e o log mostra `[Email] AVISO: RESEND_API_KEY ausente`.
+- Arquivo recusado (link, pasta, não legível, sem `re_`, outro caractere, byte NUL, quebra de linha no meio, duas ou mais no fim, curto ou longo): o jogo **sobe assim mesmo, sem e-mail**, e o log mostra `chaves: AVISO: /chaves/resend_api_key RECUSADO`. Uma chave errada nunca derruba o jogo.
+- Aceito: o log mostra `chaves: chave do Resend lida de /chaves/resend_api_key` e `[Email] Resend configurado` (este só com `EMAIL_FROM` também preenchido). A chave vai só para o ambiente do processo do jogo; nunca para o log, as variáveis do container ou os argumentos (conferido pelo teste do compose).
+- O volume é criado pelo `docker compose up` do projeto. Não entra no backup diário: se a chave se perder, crie outra no Resend e grave de novo.
+- O jogo só lê o arquivo ao iniciar: depois de gravar, voltar ou desligar, reinicie o `app`.
+
+### Ferramenta `chave-resend.sh` (na imagem do backup)
+Gravar, trocar, voltar e desligar a chave é sempre pela ferramenta `chave-resend.sh` (código em `backup/chave-resend.sh`, instalada em `/usr/local/bin/` da imagem do backup, a mesma imagem testada pelo `scripts/vps-compose-smoke.sh` e publicada pelo CI). Ela roda como root num container descartável com o volume em `/c`, aplica **as mesmas regras do jogo** antes de publicar e nunca mostra a chave: só "válida" ou "INVÁLIDA" e os 16 primeiros caracteres do SHA-256.
+- `gravar` (a chave vem pela entrada padrão): grava num temporário exclusivo do próprio volume (`mktemp`), confere, põe dono 1000 e modo 0400 e publica com `mv -Tf` (renomeação atômica no mesmo volume; o `-T` nunca move "para dentro" de uma pasta). Se já havia chave, ela é **copiada** antes para `resend_api_key.anterior`: a `resend_api_key` nunca fica ausente no meio da troca.
+- `voltar`: a anterior volta a ser `resend_api_key` (a chave em uso é descartada).
+- `desligar`: `resend_api_key` vira `resend_api_key.anterior` (o jogo sobe sem e-mail; `voltar` religa).
+- `apagar-anterior`: apaga a anterior. Só depois do envio real conferido com a chave nova.
+- `estado`: o que há no volume (presença, válida ou não, SHA-256 abreviado, dono e modo).
+- **Nunca sobrescreve a anterior:** `gravar` e `desligar` recusam enquanto `resend_api_key.anterior` existir. Uma troca precisa terminar (`apagar-anterior` se a nova funcionou, `voltar` se falhou) antes da próxima; assim a chave que funcionava não se perde num segundo `gravar`.
+- **Destino que não é arquivo comum** (pasta, link ou outro tipo, na chave ou na anterior): **recusa sem mudar nada**. A ferramenta nunca apaga sozinha uma pasta ou um link: confira e remova à mão.
+- Entrada fora do formato (inclusive duas quebras de linha no fim, vazia ou com mais de 201 bytes): recusa, nada muda, o temporário é apagado.
+- **Uma execução por vez (P2-079-R2-02):** todo comando, até o `estado`, pega uma trava exclusiva (`flock`, do pacote `util-linux-core` que a imagem instala) no próprio diretório do volume antes de olhar qualquer arquivo; nada é criado no volume para isso. Com outra execução em andamento no mesmo volume (outro terminal, outro projeto auxiliar), recusa na hora, sem mudar nada: duas trocas ao mesmo tempo nunca sobrescrevem a anterior. A trava é da execução inteira: os comandos que ela chama herdam o descritor, então a trava só sai quando o último deles termina (nenhum comando órfão corre junto com a próxima execução). Como a ferramenta roda num container descartável, matar o container (`docker kill`) solta tudo, mesmo com `kill -9`.
+- **Execução interrompida:** a chave em uso **não muda** e sobram só temporários `.novo.*`, que o `estado` mostra e a próxima operação que altera o volume apaga (só arquivos comuns). Da guarda da anterior até a publicação da nova (dois `mv` no mesmo volume), `INT`, `TERM` e `HUP` são ignorados: um Ctrl-C ou `docker stop` ali não divide a troca. Só um `kill -9` ou uma falha do `mv` param entre as duas; então `resend_api_key.anterior` fica cópia exata da chave em uso: o `estado` avisa, e a troca termina com `apagar-anterior` ou `voltar` (as duas deixam em uso a chave de antes). Na falha do `mv`, o `gravar` sai com código 3 e diz isso.
+- A chave que já está em uso é recusada pelo `gravar` (deixaria a anterior igual à em uso, que é o sinal de troca parada no meio).
+- Códigos: 0 feito; 1 recusado (nada mudou); 2 uso inválido; 3 o `gravar` parou depois de guardar a anterior (a chave em uso não mudou).
+
+No terminal da VPS (a chave é digitada sem aparecer na tela; `printf` é interno do bash, então ela não aparece na lista de processos). `<tag>` é a `IMAGEM_TAG` do projeto; a função confere que o volume do projeto existe, para o `docker run` nunca criar um volume novo e vazio com esse nome:
+```
+chave_resend() { docker volume inspect truco-meu-galo_chaves-externas >/dev/null && docker run --rm -i -v truco-meu-galo_chaves-externas:/c --entrypoint /usr/local/bin/chave-resend.sh ghcr.io/wspinheiro111/truco-tche-backup:<tag> "$@"; }
+chave_resend estado </dev/null
+read -rs CHAVE && printf '%s\n' "$CHAVE" | chave_resend gravar; unset CHAVE
+docker restart truco-meu-galo-app-1
+docker logs --since 2m truco-meu-galo-app-1 2>&1 | grep -E '^chaves:|\[Email\]'
+```
+Pelo conector da Hostinger (sem terminal), o mesmo comando roda num projeto auxiliar com essa imagem e o volume `truco-meu-galo_chaves-externas` como externo; a chave chega cifrada, como o arquivo de dados.
+
+### Troca de chave sem ficar sem e-mail (P2-079-02)
+1. No painel do Resend, criar a chave nova (só envio, restrita ao domínio do `EMAIL_FROM`). A chave antiga **continua válida**: não revogar agora. Ela é o caminho de volta e é a que a Manus usa enquanto estiver no ar.
+2. `chave_resend gravar` (a que estava em uso fica em `resend_api_key.anterior`), reiniciar o `app` e conferir no log `chaves: chave do Resend lida` e `[Email] Resend configurado`.
+3. **Envio real**: no jogo, "Esqueci minha senha" para uma conta cujo e-mail o operador lê. O e-mail precisa **chegar** à caixa de entrada, e o painel do Resend precisa mostrar esse envio como entregue (`delivered`) e a chave nova com uso recente. Log sem erro não basta. O CI nunca faz envio real: lá só há chave fictícia.
+4. Chegou: `chave_resend apagar-anterior`. Revogar a chave antiga no painel do Resend só quando nada mais a usa; a da Manus, só depois que a Manus estiver fora do ar (ver "Virada para a produção").
+5. Não chegou: `chave_resend voltar` e reiniciar o `app`. O jogo volta para a chave anterior, que segue válida no Resend (passo 1). Revogar a nova no painel e investigar.
+- Na **primeira** instalação não há chave anterior no volume. Se a nova falhar no envio real, `chave_resend desligar` e reiniciar o `app`: o jogo segue sem e-mail, como hoje. A chave da Manus não é tocada, então a Manus continua mandando e-mail enquanto estiver no ar. Depois, `chave_resend apagar-anterior` e uma chave nova.
+- Desligar de vez (ex.: chave vazada): com uma troca pendente, primeiro `voltar` ou `apagar-anterior`; depois `chave_resend desligar`, reiniciar o `app` e revogar a chave no painel.
 
 ## Recuperar segredos
 Os segredos **não** entram no backup diário (o dump é só do banco `truco`, sem as senhas do MySQL, e o volume de backups nunca recebe os arquivos de segredo). Os comandos abaixo rodam no terminal da VPS (Hostinger, VPS, terminal do navegador), nunca pelo chat; nenhum deles mostra um segredo na tela. Nomes dos containers e volumes como na VPS (`truco-meu-galo-<serviço>-1`, `truco-meu-galo_<volume>`).
@@ -134,12 +177,21 @@ docker run --rm --network none -v truco-meu-galo_dadosdb:/var/lib/mysql -v truco
 | Variável | Valor |
 |---|---|
 | `IMAGEM_TAG` | `sha-<commit completo>` da main publicada |
-| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br` |
+| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br`; na produção, `trucomeugalo.com.br` (sem `www`, como a Manus hoje; ver "Endereço que redireciona") |
+| `TRUCO_HOST_REDIRECIONAR` | opcional: endereço que só redireciona para `https://TRUCO_HOST`, com o mesmo caminho e consulta (301 para `GET`, 308 para os outros métodos); na produção, `www.trucomeugalo.com.br`. Vazio no teste. Ver "Endereço que redireciona" |
 | `INICIALIZAR_BANCO_VAZIO` | só `sim` no passo de criar o esquema; senão `nao` |
-| `RESEND_API_KEY`, `EMAIL_FROM` | e-mail de cadastro (domínio do remetente verificado no Resend) |
+| `EMAIL_FROM` | remetente do e-mail (domínio verificado no Resend). A chave do Resend **não** é variável: ver "Chave do Resend" |
 | `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL` | os mesmos da Manus |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | os mesmos da Manus (senão as assinaturas de notificação já feitas deixam de valer) |
 | `MERCADO_PAGO_ACCESS_TOKEN`, `MERCADO_PAGO_WEBHOOK_SECRET`, `MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS` | os mesmos da Manus. **Se ficarem vazios, o Pix não funciona** (limitação registrada: o Pix real segue desativado até a homologação). Ao ligar, cadastrar no Mercado Pago a URL do webhook do novo domínio |
+
+## Endereço que redireciona (`TRUCO_HOST_REDIRECIONAR`)
+O jogo atende um endereço só (`TRUCO_HOST`): é dele o `PUBLIC_APP_URL` dos e-mails e as origens aceitas no login e no Socket.IO. O segundo endereço (na produção, o `www`) passa por um roteador próprio do Traefik que redireciona para `https://TRUCO_HOST`, com o mesmo caminho e a mesma consulta, sem chegar ao jogo.
+- **Códigos (Traefik v3, `redirectregex` com `permanent=true`, P3-079-03):** **301** para `GET` e **308** para todos os outros métodos (`HEAD`, `POST`, `PUT`...), sempre com o mesmo `Location`. O 308 manda o cliente repetir o pedido com o mesmo método e o mesmo corpo (com 301 um navegador pode trocar `POST` por `GET`). É o que o código do Traefik faz (`pkg/middlewares/redirect/redirect.go`: permanente = 301 só para `GET`, 308 para o resto) e o que o teste mede num Traefik v3 de verdade.
+- **Por que o principal é o domínio sem `www`:** é o endereço que a Manus usa hoje. Conferido pela VPS em 17/12: `https://www.trucomeugalo.com.br/...` dá 301 para `https://trucomeugalo.com.br/...` com o mesmo caminho, e o domínio sem `www` responde o jogo. O que o jogo guarda no aparelho (`localStorage`) e o aplicativo instalado (manifesto com `start_url` `/`) pertencem à origem `https://trucomeugalo.com.br`: mantendo a mesma origem, continuam valendo depois da virada. Links, cartões e QR com `www` seguem funcionando pelo redirecionamento. Quem instalou pelo endereço da própria Manus (`novotrucotche.manus.space`, outra origem) precisa abrir `trucomeugalo.com.br` e instalar de novo; nenhum DNS resolve isso.
+- Certificado próprio: se o do segundo endereço falhar (por exemplo, DNS ainda não propagado), o do `TRUCO_HOST` não é afetado.
+- Sem a variável (ambiente de teste), o roteador repete o `TRUCO_HOST` com prioridade 1 e nunca é escolhido: nada muda e nenhum certificado novo é pedido.
+- Teste: `scripts/vps-traefik-redirecionar-smoke.sh` sobe o serviço `app` pelo próprio `compose.yml` (jogo falso) atrás de um Traefik v3 de verdade, sem a variável, com `www` principal e na forma da produção (domínio sem `www` principal, `www` redirecionando). Confere o 301 de `GET` e o 308 de `HEAD`, `POST` e `PUT` com o mesmo `Location`, o 404 de outro endereço, os roteadores sem erro, que nenhum pedido ao endereço que redireciona chega ao jogo, e que um `POST` que segue o 308 chega ao jogo como `POST`, com o mesmo corpo. O pedido ao Let's Encrypt não entra no teste: na virada, conferir o certificado dos dois endereços.
 
 ## O que muda só na VPS
 - `BIND_HOST=127.0.0.1` e `STRICT_PORT=1` (já no compose): o jogo escuta só em 127.0.0.1 e, se a porta 38501 estiver ocupada, **sai com erro** em vez de pular para outra porta.
@@ -154,7 +206,7 @@ docker run --rm --network none -v truco-meu-galo_dadosdb:/var/lib/mysql -v truco
 3. Subir o jogo e o backup (`compose.yml`).
 4. Arquivos já guardados na Manus: ver abaixo.
 5. Conferir `https://<domínio>/api/health` (200) e `/api/health/ready`; testar cadastro, login, partida 1x1 com dois aparelhos (WebSocket pelo Traefik; confirmar se `SOCKET_TRUST_FORWARDED_HEADERS=1` é mesmo necessário) e certificado.
-6. DNS (HostGator) só depois de tudo isso, com janela combinada.
+6. DNS (HostGator) só depois de tudo isso, pela "Virada para a produção" (abaixo), com janela combinada.
 
 ## Dados da Manus (arquivo de dados)
 A Manus não dá acesso direto ao banco dela. Ela entrega um **arquivo só de dados**, gerado com `mysqldump --no-create-info --skip-lock-tables --complete-insert --hex-blob`, e o serviço `importar-dados` (`scripts/importar-dados-manus.ts`, lógica em `server/importarDadosCli.ts`) leva esse arquivo para o MySQL da VPS. Não há conexão com a Manus.
@@ -217,4 +269,121 @@ Pelo compose (P3-075-02): `docker compose -p truco-meu-galo-banco -f criar-esque
 
 O CI roda os dois testes do compose a cada PR (primeiro as recusas), e antes deles confere `docker compose config` nos dois arquivos.
 
-Rollback: voltar o DNS para a Manus (ela continua intacta até o Will desligar).
+## Virada para a produção (Manus → VPS) (P2-079-01, P2-079-R2-01, P2-079-R3-01)
+Hoje a produção é a Manus: `trucomeugalo.com.br` (o `www` redireciona para ele) e `novotrucotche.manus.space`. A VPS (projeto `truco-meu-galo`, ainda em `teste.trucomeugalo.com.br`) tem os dados do arquivo da Manus de 16/12, 19:45 (Brasília); o que entrou na Manus depois disso **não** está na VPS. Cada passo só com o OK do Will; o que mexe na Manus é um texto que o Will cola nela. Sem importador novo: a carga final usa o mesmo `importar-dados` (ver "Dados da Manus"). Caminho dos dados escolhido pelo Will em 17/12: **carga final da Manus** (caminho A).
+
+**Regras**
+- **Abertura pública = o jogo da VPS ligado com o endereço da produção** (passo 10). É o ponto sem volta, definido pelo procedimento e não por uma medição: da abertura da janela (passo 5) até ela, o jogo da VPS fica **parado**, então nenhum jogador grava na VPS; depois dela, considera-se que já gravou. Nenhuma comparação de dados (contagem, checksum) decide se dá para voltar: igualdade não prova que nada foi escrito.
+- **Um lado grava por vez.** A Manus para de gravar no passo 5, em todos os endereços dela, antes do arquivo final; a VPS só liga o jogo no passo 10. A Manus só volta a gravar num rollback **antes** da abertura.
+- **Ambiente de teste fechado durante a carga e até a abertura:** o jogo da VPS fica parado (o endereço de teste não responde o jogo), o MySQL escuta só em 127.0.0.1 e o importador recusa carregar com o `truco_app` conectado e barra novas conexões dele enquanto carrega. A conferência funcional com o jogo ligado é feita **antes** da janela (ensaio do passo 3) e, com os dados finais, logo **depois** da abertura.
+- **Congelamento da Manus: três provas, todas obrigatórias, no passo 5 e de novo no passo 9.** Faltou qualquer uma = **não abrir**.
+  1. **Sonda pela VPS** com código 0: as 12 consultas aos três endereços da Manus voltam a página de manutenção com o marcador desta janela. O jogo respondendo (código 2) ou qualquer resultado indeterminado (código 1: rede, DNS, tempo esgotado, TLS, resposta sem o marcador, relatório que não grava) = não abrir. Falta de resposta nunca conta como "sem o jogo".
+  2. **Confirmação administrativa da Manus**, item por item, incluindo tarefas automáticas que gravam (passo 5).
+  3. **Mesma impressão do conteúdo** no arquivo final (passo 6) e num segundo arquivo gerado logo antes de abrir (passo 9), pelo mesmo comando, calculada pela função `impressao` (passo 6), que recusa arquivo ausente, vazio, incompleto ou duplicado. É condição necessária, nunca prova isolada: mostra que o conteúdo da Manus no passo 9 é o mesmo que foi carregado na VPS (nada a perder até ali), e **não prova que ninguém tentou gravar**; o bloqueio das escritas vem das provas 1 e 2.
+  A Manus segue em manutenção em todos os endereços até o fim (passo 11).
+- **Backup restaurável** tirado depois da carga final, com o jogo parado, e restaurado num MySQL descartável antes de abrir.
+- **Depois da abertura, é proibido voltar só o DNS** (ver "Rollback").
+
+**Antes do dia (sem janela)**
+1. PR #79 mesclado e o compose novo no projeto, ainda com o `TRUCO_HOST` de teste. Chave do Resend gravada e envio real conferido ("Troca de chave sem ficar sem e-mail"); a chave da Manus continua válida.
+2. Anotar os registros atuais da HostGator, que são o caminho de volta antes da abertura (em 17/12: apex A `104.18.26.246` e `104.18.27.246`, TTL 14400 s; `www` CNAME `cname.manus.space`, TTL 3600 s). Baixar os dois TTL para 300 s e esperar o TTL antigo (4 h) antes da janela: a troca e uma eventual volta passam a propagar em minutos.
+3. **Ensaio geral no endereço de teste**, com a mesma imagem e o mesmo compose da virada: o Will entra com a conta dele, joga 1x1 com dois aparelhos (Socket.IO pelo Traefik), confere ranking e moedas e pede "Esqueci minha senha" (o e-mail precisa chegar). O que se grava no teste é substituído pela carga final do passo 6. Restaurar o conjunto de backup mais recente num MySQL descartável (`restaurar-teste.sh`, ver "Backup").
+4. Combinar a janela e o aviso aos jogadores, e deixar pronto o texto da Manus (passos 5, 6 e 9). Gerar o **marcador da janela** (o `MARCADOR` dos passos 5 e 9), novo a cada tentativa: `echo "TRUCO-MANUTENCAO-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"` (TRUCO-MANUTENCAO- e 16 hex minúsculos; a sonda recusa qualquer outra forma). O texto da Manus pede a página de manutenção com esse marcador e a confirmação administrativa do passo 5.
+
+**Na janela** (o jogo fica fora do ar do passo 5 ao 10)
+5. **Parar os dois lados:**
+   - VPS: `docker compose -p truco-meu-galo stop app`. O jogo fica parado até o passo 10.
+   - Manus: em **todos** os endereços dela (`trucomeugalo.com.br`, `www.trucomeugalo.com.br` e `novotrucotche.manus.space`), em qualquer caminho e método (GET e POST), só uma página de manutenção com o marcador da janela (código 503) no lugar do jogo, sem apagar nada. Despublicar sem essa página deixa a sonda indeterminada, e então não se abre.
+   - **Confirmação administrativa da Manus**, pelo painel ou ambiente dela, devolvida no texto que o Will cola aqui. Cada item precisa vir com SIM e o detalhe pedido; NÃO, item faltando ou resposta vaga = parar:
+     1. Os três endereços servem só a página de manutenção com o marcador, em qualquer caminho e método; nenhuma versão do jogo está publicada, nem de pré-visualização.
+     2. O servidor do jogo não roda em lugar nenhum (site, pré-visualização, worker, fila ou tarefa agendada). No código do jogo, o envio dos e-mails de senha (`startPasswordResetWorker`) e os temporizadores das partidas rodam dentro do servidor e param com ele.
+     3. Nada mais grava no banco: nenhuma tarefa agendada, integração, webhook (Mercado Pago), script ou migração do painel; e a lista de conexões abertas no banco (`SHOW PROCESSLIST`, só Id, User, Command e Time, sem a consulta) mostra só a sessão da própria Manus.
+     4. A Manus não tira a manutenção nem roda nada que grave até o Will pedir.
+   - **Sonda pela VPS**, no bash da imagem do backup (tem `curl`): `sonda "$MARCADOR" /root/sonda-passo5.txt; echo "código $?"`. São 12 consultas, 4 em cada endereço (`/api/health`, `/api/health/ready`, o Socket.IO e um `POST` numa rota tRPC que não existe e não grava nada), e cada uma dá um de três resultados:
+     - `JOGO`: a resposta tem uma assinatura do jogo (`"database"` no health, `"sid"` ou `origin_not_allowed` no Socket.IO, `No procedure found` no tRPC), mesmo junto com o marcador ou com a consulta interrompida;
+     - `MANUTENCAO`: resposta completa (curl com código 0, código HTTP, só HTTPS com certificado válido, também nos redirecionamentos) com o marcador da janela e sem assinatura do jogo;
+     - `INDETERMINADO`: todo o resto (DNS, conexão recusada, tempo esgotado, TLS, redirecionamento para http, resposta cortada ou sem o marcador).
+   - A decisão é o código de saída da sonda, não uma busca no relatório: **0 só se as 12 forem `MANUTENCAO`** ("MANUS EM MANUTENÇÃO"); 2 se alguma for `JOGO` ("JOGO RESPONDEU": a Manus não congelou); 1 em qualquer outro caso ("NÃO ABRIR"), também com marcador de outra forma ou relatório que não grava (cada linha é gravada e conferida; sem pipeline na decisão). Só o código 0 deixa seguir para o passo 6. Com 2, parar e voltar à Manus; com 1, achar a causa e rodar de novo, nunca seguir.
+```
+sonda_um() {  # uma consulta; escreve a classe e sai com 0 (MANUTENCAO), 2 (JOGO) ou 1 (INDETERMINADO)
+  : > "$2/corpo" && : > "$2/erro" || { echo "INDETERMINADO $3 $4 (sem arquivo temporário)"; return 1; }
+  if [ "$3" = POST ]; then
+    s_http="$(curl -sS -m 15 -L --max-redirs 5 --proto =https \
+      -o "$2/corpo" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$4" 2>"$2/erro")"; s_cod=$?
+  else
+    s_http="$(curl -sS -m 15 -L --max-redirs 5 --proto =https \
+      -o "$2/corpo" -w '%{http_code}' "$4" 2>"$2/erro")"; s_cod=$?
+  fi
+  for s_g in '"database"' '"sid"' origin_not_allowed 'No procedure found'; do  # o jogo vem antes de tudo
+    grep -qF -- "$s_g" "$2/corpo"; s_r=$?
+    if [ "$s_r" = 0 ]; then echo "JOGO $3 $4 (a resposta tem $s_g)"; return 2; fi
+    if [ "$s_r" != 1 ]; then echo "INDETERMINADO $3 $4 (erro ao ler a resposta)"; return 1; fi
+  done
+  if [ "$s_cod" != 0 ]; then echo "INDETERMINADO $3 $4 (curl código $s_cod: $(head -n 1 "$2/erro"))"; return 1; fi
+  case "$s_http" in [1-5][0-9][0-9]) ;; *) echo "INDETERMINADO $3 $4 (sem código HTTP: $s_http)"; return 1;; esac
+  grep -qF -- "$1" "$2/corpo"; s_r=$?
+  if [ "$s_r" = 0 ]; then echo "MANUTENCAO $3 $4 (HTTP $s_http, com o marcador)"; return 0; fi
+  echo "INDETERMINADO $3 $4 (HTTP $s_http, sem o marcador da janela)"; return 1
+}
+sonda() {  # uso: sonda <marcador> <relatório>; 0 só com as 12 em MANUTENCAO, 2 se o jogo respondeu, 1 no resto
+  s_m="$1"; s_rel="$2"; s_x="${1#TRUCO-MANUTENCAO-}"
+  case "$s_x" in ''|*[!0123456789abcdef]*) s_x="";; esac
+  if [ "$s_x" = "$s_m" ] || [ "${#s_x}" != 16 ]; then
+    echo "RECUSADO: o marcador precisa ser TRUCO-MANUTENCAO- e 16 hex minúsculos (o desta janela)" >&2; return 1
+  fi
+  if [ -z "$s_rel" ] || ! : > "$s_rel"; then echo "NÃO ABRIR: não consegui gravar o relatório '$s_rel'" >&2; return 1; fi
+  s_tmp="$(mktemp -d)" && [ -d "$s_tmp" ] || { echo "NÃO ABRIR: sem pasta temporária" >&2; return 1; }
+  s_ok=0; s_jogo=0; s_ind=0
+  for s_h in trucomeugalo.com.br www.trucomeugalo.com.br novotrucotche.manus.space; do
+    for s_u in GET/api/health GET/api/health/ready 'GET/api/socketio/?EIO=4&transport=polling' POST/api/trpc/rotaInexistente; do
+      s_l="$(sonda_um "$s_m" "$s_tmp" "${s_u%%/*}" "https://$s_h/${s_u#*/}")"; s_c=$?
+      case "$s_c" in 0) s_ok=$((s_ok + 1));; 2) s_jogo=$((s_jogo + 1));; *) s_ind=$((s_ind + 1));; esac
+      echo "$s_l"
+      printf '%s\n' "$s_l" >> "$s_rel" || { rm -rf "$s_tmp"; echo "NÃO ABRIR: falhou a gravação do relatório '$s_rel'" >&2; return 1; }
+    done
+  done
+  rm -rf "$s_tmp"
+  if [ "$s_jogo" -gt 0 ]; then echo "JOGO RESPONDEU em $s_jogo de 12 consultas: a Manus não congelou. NÃO ABRIR"; return 2; fi
+  if [ "$s_ok" = 12 ]; then echo "MANUS EM MANUTENÇÃO: 12 de 12 consultas com o marcador da janela"; return 0; fi
+  echo "NÃO ABRIR: $s_ind de 12 consultas indeterminadas (rede, DNS, tempo, TLS ou resposta sem o marcador)"; return 1
+}
+```
+6. **Carga final** (com a Manus já parada): a Manus gera o arquivo só de dados com o mesmo comando do primeiro mais `--order-by-primary` (linhas na ordem da chave primária, para que dois arquivos do mesmo banco parado saiam iguais) e informa o tamanho, o SHA-256 e as linhas por tabela contadas no banco dela **depois** de parar. O arquivo chega cifrado à VPS, como o primeiro. Na VPS:
+   - `conferir`: tamanho e SHA-256 iguais aos informados e as mesmas linhas por tabela que a Manus contou.
+   - Anotar a impressão do conteúdo para o passo 9 com a função `impressao` abaixo: `impressao /root/truco-importacao/<arquivo>.sql > /root/impressao-passo6.txt`. Só vale com código 0 e uma linha de 64 hex; qualquer recusa = parar. A impressão é o SHA-256 do arquivo inteiro menos a linha final com a data (o importador exige essa linha, então o arquivo não pode sair sem ela). Cada tabela do banco tem a sua seção no arquivo, vazia ou não, então a quantidade e os nomes das tabelas fazem parte da impressão.
+   - Com o jogo parado, `importar --substituir --apagar-linhas <N>` até sair `IMPORTADO E CONFERIDO` (código 0; o importador lê tudo de volta, valor por valor, antes do `COMMIT`). Depois, apagar o arquivo da VPS.
+```
+hex64() {  # exatamente 64 caracteres de 0-9a-f numa linha só, e não o SHA-256 da entrada vazia
+  [ "${#1}" = 64 ] && [ "$1" != e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 ] \
+    && case "$1" in *[!0123456789abcdef]*) return 1;; esac
+}
+impressao() {  # fail-closed: qualquer dúvida sai com código 1 e sem impressão (bash ou sh do alpine; sh sem pipefail, como o dash, recusa sempre)
+  f="$1"; fim='^-- Dump completed on [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}  *[0-9]\{1,2\}:[0-9]\{2\}:[0-9]\{2\}$'  # a mesma forma que o importador exige
+  [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || { echo "RECUSADO: $f ausente, vazio ou não é arquivo comum" >&2; return 1; }
+  [ "$(grep -c "$fim" "$f")" = 1 ] && tail -n 1 "$f" | grep -q "$fim" \
+    || { echo "RECUSADO: $f sem a linha final do mysqldump (exata), com ela repetida ou fora do fim (incompleto ou duplicado)" >&2; return 1; }
+  h="$(set -o pipefail; grep -v "$fim" "$f" | sha256sum | cut -d' ' -f1)" || { echo "RECUSADO: erro ao ler $f" >&2; return 1; }
+  hex64 "$h" || { echo "RECUSADO: impressão vazia ou malformada" >&2; return 1; }
+  echo "$h"
+}
+compara() {  # IGUAL só com duas impressões válidas e idênticas; o resto é NÃO ABRIR
+  if hex64 "$1" && [ "$1" = "$2" ]; then echo "IGUAL"; else echo "NÃO ABRIR"; return 1; fi
+}
+```
+   - Se a Manus não conseguir gerar o arquivo: parar e decidir com o Will. Abrir sem a carga final (perdendo o que entrou na Manus depois de 16/12, 19:45: contas novas, partidas, moedas, senhas e perfis alterados) só com o Will aceitando isso por escrito; nesse caso a prova 3 do congelamento (impressões iguais) não existe, e abrir exige as outras duas no passo 9: a sonda com código 0 e a confirmação administrativa renovada.
+7. **Arquivos:** no arquivo de 16/12 não havia certificado de campeão nem patrocinador. Se o arquivo final tiver, rodar o `migrar-arquivos` ("Arquivos que estão na armazenagem da Manus") até o código 0 antes de abrir. Ele lê os arquivos da Manus: se a Manus parada não os servir mais, não abrir (rollback antes da abertura) e migrar os arquivos antes da próxima janela.
+8. **Backup restaurável, com o jogo parado:** `docker restart truco-meu-galo-backup-1` (o backup roda ao iniciar); anotar no log o `conjunto-...` publicado e restaurá-lo num MySQL descartável com `restaurar-teste.sh` (código 0). É o ponto de restauração da virada.
+9. **Conferência do congelamento, logo antes de abrir** (as três provas das Regras, todas de novo):
+   - Sonda com o mesmo marcador: `sonda "$MARCADOR" /root/sonda-passo9.txt; echo "código $?"`. Só o código 0 serve.
+   - A Manus renova a confirmação administrativa: os itens 1 a 4 do passo 5, com a lista de conexões do banco de agora.
+   - Com a Manus ainda parada, ela gera de novo o arquivo com o mesmo comando do passo 6, roda nele a mesma função `impressao` (vai no texto da Manus) e informa só a saída e o código; esse segundo arquivo não precisa vir para a VPS. Na VPS: `compara "$(cat /root/impressao-passo6.txt)" '<impressão do passo 9>'`. **`IGUAL`**: o conteúdo da Manus agora é o mesmo que foi carregado na VPS no passo 6 (condição necessária: não prova que ninguém tentou gravar; isso vem da sonda e da confirmação). **`NÃO ABRIR`** (diferente, ausente, recusada, com erro ou malformada): achar e parar quem gravou na Manus e refazer a partir do passo 6, ou voltar (rollback antes da abertura).
+   - **Abrir só com as três:** sonda com código 0, confirmação completa e `IGUAL`. Qualquer outra coisa = não abrir.
+10. **Abrir:** o Will troca na HostGator o apex para um A só, `179.197.67.44` (saem os dois da Manus), e o `www` para CNAME `trucomeugalo.com.br` (ou A `179.197.67.44`). Conferir pela VPS (no autoritativo `ns00164.hostgator.com.br`, em `8.8.8.8` e em `1.1.1.1`) que os dois apontam para a VPS. Enquanto o jogo está parado, quem chega à VPS recebe erro do Traefik e nada grava. Só então trocar no projeto `TRUCO_HOST=trucomeugalo.com.br` e `TRUCO_HOST_REDIRECIONAR=www.trucomeugalo.com.br` e subir: **o jogo ligado com esse endereço é a abertura pública** (o desafio TLS do Let's Encrypt só passa com o DNS já na VPS; o endereço de teste deixa de chegar ao jogo). Conferências que não gravam nada: certificado válido nos dois endereços; `https://trucomeugalo.com.br/api/health/ready` 200; `www` com 301 no `GET` e 308 no `POST` para o domínio sem `www`; o Socket.IO responde pelo Traefik (`curl -H 'Origin: https://trucomeugalo.com.br' 'https://trucomeugalo.com.br/api/socketio/?EIO=4&transport=polling'`: 200). Então a conferência funcional com os dados finais (a do passo 3, com a conta do Will) e o anúncio da volta.
+11. **Depois:** a Manus fica congelada, não desligada, até o Will autorizar desligar. A chave do Resend que a Manus usa só é revogada depois disso.
+
+**Rollback**
+- **Antes da abertura** (do passo 5 até o jogo ser ligado com o endereço da produção, no passo 10): voltar é seguro sem medir nada, porque o jogo da VPS não ficou ligado depois do passo 5 e nenhum jogador gravou nela. Manter o jogo da VPS parado, voltar na HostGator os registros anotados no passo 2 (se já tiverem sido trocados) e descongelar a Manus. Nada de jogador se perde: a Manus está como estava ao congelar. A próxima tentativa refaz a carga final (passo 6).
+- **Depois da abertura: é proibido voltar só o DNS.** Considera-se que a VPS já tem escritas de jogador (contas, partidas, moedas) que a Manus não tem; voltar o DNS as apagaria sem aviso e deixaria saldos divergentes. Nenhuma comparação de dados libera esse caminho. A única exceção seria uma comprovação independente de que nenhum jogador gravou, ou a reconciliação dos dados; nenhuma das duas existe hoje (a Manus não importa dados), então, na prática, depois da abertura não se volta para a Manus. Saídas, sempre com decisão do Will:
+  - **Corrigir na VPS** (o normal): o DNS fica onde está e o problema é resolvido nela.
+  - **Parar o jogo e restaurar na VPS o conjunto do passo 8:** perde tudo o que entrou depois da abertura; só com o Will sabendo disso.
+  - **Voltar para a Manus só com os dados reconciliados:** as escritas da VPS levadas para a Manus e conferidas antes de descongelá-la. Só existe se a Manus passar a importar dados.

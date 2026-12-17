@@ -20,6 +20,13 @@
 # falhando com senha errada (controle negativo); esquema e usuario; com o banco criado, cada segredo ausente, vazio,
 # curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
 # 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
+# chave do Resend só do arquivo do volume chaves-externas (variável do projeto ignorada; arquivo inválido = jogo sem
+# e-mail, de pé; no máximo uma quebra de linha, no fim; valor fora do log, das variáveis e dos argumentos; só o jogo
+# monta o volume); ferramenta chave-resend.sh da imagem do backup (grava guardando a anterior, volta, desliga, apaga a
+# anterior; troca pendente, formato inválido, pasta e link recusados sem mudar o volume; nunca mostra a chave; o jogo
+# reiniciado usa cada chave gravada; uma execução por vez: com outra em andamento, recusa sem mudar nada, e 20 corridas
+# de dois gravar juntos guardam sempre a chave original; morta com kill -9 ou com falha entre guardar a anterior e
+# publicar a nova, a chave em uso não muda e a execução seguinte termina a troca);
 # conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; importador dos
 # dados da Manus (recusa com o jogo ligado, importa com o jogo parado, banco igual ao arquivo, senha do root não vaza);
 # recriar tudo mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
@@ -28,7 +35,7 @@ set -uo pipefail
 PROJ=truco-meu-galo
 PROJ_BANCO=truco-meu-galo-banco
 TRAVA=/tmp/truco-vps-compose-smoke.lock
-VOLUMES="dadosdb arquivos backups segredos-root segredos-app"
+VOLUMES="dadosdb arquivos backups segredos-root segredos-app chaves-externas"
 REPO_JOGO=ghcr.io/wspinheiro111/truco-tche
 REPO_BKP=ghcr.io/wspinheiro111/truco-tche-backup
 
@@ -84,6 +91,7 @@ SAIDA="$(mktemp -d)" || recusa "mktemp falhou"
 AUX_PIDS=""
 limpar() {
   local p v anonimos
+  docker rm -f "$PROJ-ferr-presa" "$PROJ-ferr-concorrente" >/dev/null 2>&1  # teste da trava da ferramenta (sem rótulo do compose)
   for p in $AUX_PIDS; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
   # Volumes anônimos (VOLUME /var/lib/mysql das imagens mysql e backup) montados pelos containers
   # desta execução. Um container recriado herda o volume anônimo do anterior e o down -v não o apaga.
@@ -374,10 +382,403 @@ confere "inicia o jogo de novo" dc start app
 confere "jogo pronto de novo" esperar_pronto
 confere "o novo ouvinte é o novo processo do jogo" test "$(ouvinte)" = "127.0.0.1:38501 pid=$(docker inspect -f '{{.State.Pid}}' "$app") "
 env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
-confere "variáveis do jogo sem senha nem segredo" bash -c '! grep -Eq "^(JWT_SECRET|DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" <<<"$1"' _ "$env_app"
+confere "variáveis do jogo sem senha nem segredo" bash -c '! grep -Eq "^(JWT_SECRET|DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD|RESEND_API_KEY)=" <<<"$1"' _ "$env_app"
 montagens_app="$(docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$app")"
 confere "jogo não monta o volume da senha do root" bash -c 'grep -qx truco-meu-galo_segredos-app <<<"$1" && ! grep -q segredos-root <<<"$1"' _ "$montagens_app"
 confere "jogo não enxerga a senha do root" dc exec -T app sh -c 'test ! -e /segredos-root && test ! -e /segredos/mysql_root'
+
+# 10b. Chave do Resend: só do arquivo resend_api_key do volume chaves-externas, nunca de variável do projeto. Arquivo
+# recusado = jogo de pé sem e-mail. O valor nunca é impresso: só contagens e sha256 calculados dentro dos containers.
+VOL_CHAVES="${PROJ}_chaves-externas"
+confere "volume chaves-externas criado pelo compose e montado só leitura no jogo" test "$(docker inspect -f '{{range .Mounts}}{{if eq .Name "truco-meu-galo_chaves-externas"}}{{.Destination}} {{.RW}}{{end}}{{end}}' "$app")" = "/chaves false"
+so_o_jogo_monta() {
+  local c m
+  for c in $(dc ps -aq); do
+    [ "$c" = "$app" ] && continue
+    m="$(docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$c")" || return 1
+    grep -q chaves-externas <<<"$m" && return 1
+  done
+  ! grep -q chaves criar-esquema.compose.yml
+}
+confere "só o jogo monta o volume chaves-externas (segredos, db, backup e passos manuais não)" so_o_jogo_monta
+gravar_chave() {  # $1 = comando sh (root, num container descartável) que cria ou estraga /c/resend_api_key
+  vol_existe "$VOL_CHAVES" || { echo "volume de chaves ausente" >&2; return 1; }
+  docker run --rm -v "$VOL_CHAVES:/c" --entrypoint sh mysql:8.4 -c "rm -rf /c/resend_api_key /c/resend_api_key.anterior /c/alvo /c/.novo.*; umask 077; $1"
+}
+chave_no_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | grep -c "^RESEND_API_KEY=" || true' | tr -d '\r'; }
+sha_chave_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | sed -n "s/^RESEND_API_KEY=//p" | tr -d "\n" | sha256sum' | cut -d' ' -f1; }
+sha_chave_arquivo() { docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c 'tr -d "\n" < /c/resend_api_key | sha256sum' | cut -d' ' -f1; }
+LOG_APP="$SAIDA/app-chave.log"
+reiniciar_app() {  # reinicia o jogo e guarda em $LOG_APP só o log desta subida
+  local desde; desde="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+  dc restart app >/dev/null 2>&1 || return 1
+  esperar_pronto || return 1
+  docker logs --since "$desde" "$app" >"$LOG_APP" 2>&1
+}
+c="$(chave_no_processo)"
+docker logs "$app" >"$LOG_APP" 2>&1
+if [ "$c" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente" "$LOG_APP" && ! grep -q "^chaves:" "$LOG_APP"; then
+  ok "sem o arquivo: jogo sem RESEND_API_KEY no processo, aviso do e-mail no log e nada sobre chaves"
+else
+  falha "sem o arquivo (RESEND_API_KEY no processo: $c)"; mostra "$LOG_APP"
+fi
+desde="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+essencial "recria o jogo com RESEND_API_KEY e EMAIL_FROM como variáveis do projeto" env RESEND_API_KEY="re_variavel_do_projeto_0123456789" EMAIL_FROM="Teste <teste@exemplo.invalid>" docker compose -p "$PROJ" -f compose.yml up -d app
+essencial "jogo pronto depois de recriar com as variáveis" esperar_pronto
+app="$(dc ps -q app)"
+docker logs --since "$desde" "$app" >"$LOG_APP" 2>&1
+env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
+if [ "$(chave_no_processo)" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP" && ! grep -q "^RESEND_API_KEY=" <<<"$env_app" && grep -q "^EMAIL_FROM=Teste <teste@exemplo.invalid>$" <<<"$env_app"; then
+  ok "variável do projeto RESEND_API_KEY ignorada (nem no container nem no processo); EMAIL_FROM passa"
+else
+  falha "variável do projeto RESEND_API_KEY"; mostra "$LOG_APP"
+fi
+confere "grava uma chave fictícia válida (re_ + letras, números e _), 0400, dono 1000" gravar_chave 'printf "re_teste_%s\n" "$(head -c 24 /dev/urandom | od -An -v -tx1 | tr -d " \n")" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+essencial "jogo reiniciado e pronto com a chave no volume" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(sha_chave_arquivo)" ] && grep -qF "chaves: chave do Resend lida de /chaves/resend_api_key" "$LOG_APP" && grep -qF "[Email] Resend configurado" "$LOG_APP"; then
+  ok "chave do arquivo no processo do jogo (sha256 igual ao do arquivo) e Resend configurado"
+else
+  falha "chave válida no arquivo"; mostra "$LOG_APP"
+fi
+env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
+confere "variáveis do container do jogo sem RESEND_API_KEY com a chave lida" bash -c '! grep -q "^RESEND_API_KEY=" <<<"$1"' _ "$env_app"
+docker logs "$app" >"$SAIDA/app-logs-todos.txt" 2>&1
+printf '%s\n' "$env_app" >"$SAIDA/app-env.txt"
+docker inspect -f '{{.Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$app" >"$SAIDA/app-args.txt" 2>&1
+# Procura a chave nos arquivos sem imprimi-la; o mesmo container prova antes que a busca a encontraria (controle).
+sem_chave() {
+  docker run --rm -v "$VOL_CHAVES:/c:ro" -v "$SAIDA:/t:ro" --entrypoint sh mysql:8.4 -c '
+    s="$(cat /c/resend_api_key)"; [ "${#s}" -ge 10 ] || exit 3
+    printf "x%sy\n" "$s" > /tmp/controle; [ "$(grep -cF -- "$s" /tmp/controle)" = 1 ] || exit 3
+    for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
+}
+confere "chave fora do log, das variáveis e dos argumentos do jogo" sem_chave app-logs-todos.txt app-env.txt app-args.txt
+# Cada arquivo recusado: jogo de pé (pronto), sem RESEND_API_KEY no processo, aviso no log.
+recusa_chave() {  # $1 = nome do caso ; $2 = como criar o arquivo (sh, root)
+  if ! gravar_chave "$2"; then falha "chave $1: não preparou o caso"; return; fi
+  if ! reiniciar_app; then falha "chave $1: jogo não ficou pronto"; return; fi
+  if [ "$(chave_no_processo)" = "0" ] && grep -qF "chaves: AVISO: /chaves/resend_api_key RECUSADO" "$LOG_APP" && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP"; then
+    ok "chave $1: recusada, jogo de pé sem e-mail"
+  else
+    falha "chave $1"; mostra "$LOG_APP"
+  fi
+}
+recusa_chave "link para arquivo válido" 'printf "re_valida_0123456789" > /c/alvo && chown 1000:1000 /c/alvo && chmod 0400 /c/alvo && ln -s alvo /c/resend_api_key'
+recusa_chave "sem o prefixo re_" 'printf "xx_valida_0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com hífen" 'printf "re_valida-0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com byte NUL" 'printf "re_valida\0000123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com quebra de linha no meio" 'printf "re_valida\nre_0123456789\n" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "curta (9 caracteres)" 'printf "re_123456" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "longa (203 caracteres)" 'printf "re_%0200d" 0 > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "sem leitura para o jogo (dono root, 0400)" 'printf "re_valida_0123456789" > /c/resend_api_key && chmod 0400 /c/resend_api_key'
+recusa_chave "pasta no lugar do arquivo" 'mkdir /c/resend_api_key'
+recusa_chave "duas quebras de linha no fim" 'printf "re_valida_0123456789\n\n" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+# Aceitas: sem quebra de linha no fim, e no limite (200 caracteres + uma quebra = 201 bytes). Mesmo valor no processo.
+aceita_chave() {  # $1 = nome do caso ; $2 = como criar o arquivo (sh, root)
+  if ! gravar_chave "$2"; then falha "chave $1: não preparou o caso"; return; fi
+  if ! reiniciar_app; then falha "chave $1: jogo não ficou pronto"; return; fi
+  if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(sha_chave_arquivo)" ] && grep -qF "chaves: chave do Resend lida de /chaves/resend_api_key" "$LOG_APP"; then
+    ok "chave $1: aceita, mesmo valor no processo do jogo"
+  else
+    falha "chave $1"; mostra "$LOG_APP"
+  fi
+}
+aceita_chave "sem quebra de linha no fim" 'printf "re_semquebra_0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+aceita_chave "de 200 caracteres e uma quebra no fim (201 bytes)" 'printf "re_%0197d\n" 7 > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+confere "apaga a chave do volume" gravar_chave 'true'
+# 10c. Ferramenta do operador (chave-resend.sh, da imagem do backup, a mesma que vai para a VPS): grava a chave nova
+# guardando a que estava em uso, volta, desliga e apaga a anterior; resend_api_key.anterior nunca é sobrescrita; formato
+# inválido, pasta, link e troca pendente são recusados (código 1) sem mudar nada no volume; nunca mostra a chave.
+FERR_TODA="$SAIDA/ferramenta-toda.txt"; FERR="$SAIDA/ferramenta-ultima.txt"; : >"$FERR_TODA"
+ferramenta() {  # argumentos = os da ferramenta; entrada padrão = a do chamador; imprime o código de saída
+  local c
+  docker run --rm -i -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+estado_vol() {  # tudo que há no volume (até arquivos ocultos), sem valores: tipo, dono, modo, tamanho e sha256 (16)
+  docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c '
+    cd /c || exit 3
+    for f in $(ls -A | LC_ALL=C sort); do
+      if [ -L "$f" ]; then echo "$f link $(readlink "$f")"
+      elif [ -d "$f" ]; then echo "$f pasta $(ls -A "$f" | wc -l)"
+      else echo "$f $(stat -c "%u %a %s" "$f") $(tr -d "\n" < "$f" | sha256sum | cut -c1-16)"; fi
+    done'
+}
+prepara_vol() { gravar_chave "rm -rf /c/resend_api_key.anterior /c/.novo.*; $1"; }  # volume limpo + o caso (sh, root)
+nova_chave() { printf 're_teste_%s' "$(head -c 24 /dev/urandom | od -An -v -tx1 | tr -d ' \n')"; }
+sha16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
+arq() { printf '%s 1000 400 %s %s' "$1" "$3" "$(sha16 "$2")"; }  # $1 nome, $2 chave, $3 bytes
+k1="$(nova_chave)"; k2="$(nova_chave)"; k3="$(nova_chave)"; k200="re_$(head -c 99 /dev/urandom | od -An -v -tx1 | tr -d ' \n' | cut -c1-197)"
+E1="$(arq resend_api_key "$k1" $((${#k1} + 1)))"
+recusa_ferr() {  # $1 = nome; $2 = comando que gera a entrada (vazio = nenhuma); resto = argumentos da ferramenta
+  local nome="$1" ent="$2" antes depois r; shift 2
+  antes="$(estado_vol)"
+  if [ -n "$ent" ]; then r="$(eval "$ent" | ferramenta "$@")"; else r="$(ferramenta "$@" </dev/null)"; fi
+  depois="$(estado_vol)"
+  if [ "$r" = "1" ] && [ "$antes" = "$depois" ] && grep -qF "chave-resend: RECUSADO:" "$FERR"; then
+    ok "ferramenta, $nome: recusada (código 1), volume igual"
+  else
+    falha "ferramenta, $nome (código $r)"; printf 'antes:\n%s\ndepois:\n%s\n' "$antes" "$depois"; cat "$FERR"
+  fi
+}
+prepara_vol 'true'
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && [ "$(cat "$FERR")" = "$(printf 'resend_api_key: ausente\nresend_api_key.anterior: ausente')" ]; then ok "ferramenta, estado com o volume vazio"; else falha "ferramenta, estado vazio (código $r)"; cat "$FERR"; fi
+r="$(printf '%s\n' "$k1" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ] && grep -qF "chave gravada (válida, sha256 $(sha16 "$k1"))" "$FERR"; then ok "ferramenta, gravar no volume vazio: só resend_api_key, 0400, dono 1000, sem temporário"; else falha "ferramenta, gravar no volume vazio (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto com a chave gravada pela ferramenta" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "ferramenta: o jogo usa a chave gravada (sha256 igual)"; else falha "ferramenta: o jogo não usa a chave gravada"; mostra "$LOG_APP"; fi
+r="$(printf '%s' "$k2" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" ${#k2})"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ] && grep -qF "ficou em resend_api_key.anterior (válida, sha256 $(sha16 "$k1"))" "$FERR"; then ok "ferramenta, gravar por cima (sem quebra de linha no fim): a chave em uso fica em resend_api_key.anterior"; else falha "ferramenta, gravar por cima (código $r)"; estado_vol; cat "$FERR"; fi
+# P3-079-R2-01: o ciclo inteiro da segunda chave. O jogo reinicia e usa K2 (sha256 no processo) antes do voltar.
+essencial "jogo reiniciado e pronto com a segunda chave (K2)" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k2" | sha256sum | cut -d' ' -f1)" ] && [ "$k2" != "$k1" ]; then ok "ferramenta: depois do segundo gravar o jogo usa K2 (sha256 no processo igual ao de K2)"; else falha "ferramenta: o jogo não usa K2 depois do segundo gravar"; mostra "$LOG_APP"; fi
+recusa_ferr "gravar com troca pendente (anterior existe)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "desligar com troca pendente (anterior existe)" "" desligar
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && [ "$(cat "$FERR")" = "$(printf 'resend_api_key: válida, sha256 %s, dono 1000, modo 400\nresend_api_key.anterior: válida, sha256 %s, dono 1000, modo 400' "$(sha16 "$k2")" "$(sha16 "$k1")")" ]; then ok "ferramenta, estado: as duas chaves, sem valor"; else falha "ferramenta, estado com as duas (código $r)"; cat "$FERR"; fi
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "ferramenta, voltar: a anterior volta a ser resend_api_key e a anterior some"; else falha "ferramenta, voltar (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto depois de voltar" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "ferramenta, voltar: o jogo volta a usar a chave anterior"; else falha "ferramenta, voltar: o jogo não usa a anterior"; mostra "$LOG_APP"; fi
+recusa_ferr "voltar sem anterior" "" voltar
+recusa_ferr "entrada com duas quebras de linha no fim" "printf 're_valida_0123456789\n\n'" gravar
+recusa_ferr "entrada com quebra de linha no meio" "printf 're_valida\nre_0123456789\n'" gravar
+recusa_ferr "entrada com hífen" "printf 're_valida-0123456789\n'" gravar
+recusa_ferr "entrada sem o prefixo re_" "printf 'xx_valida_0123456789\n'" gravar
+recusa_ferr "entrada com byte NUL" "printf 're_valida\0000123456789'" gravar
+recusa_ferr "entrada curta (9 caracteres)" "printf 're_123456'" gravar
+recusa_ferr "entrada longa (201 caracteres)" "printf 're_%0198d' 0" gravar
+recusa_ferr "entrada de 300 bytes" "printf 're_%0297d' 0" gravar
+recusa_ferr "entrada vazia" "printf ''" gravar
+r="$(printf '%s\n' "$k200" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "${#k200}" = "200" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k200" 201)"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "ferramenta, gravar chave de 200 caracteres + quebra (201 bytes, o limite)"; else falha "ferramenta, chave de 200 caracteres (código $r)"; estado_vol; cat "$FERR"; fi
+r="$(ferramenta apagar-anterior </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k200" 201)" ]; then ok "ferramenta, apagar-anterior: só a anterior sai"; else falha "ferramenta, apagar-anterior (código $r)"; estado_vol; cat "$FERR"; fi
+recusa_ferr "apagar-anterior sem anterior" "" apagar-anterior
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key"
+r="$(ferramenta desligar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "ferramenta, desligar: resend_api_key vira a anterior"; else falha "ferramenta, desligar (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto com o e-mail desligado" reiniciar_app
+if [ "$(chave_no_processo)" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP"; then ok "ferramenta, desligar: o jogo sobe sem e-mail"; else falha "ferramenta, desligar: jogo com chave"; mostra "$LOG_APP"; fi
+recusa_ferr "desligar sem chave" "" desligar
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "ferramenta, voltar depois de desligar"; else falha "ferramenta, voltar depois de desligar (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "mkdir /c/resend_api_key && printf x > /c/resend_api_key/dentro"
+recusa_ferr "pasta no lugar de resend_api_key (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "pasta no lugar de resend_api_key (desligar)" "" desligar
+if [ "$(estado_vol)" = "resend_api_key pasta 1" ]; then ok "ferramenta: a pasta e o que há dentro continuam lá (nada apagado sozinho)"; else falha "ferramenta: pasta alterada"; estado_vol; fi
+prepara_vol "printf '%s\n' '$k1' > /c/alvo && chown 1000:1000 /c/alvo && chmod 0400 /c/alvo && ln -s alvo /c/resend_api_key"
+recusa_ferr "link no lugar de resend_api_key (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "link no lugar de resend_api_key (desligar)" "" desligar
+if [ "$(estado_vol)" = "$(arq alvo "$k1" $((${#k1} + 1)))"$'\n'"resend_api_key link alvo" ]; then ok "ferramenta: o link e o alvo continuam iguais"; else falha "ferramenta: link alterado"; estado_vol; fi
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key && mkdir /c/resend_api_key.anterior"
+recusa_ferr "pasta no lugar da anterior (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "pasta no lugar da anterior (voltar)" "" voltar
+recusa_ferr "pasta no lugar da anterior (desligar)" "" desligar
+recusa_ferr "pasta no lugar da anterior (apagar-anterior)" "" apagar-anterior
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key && ln -s resend_api_key /c/resend_api_key.anterior"
+recusa_ferr "link no lugar da anterior (voltar)" "" voltar
+recusa_ferr "link no lugar da anterior (apagar-anterior)" "" apagar-anterior
+prepara_vol "printf 're_valida-0123456789\n' > /c/resend_api_key.anterior"
+recusa_ferr "voltar para anterior fora do formato" "" voltar
+prepara_vol 'true'
+for u in "" "xyz" "gravar extra"; do
+  # shellcheck disable=SC2086
+  r="$(ferramenta $u </dev/null)"
+  if [ "$r" = "2" ] && [ -z "$(estado_vol)" ]; then ok "ferramenta, uso inválido ('$u'): código 2, nada criado"; else falha "ferramenta, uso inválido ('$u', código $r)"; fi
+done
+r="$(docker run --rm --entrypoint /usr/local/bin/chave-resend.sh "$BKP" estado </dev/null 2>&1)"; c=$?
+if [ "$c" = "1" ] && grep -qF "o volume não está montado em /c" <<<"$r"; then ok "ferramenta sem o volume montado: recusada (código 1)"; else falha "ferramenta sem o volume (código $c)"; fi
+# 10d. Uma execução por vez e execução interrompida (P2-079-R2-02). A ferramenta pega uma trava exclusiva (flock) no
+# diretório do volume antes de olhar qualquer arquivo; outra execução no mesmo volume é recusada sem mudar nada. A trava
+# some quando o processo termina, mesmo morto. Interrompida entre guardar a anterior e publicar a nova, a chave em uso
+# não muda e a anterior é cópia dela.
+ferramenta_x() {  # $1 = opções a mais do docker run (palavras); resto = argumentos da ferramenta
+  local extra="$1" c; shift
+  # shellcheck disable=SC2086
+  docker run --rm -i $extra -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+concorrente() {  # a ferramenta com nome e limite de 60 s: uma trava que esperasse em vez de recusar não prende o teste
+  local c  # -k 5: o docker run repassa o TERM ao container e fica esperando; o KILL derruba o cliente, e o rm -f, o container
+  timeout -k 5 60 docker run --rm -i --name "$PROJ-ferr-concorrente" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  docker rm -f "$PROJ-ferr-concorrente" >/dev/null 2>&1
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+recusa_trava() {  # como recusa_ferr, exigindo a recusa pela trava
+  local nome="$1" ent="$2" antes depois r; shift 2
+  antes="$(estado_vol)"
+  if [ -n "$ent" ]; then r="$(eval "$ent" | concorrente "$@")"; else r="$(concorrente "$@" </dev/null)"; fi
+  depois="$(estado_vol)"
+  if [ "$r" = "1" ] && [ "$antes" = "$depois" ] && grep -qF "chave-resend: RECUSADO: outra execução da chave-resend está usando este volume agora" "$FERR"; then
+    ok "trava: $nome com outra execução em andamento: recusada (código 1), volume igual"
+  else
+    falha "trava: $nome com outra execução em andamento (código $r)"; printf 'antes:\n%s\ndepois:\n%s\n' "$antes" "$depois"; cat "$FERR"
+  fi
+}
+K1_EM_USO="printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key"
+E1A="$E1"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))"   # K1 em uso e cópia de K1 na anterior
+tem_temporario() { docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c 'ls -A /c | grep -q "^\.novo\."'; }
+FIFO="$SAIDA/entrada-presa"; mkfifo "$FIFO"
+presa_inicia() {  # gravar parado lendo a entrada padrão (um FIFO aberto e sem dados), com a trava na mão
+  local i
+  docker run --rm -i --name "$PROJ-ferr-presa" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" gravar <"$FIFO" >"$SAIDA/ferr-presa.txt" 2>&1 &
+  PRESA=$!; AUX_PIDS="$AUX_PIDS $PRESA"
+  exec 8>"$FIFO"
+  for i in $(seq 1 120); do tem_temporario && return 0; sleep 0.5; done
+  return 1
+}
+# a) Duas rotações ao mesmo tempo (o caso reproduzido pelo GPT): a primeira passa das conferências e para lendo a chave;
+#    a segunda chega nesse instante.
+prepara_vol "$K1_EM_USO"
+essencial "trava: primeiro gravar parado lendo a chave (temporário criado depois da trava e das conferências)" presa_inicia
+recusa_trava "segundo gravar (outra chave)" "printf '%s\n' \"\$k3\"" gravar
+recusa_trava "voltar" "" voltar
+recusa_trava "desligar" "" desligar
+recusa_trava "apagar-anterior" "" apagar-anterior
+recusa_trava "estado" "" estado
+printf '%s\n' "$k2" >&8; exec 8>&-
+wait "$PRESA"; r=$?
+cat "$SAIDA/ferr-presa.txt" >>"$FERR_TODA"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then
+  ok "trava: o primeiro gravar termina (código 0); K1, a chave original, fica na anterior e K3 não entrou"
+else
+  falha "trava: primeiro gravar (código $r)"; estado_vol; cat "$SAIDA/ferr-presa.txt"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && ! grep -q "^aviso:" "$FERR"; then ok "trava: solta quando a execução termina (estado responde, sem aviso)"; else falha "trava: estado depois (código $r)"; cat "$FERR"; fi
+# b) Corrida sem nada parado: 20 rodadas, cada uma com dois gravar disparados juntos no mesmo container. Em todas, um só
+#    termina (0), o outro é recusado (1), a anterior é K1 e a chave em uso é a de quem terminou.
+corrida="$(docker run --rm -v "$VOL_CHAVES:/c" -e K1="$k1" -e K2="$k2" -e K3="$k3" --entrypoint sh "$BKP" -c '
+  certas=0
+  for i in $(seq 1 20); do
+    rm -f /c/resend_api_key /c/resend_api_key.anterior /c/.novo.*
+    printf "%s\n" "$K1" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key
+    ( printf "%s\n" "$K2" | chave-resend.sh gravar >/dev/null 2>&1; echo $? > /tmp/a ) &
+    ( printf "%s\n" "$K3" | chave-resend.sh gravar >/dev/null 2>&1; echo $? > /tmp/b ) &
+    wait
+    ab="$(cat /tmp/a)$(cat /tmp/b)"
+    ant="$(tr -d "\n" < /c/resend_api_key.anterior 2>/dev/null)"; atual="$(tr -d "\n" < /c/resend_api_key)"
+    if [ "$ant" = "$K1" ] && { { [ "$ab" = 01 ] && [ "$atual" = "$K2" ]; } || { [ "$ab" = 10 ] && [ "$atual" = "$K3" ]; }; }; then
+      certas=$((certas + 1))
+    else
+      echo "rodada $i: códigos $ab, anterior igual a K1: $([ "$ant" = "$K1" ] && echo sim || echo não)"
+    fi
+  done
+  echo "rodadas certas: $certas de 20"' 2>&1)"
+printf '%s\n' "$corrida" >>"$FERR_TODA"
+if [ "$(tail -n 1 <<<"$corrida")" = "rodadas certas: 20 de 20" ]; then ok "trava: 20 corridas de dois gravar juntos, sempre um só termina e K1 fica na anterior"; else falha "trava: corridas"; printf '%s\n' "$corrida"; fi
+# c) Morto (kill -9) com a trava na mão, parado lendo a chave: nada muda além de um temporário vazio; a trava sai junto.
+prepara_vol "$K1_EM_USO"
+essencial "interrupção: gravar parado lendo a chave" presa_inicia
+docker kill "$PROJ-ferr-presa" >/dev/null 2>&1; exec 8>&-; wait "$PRESA"; r=$?
+vol="$(estado_vol)"
+if [ "$r" = "137" ] && [ "$(grep -v '^\.novo\.' <<<"$vol")" = "$E1" ] && [ "$(grep -c '^\.novo\.[A-Za-z0-9]* 0 600 0 e3b0c44298fc1c14$' <<<"$vol")" = "1" ] && [ "$(wc -l <<<"$vol")" = "2" ]; then
+  ok "interrupção: morto com kill -9 (137): K1 intacta, sem anterior, só um temporário vazio de root"
+else
+  falha "interrupção: kill -9 (código $r)"; printf '%s\n' "$vol"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && grep -qF "aviso: 1 temporário(s) de execução interrompida" "$FERR" && ! grep -qF "cópia exata" "$FERR"; then ok "interrupção: a trava saiu com o processo morto; estado avisa do temporário"; else falha "interrupção: estado depois do kill (código $r)"; cat "$FERR"; fi
+recusa_ferr "gravar inválido com temporário sobrando (o temporário fica)" "printf 're_valida-0123456789\n'" gravar
+r="$(printf '%s\n' "$k2" | ferramenta gravar)"
+if [ "$r" = "0" ] && grep -qF "apagado o temporário de uma execução interrompida" "$FERR" && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then
+  ok "interrupção: o gravar seguinte funciona e apaga o temporário que sobrou"
+else
+  falha "interrupção: gravar seguinte (código $r)"; estado_vol; cat "$FERR"
+fi
+# d) Interrompido entre guardar a anterior e publicar a nova. Um mv falso (só neste teste, pelo PATH): na publicação
+#    final (destino /c/resend_api_key), "matar" mata a ferramenta com kill -9 (--init: ela não é o PID 1) e "falhar"
+#    devolve erro; "sinal-anterior" (destino .anterior) e "sinal-nova" (destino resend_api_key) mandam TERM, INT e HUP
+#    à ferramenta e fazem o mv de verdade. Sem MV_FALSO ele é o mv de verdade.
+FALSO="$SAIDA/falso-mv"; mkdir -p "$FALSO"
+cat >"$FALSO/mv" <<'FIM'
+#!/bin/sh
+for a in "$@"; do ultimo="$a"; done
+if [ "${ultimo:-}" = /c/resend_api_key ]; then
+  case "${MV_FALSO:-}" in
+    matar) kill -9 "$PPID"; sleep 5; exit 1 ;;
+    falhar) echo "mv falso: falha simulada" >&2; exit 1 ;;
+    sinal-nova) kill -TERM "$PPID"; kill -INT "$PPID"; kill -HUP "$PPID"; sleep 1 ;;
+  esac
+fi
+if [ "${ultimo:-}" = /c/resend_api_key.anterior ] && [ "${MV_FALSO:-}" = sinal-anterior ]; then
+  kill -TERM "$PPID"; kill -INT "$PPID"; kill -HUP "$PPID"; sleep 1
+fi
+exec /usr/bin/mv "$@"
+FIM
+chmod 0755 "$FALSO/mv"
+FALSO_OPC="--init -v $FALSO:/falso:ro -e PATH=/falso:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC" gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "controle: com o mv falso no PATH e sem MV_FALSO, gravar funciona normalmente"; else falha "controle do mv falso (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=matar" gravar)"
+vol="$(estado_vol)"
+if [ "$r" = "137" ] && [ "$(grep -v '^\.novo\.' <<<"$vol")" = "$E1A" ] && [ "$(grep -c "^\.novo\.[A-Za-z0-9]* 1000 400 $((${#k2} + 1)) $(sha16 "$k2")\$" <<<"$vol")" = "1" ] && [ "$(wc -l <<<"$vol")" = "3" ]; then
+  ok "interrupção entre a anterior e a nova (kill -9): K1 em uso, anterior = cópia de K1, K2 só no temporário"
+else
+  falha "interrupção entre a anterior e a nova (código $r)"; printf '%s\n' "$vol"; cat "$FERR"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && grep -qF "aviso: resend_api_key.anterior é cópia exata da resend_api_key" "$FERR" && grep -qF "aviso: 1 temporário(s)" "$FERR"; then ok "interrupção: estado avisa da troca parada no meio e do temporário"; else falha "interrupção: estado da troca parada (código $r)"; cat "$FERR"; fi
+recusa_ferr "gravar depois da troca parada no meio" "printf '%s\n' \"\$k3\"" gravar
+essencial "jogo reiniciado e pronto depois da troca parada no meio" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "interrupção: o jogo continua com K1, a chave de antes"; else falha "interrupção: o jogo não está com K1"; mostra "$LOG_APP"; fi
+r="$(ferramenta apagar-anterior </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "interrupção: apagar-anterior termina a troca parada (só K1, sem temporário)"; else falha "interrupção: apagar-anterior (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=falhar" gravar)"
+if [ "$r" = "3" ] && grep -qF "mv falso: falha simulada" "$FERR" && grep -qF "chave-resend: ERRO: parou depois de guardar a anterior" "$FERR" && [ "$(estado_vol)" = "$E1A" ]; then
+  ok "falha entre a anterior e a nova: código 3, aviso, K1 em uso, anterior = cópia de K1, sem temporário"
+else
+  falha "falha entre a anterior e a nova (código $r)"; estado_vol; cat "$FERR"
+fi
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "falha entre a anterior e a nova: voltar termina a troca (só K1)"; else falha "falha: voltar (código $r)"; estado_vol; cat "$FERR"; fi
+# Sinais (TERM, INT, HUP) chegando durante cada um dos dois mv: ignorados ali, o gravar vai até o fim (código 0, K2 em
+# uso, K1 na anterior, sem temporário e sem a mensagem de troca parada).
+for modo in sinal-anterior sinal-nova; do
+  prepara_vol "$K1_EM_USO"
+  r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=$modo" gravar)"
+  if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ] && ! grep -qF "ERRO" "$FERR"; then
+    ok "sinal durante a troca ($modo): ignorado, gravar termina (0), K2 em uso, K1 na anterior, sem temporário"
+  else
+    falha "sinal durante a troca ($modo) (código $r)"; estado_vol; cat "$FERR"
+  fi
+done
+# Controle: fora desse trecho o sinal para o gravar. TERM com a ferramenta parada lendo a chave e a chave entregue
+# depois: sai com 1 sem publicar nada (só K1, sem temporário).
+prepara_vol "$K1_EM_USO"
+essencial "sinal fora da troca: gravar parado lendo a chave" presa_inicia
+docker kill --signal TERM "$PROJ-ferr-presa" >/dev/null 2>&1
+printf '%s\n' "$k2" >&8; exec 8>&-
+wait "$PRESA"; r=$?
+cat "$SAIDA/ferr-presa.txt" >>"$FERR_TODA"
+if [ "$r" = "1" ] && [ "$(estado_vol)" = "$E1" ]; then ok "controle: TERM antes da troca para o gravar (1), nada publicado (só K1, sem temporário)"; else falha "controle: TERM antes da troca (código $r)"; estado_vol; cat "$SAIDA/ferr-presa.txt"; fi
+# e) A mesma chave de novo é recusada (senão a anterior ficaria igual à em uso, o sinal de troca parada no meio).
+prepara_vol "$K1_EM_USO"
+recusa_ferr "gravar a mesma chave que está em uso" "printf '%s' \"\$k1\"" gravar
+rm -f "$FIFO"
+# A saída de todas as execuções acima nunca contém uma chave (controle: a mesma busca acha a chave quando ela está lá).
+sem_chave_na_saida() {
+  local k
+  for k in "$k1" "$k2" "$k3" "$k200"; do
+    [ "$(printf 'x%sy\n' "$k" | grep -cF -- "$k")" = "1" ] || return 3
+    [ -s "$FERR_TODA" ] && [ "$(grep -cF -- "$k" "$FERR_TODA")" = "0" ] || return 1
+  done
+}
+confere "ferramenta: nenhuma chave na saída de nenhuma execução" sem_chave_na_saida
+confere "volume de chaves limpo depois dos testes da ferramenta" prepara_vol 'true'
+essencial "jogo reiniciado e pronto sem a chave" reiniciar_app
+if [ "$(chave_no_processo)" = "0" ] && ! grep -q "^chaves:" "$LOG_APP"; then ok "sem o arquivo de novo: jogo sem RESEND_API_KEY e nada sobre chaves no log"; else falha "sem o arquivo de novo"; mostra "$LOG_APP"; fi
 confere "jogo roda como usuário 1000" test "$(dc exec -T app id -u | tr -d '\r')" = "1000"
 
 # 11. Backup: sem senha nas variáveis; conjunto publicado válido pelo critério único (backup/conjunto.sh).
