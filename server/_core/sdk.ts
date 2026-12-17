@@ -195,7 +195,11 @@ class SDKServer {
   }
 
   /**
-   * Create a session token for a Manus user openId
+   * Cria o cookie de sessão de uma conta, local ou que veio do Google.
+   * Sem VITE_APP_ID (fora da Manus, como na VPS), o appId do cookie é o do próprio jogo
+   * para QUALQUER conta. Antes só as contas "local:" ganhavam esse appId: a sessão de quem
+   * veio do Google nascia com appId vazio e verifySession a recusava em toda requisição
+   * (a conta criava a senha e caía logo depois). Na Manus, VITE_APP_ID segue valendo.
    * @example
    * const sessionToken = await sdk.createSessionToken(userInfo.openId);
    */
@@ -206,7 +210,7 @@ class SDKServer {
     return this.signSession(
       {
         openId,
-        appId: ENV.appId || (openId.startsWith("local:") ? "truco-meu-galo" : ""),
+        appId: ENV.appId || "truco-meu-galo",
         name: options.name || "",
         sessionVersion: options.sessionVersion ?? 0,
       },
