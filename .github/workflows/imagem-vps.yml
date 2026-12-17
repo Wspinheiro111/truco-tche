@@ -19,6 +19,14 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Reservar as portas fixas dos testes (nenhuma conexão de saída as sorteia)
+        run: |
+          set -euo pipefail
+          # As portas dos testes ficam dentro da faixa de portas de saída do Linux (32768–60999). Uma conexão de
+          # saída (docker pull, cache, registro) que sorteie uma delas impede o teste de ocupá-la (CI da main no
+          # 3fd297d: porta 38502). Reservadas, o sistema não as sorteia mais; quem pede pelo número continua podendo.
+          sudo sysctl -w net.ipv4.ip_local_reserved_ports=38501-38502,48081,48443,48501-48503,48511-48513,48521,48599
+          test "$(cat /proc/sys/net/ipv4/ip_local_reserved_ports)" = "38501-38502,48081,48443,48501-48503,48511-48513,48521,48599"
       - name: Arquivos compose da VPS válidos (YAML e variáveis obrigatórias)
         run: |
           set -euo pipefail
