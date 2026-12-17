@@ -23,7 +23,10 @@
 # chave do Resend só do arquivo do volume chaves-externas (variável do projeto ignorada; arquivo inválido = jogo sem
 # e-mail, de pé; no máximo uma quebra de linha, no fim; valor fora do log, das variáveis e dos argumentos; só o jogo
 # monta o volume); ferramenta chave-resend.sh da imagem do backup (grava guardando a anterior, volta, desliga, apaga a
-# anterior; troca pendente, formato inválido, pasta e link recusados sem mudar o volume; nunca mostra a chave);
+# anterior; troca pendente, formato inválido, pasta e link recusados sem mudar o volume; nunca mostra a chave; o jogo
+# reiniciado usa cada chave gravada; uma execução por vez: com outra em andamento, recusa sem mudar nada, e 20 corridas
+# de dois gravar juntos guardam sempre a chave original; morta com kill -9 ou com falha entre guardar a anterior e
+# publicar a nova, a chave em uso não muda e a execução seguinte termina a troca);
 # conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; importador dos
 # dados da Manus (recusa com o jogo ligado, importa com o jogo parado, banco igual ao arquivo, senha do root não vaza);
 # recriar tudo mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
@@ -88,6 +91,7 @@ SAIDA="$(mktemp -d)" || recusa "mktemp falhou"
 AUX_PIDS=""
 limpar() {
   local p v anonimos
+  docker rm -f "$PROJ-ferr-presa" "$PROJ-ferr-concorrente" >/dev/null 2>&1  # teste da trava da ferramenta (sem rótulo do compose)
   for p in $AUX_PIDS; do kill "$p" 2>/dev/null; wait "$p" 2>/dev/null; done
   # Volumes anônimos (VOLUME /var/lib/mysql das imagens mysql e backup) montados pelos containers
   # desta execução. Um container recriado herda o volume anônimo do anterior e o down -v não o apaga.
@@ -528,6 +532,9 @@ essencial "jogo reiniciado e pronto com a chave gravada pela ferramenta" reinici
 if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "ferramenta: o jogo usa a chave gravada (sha256 igual)"; else falha "ferramenta: o jogo não usa a chave gravada"; mostra "$LOG_APP"; fi
 r="$(printf '%s' "$k2" | ferramenta gravar)"
 if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" ${#k2})"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ] && grep -qF "ficou em resend_api_key.anterior (válida, sha256 $(sha16 "$k1"))" "$FERR"; then ok "ferramenta, gravar por cima (sem quebra de linha no fim): a chave em uso fica em resend_api_key.anterior"; else falha "ferramenta, gravar por cima (código $r)"; estado_vol; cat "$FERR"; fi
+# P3-079-R2-01: o ciclo inteiro da segunda chave. O jogo reinicia e usa K2 (sha256 no processo) antes do voltar.
+essencial "jogo reiniciado e pronto com a segunda chave (K2)" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k2" | sha256sum | cut -d' ' -f1)" ] && [ "$k2" != "$k1" ]; then ok "ferramenta: depois do segundo gravar o jogo usa K2 (sha256 no processo igual ao de K2)"; else falha "ferramenta: o jogo não usa K2 depois do segundo gravar"; mostra "$LOG_APP"; fi
 recusa_ferr "gravar com troca pendente (anterior existe)" "printf '%s\n' \"\$k3\"" gravar
 recusa_ferr "desligar com troca pendente (anterior existe)" "" desligar
 r="$(ferramenta estado </dev/null)"
@@ -585,6 +592,156 @@ for u in "" "xyz" "gravar extra"; do
 done
 r="$(docker run --rm --entrypoint /usr/local/bin/chave-resend.sh "$BKP" estado </dev/null 2>&1)"; c=$?
 if [ "$c" = "1" ] && grep -qF "o volume não está montado em /c" <<<"$r"; then ok "ferramenta sem o volume montado: recusada (código 1)"; else falha "ferramenta sem o volume (código $c)"; fi
+# 10d. Uma execução por vez e execução interrompida (P2-079-R2-02). A ferramenta pega uma trava exclusiva (flock) no
+# diretório do volume antes de olhar qualquer arquivo; outra execução no mesmo volume é recusada sem mudar nada. A trava
+# some quando o processo termina, mesmo morto. Interrompida entre guardar a anterior e publicar a nova, a chave em uso
+# não muda e a anterior é cópia dela.
+ferramenta_x() {  # $1 = opções a mais do docker run (palavras); resto = argumentos da ferramenta
+  local extra="$1" c; shift
+  # shellcheck disable=SC2086
+  docker run --rm -i $extra -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+concorrente() {  # a ferramenta com nome e limite de 60 s: uma trava que esperasse em vez de recusar não prende o teste
+  local c
+  timeout 60 docker run --rm -i --name "$PROJ-ferr-concorrente" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  docker rm -f "$PROJ-ferr-concorrente" >/dev/null 2>&1
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+recusa_trava() {  # como recusa_ferr, exigindo a recusa pela trava
+  local nome="$1" ent="$2" antes depois r; shift 2
+  antes="$(estado_vol)"
+  if [ -n "$ent" ]; then r="$(eval "$ent" | concorrente "$@")"; else r="$(concorrente "$@" </dev/null)"; fi
+  depois="$(estado_vol)"
+  if [ "$r" = "1" ] && [ "$antes" = "$depois" ] && grep -qF "chave-resend: RECUSADO: outra execução da chave-resend está usando este volume agora" "$FERR"; then
+    ok "trava: $nome com outra execução em andamento: recusada (código 1), volume igual"
+  else
+    falha "trava: $nome com outra execução em andamento (código $r)"; printf 'antes:\n%s\ndepois:\n%s\n' "$antes" "$depois"; cat "$FERR"
+  fi
+}
+K1_EM_USO="printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key"
+E1A="$E1"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))"   # K1 em uso e cópia de K1 na anterior
+tem_temporario() { docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c 'ls -A /c | grep -q "^\.novo\."'; }
+FIFO="$SAIDA/entrada-presa"; mkfifo "$FIFO"
+presa_inicia() {  # gravar parado lendo a entrada padrão (um FIFO aberto e sem dados), com a trava na mão
+  local i
+  docker run --rm -i --name "$PROJ-ferr-presa" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" gravar <"$FIFO" >"$SAIDA/ferr-presa.txt" 2>&1 &
+  PRESA=$!; AUX_PIDS="$AUX_PIDS $PRESA"
+  exec 8>"$FIFO"
+  for i in $(seq 1 120); do tem_temporario && return 0; sleep 0.5; done
+  return 1
+}
+# a) Duas rotações ao mesmo tempo (o caso reproduzido pelo GPT): a primeira passa das conferências e para lendo a chave;
+#    a segunda chega nesse instante.
+prepara_vol "$K1_EM_USO"
+essencial "trava: primeiro gravar parado lendo a chave (temporário criado depois da trava e das conferências)" presa_inicia
+recusa_trava "segundo gravar (outra chave)" "printf '%s\n' \"\$k3\"" gravar
+recusa_trava "voltar" "" voltar
+recusa_trava "desligar" "" desligar
+recusa_trava "apagar-anterior" "" apagar-anterior
+recusa_trava "estado" "" estado
+printf '%s\n' "$k2" >&8; exec 8>&-
+wait "$PRESA"; r=$?
+cat "$SAIDA/ferr-presa.txt" >>"$FERR_TODA"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then
+  ok "trava: o primeiro gravar termina (código 0); K1, a chave original, fica na anterior e K3 não entrou"
+else
+  falha "trava: primeiro gravar (código $r)"; estado_vol; cat "$SAIDA/ferr-presa.txt"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && ! grep -q "^aviso:" "$FERR"; then ok "trava: solta quando a execução termina (estado responde, sem aviso)"; else falha "trava: estado depois (código $r)"; cat "$FERR"; fi
+# b) Corrida sem nada parado: 20 rodadas, cada uma com dois gravar disparados juntos no mesmo container. Em todas, um só
+#    termina (0), o outro é recusado (1), a anterior é K1 e a chave em uso é a de quem terminou.
+corrida="$(docker run --rm -v "$VOL_CHAVES:/c" -e K1="$k1" -e K2="$k2" -e K3="$k3" --entrypoint sh "$BKP" -c '
+  certas=0
+  for i in $(seq 1 20); do
+    rm -f /c/resend_api_key /c/resend_api_key.anterior /c/.novo.*
+    printf "%s\n" "$K1" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key
+    ( printf "%s\n" "$K2" | chave-resend.sh gravar >/dev/null 2>&1; echo $? > /tmp/a ) &
+    ( printf "%s\n" "$K3" | chave-resend.sh gravar >/dev/null 2>&1; echo $? > /tmp/b ) &
+    wait
+    ab="$(cat /tmp/a)$(cat /tmp/b)"
+    ant="$(tr -d "\n" < /c/resend_api_key.anterior 2>/dev/null)"; atual="$(tr -d "\n" < /c/resend_api_key)"
+    if [ "$ant" = "$K1" ] && { { [ "$ab" = 01 ] && [ "$atual" = "$K2" ]; } || { [ "$ab" = 10 ] && [ "$atual" = "$K3" ]; }; }; then
+      certas=$((certas + 1))
+    else
+      echo "rodada $i: códigos $ab, anterior igual a K1: $([ "$ant" = "$K1" ] && echo sim || echo não)"
+    fi
+  done
+  echo "rodadas certas: $certas de 20"' 2>&1)"
+printf '%s\n' "$corrida" >>"$FERR_TODA"
+if [ "$(tail -n 1 <<<"$corrida")" = "rodadas certas: 20 de 20" ]; then ok "trava: 20 corridas de dois gravar juntos, sempre um só termina e K1 fica na anterior"; else falha "trava: corridas"; printf '%s\n' "$corrida"; fi
+# c) Morto (kill -9) com a trava na mão, parado lendo a chave: nada muda além de um temporário vazio; a trava sai junto.
+prepara_vol "$K1_EM_USO"
+essencial "interrupção: gravar parado lendo a chave" presa_inicia
+docker kill "$PROJ-ferr-presa" >/dev/null 2>&1; exec 8>&-; wait "$PRESA"; r=$?
+vol="$(estado_vol)"
+if [ "$r" = "137" ] && [ "$(grep -v '^\.novo\.' <<<"$vol")" = "$E1" ] && [ "$(grep -c '^\.novo\.[A-Za-z0-9]* 0 600 0 e3b0c44298fc1c14$' <<<"$vol")" = "1" ] && [ "$(wc -l <<<"$vol")" = "2" ]; then
+  ok "interrupção: morto com kill -9 (137): K1 intacta, sem anterior, só um temporário vazio de root"
+else
+  falha "interrupção: kill -9 (código $r)"; printf '%s\n' "$vol"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && grep -qF "aviso: 1 temporário(s) de execução interrompida" "$FERR" && ! grep -qF "cópia exata" "$FERR"; then ok "interrupção: a trava saiu com o processo morto; estado avisa do temporário"; else falha "interrupção: estado depois do kill (código $r)"; cat "$FERR"; fi
+recusa_ferr "gravar inválido com temporário sobrando (o temporário fica)" "printf 're_valida-0123456789\n'" gravar
+r="$(printf '%s\n' "$k2" | ferramenta gravar)"
+if [ "$r" = "0" ] && grep -qF "apagado o temporário de uma execução interrompida" "$FERR" && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then
+  ok "interrupção: o gravar seguinte funciona e apaga o temporário que sobrou"
+else
+  falha "interrupção: gravar seguinte (código $r)"; estado_vol; cat "$FERR"
+fi
+# d) Interrompido entre guardar a anterior e publicar a nova. Um mv falso (só neste teste, pelo PATH) age só na
+#    publicação final (destino /c/resend_api_key): "matar" mata a ferramenta com kill -9 (--init: ela não é o PID 1),
+#    "falhar" devolve erro. Sem MV_FALSO ele é o mv de verdade.
+FALSO="$SAIDA/falso-mv"; mkdir -p "$FALSO"
+cat >"$FALSO/mv" <<'FIM'
+#!/bin/sh
+for a in "$@"; do ultimo="$a"; done
+if [ "${ultimo:-}" = /c/resend_api_key ]; then
+  case "${MV_FALSO:-}" in
+    matar) kill -9 "$PPID"; sleep 5; exit 1 ;;
+    falhar) echo "mv falso: falha simulada" >&2; exit 1 ;;
+  esac
+fi
+exec /usr/bin/mv "$@"
+FIM
+chmod 0755 "$FALSO/mv"
+FALSO_OPC="--init -v $FALSO:/falso:ro -e PATH=/falso:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC" gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "controle: com o mv falso no PATH e sem MV_FALSO, gravar funciona normalmente"; else falha "controle do mv falso (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=matar" gravar)"
+vol="$(estado_vol)"
+if [ "$r" = "137" ] && [ "$(grep -v '^\.novo\.' <<<"$vol")" = "$E1A" ] && [ "$(grep -c "^\.novo\.[A-Za-z0-9]* 1000 400 $((${#k2} + 1)) $(sha16 "$k2")\$" <<<"$vol")" = "1" ] && [ "$(wc -l <<<"$vol")" = "3" ]; then
+  ok "interrupção entre a anterior e a nova (kill -9): K1 em uso, anterior = cópia de K1, K2 só no temporário"
+else
+  falha "interrupção entre a anterior e a nova (código $r)"; printf '%s\n' "$vol"; cat "$FERR"
+fi
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && grep -qF "aviso: resend_api_key.anterior é cópia exata da resend_api_key" "$FERR" && grep -qF "aviso: 1 temporário(s)" "$FERR"; then ok "interrupção: estado avisa da troca parada no meio e do temporário"; else falha "interrupção: estado da troca parada (código $r)"; cat "$FERR"; fi
+recusa_ferr "gravar depois da troca parada no meio" "printf '%s\n' \"\$k3\"" gravar
+essencial "jogo reiniciado e pronto depois da troca parada no meio" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "interrupção: o jogo continua com K1, a chave de antes"; else falha "interrupção: o jogo não está com K1"; mostra "$LOG_APP"; fi
+r="$(ferramenta apagar-anterior </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "interrupção: apagar-anterior termina a troca parada (só K1, sem temporário)"; else falha "interrupção: apagar-anterior (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "$K1_EM_USO"
+r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=falhar" gravar)"
+if [ "$r" = "3" ] && grep -qF "mv falso: falha simulada" "$FERR" && grep -qF "chave-resend: ERRO: parou depois de guardar a anterior" "$FERR" && [ "$(estado_vol)" = "$E1A" ]; then
+  ok "falha entre a anterior e a nova: código 3, aviso, K1 em uso, anterior = cópia de K1, sem temporário"
+else
+  falha "falha entre a anterior e a nova (código $r)"; estado_vol; cat "$FERR"
+fi
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "falha entre a anterior e a nova: voltar termina a troca (só K1)"; else falha "falha: voltar (código $r)"; estado_vol; cat "$FERR"; fi
+# e) A mesma chave de novo é recusada (senão a anterior ficaria igual à em uso, o sinal de troca parada no meio).
+prepara_vol "$K1_EM_USO"
+recusa_ferr "gravar a mesma chave que está em uso" "printf '%s' \"\$k1\"" gravar
+rm -f "$FIFO"
 # A saída de todas as execuções acima nunca contém uma chave (controle: a mesma busca acha a chave quando ela está lá).
 sem_chave_na_saida() {
   local k
