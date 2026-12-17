@@ -2133,9 +2133,15 @@ function sideBtn(cls,onclick,title,sub){
 // cantada, sem a própria flor (quem tem flor canta flor) e sem passo automático pendente.
 // Pedido de 2026-12-14 ("funcionava até ontem"): quando a máquina é mão e já jogou a primeira carta, o jogador
 // (pé) ainda pede Envido antes da própria carta. Só a carta do próprio jogador fecha o Envido dele.
+// Regra do Will (16/12): Truco aceito antes do Envido fecha o Envido da mão (o Truco vem sempre depois dele).
+// Truco ainda sem resposta não fecha; espelha trucoClosedEnvido do motor.
+function trucoClosedEnvidoMachine(){
+  if(!TT_G||(TT_G.phase!=='playing'&&TT_G.phase!=='truco_neg'))return false;
+  return (TT_G.phase==='truco_neg'?TT_G.truLvl-1:TT_G.truLvl)>=2;
+}
 function canHumanEnvido(){
   const canSing=(TT_G.phase==='playing'&&TT_G.turn==='hu')||trucoAnswerOpen();
-  return !!canSing&&!stepPending()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
+  return !!canSing&&!stepPending()&&!trucoClosedEnvidoMachine()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.envRes&&!TT_G.hFlor.hu
     &&TT_G.florChal===null&&TT_G.lastEnvChal!=='hu'&&cpuNextEnvido(TT_G.envChain).length>0;
 }
 // P3-064-01: a mesma condição para o botão Flor, a tecla F e a execução de humanFlor. A Flor por conta própria
@@ -2157,7 +2163,7 @@ function hideTrucoCall(){
 // vale 2, e o maior dos dois manda (regra do Will, 2026-12-13). Espelha foldPoints do motor.
 function machineFoldPoints(){
   const byTruco=TT_TP[TT_G.truLvl]||1;
-  const open=TT_G.phase==='playing'&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
+  const open=TT_G.phase==='playing'&&!trucoClosedEnvidoMachine()&&TT_G.rw.length===0&&!TT_G.pfirst.hu&&!TT_G.pfirst.ai&&!TT_G.envRes&&TT_G.florChal===null;
   return open?Math.max(byTruco,2):byTruco;
 }
 function renderSideBtns(){
@@ -2645,7 +2651,7 @@ function aiTurn(){
     // em todos os modos; antes ela jogava direto e a flor dela se perdia).
     if(TT_G.rw.length===0&&!TT_G.pfirst.ai){
       if(TT_G.hFlor.ai&&!TT_G.envRes&&TT_G.florChal===null){bubbleSay(slang());aiCallFlor();return;}
-      if(!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
+      if(!trucoClosedEnvidoMachine()&&!TT_G.envRes&&!TT_G.hFlor.ai&&TT_G.florChal===null&&TT_G.lastEnvChal!=='ai'){
         if(TT_G.envPts.ai>=ch.eThr){bubbleSay(slang());aiCallEnvido();return;}
       }
     }
@@ -8958,7 +8964,9 @@ function ensureSocket() {
     }
     rememberOnlineTableRole(data);
     // A Flor cantada em resposta ao Truco devolve a pergunta do Truco a quem respondia.
-    const backFromFlor = sioGameState && sioGameState.phase === 'flor_neg' && data
+    // Também o Envido pedido em resposta ao Truco (envido_neg -> truco_neg, Will 16/12): resolvido o Envido (aceito,
+    // recusado ou encoberto por uma Flor), a pergunta do Truco volta sem esperar a sincronização periódica.
+    const backFromFlor = sioGameState && (sioGameState.phase === 'flor_neg' || sioGameState.phase === 'envido_neg') && data
       && sioGameState.roomCode === data.roomCode && data.phase === 'truco_neg' && data.turn === data.myRole;
     syncOnlineTrickHistory(data);
     sioGameState = data;
@@ -8976,6 +8984,7 @@ function ensureSocket() {
       if (data.phase !== kind + '_neg' || (data.turn !== data.myRole && !teamFlor)) closeOnlineModal('m-online-' + kind);
     }
     onlinePlayLockReconcile(data);
+    closeStaleEnvidoPicker(data);
     renderOnlineGame(data);
   });
 
@@ -11654,7 +11663,11 @@ function normalizeTeamStateForTable(state) {
     canTruco: isMyTurn && state.trucoLevel < 4 && (!state.lastTrucoCaller || state.teams?.[state.lastTrucoCaller] !== myTeam),
     // Mesmas condições do motor (callTeamEnvido / callTeamFlor): antes de qualquer jogador jogar a 1ª carta,
     // sem envido ou flor resolvidos; o envido só sem flor própria; a flor só de quem a tem e uma vez.
-    canEnvido: isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor,
+    // Truco aceito fecha o Envido (nível >= 2 com a mão em jogo); com o 1º Truco da equipe adversária pendente, qualquer
+    // um da equipe que responde pode pedi-lo antes de responder (Will, 16/12).
+    canEnvido: (isMyTurn && !state.envidoResolved && ownSingOpen && !hasOwnFlor && !(state.trucoLevel >= 2))
+      || (state.phase === 'truco_neg' && state.trucoLevel === 2 && state.trucoCaller && state.teams?.[state.trucoCaller] !== myTeam
+        && !state.envidoResolved && ownSingOpen && !hasOwnFlor),
     canFlor: isMyTurn && Boolean(state.hasFlor?.[state.turn]) && !state.envidoResolved && ownSingOpen && !(state.florChain || []).length,
     canFlorAnswer: onlineCanAnswerFlor(state),
   };
@@ -11947,13 +11960,18 @@ function renderOnlineGame(state) {
     && (typeof state.canFold === 'boolean' ? state.canFold : state.phase === 'playing');
   // Equipes: quem pode responder com Flor sem ser o assento da vez (o servidor decide por canFlorAnswer) não recebe o
   // painel do Truco/Envido; vê só o botão Flor. Vem do estado, então também volta depois de uma reconexão.
-  const florOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
+  const canFlorOnly = !trucoCall && !document.getElementById('m-online-envido') && onlineCanAnswerFlor(state)
     && (state.phase === 'truco_neg' || state.phase === 'envido_neg');
+  // Will (16/12): com o 1º Truco da equipe adversária pendente, qualquer integrante elegível da equipe que responde
+  // (sem Flor, sem ter jogado a própria carta: o servidor decide por canEnvido) vê o botão Envido, mesmo fora da vez pública.
+  const envidoOnly = !trucoCall && !document.getElementById('m-online-envido') && Boolean(state.isTeamGame)
+    && state.phase === 'truco_neg' && state.canEnvido === true;
+  const florOnly = canFlorOnly || envidoOnly;
   const actionsKey = (trucoCall
-    ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '')
+    ? 'truco:' + trucoCall.dataset.level + ':' + (onlineCanAnswerFlor(state) ? 'flor' + myHandPts : '') + (state.canEnvido ? ':envido' + myHandPts : '')
       + (state.isTeamGame ? ':refuse' + state.foldPoints : '')
     : florOnly
-      ? 'florOnly:' + state.phase + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
+      ? 'florOnly:' + state.phase + ':' + (canFlorOnly ? 'f' : '') + (envidoOnly ? 'e' : '') + ':' + myHandPts + ':' + onlineNegotiationKey(serverState)
         // Navegação, conta e sala também identificam a barra: mudou qualquer um, os controles antigos não são reaproveitados.
         + ':' + onlineNavigationGen + ':' + currentSocketUserId() + ':' + (sioRoom || '')
     : (showActions || teamFoldOpen)
@@ -11967,7 +11985,7 @@ function renderOnlineGame(state) {
   actionsEl.replaceChildren();
   if (trucoCall) {
     renderOnlineTrucoAnswer(actionsEl, Number(trucoCall.dataset.level), onlineCanAnswerFlor(state) ? myHandPts : null,
-      state.isTeamGame ? state.foldPoints : null);
+      state.isTeamGame ? state.foldPoints : null, state.canEnvido === true ? myHandPts : null);
   } else if (florOnly) {
     const flor = document.createElement('button');
     flor.type = 'button';
@@ -11977,7 +11995,7 @@ function renderOnlineGame(state) {
     // Flor e Não quero (Envido) travam juntos enquanto uma das respostas está a caminho, e o retorno fica preso à
     // negociação que originou o clique: um ACK atrasado não reabilita botões nem mostra erro numa negociação nova.
     const negotiation = onlineNegotiationKey(serverState);
-    const answerBtns = [flor];
+    const answerBtns = canFlorOnly ? [flor] : [];
     const lockAnswers = locked => answerBtns.forEach(button => { button.disabled = locked; });
     const sameNegotiation = () => onlineNegotiationKey(sioGameState) === negotiation;
     // O retorno carrega o contexto do clique: navegação, conta, sala e mão. Sucesso: vale na mesma mão mesmo que o
@@ -12001,7 +12019,18 @@ function renderOnlineGame(state) {
         toast(result?.error || 'Não foi possível cantar a Flor. Tente novamente.', 'warn');
       });
     };
-    actionsEl.append(flor);
+    if (canFlorOnly) actionsEl.append(flor);
+    // Parceiro elegível ao Envido fora da vez pública (Will, 16/12): o servidor decide (canEnvido); o seletor abre a
+    // negociação e o retorno fica preso ao contexto do clique (requestOnlineEnvido).
+    if (envidoOnly) {
+      const envidoBtn = document.createElement('button');
+      envidoBtn.type = 'button';
+      envidoBtn.className = 'sb sb-envido';
+      envidoBtn.id = 'og-envido-only';
+      setOnlineBtnLabel(envidoBtn, 'Envido', 'tens ' + myHandPts);
+      envidoBtn.onclick = openOnlineEnvidoPicker;
+      actionsEl.append(envidoBtn);
+    }
     // Envido (equipes): quem tem Flor fora da vez também pode recusar o Envido (o motor permite; recusar perde a Flor).
     // Quero e aumentos nunca aparecem para ele. A resposta ao Truco segue como estava.
     if (state.phase === 'envido_neg') {
@@ -12188,7 +12217,7 @@ function showOnlineTrucoModal(data) {
 }
 
 // Botões da resposta ao Truco na barra do online.
-function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null) {
+function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefusePoints = null, envidoPoints = null) {
   const nextName = TT_TN[level + 1];
   // 1×1: "Não quero" ao Truco entrega 1; ao Retruco e ao Vale Quatro, o nível anterior. Equipes: o servidor manda o
   // mesmo valor do Correr (foldPoints: o maior entre o Truco aceito e 2 com a chance de Envido aberta; P2-059-03).
@@ -12211,6 +12240,15 @@ function renderOnlineTrucoAnswer(actionsEl, level, florPoints = null, teamRefuse
     setOnlineBtnLabel(flor, 'Flor', 'tens ' + florPoints);
     flor.onclick = () => answerOnlineWithFlor('m-online-truco');
     actionsEl.append(flor);
+  }
+  // Envido primeiro (Will, 16/12): quem responde ao 1º Truco pode pedir Envido e ir até o fim; depois volta o Truco.
+  if (envidoPoints !== null) {
+    const envido = document.createElement('button');
+    envido.type = 'button';
+    envido.className = 'sb sb-envido';
+    setOnlineBtnLabel(envido, 'Envido', 'tens ' + envidoPoints);
+    envido.onclick = openOnlineEnvidoPicker;
+    actionsEl.append(envido);
   }
   actionsEl.append(make('sb-fold', 'Não quero', 'perde ' + refusePoints, 'refuse_truco'));
 }
@@ -12699,7 +12737,7 @@ function showOnlineSideBid(kind, title, data, raises = [], envido = null, florAn
         <div class="mbtns">
           ${florAnswer ? '' : `<button class="mb mb-yes" type="button" onclick="respondToOnlineBid('${id}', 'accept_${kind}')">Quero</button>`}
           ${florButton}
-          ${florAnswer ? '' : (raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'})">${raise.label}</button>`).join('')}
+          ${florAnswer ? '' : (raises || []).map(raise => `<button class="mb mb-raise" type="button" onclick="respondToOnlineBid('${id}', '${raise.event}', {action:'${raise.action}'${raise.event === 'call_envido' ? ",intent:'raise'" : ''}})">${raise.label}</button>`).join('')}
           ${kind === 'flor' && data.action === 'flor' ? '' : `<button class="mb mb-no" type="button" onclick="respondToOnlineBid('${id}', 'refuse_${kind}')">Não quero</button>`}
         </div>
       </div>
@@ -13037,8 +13075,31 @@ function speakOnlineNegotiation(cue) {
   if (onlineVoiceEnabled) playOnlineVoice(cue.text);
 }
 
+// P2-076-R3-01: o seletor nasce preso à negociação e ao contexto em que foi aberto. Se a negociação, a mão, a sala ou a
+// conta mudarem (um parceiro pediu Envido, a outra equipe subiu...), ele fecha sozinho e nenhuma ação antiga sai dele.
+let ONLINE_ENVIDO_PICK = null;
+function onlineEnvidoPickStale(pick, state) {
+  // Elegibilidade atual: se a vez passou ou o Envido deixou de estar liberado (carta jogada, Truco aceito, Flor...),
+  // o seletor não vale mais, mesmo que a fase e a cadeia de cantos sejam as mesmas.
+  return !pick || !onlineAnswerContextValid(pick.ctx) || onlineNegotiationKey(state) !== pick.key || !onlineCanOpenEnvido(state);
+}
+// P2-076-R5-01: a mesma elegibilidade que desenha o botão. No 1×1 o servidor manda canEnvido; nas duplas e trios o estado
+// que chega pela rede não o traz e a mesa o calcula em normalizeTeamStateForTable (a fonte única do botão).
+function onlineCanOpenEnvido(state) {
+  if (!state) return false;
+  if (state.isTeamGame) return normalizeTeamStateForTable(state).canEnvido === true;
+  return state.canEnvido === true;
+}
+function closeStaleEnvidoPicker(state) {
+  if (!document.getElementById('m-online-envido-pick')) { ONLINE_ENVIDO_PICK = null; return; }
+  if (onlineEnvidoPickStale(ONLINE_ENVIDO_PICK, state)) {
+    ONLINE_ENVIDO_PICK = null;
+    closeOnlineModal('m-online-envido-pick');
+  }
+}
 function openOnlineEnvidoPicker() {
   if (document.getElementById('m-online-envido-pick')) return;
+  ONLINE_ENVIDO_PICK = { ctx: onlineAnswerContext(), key: onlineNegotiationKey(sioGameState) };
   document.body.insertAdjacentHTML('beforeend', `
     <div class="modal" id="m-online-envido-pick" role="dialog" aria-modal="true" aria-labelledby="envido-pick-title">
       <div class="sheet">
@@ -13054,9 +13115,22 @@ function openOnlineEnvidoPicker() {
 }
 
 function requestOnlineEnvido(action) {
+  const pick = ONLINE_ENVIDO_PICK;
+  ONLINE_ENVIDO_PICK = null;
   closeOnlineModal('m-online-envido-pick');
-  emitOnlineGameplayAction('call_envido', { action }, result => {
-    if (result?.error) return toast(result.error, 'warn');
+  // Seletor aberto para outra negociação (ou outra mão, sala, conta): nada é enviado.
+  if (onlineEnvidoPickStale(pick, sioGameState)) {
+    toast('A negociação mudou. Escolha de novo.', 'warn');
+    return;
+  }
+  emitOnlineGameplayAction('call_envido', { action, intent: 'open' }, result => {
+    // Sucesso: vale na mesma mão e contexto, mesmo que a negociação já tenha avançado. Erro: só fala se ainda for a
+    // negociação de origem (um erro de uma negociação antiga não polui a nova).
+    if (!onlineAnswerContextValid(pick.ctx)) return;
+    if (result?.error) {
+      if (onlineNegotiationKey(sioGameState) !== pick.key) return;
+      return toast(result.error, 'warn');
+    }
     syncOnlineStateNow();
   });
 }

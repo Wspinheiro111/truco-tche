@@ -164,17 +164,20 @@ describe("Envido pendente", () => {
     expect(fold(envido, "p2").state.score.p1).toBe(1);
   });
 
-  it("alcançável: Truco aceito antes da 1ª carta e depois Envido: correr na negociação do Envido vale 2", () => {
+  it("Truco aceito antes da 1ª carta fecha o Envido (Will, 16/12): ninguém mais o pede, correr vale o Truco", () => {
     const aceito = acceptTruco(callTruco(maoSemFlor(), "p1"), "p2");
     expect(aceito).toMatchObject({ phase: "playing", turn: "p1", trucoLevel: 2 });
-    const envido = callEnvido(aceito, "p1", "envido");
-    expect(envido).toMatchObject({ phase: "envido_neg", trucoPendingEnvido: false });
-    expect(fold(envido, "p2").state.score.p1).toBe(2);
+    expect(() => callEnvido(aceito, "p1", "envido")).toThrow(GameRuleError);
+    expect(envidoChanceOpen(aceito)).toBe(false);
+    expect(fold(aceito, "p2").state.score.p1).toBe(2);
   });
 
-  it("a regra de disponibilidade do Envido não mudou: no online não se pede Envido com o Truco esperando resposta", () => {
+  it("Envido primeiro (Will, 16/12): quem responde ao 1º Truco pede Envido; correr nessa negociação vale o Truco pendente (1) ou 2 com o Envido aberto", () => {
     const truco = callTruco(maoSemFlor(), "p1");
-    expect(() => callEnvido(truco, "p2", "envido")).toThrow(GameRuleError);
+    const envido = callEnvido(truco, "p2", "envido");
+    expect(envido).toMatchObject({ phase: "envido_neg", trucoPendingEnvido: true });
+    expect(foldPoints(envido)).toBe(1);
+    expect(() => callEnvido(truco, "p1", "envido")).toThrow(GameRuleError); // quem pediu o Truco espera
   });
 
   it("defensivo (inalcançável hoje no 1×1): estado com Envido pendurado num Retruco vale o nível anterior, 2", () => {
@@ -244,7 +247,7 @@ describe("correr com a chance de Envido aberta", () => {
 
   it("não soma com o Truco: Truco aceito antes da primeira carta continua 2; Retruco aceito, 3", () => {
     const { state } = trucoAceito();
-    expect(envidoChanceOpen(state)).toBe(true);
+    expect(envidoChanceOpen(state)).toBe(false); // Truco aceito fechou o Envido; o 2 vem do Truco
     expect(foldPoints(state)).toBe(2);
     const s = hand();
     const caller = s.turn;

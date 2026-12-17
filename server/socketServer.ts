@@ -8,7 +8,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import {
   createGameState, dealHand, playCard, callTruco, acceptTruco,
   refuseTruco, raiseTruco, callEnvido, acceptEnvido, refuseEnvido,
-  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard,
+  callFlor, acceptFlor, refuseFlor, fold, foldReveal, getPlayerView, canSingBeforeOwnCard, trucoClosedEnvido, assertEnvidoIntent,
   GameState, Player, TRUCO_POINTS, TURN_TIMEOUT_MS as ENGINE_TURN_TIMEOUT_MS,
 } from "../shared/gameEngine";
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
@@ -1793,7 +1793,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (error) { throw asSocketError(error); }
     }));
 
-    socket.on("team_action", (data: { type: string; action?: string }, cb) => inRoom(socket.id, cb, async ctx => {
+    socket.on("team_action", (data: { type: string; action?: string; intent?: string }, cb) => inRoom(socket.id, cb, async ctx => {
       const room = ctx.teamRoom;
       const player = room ? teamRoleForSocket(room, socket.id) : null;
       if (!room || !room.state || !player) return cb?.({ error: "No team game" });
@@ -1810,7 +1810,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           case "raise_truco": room.state = raiseTeamTruco(room.state, player); break;
           case "accept_truco": room.state = acceptTeamTruco(room.state, player); { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_accepted", { roomCode: room.code, level: st0.trucoLevel }); } break;
           case "refuse_truco": result = refuseTeamTruco(room.state, player); room.state = result.state; { const st0 = room.state!; const r0 = result; announce = () => io.to(room.code).emit("truco_refused", { roomCode: room.code, winnerName: `Equipe ${r0!.handWinner}` }); } break;
-          case "call_envido": { room.state = callTeamEnvido(room.state, player, data.action || "envido"); const st0 = room.state!;
+          case "call_envido": { assertEnvidoIntent(room.state.phase, data.intent); room.state = callTeamEnvido(room.state, player, data.action || "envido"); const st0 = room.state!;
             // A Flor nunca sai sozinha: o Envido fica pendente e quem tem Flor responde clicando nela.
             announce = () => emitTeamToPlayer(io, room, st0.turn, "envido_called", { action: data.action, bet: st0.envidoBet, callerName: room.participants.get(player)?.userName }); } break;
           case "accept_envido": { const envidoPoints = { A: bestTeamPoint(room.state, "A"), B: bestTeamPoint(room.state, "B") }; result = acceptTeamEnvido(room.state, player); room.state = result.state; const r0 = result; announce = () => io.to(room.code).emit("envido_resolved", { roomCode: room.code, accepted: true, winnerName: `Equipe ${r0!.envidoWinner}`, points: r0!.points, envidoPoints, teamGame: true }); } break;
@@ -1970,12 +1970,13 @@ export function initSocketServer(httpServer: HttpServer): Server {
       } catch (e) { throw asSocketError(e); }
     }));
 
-    socket.on("call_envido", (data: { action: string }, cb) => inRoom(socket.id, cb, async ctx => {
+    socket.on("call_envido", (data: { action: string; intent?: string }, cb) => inRoom(socket.id, cb, async ctx => {
       const room = ctx.room;
       if (!room || !room.state) return cb?.({ error: "No game" });
       const player = getPlayerRole(room, socket.id);
       if (!player) return cb?.({ error: "Not in game" });
       try {
+        assertEnvidoIntent(room.state.phase, data.intent);
         room.state = callEnvido(room.state, player, data.action);
         if (!await persistAndEmitGameState(io, room, `call_envido:${data.action}`)) return cb?.({ error: "Estado atualizado por outra instância. Tente novamente." });
         const other: Player = player === "p1" ? "p2" : "p1";
@@ -3492,7 +3493,11 @@ function computeCanActions(state: GameState, player: Player) {
     !state.envidoResolved && canSingBeforeOwnCard(state, player);
   // Quem tem Flor canta Flor, não Envido. Só a própria flor tira o Envido: a flor do adversário não pode aparecer
   // pelo botão (privacidade); se só o adversário tem Flor, o Envido pode ser pedido.
-  const canEnvido = canBidBeforeFirstCard && !state.hasFlor[player];
+  // Will (16/12): quem responde ao 1º Truco pode pedir Envido antes de responder (a pergunta do Truco volta depois).
+  const canEnvidoAnsweringTruco = state.phase === 'truco_neg' && isMyTurn && !state.envidoResolved
+    && canSingBeforeOwnCard(state, player) && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel);
+  const canEnvido = (canBidBeforeFirstCard && !state.hasFlor[player] && !trucoClosedEnvido(state.phase, state.trucoLevel))
+    || canEnvidoAnsweringTruco;
   const canFlor = canBidBeforeFirstCard && state.hasFlor[player] && state.florChain.length === 0;
   // A Flor vale como resposta ao Truco e ao Envido do adversário (a vez é de quem responde).
   // Ao Envido responde-se com a Flor mesmo depois da própria primeira carta (o pé pede o Envido depois da carta do mão);
