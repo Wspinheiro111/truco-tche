@@ -49,6 +49,8 @@ jobs:
           tags: truco-bkp-test
       - name: Teste de ponta a ponta (MySQL descartável, portas de teste)
         run: bash scripts/vps-smoke.sh truco-vps-test truco-bkp-test
+      - name: Importador dos dados da Manus (MySQL descartável, dados fictícios, comparação por mysqldump independente)
+        run: bash scripts/vps-importar-smoke.sh truco-vps-test
       - name: Recusas do teste pelos arquivos compose (sentinelas com os nomes reais ficam intactas)
         env:
           VPS_COMPOSE_SMOKE_DESCARTAVEL: sim
