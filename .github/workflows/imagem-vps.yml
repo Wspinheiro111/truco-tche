@@ -61,6 +61,8 @@ jobs:
         run: bash scripts/vps-compose-smoke.sh truco-vps-test truco-bkp-test
       - name: Rótulos do Traefik do compose (endereço que redireciona), com um Traefik v3 de verdade
         run: bash scripts/vps-traefik-redirecionar-smoke.sh truco-vps-test mirror.gcr.io/library/traefik:v3
+      - name: Sonda do congelamento da Manus (funções do README contra um servidor falso, sem sair para a rede)
+        run: bash scripts/vps-sonda-manus-smoke.sh truco-vps-test truco-bkp-test
 
   publicar:
     # Só a main publica; depende do teste acima.

@@ -269,14 +269,18 @@ Pelo compose (P3-075-02): `docker compose -p truco-meu-galo-banco -f criar-esque
 
 O CI roda os dois testes do compose a cada PR (primeiro as recusas), e antes deles confere `docker compose config` nos dois arquivos.
 
-## Virada para a produção (Manus → VPS) (P2-079-01, P2-079-R2-01)
+## Virada para a produção (Manus → VPS) (P2-079-01, P2-079-R2-01, P2-079-R3-01)
 Hoje a produção é a Manus: `trucomeugalo.com.br` (o `www` redireciona para ele) e `novotrucotche.manus.space`. A VPS (projeto `truco-meu-galo`, ainda em `teste.trucomeugalo.com.br`) tem os dados do arquivo da Manus de 16/12, 19:45 (Brasília); o que entrou na Manus depois disso **não** está na VPS. Cada passo só com o OK do Will; o que mexe na Manus é um texto que o Will cola nela. Sem importador novo: a carga final usa o mesmo `importar-dados` (ver "Dados da Manus"). Caminho dos dados escolhido pelo Will em 17/12: **carga final da Manus** (caminho A).
 
 **Regras**
 - **Abertura pública = o jogo da VPS ligado com o endereço da produção** (passo 10). É o ponto sem volta, definido pelo procedimento e não por uma medição: da abertura da janela (passo 5) até ela, o jogo da VPS fica **parado**, então nenhum jogador grava na VPS; depois dela, considera-se que já gravou. Nenhuma comparação de dados (contagem, checksum) decide se dá para voltar: igualdade não prova que nada foi escrito.
 - **Um lado grava por vez.** A Manus para de gravar no passo 5, em todos os endereços dela, antes do arquivo final; a VPS só liga o jogo no passo 10. A Manus só volta a gravar num rollback **antes** da abertura.
 - **Ambiente de teste fechado durante a carga e até a abertura:** o jogo da VPS fica parado (o endereço de teste não responde o jogo), o MySQL escuta só em 127.0.0.1 e o importador recusa carregar com o `truco_app` conectado e barra novas conexões dele enquanto carrega. A conferência funcional com o jogo ligado é feita **antes** da janela (ensaio do passo 3) e, com os dados finais, logo **depois** da abertura.
-- **Congelamento da Manus conferido pelos dados**, não pela falta de resposta do `/api/health`: o arquivo final (passo 6) e um segundo arquivo gerado logo antes de abrir (passo 9), pelo mesmo comando, precisam ter a mesma impressão do conteúdo, calculada pela função `impressao` (passo 6), que recusa arquivo ausente, vazio, incompleto ou duplicado. Diferente, ausente, recusada ou com erro = **não abrir**. Impressões iguais mostram que o conteúdo da Manus no passo 9 é o mesmo que foi carregado na VPS (nada a perder até ali); **não provam que ninguém tentou gravar**. Por isso a Manus segue em manutenção em todos os endereços até o fim (passo 11) e a sonda é repetida.
+- **Congelamento da Manus: três provas, todas obrigatórias, no passo 5 e de novo no passo 9.** Faltou qualquer uma = **não abrir**.
+  1. **Sonda pela VPS** com código 0: as 12 consultas aos três endereços da Manus voltam a página de manutenção com o marcador desta janela. O jogo respondendo (código 2) ou qualquer resultado indeterminado (código 1: rede, DNS, tempo esgotado, TLS, resposta sem o marcador, relatório que não grava) = não abrir. Falta de resposta nunca conta como "sem o jogo".
+  2. **Confirmação administrativa da Manus**, item por item, incluindo tarefas automáticas que gravam (passo 5).
+  3. **Mesma impressão do conteúdo** no arquivo final (passo 6) e num segundo arquivo gerado logo antes de abrir (passo 9), pelo mesmo comando, calculada pela função `impressao` (passo 6), que recusa arquivo ausente, vazio, incompleto ou duplicado. É condição necessária, nunca prova isolada: mostra que o conteúdo da Manus no passo 9 é o mesmo que foi carregado na VPS (nada a perder até ali), e **não prova que ninguém tentou gravar**; o bloqueio das escritas vem das provas 1 e 2.
+  A Manus segue em manutenção em todos os endereços até o fim (passo 11).
 - **Backup restaurável** tirado depois da carga final, com o jogo parado, e restaurado num MySQL descartável antes de abrir.
 - **Depois da abertura, é proibido voltar só o DNS** (ver "Rollback").
 
@@ -284,23 +288,65 @@ Hoje a produção é a Manus: `trucomeugalo.com.br` (o `www` redireciona para el
 1. PR #79 mesclado e o compose novo no projeto, ainda com o `TRUCO_HOST` de teste. Chave do Resend gravada e envio real conferido ("Troca de chave sem ficar sem e-mail"); a chave da Manus continua válida.
 2. Anotar os registros atuais da HostGator, que são o caminho de volta antes da abertura (em 17/12: apex A `104.18.26.246` e `104.18.27.246`, TTL 14400 s; `www` CNAME `cname.manus.space`, TTL 3600 s). Baixar os dois TTL para 300 s e esperar o TTL antigo (4 h) antes da janela: a troca e uma eventual volta passam a propagar em minutos.
 3. **Ensaio geral no endereço de teste**, com a mesma imagem e o mesmo compose da virada: o Will entra com a conta dele, joga 1x1 com dois aparelhos (Socket.IO pelo Traefik), confere ranking e moedas e pede "Esqueci minha senha" (o e-mail precisa chegar). O que se grava no teste é substituído pela carga final do passo 6. Restaurar o conjunto de backup mais recente num MySQL descartável (`restaurar-teste.sh`, ver "Backup").
-4. Combinar a janela e o aviso aos jogadores, e deixar pronto o texto da Manus (passos 5, 6 e 9).
+4. Combinar a janela e o aviso aos jogadores, e deixar pronto o texto da Manus (passos 5, 6 e 9). Gerar o **marcador da janela** (o `MARCADOR` dos passos 5 e 9), novo a cada tentativa: `echo "TRUCO-MANUTENCAO-$(od -An -N8 -tx1 /dev/urandom | tr -d ' \n')"` (TRUCO-MANUTENCAO- e 16 hex minúsculos; a sonda recusa qualquer outra forma). O texto da Manus pede a página de manutenção com esse marcador e a confirmação administrativa do passo 5.
 
 **Na janela** (o jogo fica fora do ar do passo 5 ao 10)
 5. **Parar os dois lados:**
    - VPS: `docker compose -p truco-meu-galo stop app`. O jogo fica parado até o passo 10.
-   - Manus: manutenção, ou despublicar, em **todos** os endereços dela (`trucomeugalo.com.br`, `www.trucomeugalo.com.br` e `novotrucotche.manus.space`), sem apagar nada.
-   - Sonda pela VPS nos três endereços: nenhum pode responder o jogo. O jogo se reconhece pelo corpo da resposta: `"database"` no `/api/health` e no `/api/health/ready`, `"sid"` ou `origin_not_allowed` no Socket.IO, `No procedure found` numa rota tRPC que não existe (que não grava nada). Qualquer `JOGO RESPONDEU` = a Manus não congelou: parar aqui. A sonda é o primeiro sinal; a prova é a do passo 9.
+   - Manus: em **todos** os endereços dela (`trucomeugalo.com.br`, `www.trucomeugalo.com.br` e `novotrucotche.manus.space`), em qualquer caminho e método (GET e POST), só uma página de manutenção com o marcador da janela (código 503) no lugar do jogo, sem apagar nada. Despublicar sem essa página deixa a sonda indeterminada, e então não se abre.
+   - **Confirmação administrativa da Manus**, pelo painel ou ambiente dela, devolvida no texto que o Will cola aqui. Cada item precisa vir com SIM e o detalhe pedido; NÃO, item faltando ou resposta vaga = parar:
+     1. Os três endereços servem só a página de manutenção com o marcador, em qualquer caminho e método; nenhuma versão do jogo está publicada, nem de pré-visualização.
+     2. O servidor do jogo não roda em lugar nenhum (site, pré-visualização, worker, fila ou tarefa agendada). No código do jogo, o envio dos e-mails de senha (`startPasswordResetWorker`) e os temporizadores das partidas rodam dentro do servidor e param com ele.
+     3. Nada mais grava no banco: nenhuma tarefa agendada, integração, webhook (Mercado Pago), script ou migração do painel; e a lista de conexões abertas no banco (`SHOW PROCESSLIST`, só Id, User, Command e Time, sem a consulta) mostra só a sessão da própria Manus.
+     4. A Manus não tira a manutenção nem roda nada que grave até o Will pedir.
+   - **Sonda pela VPS**, no bash da imagem do backup (tem `curl`): `sonda "$MARCADOR" /root/sonda-passo5.txt; echo "código $?"`. São 12 consultas, 4 em cada endereço (`/api/health`, `/api/health/ready`, o Socket.IO e um `POST` numa rota tRPC que não existe e não grava nada), e cada uma dá um de três resultados:
+     - `JOGO`: a resposta tem uma assinatura do jogo (`"database"` no health, `"sid"` ou `origin_not_allowed` no Socket.IO, `No procedure found` no tRPC), mesmo junto com o marcador ou com a consulta interrompida;
+     - `MANUTENCAO`: resposta completa (curl com código 0, código HTTP, só HTTPS com certificado válido, também nos redirecionamentos) com o marcador da janela e sem assinatura do jogo;
+     - `INDETERMINADO`: todo o resto (DNS, conexão recusada, tempo esgotado, TLS, redirecionamento para http, resposta cortada ou sem o marcador).
+   - A decisão é o código de saída da sonda, não uma busca no relatório: **0 só se as 12 forem `MANUTENCAO`** ("MANUS EM MANUTENÇÃO"); 2 se alguma for `JOGO` ("JOGO RESPONDEU": a Manus não congelou); 1 em qualquer outro caso ("NÃO ABRIR"), também com marcador de outra forma ou relatório que não grava (cada linha é gravada e conferida; sem pipeline na decisão). Só o código 0 deixa seguir para o passo 6. Com 2, parar e voltar à Manus; com 1, achar a causa e rodar de novo, nunca seguir.
 ```
-sonda() { for h in trucomeugalo.com.br www.trucomeugalo.com.br novotrucotche.manus.space; do
-  for u in /api/health /api/health/ready '/api/socketio/?EIO=4&transport=polling'; do
-    r="$(curl -sS -m 15 -L "https://$h$u" 2>&1 | head -c 4000)"
-    case "$r" in *'"database"'*|*'"sid"'*|*origin_not_allowed*) echo "JOGO RESPONDEU: $h$u";; *) echo "sem o jogo: $h$u";; esac
+sonda_um() {  # uma consulta; escreve a classe e sai com 0 (MANUTENCAO), 2 (JOGO) ou 1 (INDETERMINADO)
+  : > "$2/corpo" && : > "$2/erro" || { echo "INDETERMINADO $3 $4 (sem arquivo temporário)"; return 1; }
+  if [ "$3" = POST ]; then
+    s_http="$(curl -sS -m 15 -L --max-redirs 5 --proto =https \
+      -o "$2/corpo" -w '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$4" 2>"$2/erro")"; s_cod=$?
+  else
+    s_http="$(curl -sS -m 15 -L --max-redirs 5 --proto =https \
+      -o "$2/corpo" -w '%{http_code}' "$4" 2>"$2/erro")"; s_cod=$?
+  fi
+  for s_g in '"database"' '"sid"' origin_not_allowed 'No procedure found'; do  # o jogo vem antes de tudo
+    grep -qF -- "$s_g" "$2/corpo"; s_r=$?
+    if [ "$s_r" = 0 ]; then echo "JOGO $3 $4 (a resposta tem $s_g)"; return 2; fi
+    if [ "$s_r" != 1 ]; then echo "INDETERMINADO $3 $4 (erro ao ler a resposta)"; return 1; fi
   done
-  r="$(curl -sS -m 15 -X POST -H 'Content-Type: application/json' -d '{}' "https://$h/api/trpc/rotaInexistente" 2>&1 | head -c 4000)"
-  case "$r" in *'No procedure found'*) echo "JOGO RESPONDEU: $h POST";; *) echo "sem o jogo: $h POST";; esac
-done; }
-sonda | tee /root/sonda-manus.txt; ! grep -q '^JOGO RESPONDEU' /root/sonda-manus.txt && echo "MANUS SEM O JOGO"
+  if [ "$s_cod" != 0 ]; then echo "INDETERMINADO $3 $4 (curl código $s_cod: $(head -n 1 "$2/erro"))"; return 1; fi
+  case "$s_http" in [1-5][0-9][0-9]) ;; *) echo "INDETERMINADO $3 $4 (sem código HTTP: $s_http)"; return 1;; esac
+  grep -qF -- "$1" "$2/corpo"; s_r=$?
+  if [ "$s_r" = 0 ]; then echo "MANUTENCAO $3 $4 (HTTP $s_http, com o marcador)"; return 0; fi
+  echo "INDETERMINADO $3 $4 (HTTP $s_http, sem o marcador da janela)"; return 1
+}
+sonda() {  # uso: sonda <marcador> <relatório>; 0 só com as 12 em MANUTENCAO, 2 se o jogo respondeu, 1 no resto
+  s_m="$1"; s_rel="$2"; s_x="${1#TRUCO-MANUTENCAO-}"
+  case "$s_x" in ''|*[!0123456789abcdef]*) s_x="";; esac
+  if [ "$s_x" = "$s_m" ] || [ "${#s_x}" != 16 ]; then
+    echo "RECUSADO: o marcador precisa ser TRUCO-MANUTENCAO- e 16 hex minúsculos (o desta janela)" >&2; return 1
+  fi
+  if [ -z "$s_rel" ] || ! : > "$s_rel"; then echo "NÃO ABRIR: não consegui gravar o relatório '$s_rel'" >&2; return 1; fi
+  s_tmp="$(mktemp -d)" && [ -d "$s_tmp" ] || { echo "NÃO ABRIR: sem pasta temporária" >&2; return 1; }
+  s_ok=0; s_jogo=0; s_ind=0
+  for s_h in trucomeugalo.com.br www.trucomeugalo.com.br novotrucotche.manus.space; do
+    for s_u in GET/api/health GET/api/health/ready 'GET/api/socketio/?EIO=4&transport=polling' POST/api/trpc/rotaInexistente; do
+      s_l="$(sonda_um "$s_m" "$s_tmp" "${s_u%%/*}" "https://$s_h/${s_u#*/}")"; s_c=$?
+      case "$s_c" in 0) s_ok=$((s_ok + 1));; 2) s_jogo=$((s_jogo + 1));; *) s_ind=$((s_ind + 1));; esac
+      echo "$s_l"
+      printf '%s\n' "$s_l" >> "$s_rel" || { rm -rf "$s_tmp"; echo "NÃO ABRIR: falhou a gravação do relatório '$s_rel'" >&2; return 1; }
+    done
+  done
+  rm -rf "$s_tmp"
+  if [ "$s_jogo" -gt 0 ]; then echo "JOGO RESPONDEU em $s_jogo de 12 consultas: a Manus não congelou. NÃO ABRIR"; return 2; fi
+  if [ "$s_ok" = 12 ]; then echo "MANUS EM MANUTENÇÃO: 12 de 12 consultas com o marcador da janela"; return 0; fi
+  echo "NÃO ABRIR: $s_ind de 12 consultas indeterminadas (rede, DNS, tempo, TLS ou resposta sem o marcador)"; return 1
+}
 ```
 6. **Carga final** (com a Manus já parada): a Manus gera o arquivo só de dados com o mesmo comando do primeiro mais `--order-by-primary` (linhas na ordem da chave primária, para que dois arquivos do mesmo banco parado saiam iguais) e informa o tamanho, o SHA-256 e as linhas por tabela contadas no banco dela **depois** de parar. O arquivo chega cifrado à VPS, como o primeiro. Na VPS:
    - `conferir`: tamanho e SHA-256 iguais aos informados e as mesmas linhas por tabela que a Manus contou.
@@ -324,10 +370,14 @@ compara() {  # IGUAL só com duas impressões válidas e idênticas; o resto é 
   if hex64 "$1" && [ "$1" = "$2" ]; then echo "IGUAL"; else echo "NÃO ABRIR"; return 1; fi
 }
 ```
-   - Se a Manus não conseguir gerar o arquivo: parar e decidir com o Will. Abrir sem a carga final (perdendo o que entrou na Manus depois de 16/12, 19:45: contas novas, partidas, moedas, senhas e perfis alterados) só com o Will aceitando isso por escrito; nesse caso a conferência do passo 9 é trocada pela sonda repetida mais a confirmação, no painel da Manus, de que ela está despublicada.
+   - Se a Manus não conseguir gerar o arquivo: parar e decidir com o Will. Abrir sem a carga final (perdendo o que entrou na Manus depois de 16/12, 19:45: contas novas, partidas, moedas, senhas e perfis alterados) só com o Will aceitando isso por escrito; nesse caso a prova 3 do congelamento (impressões iguais) não existe, e abrir exige as outras duas no passo 9: a sonda com código 0 e a confirmação administrativa renovada.
 7. **Arquivos:** no arquivo de 16/12 não havia certificado de campeão nem patrocinador. Se o arquivo final tiver, rodar o `migrar-arquivos` ("Arquivos que estão na armazenagem da Manus") até o código 0 antes de abrir. Ele lê os arquivos da Manus: se a Manus parada não os servir mais, não abrir (rollback antes da abertura) e migrar os arquivos antes da próxima janela.
 8. **Backup restaurável, com o jogo parado:** `docker restart truco-meu-galo-backup-1` (o backup roda ao iniciar); anotar no log o `conjunto-...` publicado e restaurá-lo num MySQL descartável com `restaurar-teste.sh` (código 0). É o ponto de restauração da virada.
-9. **Conferência do congelamento, logo antes de abrir:** com a Manus ainda parada, ela gera de novo o arquivo com o mesmo comando do passo 6, roda nele a mesma função `impressao` (vai no texto da Manus) e informa só a saída e o código; esse segundo arquivo não precisa vir para a VPS. Na VPS: `compara "$(cat /root/impressao-passo6.txt)" '<impressão do passo 9>'`. **`IGUAL`**: o conteúdo da Manus agora é o mesmo que foi carregado na VPS no passo 6 (não prova que ninguém tentou gravar; só que nada ficou diferente). **`NÃO ABRIR`** (diferente, ausente, recusada, com erro ou malformada): achar e parar quem gravou na Manus e refazer a partir do passo 6, ou voltar (rollback antes da abertura). Repetir também a sonda do passo 5.
+9. **Conferência do congelamento, logo antes de abrir** (as três provas das Regras, todas de novo):
+   - Sonda com o mesmo marcador: `sonda "$MARCADOR" /root/sonda-passo9.txt; echo "código $?"`. Só o código 0 serve.
+   - A Manus renova a confirmação administrativa: os itens 1 a 4 do passo 5, com a lista de conexões do banco de agora.
+   - Com a Manus ainda parada, ela gera de novo o arquivo com o mesmo comando do passo 6, roda nele a mesma função `impressao` (vai no texto da Manus) e informa só a saída e o código; esse segundo arquivo não precisa vir para a VPS. Na VPS: `compara "$(cat /root/impressao-passo6.txt)" '<impressão do passo 9>'`. **`IGUAL`**: o conteúdo da Manus agora é o mesmo que foi carregado na VPS no passo 6 (condição necessária: não prova que ninguém tentou gravar; isso vem da sonda e da confirmação). **`NÃO ABRIR`** (diferente, ausente, recusada, com erro ou malformada): achar e parar quem gravou na Manus e refazer a partir do passo 6, ou voltar (rollback antes da abertura).
+   - **Abrir só com as três:** sonda com código 0, confirmação completa e `IGUAL`. Qualquer outra coisa = não abrir.
 10. **Abrir:** o Will troca na HostGator o apex para um A só, `179.197.67.44` (saem os dois da Manus), e o `www` para CNAME `trucomeugalo.com.br` (ou A `179.197.67.44`). Conferir pela VPS (no autoritativo `ns00164.hostgator.com.br`, em `8.8.8.8` e em `1.1.1.1`) que os dois apontam para a VPS. Enquanto o jogo está parado, quem chega à VPS recebe erro do Traefik e nada grava. Só então trocar no projeto `TRUCO_HOST=trucomeugalo.com.br` e `TRUCO_HOST_REDIRECIONAR=www.trucomeugalo.com.br` e subir: **o jogo ligado com esse endereço é a abertura pública** (o desafio TLS do Let's Encrypt só passa com o DNS já na VPS; o endereço de teste deixa de chegar ao jogo). Conferências que não gravam nada: certificado válido nos dois endereços; `https://trucomeugalo.com.br/api/health/ready` 200; `www` com 301 no `GET` e 308 no `POST` para o domínio sem `www`; o Socket.IO responde pelo Traefik (`curl -H 'Origin: https://trucomeugalo.com.br' 'https://trucomeugalo.com.br/api/socketio/?EIO=4&transport=polling'`: 200). Então a conferência funcional com os dados finais (a do passo 3, com a conta do Will) e o anúncio da volta.
 11. **Depois:** a Manus fica congelada, não desligada, até o Will autorizar desligar. A chave do Resend que a Manus usa só é revogada depois disso.
 
