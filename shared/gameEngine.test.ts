@@ -283,7 +283,10 @@ describe("Game Engine", () => {
   });
 
   it("ends the game when accepted Envido reaches the target", () => {
-    const dealt = dealHand(createGameState(31, 12));
+    // Baralho fixo e sem Flor (semente 1): com o baralho aleatório, uma mão com Flor fazia o aceite do Envido ser recusado
+    // ("Flor has priority") e o teste falhava de vez em quando.
+    const dealt = dealHand(createGameState(31, 12), makeDeckSeeded(1));
+    expect(dealt.hasFlor).toEqual({ p1: false, p2: false });
     const pending = { ...dealt, phase: "envido_neg" as const, turn: "p2" as const, score: { p1: 11, p2: 0 }, envidoCaller: "p1" as const, envidoBet: 2, envidoPoints: { p1: 33, p2: 20 } };
     const result = acceptEnvido(pending, "p2");
     expect(result.gameWinner).toBe("p1");
