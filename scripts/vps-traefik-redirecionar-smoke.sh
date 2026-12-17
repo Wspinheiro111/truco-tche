@@ -31,7 +31,7 @@ docker image inspect "$TRAEFIK_IMG" >/dev/null 2>&1 || docker pull -q "$TRAEFIK_
 SUFIXO="$(date +%s)-$$-$RANDOM"
 TRAEFIK="truco-traefik-teste-$SUFIXO"
 PROJ_T="truco-traefik-teste-$SUFIXO"
-EXTRA="$(mktemp)"; SAIDA_CORPO="$(mktemp)"; SAIDA_CAB="$(mktemp)"
+EXTRA="$(mktemp)"; SAIDA_CORPO="$(mktemp)"; SAIDA_CAB="$(mktemp)"; ERRO_API="$(mktemp)"
 cat >"$EXTRA" <<EOF
 services:
   app:
@@ -40,7 +40,7 @@ services:
 EOF
 dct() { env -i PATH="$PATH" HOME="${HOME:-/root}" IMAGEM_TAG=teste "${VARS[@]}" docker compose -p "$PROJ_T" -f compose.yml -f "$EXTRA" "$@"; }
 VARS=(TRUCO_HOST=teste.exemplo.test)
-limpar() { dct down -v --remove-orphans >/dev/null 2>&1; docker rm -f "$TRAEFIK" >/dev/null 2>&1; rm -f "$EXTRA" "$SAIDA_CORPO" "$SAIDA_CAB"; }
+limpar() { dct down -v --remove-orphans >/dev/null 2>&1; docker rm -f "$TRAEFIK" >/dev/null 2>&1; rm -f "$EXTRA" "$SAIDA_CORPO" "$SAIDA_CAB" "$ERRO_API"; }
 trap limpar EXIT
 
 pontos=0; falhas=0
@@ -65,18 +65,44 @@ subir_jogo() {
   for _ in $(seq 1 30); do [ "$(curl -s --noproxy '*' http://127.0.0.1:38501/x)" = "jogo 127.0.0.1:38501 /x" ] && break; sleep 0.5; done
   # O Traefik lê os rótulos pelo socket do Docker, no tempo dele. Espera os dois roteadores com as regras DESTE caso
   # (até 30 s) em vez de um tempo fixo: com 3 s fixos, num executor lento o caso começava antes e via 404.
-  local esperado; esperado="$(regras_esperadas)"
-  for _ in $(seq 1 60); do [ "$(regras_no_traefik)" = "$esperado" ] && return 0; sleep 0.5; done
-  echo "o Traefik não carregou as regras deste caso em 30 s: esperado [$esperado], visto [$(regras_no_traefik)]" >&2
+  esperar_regras "$(regras_esperadas)"
+}
+# Espera a API do Traefik mostrar exatamente as regras dadas ($1). Prazo total de 30 s contando o tempo das próprias
+# consultas (cada uma limitada a 2 s, e ao que falta do prazo) e o diagnóstico final, que usa a última consulta (não faz
+# outra). Só aceita uma consulta que terminou bem (curl e jq com código 0). Esgotado o prazo: esperado, visto (ou o erro
+# da última consulta) no stderr e código 1.
+esperar_regras() {
+  local esperado="$1" visto="" fim resta prazo
+  fim=$(( $(agora_ms) + 30000 ))
+  while resta=$(( fim - $(agora_ms) )); [ "$resta" -gt 0 ]; do
+    prazo=$(( resta < 2000 ? resta : 2000 ))
+    if visto="$(regras_no_traefik "$prazo")"; then
+      [ "$visto" = "$esperado" ] && return 0
+    else
+      visto="sem resposta válida da API do Traefik: $(tr '\n' ' ' < "$ERRO_API")"
+    fi
+    resta=$(( fim - $(agora_ms) ))
+    [ "$resta" -gt 500 ] || break
+    sleep 0.5
+  done
+  echo "o Traefik não carregou as regras deste caso em 30 s: esperado [$esperado], visto [$visto]" >&2
   return 1
 }
+agora_ms() { local t="${EPOCHREALTIME/[.,]/}"; echo $(( t / 1000 )); }
 # Regras que o compose gera com as variáveis do caso (TRUCO_HOST_REDIRECIONAR vazio = o próprio TRUCO_HOST).
 regras_esperadas() {
   local v host="" redir=""
   for v in "${VARS[@]}"; do case "$v" in TRUCO_HOST=*) host="${v#*=}" ;; TRUCO_HOST_REDIRECIONAR=*) redir="${v#*=}" ;; esac; done
   printf 'truco-meu-galo-redirecionar@docker enabled Host(`%s`);truco-meu-galo@docker enabled Host(`%s`)' "${redir:-$host}" "$host"
 }
-regras_no_traefik() { curl -s --noproxy '*' http://127.0.0.1:48081/api/http/routers | jq -r '[.[] | select(.name | startswith("truco-meu-galo")) | "\(.name) \(.status) \(.rule)"] | sort | join(";")'; }
+# Regras dos roteadores truco-meu-galo* na API do Traefik. $1 = prazo da consulta em ms (padrão 2000; conexão até 1 s).
+# Código diferente de 0 se a API não responder no prazo, der erro HTTP ou devolver JSON inválido (erro em $ERRO_API).
+regras_no_traefik() {
+  local ms="${1:-2000}" s json
+  printf -v s '%d.%03d' $(( ms / 1000 )) $(( ms % 1000 ))
+  json="$(curl -fsS --noproxy '*' --connect-timeout 1 --max-time "$s" http://127.0.0.1:48081/api/http/routers 2>"$ERRO_API")" || return 1
+  jq -r '[.[] | select(.name | startswith("truco-meu-galo")) | "\(.name) \(.status) \(.rule)"] | sort | join(";")' <<<"$json" 2>"$ERRO_API"
+}
 pedidos_no_jogo() { docker logs "$(dct ps -q app)" 2>&1 | grep -c "^pedido $1 " || true; }
 pedir() {  # $1 = host, $2 = caminho; imprime "código|Location|corpo"
   curl -sk --noproxy "*" --max-time 5 -o "$SAIDA_CORPO" -D "$SAIDA_CAB" --resolve "$1:48443:127.0.0.1" "https://$1:48443$2" >/dev/null
