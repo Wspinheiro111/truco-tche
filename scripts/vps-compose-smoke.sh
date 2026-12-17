@@ -21,7 +21,9 @@
 # curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
 # 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
 # chave do Resend só do arquivo do volume chaves-externas (variável do projeto ignorada; arquivo inválido = jogo sem
-# e-mail, de pé; valor fora do log, das variáveis e dos argumentos; só o jogo monta o volume);
+# e-mail, de pé; no máximo uma quebra de linha, no fim; valor fora do log, das variáveis e dos argumentos; só o jogo
+# monta o volume); ferramenta chave-resend.sh da imagem do backup (grava guardando a anterior, volta, desliga, apaga a
+# anterior; troca pendente, formato inválido, pasta e link recusados sem mudar o volume; nunca mostra a chave);
 # conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; importador dos
 # dados da Manus (recusa com o jogo ligado, importa com o jogo parado, banco igual ao arquivo, senha do root não vaza);
 # recriar tudo mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
@@ -397,7 +399,7 @@ so_o_jogo_monta() {
 confere "só o jogo monta o volume chaves-externas (segredos, db, backup e passos manuais não)" so_o_jogo_monta
 gravar_chave() {  # $1 = comando sh (root, num container descartável) que cria ou estraga /c/resend_api_key
   vol_existe "$VOL_CHAVES" || { echo "volume de chaves ausente" >&2; return 1; }
-  docker run --rm -v "$VOL_CHAVES:/c" --entrypoint sh mysql:8.4 -c "rm -rf /c/resend_api_key /c/alvo; umask 077; $1"
+  docker run --rm -v "$VOL_CHAVES:/c" --entrypoint sh mysql:8.4 -c "rm -rf /c/resend_api_key /c/resend_api_key.anterior /c/alvo /c/.novo.*; umask 077; $1"
 }
 chave_no_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | grep -c "^RESEND_API_KEY=" || true' | tr -d '\r'; }
 sha_chave_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | sed -n "s/^RESEND_API_KEY=//p" | tr -d "\n" | sha256sum' | cut -d' ' -f1; }
@@ -466,7 +468,133 @@ recusa_chave "curta (9 caracteres)" 'printf "re_123456" > /c/resend_api_key && c
 recusa_chave "longa (203 caracteres)" 'printf "re_%0200d" 0 > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
 recusa_chave "sem leitura para o jogo (dono root, 0400)" 'printf "re_valida_0123456789" > /c/resend_api_key && chmod 0400 /c/resend_api_key'
 recusa_chave "pasta no lugar do arquivo" 'mkdir /c/resend_api_key'
+recusa_chave "duas quebras de linha no fim" 'printf "re_valida_0123456789\n\n" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+# Aceitas: sem quebra de linha no fim, e no limite (200 caracteres + uma quebra = 201 bytes). Mesmo valor no processo.
+aceita_chave() {  # $1 = nome do caso ; $2 = como criar o arquivo (sh, root)
+  if ! gravar_chave "$2"; then falha "chave $1: não preparou o caso"; return; fi
+  if ! reiniciar_app; then falha "chave $1: jogo não ficou pronto"; return; fi
+  if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(sha_chave_arquivo)" ] && grep -qF "chaves: chave do Resend lida de /chaves/resend_api_key" "$LOG_APP"; then
+    ok "chave $1: aceita, mesmo valor no processo do jogo"
+  else
+    falha "chave $1"; mostra "$LOG_APP"
+  fi
+}
+aceita_chave "sem quebra de linha no fim" 'printf "re_semquebra_0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+aceita_chave "de 200 caracteres e uma quebra no fim (201 bytes)" 'printf "re_%0197d\n" 7 > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
 confere "apaga a chave do volume" gravar_chave 'true'
+# 10c. Ferramenta do operador (chave-resend.sh, da imagem do backup, a mesma que vai para a VPS): grava a chave nova
+# guardando a que estava em uso, volta, desliga e apaga a anterior; resend_api_key.anterior nunca é sobrescrita; formato
+# inválido, pasta, link e troca pendente são recusados (código 1) sem mudar nada no volume; nunca mostra a chave.
+FERR_TODA="$SAIDA/ferramenta-toda.txt"; FERR="$SAIDA/ferramenta-ultima.txt"; : >"$FERR_TODA"
+ferramenta() {  # argumentos = os da ferramenta; entrada padrão = a do chamador; imprime o código de saída
+  local c
+  docker run --rm -i -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  c=$?
+  cat "$FERR" >>"$FERR_TODA"
+  echo "$c"
+}
+estado_vol() {  # tudo que há no volume (até arquivos ocultos), sem valores: tipo, dono, modo, tamanho e sha256 (16)
+  docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c '
+    cd /c || exit 3
+    for f in $(ls -A | LC_ALL=C sort); do
+      if [ -L "$f" ]; then echo "$f link $(readlink "$f")"
+      elif [ -d "$f" ]; then echo "$f pasta $(ls -A "$f" | wc -l)"
+      else echo "$f $(stat -c "%u %a %s" "$f") $(tr -d "\n" < "$f" | sha256sum | cut -c1-16)"; fi
+    done'
+}
+prepara_vol() { gravar_chave "rm -rf /c/resend_api_key.anterior /c/.novo.*; $1"; }  # volume limpo + o caso (sh, root)
+nova_chave() { printf 're_teste_%s' "$(head -c 24 /dev/urandom | od -An -v -tx1 | tr -d ' \n')"; }
+sha16() { printf '%s' "$1" | sha256sum | cut -c1-16; }
+arq() { printf '%s 1000 400 %s %s' "$1" "$3" "$(sha16 "$2")"; }  # $1 nome, $2 chave, $3 bytes
+k1="$(nova_chave)"; k2="$(nova_chave)"; k3="$(nova_chave)"; k200="re_$(head -c 99 /dev/urandom | od -An -v -tx1 | tr -d ' \n' | cut -c1-197)"
+E1="$(arq resend_api_key "$k1" $((${#k1} + 1)))"
+recusa_ferr() {  # $1 = nome; $2 = comando que gera a entrada (vazio = nenhuma); resto = argumentos da ferramenta
+  local nome="$1" ent="$2" antes depois r; shift 2
+  antes="$(estado_vol)"
+  if [ -n "$ent" ]; then r="$(eval "$ent" | ferramenta "$@")"; else r="$(ferramenta "$@" </dev/null)"; fi
+  depois="$(estado_vol)"
+  if [ "$r" = "1" ] && [ "$antes" = "$depois" ] && grep -qF "chave-resend: RECUSADO:" "$FERR"; then
+    ok "ferramenta, $nome: recusada (código 1), volume igual"
+  else
+    falha "ferramenta, $nome (código $r)"; printf 'antes:\n%s\ndepois:\n%s\n' "$antes" "$depois"; cat "$FERR"
+  fi
+}
+prepara_vol 'true'
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && [ "$(cat "$FERR")" = "$(printf 'resend_api_key: ausente\nresend_api_key.anterior: ausente')" ]; then ok "ferramenta, estado com o volume vazio"; else falha "ferramenta, estado vazio (código $r)"; cat "$FERR"; fi
+r="$(printf '%s\n' "$k1" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ] && grep -qF "chave gravada (válida, sha256 $(sha16 "$k1"))" "$FERR"; then ok "ferramenta, gravar no volume vazio: só resend_api_key, 0400, dono 1000, sem temporário"; else falha "ferramenta, gravar no volume vazio (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto com a chave gravada pela ferramenta" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "ferramenta: o jogo usa a chave gravada (sha256 igual)"; else falha "ferramenta: o jogo não usa a chave gravada"; mostra "$LOG_APP"; fi
+r="$(printf '%s' "$k2" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" ${#k2})"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ] && grep -qF "ficou em resend_api_key.anterior (válida, sha256 $(sha16 "$k1"))" "$FERR"; then ok "ferramenta, gravar por cima (sem quebra de linha no fim): a chave em uso fica em resend_api_key.anterior"; else falha "ferramenta, gravar por cima (código $r)"; estado_vol; cat "$FERR"; fi
+recusa_ferr "gravar com troca pendente (anterior existe)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "desligar com troca pendente (anterior existe)" "" desligar
+r="$(ferramenta estado </dev/null)"
+if [ "$r" = "0" ] && [ "$(cat "$FERR")" = "$(printf 'resend_api_key: válida, sha256 %s, dono 1000, modo 400\nresend_api_key.anterior: válida, sha256 %s, dono 1000, modo 400' "$(sha16 "$k2")" "$(sha16 "$k1")")" ]; then ok "ferramenta, estado: as duas chaves, sem valor"; else falha "ferramenta, estado com as duas (código $r)"; cat "$FERR"; fi
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "ferramenta, voltar: a anterior volta a ser resend_api_key e a anterior some"; else falha "ferramenta, voltar (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto depois de voltar" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(printf '%s' "$k1" | sha256sum | cut -d' ' -f1)" ]; then ok "ferramenta, voltar: o jogo volta a usar a chave anterior"; else falha "ferramenta, voltar: o jogo não usa a anterior"; mostra "$LOG_APP"; fi
+recusa_ferr "voltar sem anterior" "" voltar
+recusa_ferr "entrada com duas quebras de linha no fim" "printf 're_valida_0123456789\n\n'" gravar
+recusa_ferr "entrada com quebra de linha no meio" "printf 're_valida\nre_0123456789\n'" gravar
+recusa_ferr "entrada com hífen" "printf 're_valida-0123456789\n'" gravar
+recusa_ferr "entrada sem o prefixo re_" "printf 'xx_valida_0123456789\n'" gravar
+recusa_ferr "entrada com byte NUL" "printf 're_valida\0000123456789'" gravar
+recusa_ferr "entrada curta (9 caracteres)" "printf 're_123456'" gravar
+recusa_ferr "entrada longa (201 caracteres)" "printf 're_%0198d' 0" gravar
+recusa_ferr "entrada de 300 bytes" "printf 're_%0297d' 0" gravar
+recusa_ferr "entrada vazia" "printf ''" gravar
+r="$(printf '%s\n' "$k200" | ferramenta gravar)"
+if [ "$r" = "0" ] && [ "${#k200}" = "200" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k200" 201)"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "ferramenta, gravar chave de 200 caracteres + quebra (201 bytes, o limite)"; else falha "ferramenta, chave de 200 caracteres (código $r)"; estado_vol; cat "$FERR"; fi
+r="$(ferramenta apagar-anterior </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k200" 201)" ]; then ok "ferramenta, apagar-anterior: só a anterior sai"; else falha "ferramenta, apagar-anterior (código $r)"; estado_vol; cat "$FERR"; fi
+recusa_ferr "apagar-anterior sem anterior" "" apagar-anterior
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key"
+r="$(ferramenta desligar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ]; then ok "ferramenta, desligar: resend_api_key vira a anterior"; else falha "ferramenta, desligar (código $r)"; estado_vol; cat "$FERR"; fi
+essencial "jogo reiniciado e pronto com o e-mail desligado" reiniciar_app
+if [ "$(chave_no_processo)" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP"; then ok "ferramenta, desligar: o jogo sobe sem e-mail"; else falha "ferramenta, desligar: jogo com chave"; mostra "$LOG_APP"; fi
+recusa_ferr "desligar sem chave" "" desligar
+r="$(ferramenta voltar </dev/null)"
+if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "ferramenta, voltar depois de desligar"; else falha "ferramenta, voltar depois de desligar (código $r)"; estado_vol; cat "$FERR"; fi
+prepara_vol "mkdir /c/resend_api_key && printf x > /c/resend_api_key/dentro"
+recusa_ferr "pasta no lugar de resend_api_key (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "pasta no lugar de resend_api_key (desligar)" "" desligar
+if [ "$(estado_vol)" = "resend_api_key pasta 1" ]; then ok "ferramenta: a pasta e o que há dentro continuam lá (nada apagado sozinho)"; else falha "ferramenta: pasta alterada"; estado_vol; fi
+prepara_vol "printf '%s\n' '$k1' > /c/alvo && chown 1000:1000 /c/alvo && chmod 0400 /c/alvo && ln -s alvo /c/resend_api_key"
+recusa_ferr "link no lugar de resend_api_key (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "link no lugar de resend_api_key (desligar)" "" desligar
+if [ "$(estado_vol)" = "$(arq alvo "$k1" $((${#k1} + 1)))"$'\n'"resend_api_key link alvo" ]; then ok "ferramenta: o link e o alvo continuam iguais"; else falha "ferramenta: link alterado"; estado_vol; fi
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key && mkdir /c/resend_api_key.anterior"
+recusa_ferr "pasta no lugar da anterior (gravar)" "printf '%s\n' \"\$k3\"" gravar
+recusa_ferr "pasta no lugar da anterior (voltar)" "" voltar
+recusa_ferr "pasta no lugar da anterior (desligar)" "" desligar
+recusa_ferr "pasta no lugar da anterior (apagar-anterior)" "" apagar-anterior
+prepara_vol "printf '%s\n' '$k1' > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key && ln -s resend_api_key /c/resend_api_key.anterior"
+recusa_ferr "link no lugar da anterior (voltar)" "" voltar
+recusa_ferr "link no lugar da anterior (apagar-anterior)" "" apagar-anterior
+prepara_vol "printf 're_valida-0123456789\n' > /c/resend_api_key.anterior"
+recusa_ferr "voltar para anterior fora do formato" "" voltar
+prepara_vol 'true'
+for u in "" "xyz" "gravar extra"; do
+  # shellcheck disable=SC2086
+  r="$(ferramenta $u </dev/null)"
+  if [ "$r" = "2" ] && [ -z "$(estado_vol)" ]; then ok "ferramenta, uso inválido ('$u'): código 2, nada criado"; else falha "ferramenta, uso inválido ('$u', código $r)"; fi
+done
+r="$(docker run --rm --entrypoint /usr/local/bin/chave-resend.sh "$BKP" estado </dev/null 2>&1)"; c=$?
+if [ "$c" = "1" ] && grep -qF "o volume não está montado em /c" <<<"$r"; then ok "ferramenta sem o volume montado: recusada (código 1)"; else falha "ferramenta sem o volume (código $c)"; fi
+# A saída de todas as execuções acima nunca contém uma chave (controle: a mesma busca acha a chave quando ela está lá).
+sem_chave_na_saida() {
+  local k
+  for k in "$k1" "$k2" "$k3" "$k200"; do
+    [ "$(printf 'x%sy\n' "$k" | grep -cF -- "$k")" = "1" ] || return 3
+    [ -s "$FERR_TODA" ] && [ "$(grep -cF -- "$k" "$FERR_TODA")" = "0" ] || return 1
+  done
+}
+confere "ferramenta: nenhuma chave na saída de nenhuma execução" sem_chave_na_saida
+confere "volume de chaves limpo depois dos testes da ferramenta" prepara_vol 'true'
 essencial "jogo reiniciado e pronto sem a chave" reiniciar_app
 if [ "$(chave_no_processo)" = "0" ] && ! grep -q "^chaves:" "$LOG_APP"; then ok "sem o arquivo de novo: jogo sem RESEND_API_KEY e nada sobre chaves no log"; else falha "sem o arquivo de novo"; mostra "$LOG_APP"; fi
 confere "jogo roda como usuário 1000" test "$(dc exec -T app id -u | tr -d '\r')" = "1000"

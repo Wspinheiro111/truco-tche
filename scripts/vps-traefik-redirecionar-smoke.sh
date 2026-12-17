@@ -5,13 +5,16 @@
 # O serviço app sobe pelo próprio compose.yml (docker compose up --no-deps, projeto de nome único), com e sem
 # TRUCO_HOST_REDIRECIONAR, então os rótulos são os que o compose grava de verdade; um arquivo extra só troca a imagem e o
 # entrypoint por um jogo falso (node respondendo "jogo <host> <caminho>" em 127.0.0.1:38501, rede do host, como na VPS,
-# e anotando cada pedido no log).
+# devolvendo o método e o corpo recebidos nos cabeçalhos x-metodo e x-corpo, e anotando cada pedido no log).
 # O Traefik roda na rede do host, como na VPS, com websecure em 127.0.0.1:48443, a API em 127.0.0.1:48081 e o
 # resolvedor "letsencrypt" apontando para um endereço que não responde: o certificado é o padrão do Traefik (o pedido
 # ao Let's Encrypt não é testado aqui; na VPS, ver o README). Confere:
 #   sem TRUCO_HOST_REDIRECIONAR: o TRUCO_HOST responde o jogo (o roteador de prioridade 1 nunca é escolhido, sem laço);
 #   com TRUCO_HOST_REDIRECIONAR: esse endereço dá 301 para https://TRUCO_HOST com o mesmo caminho e a mesma consulta,
-#   o TRUCO_HOST responde o jogo, outro endereço dá 404, e os dois roteadores ficam habilitados, sem erro.
+#   o TRUCO_HOST responde o jogo, outro endereço dá 404, e os dois roteadores ficam habilitados, sem erro;
+#   produção como a Manus hoje (TRUCO_HOST sem www, www redirecionando): GET dá 301 e HEAD, POST e PUT dão 308 (o
+#   redirectregex permanente do Traefik v3: 301 só para GET, 308 para os outros métodos, que mantêm método e corpo), com
+#   o mesmo Location; nenhum desses pedidos chega ao jogo; seguindo o 308, o POST chega ao jogo como POST, com o corpo.
 # Não toca em nada além do que cria (containers com nome único desta execução) e recusa se as portas estiverem em uso.
 set -uo pipefail
 
@@ -33,7 +36,7 @@ cat >"$EXTRA" <<EOF
 services:
   app:
     image: $NODE_IMG
-    entrypoint: ["node", "-e", "require('http').createServer((q,r)=>{console.log('pedido '+q.headers.host+' '+q.url);r.end('jogo '+q.headers.host+' '+q.url)}).listen(38501,'127.0.0.1')"]
+    entrypoint: ["node", "-e", "require('http').createServer((q,r)=>{let b='';q.on('data',d=>b+=d);q.on('end',()=>{console.log('pedido '+q.headers.host+' '+q.url);console.log('metodo '+q.method+' '+q.headers.host+' '+q.url+' '+b);r.setHeader('x-metodo',q.method);r.setHeader('x-corpo',b);r.end('jogo '+q.headers.host+' '+q.url)})}).listen(38501,'127.0.0.1')"]
 EOF
 dct() { env -i PATH="$PATH" HOME="${HOME:-/root}" IMAGEM_TAG=teste "${VARS[@]}" docker compose -p "$PROJ_T" -f compose.yml -f "$EXTRA" "$@"; }
 VARS=(TRUCO_HOST=teste.exemplo.test)
@@ -96,6 +99,35 @@ c1="$(pedidos_no_jogo exemplo.test:48443)"; c2="$(pedidos_no_jogo www.exemplo.te
 if [ "$c1" = "0" ] && [ "$c2" -ge 1 ]; then ok "controle: os pedidos redirecionados não chegaram ao jogo (0) e os do TRUCO_HOST chegaram ($c2)"; else falha "controle dos pedidos no jogo: exemplo.test=$c1 www.exemplo.test=$c2"; fi
 r="$(curl -sk --noproxy "*" --max-time 5 -o /dev/null -w '%{http_code} %{url_effective}' -L --resolve exemplo.test:48443:127.0.0.1 --resolve www.exemplo.test:443:127.0.0.1 --connect-to www.exemplo.test:443:127.0.0.1:48443 https://exemplo.test:48443/jogo)"
 if [ "$r" = "200 https://www.exemplo.test/jogo" ]; then ok "seguindo o 301, chega ao jogo no TRUCO_HOST (sem laço)"; else falha "seguir o 301: $r"; fi
+
+
+# 3. Produção como a Manus hoje: o domínio sem www é o principal e o www redireciona (mesma origem do aparelho e do
+# aplicativo instalado). Métodos: o redirectregex permanente do Traefik v3 dá 301 para GET e 308 para os outros
+# (HEAD, POST, PUT), sempre com o mesmo Location; o 308 manda o navegador repetir o mesmo método com o mesmo corpo.
+pedir_metodo() {  # $1 = GET, HEAD, POST ou PUT; $2 = host; $3 = caminho; imprime "código|Location"
+  local extra=()
+  case "$1" in HEAD) extra=(-I) ;; POST) extra=(-d 'a=1&b=2') ;; PUT) extra=(-X PUT -d 'a=1&b=2') ;; esac
+  curl -sk --noproxy "*" --max-time 5 -o /dev/null -D "$SAIDA_CAB" "${extra[@]}" --resolve "$2:48443:127.0.0.1" "https://$2:48443$3" >/dev/null
+  printf '%s|%s' "$(awk 'NR==1{print $2}' "$SAIDA_CAB")" "$(tr -d '\r' < "$SAIDA_CAB" | sed -n 's/^[Ll]ocation: //p')"
+}
+linhas_no_jogo() { docker logs "$(dct ps -q app)" 2>&1 | grep -cxF "$1" || true; }
+if subir_jogo TRUCO_HOST=exemplo.test TRUCO_HOST_REDIRECIONAR=www.exemplo.test; then ok "jogo falso com TRUCO_HOST sem www e www redirecionando (produção)"; else falha "subir o jogo falso de produção"; fi
+r="$(pedir exemplo.test '/api/health/ready')"
+if [ "$r" = "200||jogo exemplo.test:48443 /api/health/ready" ]; then ok "produção: o domínio sem www responde o jogo (200)"; else falha "produção, domínio sem www: $r"; fi
+for m in GET HEAD POST PUT; do
+  case "$m" in GET) esperado=301 ;; *) esperado=308 ;; esac
+  r="$(pedir_metodo "$m" www.exemplo.test '/api/trpc/auth.login?batch=1')"
+  if [ "$r" = "$esperado|https://exemplo.test/api/trpc/auth.login?batch=1" ]; then ok "produção, $m no www: $esperado para https://exemplo.test com o mesmo caminho e consulta"; else falha "produção, $m no www: $r (esperado $esperado)"; fi
+done
+c1="$(pedidos_no_jogo www.exemplo.test:48443)"; c2="$(pedidos_no_jogo exemplo.test:48443)"
+if [ "$c1" = "0" ] && [ "$c2" -ge 1 ]; then ok "produção, controle: nenhum dos 4 pedidos ao www chegou ao jogo (0) e os do domínio sem www chegaram ($c2)"; else falha "produção, controle: www=$c1 sem www=$c2"; fi
+r="$(curl -sk --noproxy "*" --max-time 5 -o "$SAIDA_CORPO" -D "$SAIDA_CAB" -w '%{http_code} %{num_redirects} %{url_effective}' -L -d 'a=1&b=2' --resolve www.exemplo.test:48443:127.0.0.1 --resolve exemplo.test:443:127.0.0.1 --connect-to exemplo.test:443:127.0.0.1:48443 'https://www.exemplo.test:48443/api/trpc/auth.login?batch=1')"
+metodo="$(tr -d '\r' < "$SAIDA_CAB" | sed -n 's/^x-metodo: //p')"; corpo="$(tr -d '\r' < "$SAIDA_CAB" | sed -n 's/^x-corpo: //p')"
+if [ "$r" = "200 1 https://exemplo.test/api/trpc/auth.login?batch=1" ] && [ "$metodo" = "POST" ] && [ "$corpo" = "a=1&b=2" ] && [ "$(cat "$SAIDA_CORPO")" = "jogo exemplo.test /api/trpc/auth.login?batch=1" ]; then ok "produção: seguindo o 308, o POST chega ao jogo como POST, com o mesmo corpo"; else falha "produção, seguir o 308: $r método=$metodo corpo=$corpo"; fi
+c1="$(pedidos_no_jogo www.exemplo.test:48443)"; c3="$(linhas_no_jogo 'metodo POST exemplo.test /api/trpc/auth.login?batch=1 a=1&b=2')"
+if [ "$c1" = "0" ] && [ "$c3" = "1" ]; then ok "produção, controle: o jogo viu um POST só, no domínio sem www, e nenhum pedido ao www"; else falha "produção, controle depois de seguir: www=$c1 POST no sem www=$c3"; fi
+r="$(roteadores)"
+if [ "$r" = "truco-meu-galo-redirecionar@docker enabled 0;truco-meu-galo@docker enabled 0" ]; then ok "produção: dois roteadores habilitados, sem erro"; else falha "roteadores de produção: $r"; fi
 
 echo "$pontos ok, $falhas falha(s)"
 [ "$falhas" -eq 0 ] || { docker logs --tail 40 "$TRAEFIK" 2>&1 | grep -v '"level":"debug"' | tail -20; exit 1; }

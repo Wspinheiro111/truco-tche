@@ -140,8 +140,9 @@ services:
     # Lê a senha do truco_app e o segredo do login do volume segredos-app e só então inicia o jogo (o CMD da imagem).
     # Chave do Resend: só do arquivo resend_api_key do volume chaves-externas (nunca de variável do projeto). Opcional:
     # sem o arquivo, o jogo sobe sem e-mail, como antes. Arquivo recusado (link, não legível, fora de re_ + letras,
-    # números e _, de 10 a 200 caracteres, byte NUL ou quebra de linha no meio) = aviso no log e jogo sem e-mail; o
-    # valor nunca vai para o log, para as variáveis do container nem para os argumentos.
+    # números e _, de 10 a 200 caracteres, byte NUL, quebra de linha no meio ou mais de uma no fim) = aviso no log e jogo
+    # sem e-mail; o valor nunca vai para o log, para as variáveis do container nem para os argumentos. Gravar, trocar e
+    # voltar à chave anterior: chave-resend.sh da imagem do backup (deploy/vps/backup; README, "Chave do Resend").
     entrypoint:
       - sh
       - -c
@@ -156,7 +157,7 @@ services:
         k=/chaves/resend_api_key
         if [ -L "$$k" ] || [ -e "$$k" ]; then
           v=""
-          if [ ! -L "$$k" ] && [ -f "$$k" ] && [ -r "$$k" ] && [ "$$(wc -c < "$$k")" -le 201 ] && [ "$$(LC_ALL=C tr -d 'A-Za-z0-9_\n' < "$$k" | wc -c)" -eq 0 ]; then
+          if [ ! -L "$$k" ] && [ -f "$$k" ] && [ -r "$$k" ] && [ "$$(wc -c < "$$k")" -le 201 ] && [ "$$(LC_ALL=C tr -d 'A-Za-z0-9_\n' < "$$k" | wc -c)" -eq 0 ] && [ "$$(LC_ALL=C tr -cd '\n' < "$$k" | wc -c)" -le 1 ]; then
             v="$$(cat "$$k" 2>/dev/null)" || v=""
             case "$$v" in re_*) ;; *) v="" ;; esac
             if [ "$$(printf '%s' "$$v" | LC_ALL=C tr -d 'A-Za-z0-9_' | wc -c)" -ne 0 ] || [ "$${#v}" -lt 10 ] || [ "$${#v}" -gt 200 ]; then v=""; fi
@@ -166,7 +167,7 @@ services:
             export RESEND_API_KEY
             echo "chaves: chave do Resend lida de $$k"
           else
-            echo "chaves: AVISO: $$k RECUSADO (precisa ser arquivo comum legível com re_ seguido de letras, números e _, de 10 a 200 caracteres); o jogo sobe sem e-mail" >&2
+            echo "chaves: AVISO: $$k RECUSADO (precisa ser arquivo comum legível com re_ seguido de letras, números e _, de 10 a 200 caracteres, e no máximo uma quebra de linha, no fim); o jogo sobe sem e-mail" >&2
           fi
           unset v
         fi
@@ -205,9 +206,10 @@ services:
       - traefik.http.routers.truco-meu-galo.entrypoints=websecure
       - traefik.http.routers.truco-meu-galo.tls.certresolver=letsencrypt
       - traefik.http.services.truco-meu-galo.loadbalancer.server.port=38501
-      # Endereço que só redireciona (301, mesmo caminho) para https://TRUCO_HOST, com certificado próprio: se ele falhar
-      # (DNS ainda não propagado), o certificado do TRUCO_HOST não é afetado. Sem TRUCO_HOST_REDIRECIONAR, este roteador
-      # repete o TRUCO_HOST com prioridade 1 e nunca é escolhido (o principal tem prioridade maior), sem certificado novo.
+      # Endereço que só redireciona (301 no GET, 308 nos outros métodos; mesmo caminho) para https://TRUCO_HOST, com
+      # certificado próprio: se ele falhar (DNS ainda não propagado), o certificado do TRUCO_HOST não é afetado. Sem
+      # TRUCO_HOST_REDIRECIONAR, este roteador repete o TRUCO_HOST com prioridade 1 e nunca é escolhido (o principal tem
+      # prioridade maior), sem certificado novo.
       - traefik.http.routers.truco-meu-galo-redirecionar.rule=Host(`${TRUCO_HOST_REDIRECIONAR:-${TRUCO_HOST}}`)
       - traefik.http.routers.truco-meu-galo-redirecionar.priority=1
       - traefik.http.routers.truco-meu-galo-redirecionar.entrypoints=websecure

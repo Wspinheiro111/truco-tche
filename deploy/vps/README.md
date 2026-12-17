@@ -18,18 +18,43 @@ Não são variáveis. O serviço `segredos` do `compose.yml` roda na subida e sa
 
 ## Chave do Resend (volume `chaves-externas`)
 O e-mail (confirmação, boas-vindas, recuperação de senha e "primeira senha" de quem só entrava pelo Google) sai pelo Resend. A chave **não** é variável do projeto: o `compose.yml` não repassa mais `RESEND_API_KEY` ao jogo (uma variável com esse nome no projeto é ignorada). O jogo lê a chave só do arquivo `resend_api_key` do volume `truco-meu-galo_chaves-externas`, montado só para leitura em `/chaves` e só no serviço `app` (segredos, db, backup e os passos manuais do `criar-esquema.compose.yml` não montam). O remetente (`EMAIL_FROM`) não é segredo e segue como variável.
-- Formato: arquivo comum (não link), legível pelo usuário 1000, com `re_` seguido só de letras, números e `_`, de 10 a 200 caracteres; uma quebra de linha no fim é aceita. Recomendado: dono 1000, modo 0400.
+- Formato: arquivo comum (não link), legível pelo usuário 1000, com `re_` seguido só de letras, números e `_`, de 10 a 200 caracteres, e **no máximo uma** quebra de linha, no fim. O entrypoint conta as quebras de linha do arquivo antes de ler o valor, porque o `$(cat ...)` do shell tiraria todas as do fim e esconderia um arquivo com duas ou mais (P3-079-01). Recomendado: dono 1000, modo 0400 (a ferramenta abaixo grava assim).
 - Sem o arquivo: o jogo sobe sem e-mail (como antes) e o log mostra `[Email] AVISO: RESEND_API_KEY ausente`.
-- Arquivo recusado (link, pasta, não legível, sem `re_`, outro caractere, byte NUL, quebra de linha no meio, curto ou longo): o jogo **sobe assim mesmo, sem e-mail**, e o log mostra `chaves: AVISO: /chaves/resend_api_key RECUSADO`. Uma chave errada nunca derruba o jogo.
+- Arquivo recusado (link, pasta, não legível, sem `re_`, outro caractere, byte NUL, quebra de linha no meio, duas ou mais no fim, curto ou longo): o jogo **sobe assim mesmo, sem e-mail**, e o log mostra `chaves: AVISO: /chaves/resend_api_key RECUSADO`. Uma chave errada nunca derruba o jogo.
 - Aceito: o log mostra `chaves: chave do Resend lida de /chaves/resend_api_key` e `[Email] Resend configurado` (este só com `EMAIL_FROM` também preenchido). A chave vai só para o ambiente do processo do jogo; nunca para o log, as variáveis do container ou os argumentos (conferido pelo teste do compose).
 - O volume é criado pelo `docker compose up` do projeto. Não entra no backup diário: se a chave se perder, crie outra no Resend e grave de novo.
-- Gravar ou trocar, no terminal da VPS (a chave é digitada sem aparecer na tela; `printf` é interno do bash, então ela não aparece na lista de processos):
+- O jogo só lê o arquivo ao iniciar: depois de gravar, voltar ou desligar, reinicie o `app`.
+
+### Ferramenta `chave-resend.sh` (na imagem do backup)
+Gravar, trocar, voltar e desligar a chave é sempre pela ferramenta `chave-resend.sh` (código em `backup/chave-resend.sh`, instalada em `/usr/local/bin/` da imagem do backup, a mesma imagem testada pelo `scripts/vps-compose-smoke.sh` e publicada pelo CI). Ela roda como root num container descartável com o volume em `/c`, aplica **as mesmas regras do jogo** antes de publicar e nunca mostra a chave: só "válida" ou "INVÁLIDA" e os 16 primeiros caracteres do SHA-256.
+- `gravar` (a chave vem pela entrada padrão): grava num temporário exclusivo do próprio volume (`mktemp`), confere, põe dono 1000 e modo 0400 e publica com `mv -Tf` (renomeação atômica no mesmo volume; o `-T` nunca move "para dentro" de uma pasta). Se já havia chave, ela é **copiada** antes para `resend_api_key.anterior`: a `resend_api_key` nunca fica ausente no meio da troca.
+- `voltar`: a anterior volta a ser `resend_api_key` (a chave em uso é descartada).
+- `desligar`: `resend_api_key` vira `resend_api_key.anterior` (o jogo sobe sem e-mail; `voltar` religa).
+- `apagar-anterior`: apaga a anterior. Só depois do envio real conferido com a chave nova.
+- `estado`: o que há no volume (presença, válida ou não, SHA-256 abreviado, dono e modo).
+- **Nunca sobrescreve a anterior:** `gravar` e `desligar` recusam enquanto `resend_api_key.anterior` existir. Uma troca precisa terminar (`apagar-anterior` se a nova funcionou, `voltar` se falhou) antes da próxima; assim a chave que funcionava não se perde num segundo `gravar`.
+- **Destino que não é arquivo comum** (pasta, link ou outro tipo, na chave ou na anterior): **recusa sem mudar nada**. A ferramenta nunca apaga sozinha uma pasta ou um link: confira e remova à mão.
+- Entrada fora do formato (inclusive duas quebras de linha no fim, vazia ou com mais de 201 bytes): recusa, nada muda, o temporário é apagado.
+- Códigos: 0 feito; 1 recusado (nada mudou); 2 uso inválido.
+
+No terminal da VPS (a chave é digitada sem aparecer na tela; `printf` é interno do bash, então ela não aparece na lista de processos). `<tag>` é a `IMAGEM_TAG` do projeto; a função confere que o volume do projeto existe, para o `docker run` nunca criar um volume novo e vazio com esse nome:
 ```
-docker volume inspect truco-meu-galo_chaves-externas >/dev/null && read -rs CHAVE && printf '%s' "$CHAVE" | docker run --rm -i -v truco-meu-galo_chaves-externas:/c mysql:8.4 sh -c 'set -eu; umask 077; t="$(mktemp /c/.novo.XXXXXX)"; cat > "$t"; chown 1000:1000 "$t"; chmod 0400 "$t"; mv -f "$t" /c/resend_api_key'; unset CHAVE
+chave() { docker volume inspect truco-meu-galo_chaves-externas >/dev/null && docker run --rm -i -v truco-meu-galo_chaves-externas:/c --entrypoint /usr/local/bin/chave-resend.sh ghcr.io/wspinheiro111/truco-tche-backup:<tag> "$@"; }
+chave estado </dev/null
+read -rs CHAVE && printf '%s\n' "$CHAVE" | chave gravar; unset CHAVE
 docker restart truco-meu-galo-app-1
 docker logs --since 2m truco-meu-galo-app-1 2>&1 | grep -E '^chaves:|\[Email\]'
 ```
-- O jogo só lê o arquivo ao iniciar: depois de gravar, trocar ou apagar, reinicie o `app`. Para desligar o e-mail: `docker run --rm -v truco-meu-galo_chaves-externas:/c mysql:8.4 rm -f /c/resend_api_key` e reinicie o `app`. Na troca, apague a chave antiga no painel do Resend só depois que o log mostrar a nova lida.
+Pelo conector da Hostinger (sem terminal), o mesmo comando roda num projeto auxiliar com essa imagem e o volume `truco-meu-galo_chaves-externas` como externo; a chave chega cifrada, como o arquivo de dados.
+
+### Troca de chave sem ficar sem e-mail (P2-079-02)
+1. No painel do Resend, criar a chave nova (só envio, restrita ao domínio do `EMAIL_FROM`). A chave antiga **continua válida**: não revogar agora. Ela é o caminho de volta e é a que a Manus usa enquanto estiver no ar.
+2. `chave gravar` (a que estava em uso fica em `resend_api_key.anterior`), reiniciar o `app` e conferir no log `chaves: chave do Resend lida` e `[Email] Resend configurado`.
+3. **Envio real**: no jogo, "Esqueci minha senha" para uma conta cujo e-mail o operador lê. O e-mail precisa **chegar** à caixa de entrada, e o painel do Resend precisa mostrar esse envio como entregue (`delivered`) e a chave nova com uso recente. Log sem erro não basta. O CI nunca faz envio real: lá só há chave fictícia.
+4. Chegou: `chave apagar-anterior`. Revogar a chave antiga no painel do Resend só quando nada mais a usa; a da Manus, só depois que a Manus estiver fora do ar (ver "Virada para a produção").
+5. Não chegou: `chave voltar` e reiniciar o `app`. O jogo volta para a chave anterior, que segue válida no Resend (passo 1). Revogar a nova no painel e investigar.
+- Na **primeira** instalação não há chave anterior no volume. Se a nova falhar no envio real, `chave desligar` e reiniciar o `app`: o jogo segue sem e-mail, como hoje. A chave da Manus não é tocada, então a Manus continua mandando e-mail enquanto estiver no ar. Depois, `chave apagar-anterior` e uma chave nova.
+- Desligar de vez (ex.: chave vazada): com uma troca pendente, primeiro `voltar` ou `apagar-anterior`; depois `chave desligar`, reiniciar o `app` e revogar a chave no painel.
 
 ## Recuperar segredos
 Os segredos **não** entram no backup diário (o dump é só do banco `truco`, sem as senhas do MySQL, e o volume de backups nunca recebe os arquivos de segredo). Os comandos abaixo rodam no terminal da VPS (Hostinger, VPS, terminal do navegador), nunca pelo chat; nenhum deles mostra um segredo na tela. Nomes dos containers e volumes como na VPS (`truco-meu-galo-<serviço>-1`, `truco-meu-galo_<volume>`).
@@ -149,8 +174,8 @@ docker run --rm --network none -v truco-meu-galo_dadosdb:/var/lib/mysql -v truco
 | Variável | Valor |
 |---|---|
 | `IMAGEM_TAG` | `sha-<commit completo>` da main publicada |
-| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br`; na produção, `www.trucomeugalo.com.br` (o endereço dos links, cartões e QR) |
-| `TRUCO_HOST_REDIRECIONAR` | opcional: endereço que só redireciona (301, mesmo caminho e consulta) para `https://TRUCO_HOST`; na produção, `trucomeugalo.com.br`. Vazio no teste. Ver "Endereço que redireciona" |
+| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br`; na produção, `trucomeugalo.com.br` (sem `www`, como a Manus hoje; ver "Endereço que redireciona") |
+| `TRUCO_HOST_REDIRECIONAR` | opcional: endereço que só redireciona para `https://TRUCO_HOST`, com o mesmo caminho e consulta (301 para `GET`, 308 para os outros métodos); na produção, `www.trucomeugalo.com.br`. Vazio no teste. Ver "Endereço que redireciona" |
 | `INICIALIZAR_BANCO_VAZIO` | só `sim` no passo de criar o esquema; senão `nao` |
 | `EMAIL_FROM` | remetente do e-mail (domínio verificado no Resend). A chave do Resend **não** é variável: ver "Chave do Resend" |
 | `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL` | os mesmos da Manus |
@@ -158,10 +183,12 @@ docker run --rm --network none -v truco-meu-galo_dadosdb:/var/lib/mysql -v truco
 | `MERCADO_PAGO_ACCESS_TOKEN`, `MERCADO_PAGO_WEBHOOK_SECRET`, `MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS` | os mesmos da Manus. **Se ficarem vazios, o Pix não funciona** (limitação registrada: o Pix real segue desativado até a homologação). Ao ligar, cadastrar no Mercado Pago a URL do webhook do novo domínio |
 
 ## Endereço que redireciona (`TRUCO_HOST_REDIRECIONAR`)
-O jogo atende um endereço só (`TRUCO_HOST`): é dele o `PUBLIC_APP_URL` dos e-mails e as origens aceitas no login e no Socket.IO. O segundo endereço (na produção, o domínio sem `www`) passa por um roteador próprio do Traefik que responde **301** para `https://TRUCO_HOST` com o mesmo caminho e a mesma consulta, sem chegar ao jogo.
+O jogo atende um endereço só (`TRUCO_HOST`): é dele o `PUBLIC_APP_URL` dos e-mails e as origens aceitas no login e no Socket.IO. O segundo endereço (na produção, o `www`) passa por um roteador próprio do Traefik que redireciona para `https://TRUCO_HOST`, com o mesmo caminho e a mesma consulta, sem chegar ao jogo.
+- **Códigos (Traefik v3, `redirectregex` com `permanent=true`, P3-079-03):** **301** para `GET` e **308** para todos os outros métodos (`HEAD`, `POST`, `PUT`...), sempre com o mesmo `Location`. O 308 manda o cliente repetir o pedido com o mesmo método e o mesmo corpo (com 301 um navegador pode trocar `POST` por `GET`). É o que o código do Traefik faz (`pkg/middlewares/redirect/redirect.go`: permanente = 301 só para `GET`, 308 para o resto) e o que o teste mede num Traefik v3 de verdade.
+- **Por que o principal é o domínio sem `www`:** é o endereço que a Manus usa hoje. Conferido pela VPS em 17/12: `https://www.trucomeugalo.com.br/...` dá 301 para `https://trucomeugalo.com.br/...` com o mesmo caminho, e o domínio sem `www` responde o jogo. O que o jogo guarda no aparelho (`localStorage`) e o aplicativo instalado (manifesto com `start_url` `/`) pertencem à origem `https://trucomeugalo.com.br`: mantendo a mesma origem, continuam valendo depois da virada. Links, cartões e QR com `www` seguem funcionando pelo redirecionamento. Quem instalou pelo endereço da própria Manus (`novotrucotche.manus.space`, outra origem) precisa abrir `trucomeugalo.com.br` e instalar de novo; nenhum DNS resolve isso.
 - Certificado próprio: se o do segundo endereço falhar (por exemplo, DNS ainda não propagado), o do `TRUCO_HOST` não é afetado.
 - Sem a variável (ambiente de teste), o roteador repete o `TRUCO_HOST` com prioridade 1 e nunca é escolhido: nada muda e nenhum certificado novo é pedido.
-- Teste: `scripts/vps-traefik-redirecionar-smoke.sh` sobe o serviço `app` pelo próprio `compose.yml` (jogo falso) atrás de um Traefik v3 de verdade, com e sem a variável, e confere o 301, o caminho, o 404 de outro endereço, os roteadores sem erro e que o pedido redirecionado não chega ao jogo. O pedido ao Let's Encrypt não entra no teste: na virada, conferir o certificado dos dois endereços.
+- Teste: `scripts/vps-traefik-redirecionar-smoke.sh` sobe o serviço `app` pelo próprio `compose.yml` (jogo falso) atrás de um Traefik v3 de verdade, sem a variável, com `www` principal e na forma da produção (domínio sem `www` principal, `www` redirecionando). Confere o 301 de `GET` e o 308 de `HEAD`, `POST` e `PUT` com o mesmo `Location`, o 404 de outro endereço, os roteadores sem erro, que nenhum pedido ao endereço que redireciona chega ao jogo, e que um `POST` que segue o 308 chega ao jogo como `POST`, com o mesmo corpo. O pedido ao Let's Encrypt não entra no teste: na virada, conferir o certificado dos dois endereços.
 
 ## O que muda só na VPS
 - `BIND_HOST=127.0.0.1` e `STRICT_PORT=1` (já no compose): o jogo escuta só em 127.0.0.1 e, se a porta 38501 estiver ocupada, **sai com erro** em vez de pular para outra porta.
@@ -176,7 +203,7 @@ O jogo atende um endereço só (`TRUCO_HOST`): é dele o `PUBLIC_APP_URL` dos e-
 3. Subir o jogo e o backup (`compose.yml`).
 4. Arquivos já guardados na Manus: ver abaixo.
 5. Conferir `https://<domínio>/api/health` (200) e `/api/health/ready`; testar cadastro, login, partida 1x1 com dois aparelhos (WebSocket pelo Traefik; confirmar se `SOCKET_TRUST_FORWARDED_HEADERS=1` é mesmo necessário) e certificado.
-6. DNS (HostGator) só depois de tudo isso, com janela combinada.
+6. DNS (HostGator) só depois de tudo isso, pela "Virada para a produção" (abaixo), com janela combinada.
 
 ## Dados da Manus (arquivo de dados)
 A Manus não dá acesso direto ao banco dela. Ela entrega um **arquivo só de dados**, gerado com `mysqldump --no-create-info --skip-lock-tables --complete-insert --hex-blob`, e o serviço `importar-dados` (`scripts/importar-dados-manus.ts`, lógica em `server/importarDadosCli.ts`) leva esse arquivo para o MySQL da VPS. Não há conexão com a Manus.
@@ -239,4 +266,43 @@ Pelo compose (P3-075-02): `docker compose -p truco-meu-galo-banco -f criar-esque
 
 O CI roda os dois testes do compose a cada PR (primeiro as recusas), e antes deles confere `docker compose config` nos dois arquivos.
 
-Rollback: voltar o DNS para a Manus (ela continua intacta até o Will desligar).
+## Virada para a produção (Manus → VPS) (P2-079-01)
+Hoje a produção é a Manus: `trucomeugalo.com.br` (o `www` redireciona para ele) e `novotrucotche.manus.space`. A VPS (projeto `truco-meu-galo`, ainda em `teste.trucomeugalo.com.br`) tem os dados do arquivo da Manus de 16/12, 19:45 (Brasília); o que entrou na Manus depois disso **não** está na VPS. Cada passo só com o OK do Will; o que mexe na Manus é um texto que o Will cola nela. Sem importador novo: a carga final usa o mesmo `importar-dados` (ver "Dados da Manus").
+
+**Regras**
+- **Um lado grava por vez.** A VPS só atende o domínio principal depois que a Manus parou de gravar em todos os endereços dela. A Manus só volta a gravar se a VPS não gravou nada depois da linha de base (rollback A).
+- **A VPS começa com o último estado da Manus, conferido** (caminho A: carga final com a Manus já parada e as linhas por tabela iguais às que a Manus informar). A outra saída é o Will aceitar por escrito, antes da janela, perder o que entrou na Manus depois do arquivo de 16/12 (caminho B).
+- **Backup restaurável** tirado com o jogo parado, logo antes de abrir, e restaurado num MySQL descartável.
+- **Ponto sem volta medido, não suposto:** é a primeira escrita no banco da VPS depois da linha de base (passo 9), vista pelo `CHECKSUM TABLE` de cada tabela. Qualquer diferença conta, de jogador ou de tarefa automática do próprio jogo (torneios, lembretes).
+
+**Antes do dia (sem janela)**
+1. PR #79 mesclado e o compose novo no projeto, ainda com o `TRUCO_HOST` de teste. Chave do Resend gravada e envio real conferido ("Troca de chave sem ficar sem e-mail"); a chave da Manus continua válida.
+2. Anotar os registros atuais da HostGator, que são o caminho de volta (em 17/12: apex A `104.18.26.246` e `104.18.27.246`, TTL 14400 s; `www` CNAME `cname.manus.space`, TTL 3600 s). Baixar os dois TTL para 300 s e esperar o TTL antigo (4 h) antes da janela: a troca e uma eventual volta passam a propagar em minutos.
+3. Ensaio: restaurar o conjunto de backup mais recente num MySQL descartável (`restaurar-teste.sh`, ver "Backup").
+4. O Will escolhe o caminho dos dados (A ou B, passo 6) e combina a janela e o aviso aos jogadores.
+
+**Na janela** (o jogo fica fora do ar do passo 5 ao 10)
+5. **Congelar a Manus:** manutenção, ou despublicar, em **todos** os endereços dela (`trucomeugalo.com.br`, `www.trucomeugalo.com.br` e `novotrucotche.manus.space`), sem apagar nada. Conferir pela VPS que o `/api/health` da Manus não responde mais o jogo em nenhum deles. Daqui em diante ninguém grava na Manus.
+6. **Dados**, pelo caminho escolhido:
+   - **A, carga final (recomendado):** com a Manus já parada, ela gera um arquivo só de dados com o mesmo comando do primeiro e informa o tamanho, o SHA-256 e as linhas por tabela contadas no banco dela depois de parar. O arquivo chega cifrado à VPS, como o primeiro. O `conferir` precisa mostrar as mesmas linhas por tabela que a Manus informou: é isso que prova que o arquivo é o último estado dela. Com o jogo parado (`docker compose -p truco-meu-galo stop app`), `importar --substituir --apagar-linhas <N>` até sair `IMPORTADO E CONFERIDO` (código 0; o importador lê tudo de volta, valor por valor, antes do `COMMIT`). O que se fez no ambiente de teste é substituído. Depois, apagar o arquivo da VPS.
+   - **B, perda aceita:** sem arquivo novo, e só com o Will aceitando por escrito que se perde tudo o que entrou na Manus depois de 16/12, 19:45 (contas novas, partidas, moedas, compras, senhas e perfis alterados). A VPS fica com os dados de 16/12 mais o que se fez no ambiente de teste. O passo 5 continua obrigatório.
+7. **Arquivos:** no arquivo de 16/12 não havia certificado de campeão nem patrocinador. Se o arquivo final tiver, rodar o `migrar-arquivos` ("Arquivos que estão na armazenagem da Manus") até o código 0 antes de abrir.
+8. **Conferência funcional, ainda no endereço de teste:** `docker compose -p truco-meu-galo start app`. O Will entra com a conta dele, joga 1x1 com dois aparelhos (Socket.IO pelo Traefik), confere ranking e moedas e pede "Esqueci minha senha" (o e-mail precisa chegar). Essas escritas são só dele, numa base que ninguém mais usa. Se algo falhar aqui: parar o jogo da VPS e descongelar a Manus; nada se perde, porque a Manus não mudou.
+9. **Backup e linha de base, com o jogo parado** (`docker compose -p truco-meu-galo stop app`):
+   - `docker restart truco-meu-galo-backup-1` (o backup roda ao iniciar); anotar no log o `conjunto-...` publicado e restaurá-lo num MySQL descartável com `restaurar-teste.sh` (código 0). É o ponto de restauração da virada.
+   - Linha de base: o `CHECKSUM TABLE` de cada tabela do banco `truco`. Sai só nome de tabela e número, nenhum dado de jogador. Guardar uma cópia fora da VPS.
+```
+linha() { docker exec truco-meu-galo-db-1 sh -c 'export MYSQL_PWD="$(cat /segredos-root/mysql_root)"; m() { mysql -h127.0.0.1 -P38502 -uroot -N -D truco -e "$1"; }; for t in $(m "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() ORDER BY TABLE_NAME"); do m "CHECKSUM TABLE \`$t\`"; done'; }
+linha > /root/linha-de-base.txt && wc -l /root/linha-de-base.txt
+```
+   Uma linha por tabela: o total tem de ser o número de tabelas do banco.
+10. **Abrir:** o Will troca na HostGator o apex para um A só, `179.197.67.44` (sai os dois da Manus), e o `www` para CNAME `trucomeugalo.com.br` (ou A `179.197.67.44`). Conferir pela VPS (no autoritativo `ns00164.hostgator.com.br`, em `8.8.8.8` e em `1.1.1.1`) que os dois apontam para a VPS. Só então trocar no projeto `TRUCO_HOST=trucomeugalo.com.br` e `TRUCO_HOST_REDIRECIONAR=www.trucomeugalo.com.br` e subir: o desafio TLS do Let's Encrypt só passa com o DNS já na VPS. Conferências que não gravam nada: certificado válido nos dois endereços; `https://trucomeugalo.com.br/api/health/ready` 200; `www` com 301 no `GET` e 308 no `POST` para o domínio sem `www`; o Socket.IO responde pelo Traefik (`curl -H 'Origin: https://trucomeugalo.com.br' 'https://trucomeugalo.com.br/api/socketio/?EIO=4&transport=polling'`: 200). Então anunciar a volta.
+11. **Depois:** a Manus fica congelada, não desligada, até o Will autorizar desligar. A chave do Resend que a Manus usa só é revogada depois disso.
+
+**Rollback**
+Primeiro parar o jogo da VPS (`docker compose -p truco-meu-galo stop app`): a partir daí ninguém mais grava nela. Depois comparar com a linha de base: `linha > /root/linha-agora.txt && diff /root/linha-de-base.txt /root/linha-agora.txt`.
+- **A, antes da primeira escrita na VPS** (o `diff` não mostra nada): voltar é seguro. O Will volta os registros anotados no passo 2 na HostGator e descongela a Manus. Nada de jogador se perde: a Manus está como estava ao congelar e a VPS não gravou nada depois da linha de base. Só os testes do Will do passo 8 ficam para trás, na VPS.
+- **B, depois da primeira escrita** (o `diff` mostra tabelas diferentes): **é proibido voltar só o DNS.** A Manus não tem essas escritas (contas, partidas, moedas); voltar para ela as apagaria sem aviso e deixaria saldos divergentes. Saídas, sempre com decisão do Will:
+  - **Corrigir na VPS** (o normal): o DNS fica onde está e o problema é resolvido nela.
+  - **Restaurar na VPS o conjunto do passo 9:** perde o que entrou depois dele; só com o Will sabendo o que se perde.
+  - **Voltar para a Manus só com os dados reconciliados:** as escritas da VPS (o `diff` diz em quais tabelas) precisam ser levadas para a Manus e conferidas antes de descongelá-la. A Manus hoje não importa dados, então este caminho só existe se ela passar a importar. Exceção: se o `diff` mostrar só tabelas que o próprio jogo grava sozinho (sem ação de jogador), o Will pode decidir voltar sabendo que essas linhas somem.
