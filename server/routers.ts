@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getSessionCookieOptions } from "./_core/cookies";
 import type { TrpcContext } from "./_core/context";
 import { sdk } from "./_core/sdk";
+import { ENV } from "./_core/env";
 import { GOOGLE_LINK_COOKIE, GOOGLE_LINK_TTL_MS, signGoogleLinkIntent } from "./_core/googleLink";
 import { encodeOAuthState, isTrustedOAuthOrigin, newOAuthNonce, OAUTH_CALLBACK_PATH, OAUTH_STATE_COOKIE, OAUTH_STATE_TTL_MS, signOAuthStateCookie } from "./_core/oauthState";
 import { systemRouter } from "./_core/systemRouter";
@@ -28,6 +29,14 @@ import { getOnlineMatchHistory, getTournamentBracket, unlinkGoogleAccount } from
  * deste navegador (veja oauthState.ts). A origem de retorno precisa ser uma das
  * configuradas no servidor; a que o navegador informa só é usada se estiver na lista.
  */
+/**
+ * O "Entrar com Google" de hoje passa pelo login da Manus: precisa de OAUTH_SERVER_URL e
+ * VITE_APP_ID. Fora da Manus (VPS) os dois faltam, e o botão só levaria a um erro.
+ */
+export function isGoogleLoginConfigured(env: Pick<typeof ENV, "oAuthServerUrl" | "appId"> = ENV): boolean {
+  return env.oAuthServerUrl.trim() !== "" && env.appId.trim() !== "";
+}
+
 async function startOAuthLogin(ctx: TrpcContext, origin: string): Promise<{ url: string; nonce: string }> {
   if (!isTrustedOAuthOrigin(origin)) {
     throw new TRPCError({ code: 'BAD_REQUEST', message: 'Endereço de retorno não permitido para o login.' });
@@ -101,6 +110,9 @@ export const appRouter = router({
      * the "Entrar com Google" and "Entrar com Manus" social login buttons.
      * The client passes its own origin so the redirect URI is always correct.
      */
+    /** Se o "Entrar com Google" funciona neste servidor (o cliente troca o botão por um aviso se não). */
+    googleLoginEnabled: publicProcedure.query(() => ({ enabled: isGoogleLoginConfigured() })),
+
     loginUrl: publicProcedure
       .input(z.object({ origin: z.string().url() }))
       .query(async ({ ctx, input }) => ({
