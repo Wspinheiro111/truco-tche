@@ -138,6 +138,10 @@ services:
       db:
         condition: service_healthy
     # Lê a senha do truco_app e o segredo do login do volume segredos-app e só então inicia o jogo (o CMD da imagem).
+    # Chave do Resend: só do arquivo resend_api_key do volume chaves-externas (nunca de variável do projeto). Opcional:
+    # sem o arquivo, o jogo sobe sem e-mail, como antes. Arquivo recusado (link, não legível, fora de re_ + letras,
+    # números e _, de 10 a 200 caracteres, byte NUL ou quebra de linha no meio) = aviso no log e jogo sem e-mail; o
+    # valor nunca vai para o log, para as variáveis do container nem para os argumentos.
     entrypoint:
       - sh
       - -c
@@ -148,6 +152,24 @@ services:
         [ -n "$$JWT_SECRET" ] && [ -n "$$senha_app" ] || { echo "segredos vazios em /segredos" >&2; exit 1; }
         DATABASE_URL="mysql://truco_app:$$senha_app@127.0.0.1:38502/truco"
         export JWT_SECRET DATABASE_URL
+        unset RESEND_API_KEY
+        k=/chaves/resend_api_key
+        if [ -L "$$k" ] || [ -e "$$k" ]; then
+          v=""
+          if [ ! -L "$$k" ] && [ -f "$$k" ] && [ -r "$$k" ] && [ "$$(wc -c < "$$k")" -le 201 ] && [ "$$(LC_ALL=C tr -d 'A-Za-z0-9_\n' < "$$k" | wc -c)" -eq 0 ]; then
+            v="$$(cat "$$k" 2>/dev/null)" || v=""
+            case "$$v" in re_*) ;; *) v="" ;; esac
+            if [ "$$(printf '%s' "$$v" | LC_ALL=C tr -d 'A-Za-z0-9_' | wc -c)" -ne 0 ] || [ "$${#v}" -lt 10 ] || [ "$${#v}" -gt 200 ]; then v=""; fi
+          fi
+          if [ -n "$$v" ]; then
+            RESEND_API_KEY="$$v"
+            export RESEND_API_KEY
+            echo "chaves: chave do Resend lida de $$k"
+          else
+            echo "chaves: AVISO: $$k RECUSADO (precisa ser arquivo comum legível com re_ seguido de letras, números e _, de 10 a 200 caracteres); o jogo sobe sem e-mail" >&2
+          fi
+          unset v
+        fi
         exec node dist/index.js
     environment:
       NODE_ENV: production
@@ -162,7 +184,6 @@ services:
       TRUSTED_PROXY_HOPS: "1"
       # O Traefik reescreve X-Forwarded-Host/Proto com o endereço que ele atendeu (conferir no teste, ver README).
       SOCKET_TRUST_FORWARDED_HEADERS: "1"
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
       EMAIL_FROM: ${EMAIL_FROM:-}
       LEGAL_CONTROLLER_NAME: ${LEGAL_CONTROLLER_NAME:-}
       LEGAL_CONTACT_EMAIL: ${LEGAL_CONTACT_EMAIL:-}
@@ -176,6 +197,7 @@ services:
     volumes:
       - arquivos:/dados/arquivos
       - segredos-app:/segredos:ro
+      - chaves-externas:/chaves:ro
     mem_limit: 1g
     labels:
       - traefik.enable=true
@@ -183,6 +205,18 @@ services:
       - traefik.http.routers.truco-meu-galo.entrypoints=websecure
       - traefik.http.routers.truco-meu-galo.tls.certresolver=letsencrypt
       - traefik.http.services.truco-meu-galo.loadbalancer.server.port=38501
+      # Endereço que só redireciona (301, mesmo caminho) para https://TRUCO_HOST, com certificado próprio: se ele falhar
+      # (DNS ainda não propagado), o certificado do TRUCO_HOST não é afetado. Sem TRUCO_HOST_REDIRECIONAR, este roteador
+      # repete o TRUCO_HOST com prioridade 1 e nunca é escolhido (o principal tem prioridade maior), sem certificado novo.
+      - traefik.http.routers.truco-meu-galo-redirecionar.rule=Host(`${TRUCO_HOST_REDIRECIONAR:-${TRUCO_HOST}}`)
+      - traefik.http.routers.truco-meu-galo-redirecionar.priority=1
+      - traefik.http.routers.truco-meu-galo-redirecionar.entrypoints=websecure
+      - traefik.http.routers.truco-meu-galo-redirecionar.tls.certresolver=letsencrypt
+      - traefik.http.routers.truco-meu-galo-redirecionar.service=truco-meu-galo
+      - traefik.http.routers.truco-meu-galo-redirecionar.middlewares=truco-meu-galo-redirecionar
+      - traefik.http.middlewares.truco-meu-galo-redirecionar.redirectregex.regex=^https?://[^/]+(.*)$$
+      - traefik.http.middlewares.truco-meu-galo-redirecionar.redirectregex.replacement=https://${TRUCO_HOST}$${1}
+      - traefik.http.middlewares.truco-meu-galo-redirecionar.redirectregex.permanent=true
   backup:
     image: ghcr.io/wspinheiro111/truco-tche-backup:${IMAGEM_TAG}
     network_mode: host
@@ -216,3 +250,5 @@ volumes:
   backups:
   segredos-root:
   segredos-app:
+  # Chaves de serviços de fora (hoje só resend_api_key), gravadas pelo operador; só o jogo monta, só leitura.
+  chaves-externas:

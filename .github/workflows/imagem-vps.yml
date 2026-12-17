@@ -59,6 +59,8 @@ jobs:
         env:
           VPS_COMPOSE_SMOKE_DESCARTAVEL: sim
         run: bash scripts/vps-compose-smoke.sh truco-vps-test truco-bkp-test
+      - name: Rótulos do Traefik do compose (endereço que redireciona), com um Traefik v3 de verdade
+        run: bash scripts/vps-traefik-redirecionar-smoke.sh truco-vps-test mirror.gcr.io/library/traefik:v3
 
   publicar:
     # Só a main publica; depende do teste acima.

@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# Teste dos rótulos do Traefik do serviço app (deploy/vps/compose.yml), com um Traefik v3 de verdade e um jogo falso.
+# Uso: scripts/vps-traefik-redirecionar-smoke.sh <imagem-com-node> [<imagem-traefik>]
+#
+# O serviço app sobe pelo próprio compose.yml (docker compose up --no-deps, projeto de nome único), com e sem
+# TRUCO_HOST_REDIRECIONAR, então os rótulos são os que o compose grava de verdade; um arquivo extra só troca a imagem e o
+# entrypoint por um jogo falso (node respondendo "jogo <host> <caminho>" em 127.0.0.1:38501, rede do host, como na VPS,
+# e anotando cada pedido no log).
+# O Traefik roda na rede do host, como na VPS, com websecure em 127.0.0.1:48443, a API em 127.0.0.1:48081 e o
+# resolvedor "letsencrypt" apontando para um endereço que não responde: o certificado é o padrão do Traefik (o pedido
+# ao Let's Encrypt não é testado aqui; na VPS, ver o README). Confere:
+#   sem TRUCO_HOST_REDIRECIONAR: o TRUCO_HOST responde o jogo (o roteador de prioridade 1 nunca é escolhido, sem laço);
+#   com TRUCO_HOST_REDIRECIONAR: esse endereço dá 301 para https://TRUCO_HOST com o mesmo caminho e a mesma consulta,
+#   o TRUCO_HOST responde o jogo, outro endereço dá 404, e os dois roteadores ficam habilitados, sem erro.
+# Não toca em nada além do que cria (containers com nome único desta execução) e recusa se as portas estiverem em uso.
+set -uo pipefail
+
+recusa() { echo "vps-traefik-redirecionar-smoke: RECUSADO: $*" >&2; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] || recusa "uso: $0 <imagem-com-node> [<imagem-traefik>]"
+NODE_IMG="$1"; TRAEFIK_IMG="${2:-mirror.gcr.io/library/traefik:v3}"
+for cmd in docker jq curl ss; do command -v "$cmd" >/dev/null 2>&1 || recusa "falta o comando $cmd"; done
+cd "$(dirname "$0")/../deploy/vps" || recusa "não achou deploy/vps"
+porta_ocupada() { local s; s="$(ss -Hltn "sport = :$1")" || return 0; [ -n "$s" ]; }
+for p in 38501 48443 48081; do porta_ocupada "$p" && recusa "a porta $p já está em uso nesta máquina"; done
+docker image inspect "$NODE_IMG" >/dev/null 2>&1 || recusa "imagem $NODE_IMG ausente"
+docker image inspect "$TRAEFIK_IMG" >/dev/null 2>&1 || docker pull -q "$TRAEFIK_IMG" >/dev/null || recusa "não obteve $TRAEFIK_IMG"
+
+SUFIXO="$(date +%s)-$$-$RANDOM"
+TRAEFIK="truco-traefik-teste-$SUFIXO"
+PROJ_T="truco-traefik-teste-$SUFIXO"
+EXTRA="$(mktemp)"; SAIDA_CORPO="$(mktemp)"; SAIDA_CAB="$(mktemp)"
+cat >"$EXTRA" <<EOF
+services:
+  app:
+    image: $NODE_IMG
+    entrypoint: ["node", "-e", "require('http').createServer((q,r)=>{console.log('pedido '+q.headers.host+' '+q.url);r.end('jogo '+q.headers.host+' '+q.url)}).listen(38501,'127.0.0.1')"]
+EOF
+dct() { env -i PATH="$PATH" HOME="${HOME:-/root}" IMAGEM_TAG=teste "${VARS[@]}" docker compose -p "$PROJ_T" -f compose.yml -f "$EXTRA" "$@"; }
+VARS=(TRUCO_HOST=teste.exemplo.test)
+limpar() { dct down -v --remove-orphans >/dev/null 2>&1; docker rm -f "$TRAEFIK" >/dev/null 2>&1; rm -f "$EXTRA" "$SAIDA_CORPO" "$SAIDA_CAB"; }
+trap limpar EXIT
+
+pontos=0; falhas=0
+ok() { pontos=$((pontos + 1)); echo "ok $pontos - $1"; }
+falha() { falhas=$((falhas + 1)); echo "FALHOU - $1"; }
+
+docker run -d --name "$TRAEFIK" --network host -v /var/run/docker.sock:/var/run/docker.sock:ro "$TRAEFIK_IMG" \
+  --providers.docker=true --providers.docker.exposedbydefault=false \
+  --entrypoints.websecure.address=127.0.0.1:48443 \
+  --api.insecure=true --entrypoints.traefik.address=127.0.0.1:48081 \
+  --certificatesresolvers.letsencrypt.acme.email=teste@exemplo.invalid \
+  --certificatesresolvers.letsencrypt.acme.storage=/tmp/acme.json \
+  --certificatesresolvers.letsencrypt.acme.caserver=https://127.0.0.1:9/directory \
+  --certificatesresolvers.letsencrypt.acme.tlschallenge=true >/dev/null || recusa "Traefik não subiu"
+for _ in $(seq 1 30); do [ "$(curl -s --noproxy '*' -o /dev/null -w '%{http_code}' http://127.0.0.1:48081/api/rawdata)" = "200" ] && break; sleep 1; done
+
+# Sobe o app do compose.yml (jogo falso) com as variáveis dadas (ex.: TRUCO_HOST=...); recria se já existir.
+subir_jogo() {
+  dct down -v --remove-orphans >/dev/null 2>&1
+  VARS=("$@")
+  dct up -d --no-deps app >/dev/null 2>&1 || return 1
+  for _ in $(seq 1 30); do [ "$(curl -s --noproxy '*' http://127.0.0.1:38501/x)" = "jogo 127.0.0.1:38501 /x" ] && break; sleep 0.5; done
+  sleep 3  # o Traefik lê os rótulos pelo socket do Docker
+}
+pedidos_no_jogo() { docker logs "$(dct ps -q app)" 2>&1 | grep -c "^pedido $1 " || true; }
+pedir() {  # $1 = host, $2 = caminho; imprime "código|Location|corpo"
+  curl -sk --noproxy "*" --max-time 5 -o "$SAIDA_CORPO" -D "$SAIDA_CAB" --resolve "$1:48443:127.0.0.1" "https://$1:48443$2" >/dev/null
+  printf '%s|%s|%s' "$(awk 'NR==1{print $2}' "$SAIDA_CAB")" "$(tr -d '\r' < "$SAIDA_CAB" | sed -n 's/^[Ll]ocation: //p')" "$(cat "$SAIDA_CORPO")"
+}
+roteadores() { curl -s --noproxy '*' http://127.0.0.1:48081/api/http/routers | jq -r '[.[] | select(.name | startswith("truco-meu-galo")) | "\(.name) \(.status) \(.error // [] | length)"] | sort | join(";")'; }
+
+# 1. Sem TRUCO_HOST_REDIRECIONAR (o ambiente de teste da VPS): só o jogo, sem redirecionar nem laço.
+if subir_jogo TRUCO_HOST=teste.exemplo.test; then ok "jogo falso com os rótulos do compose (sem TRUCO_HOST_REDIRECIONAR)"; else falha "subir o jogo falso"; fi
+r="$(pedir teste.exemplo.test '/api/health?x=1')"
+if [ "$r" = "200||jogo teste.exemplo.test:48443 /api/health?x=1" ]; then ok "sem TRUCO_HOST_REDIRECIONAR: TRUCO_HOST responde o jogo (200, sem 301)"; else falha "sem TRUCO_HOST_REDIRECIONAR: $r"; fi
+r="$(roteadores)"
+if [ "$r" = "truco-meu-galo-redirecionar@docker enabled 0;truco-meu-galo@docker enabled 0" ]; then ok "sem TRUCO_HOST_REDIRECIONAR: dois roteadores habilitados, sem erro"; else falha "roteadores sem TRUCO_HOST_REDIRECIONAR: $r"; fi
+r="$(pedir outro.exemplo.test /)"
+if [ "${r%%|*}" = "404" ]; then ok "sem TRUCO_HOST_REDIRECIONAR: outro endereço dá 404"; else falha "outro endereço: $r"; fi
+
+# 2. Produção: www como principal e o domínio sem www redirecionando.
+if subir_jogo TRUCO_HOST=www.exemplo.test TRUCO_HOST_REDIRECIONAR=exemplo.test; then ok "jogo falso com os rótulos do compose (com TRUCO_HOST_REDIRECIONAR)"; else falha "subir o jogo falso com TRUCO_HOST_REDIRECIONAR"; fi
+r="$(pedir exemplo.test '/jogo/sala?c=AB12&d=2')"
+if [ "${r%|*}" = "301|https://www.exemplo.test/jogo/sala?c=AB12&d=2" ]; then ok "TRUCO_HOST_REDIRECIONAR dá 301 para https://TRUCO_HOST com o mesmo caminho e consulta"; else falha "redirecionar: $r"; fi
+r="$(pedir exemplo.test /)"
+if [ "${r%|*}" = "301|https://www.exemplo.test/" ]; then ok "TRUCO_HOST_REDIRECIONAR na raiz dá 301 para https://TRUCO_HOST/"; else falha "redirecionar a raiz: $r"; fi
+r="$(pedir www.exemplo.test '/api/health/ready')"
+if [ "$r" = "200||jogo www.exemplo.test:48443 /api/health/ready" ]; then ok "com TRUCO_HOST_REDIRECIONAR: TRUCO_HOST responde o jogo (200)"; else falha "TRUCO_HOST com TRUCO_HOST_REDIRECIONAR: $r"; fi
+r="$(pedir outro.exemplo.test /)"
+if [ "${r%%|*}" = "404" ]; then ok "com TRUCO_HOST_REDIRECIONAR: outro endereço dá 404"; else falha "outro endereço com TRUCO_HOST_REDIRECIONAR: $r"; fi
+r="$(roteadores)"
+if [ "$r" = "truco-meu-galo-redirecionar@docker enabled 0;truco-meu-galo@docker enabled 0" ]; then ok "com TRUCO_HOST_REDIRECIONAR: dois roteadores habilitados, sem erro"; else falha "roteadores com TRUCO_HOST_REDIRECIONAR: $r"; fi
+# Controle: o 301 vem do Traefik (middleware do compose), não do jogo: nenhum pedido para exemplo.test chegou ao jogo,
+# e os pedidos para www.exemplo.test chegaram (a contagem enxerga pedidos de verdade).
+c1="$(pedidos_no_jogo exemplo.test:48443)"; c2="$(pedidos_no_jogo www.exemplo.test:48443)"
+if [ "$c1" = "0" ] && [ "$c2" -ge 1 ]; then ok "controle: os pedidos redirecionados não chegaram ao jogo (0) e os do TRUCO_HOST chegaram ($c2)"; else falha "controle dos pedidos no jogo: exemplo.test=$c1 www.exemplo.test=$c2"; fi
+r="$(curl -sk --noproxy "*" --max-time 5 -o /dev/null -w '%{http_code} %{url_effective}' -L --resolve exemplo.test:48443:127.0.0.1 --resolve www.exemplo.test:443:127.0.0.1 --connect-to www.exemplo.test:443:127.0.0.1:48443 https://exemplo.test:48443/jogo)"
+if [ "$r" = "200 https://www.exemplo.test/jogo" ]; then ok "seguindo o 301, chega ao jogo no TRUCO_HOST (sem laço)"; else falha "seguir o 301: $r"; fi
+
+echo "$pontos ok, $falhas falha(s)"
+[ "$falhas" -eq 0 ] || { docker logs --tail 40 "$TRAEFIK" 2>&1 | grep -v '"level":"debug"' | tail -20; exit 1; }

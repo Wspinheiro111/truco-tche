@@ -20,6 +20,8 @@
 # falhando com senha errada (controle negativo); esquema e usuario; com o banco criado, cada segredo ausente, vazio,
 # curto, fora de 0-9a-f, com byte NUL ou link é RECUSADO (código 1) sem mudar nenhum arquivo, o banco nem o MySQL; o
 # 200 vem do processo do jogo (PID do container) e some ao parar o jogo; jogo, db e backup sem senha nas variáveis;
+# chave do Resend só do arquivo do volume chaves-externas (variável do projeto ignorada; arquivo inválido = jogo sem
+# e-mail, de pé; valor fora do log, das variáveis e dos argumentos; só o jogo monta o volume);
 # conjunto de backup válido pelo critério de backup/conjunto.sh; migração de arquivos sem vazar a senha; importador dos
 # dados da Manus (recusa com o jogo ligado, importa com o jogo parado, banco igual ao arquivo, senha do root não vaza);
 # recriar tudo mantém senhas e banco. Se o projeto não sobe, para ali (os passos seguintes não teriam o que conferir).
@@ -28,7 +30,7 @@ set -uo pipefail
 PROJ=truco-meu-galo
 PROJ_BANCO=truco-meu-galo-banco
 TRAVA=/tmp/truco-vps-compose-smoke.lock
-VOLUMES="dadosdb arquivos backups segredos-root segredos-app"
+VOLUMES="dadosdb arquivos backups segredos-root segredos-app chaves-externas"
 REPO_JOGO=ghcr.io/wspinheiro111/truco-tche
 REPO_BKP=ghcr.io/wspinheiro111/truco-tche-backup
 
@@ -374,10 +376,99 @@ confere "inicia o jogo de novo" dc start app
 confere "jogo pronto de novo" esperar_pronto
 confere "o novo ouvinte é o novo processo do jogo" test "$(ouvinte)" = "127.0.0.1:38501 pid=$(docker inspect -f '{{.State.Pid}}' "$app") "
 env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
-confere "variáveis do jogo sem senha nem segredo" bash -c '! grep -Eq "^(JWT_SECRET|DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" <<<"$1"' _ "$env_app"
+confere "variáveis do jogo sem senha nem segredo" bash -c '! grep -Eq "^(JWT_SECRET|DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD|RESEND_API_KEY)=" <<<"$1"' _ "$env_app"
 montagens_app="$(docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$app")"
 confere "jogo não monta o volume da senha do root" bash -c 'grep -qx truco-meu-galo_segredos-app <<<"$1" && ! grep -q segredos-root <<<"$1"' _ "$montagens_app"
 confere "jogo não enxerga a senha do root" dc exec -T app sh -c 'test ! -e /segredos-root && test ! -e /segredos/mysql_root'
+
+# 10b. Chave do Resend: só do arquivo resend_api_key do volume chaves-externas, nunca de variável do projeto. Arquivo
+# recusado = jogo de pé sem e-mail. O valor nunca é impresso: só contagens e sha256 calculados dentro dos containers.
+VOL_CHAVES="${PROJ}_chaves-externas"
+confere "volume chaves-externas criado pelo compose e montado só leitura no jogo" test "$(docker inspect -f '{{range .Mounts}}{{if eq .Name "truco-meu-galo_chaves-externas"}}{{.Destination}} {{.RW}}{{end}}{{end}}' "$app")" = "/chaves false"
+so_o_jogo_monta() {
+  local c m
+  for c in $(dc ps -aq); do
+    [ "$c" = "$app" ] && continue
+    m="$(docker inspect -f '{{range .Mounts}}{{println .Name}}{{end}}' "$c")" || return 1
+    grep -q chaves-externas <<<"$m" && return 1
+  done
+  ! grep -q chaves criar-esquema.compose.yml
+}
+confere "só o jogo monta o volume chaves-externas (segredos, db, backup e passos manuais não)" so_o_jogo_monta
+gravar_chave() {  # $1 = comando sh (root, num container descartável) que cria ou estraga /c/resend_api_key
+  vol_existe "$VOL_CHAVES" || { echo "volume de chaves ausente" >&2; return 1; }
+  docker run --rm -v "$VOL_CHAVES:/c" --entrypoint sh mysql:8.4 -c "rm -rf /c/resend_api_key /c/alvo; umask 077; $1"
+}
+chave_no_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | grep -c "^RESEND_API_KEY=" || true' | tr -d '\r'; }
+sha_chave_processo() { dc exec -T app sh -c 'tr "\0" "\n" < /proc/1/environ | sed -n "s/^RESEND_API_KEY=//p" | tr -d "\n" | sha256sum' | cut -d' ' -f1; }
+sha_chave_arquivo() { docker run --rm -v "$VOL_CHAVES:/c:ro" --entrypoint sh mysql:8.4 -c 'tr -d "\n" < /c/resend_api_key | sha256sum' | cut -d' ' -f1; }
+LOG_APP="$SAIDA/app-chave.log"
+reiniciar_app() {  # reinicia o jogo e guarda em $LOG_APP só o log desta subida
+  local desde; desde="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+  dc restart app >/dev/null 2>&1 || return 1
+  esperar_pronto || return 1
+  docker logs --since "$desde" "$app" >"$LOG_APP" 2>&1
+}
+c="$(chave_no_processo)"
+docker logs "$app" >"$LOG_APP" 2>&1
+if [ "$c" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY e EMAIL_FROM ausente" "$LOG_APP" && ! grep -q "^chaves:" "$LOG_APP"; then
+  ok "sem o arquivo: jogo sem RESEND_API_KEY no processo, aviso do e-mail no log e nada sobre chaves"
+else
+  falha "sem o arquivo (RESEND_API_KEY no processo: $c)"; mostra "$LOG_APP"
+fi
+desde="$(date -u +%Y-%m-%dT%H:%M:%S.%NZ)"
+essencial "recria o jogo com RESEND_API_KEY e EMAIL_FROM como variáveis do projeto" env RESEND_API_KEY="re_variavel_do_projeto_0123456789" EMAIL_FROM="Teste <teste@exemplo.invalid>" docker compose -p "$PROJ" -f compose.yml up -d app
+essencial "jogo pronto depois de recriar com as variáveis" esperar_pronto
+app="$(dc ps -q app)"
+docker logs --since "$desde" "$app" >"$LOG_APP" 2>&1
+env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
+if [ "$(chave_no_processo)" = "0" ] && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP" && ! grep -q "^RESEND_API_KEY=" <<<"$env_app" && grep -q "^EMAIL_FROM=Teste <teste@exemplo.invalid>$" <<<"$env_app"; then
+  ok "variável do projeto RESEND_API_KEY ignorada (nem no container nem no processo); EMAIL_FROM passa"
+else
+  falha "variável do projeto RESEND_API_KEY"; mostra "$LOG_APP"
+fi
+confere "grava uma chave fictícia válida (re_ + letras, números e _), 0400, dono 1000" gravar_chave 'printf "re_teste_%s\n" "$(head -c 24 /dev/urandom | od -An -v -tx1 | tr -d " \n")" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key && chmod 0400 /c/resend_api_key'
+essencial "jogo reiniciado e pronto com a chave no volume" reiniciar_app
+if [ "$(chave_no_processo)" = "1" ] && [ "$(sha_chave_processo)" = "$(sha_chave_arquivo)" ] && grep -qF "chaves: chave do Resend lida de /chaves/resend_api_key" "$LOG_APP" && grep -qF "[Email] Resend configurado" "$LOG_APP"; then
+  ok "chave do arquivo no processo do jogo (sha256 igual ao do arquivo) e Resend configurado"
+else
+  falha "chave válida no arquivo"; mostra "$LOG_APP"
+fi
+env_app="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$app")"
+confere "variáveis do container do jogo sem RESEND_API_KEY com a chave lida" bash -c '! grep -q "^RESEND_API_KEY=" <<<"$1"' _ "$env_app"
+docker logs "$app" >"$SAIDA/app-logs-todos.txt" 2>&1
+printf '%s\n' "$env_app" >"$SAIDA/app-env.txt"
+docker inspect -f '{{.Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$app" >"$SAIDA/app-args.txt" 2>&1
+# Procura a chave nos arquivos sem imprimi-la; o mesmo container prova antes que a busca a encontraria (controle).
+sem_chave() {
+  docker run --rm -v "$VOL_CHAVES:/c:ro" -v "$SAIDA:/t:ro" --entrypoint sh mysql:8.4 -c '
+    s="$(cat /c/resend_api_key)"; [ "${#s}" -ge 10 ] || exit 3
+    printf "x%sy\n" "$s" > /tmp/controle; [ "$(grep -cF -- "$s" /tmp/controle)" = 1 ] || exit 3
+    for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
+}
+confere "chave fora do log, das variáveis e dos argumentos do jogo" sem_chave app-logs-todos.txt app-env.txt app-args.txt
+# Cada arquivo recusado: jogo de pé (pronto), sem RESEND_API_KEY no processo, aviso no log.
+recusa_chave() {  # $1 = nome do caso ; $2 = como criar o arquivo (sh, root)
+  if ! gravar_chave "$2"; then falha "chave $1: não preparou o caso"; return; fi
+  if ! reiniciar_app; then falha "chave $1: jogo não ficou pronto"; return; fi
+  if [ "$(chave_no_processo)" = "0" ] && grep -qF "chaves: AVISO: /chaves/resend_api_key RECUSADO" "$LOG_APP" && grep -qF "[Email] AVISO: RESEND_API_KEY ausente" "$LOG_APP"; then
+    ok "chave $1: recusada, jogo de pé sem e-mail"
+  else
+    falha "chave $1"; mostra "$LOG_APP"
+  fi
+}
+recusa_chave "link para arquivo válido" 'printf "re_valida_0123456789" > /c/alvo && chown 1000:1000 /c/alvo && chmod 0400 /c/alvo && ln -s alvo /c/resend_api_key'
+recusa_chave "sem o prefixo re_" 'printf "xx_valida_0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com hífen" 'printf "re_valida-0123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com byte NUL" 'printf "re_valida\0000123456789" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "com quebra de linha no meio" 'printf "re_valida\nre_0123456789\n" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "curta (9 caracteres)" 'printf "re_123456" > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "longa (203 caracteres)" 'printf "re_%0200d" 0 > /c/resend_api_key && chown 1000:1000 /c/resend_api_key'
+recusa_chave "sem leitura para o jogo (dono root, 0400)" 'printf "re_valida_0123456789" > /c/resend_api_key && chmod 0400 /c/resend_api_key'
+recusa_chave "pasta no lugar do arquivo" 'mkdir /c/resend_api_key'
+confere "apaga a chave do volume" gravar_chave 'true'
+essencial "jogo reiniciado e pronto sem a chave" reiniciar_app
+if [ "$(chave_no_processo)" = "0" ] && ! grep -q "^chaves:" "$LOG_APP"; then ok "sem o arquivo de novo: jogo sem RESEND_API_KEY e nada sobre chaves no log"; else falha "sem o arquivo de novo"; mostra "$LOG_APP"; fi
 confere "jogo roda como usuário 1000" test "$(dc exec -T app id -u | tr -d '\r')" = "1000"
 
 # 11. Backup: sem senha nas variáveis; conjunto publicado válido pelo critério único (backup/conjunto.sh).

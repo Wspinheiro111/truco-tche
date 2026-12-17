@@ -9,12 +9,27 @@ As imagens vêm de `.github/workflows/imagem-vps.yml` (GitHub Container Registry
 Não são variáveis. O serviço `segredos` do `compose.yml` roda na subida e sai; o que já existe **nunca** é trocado (nova subida, atualização de imagem ou `--force-recreate` mantêm as mesmas). Cada valor: 32 bytes de `/dev/urandom` em 64 caracteres hexadecimais, arquivo modo 0400, dono 1000 (usuário `node` da imagem do jogo).
 - Volume `truco-meu-galo_segredos-root`: `mysql_root` (administrador do MySQL). Além do `segredos`, que grava, só o `db` (`MYSQL_ROOT_PASSWORD_FILE`; o healthcheck entra com ela, então senha errada deixa o `db` não saudável), o `backup` e os passos manuais o montam, só para leitura. O jogo **não** monta este volume.
 - Volume `truco-meu-galo_segredos-app`: `mysql_app` (usuário `truco_app`, só SELECT/INSERT/UPDATE/DELETE) e `jwt` (login). O jogo e a migração de arquivos leem `mysql_app` ao iniciar e montam `DATABASE_URL` (e o jogo, `JWT_SECRET`) só no ambiente do próprio processo; nada disso aparece nas variáveis do container.
-- Essas três nunca passam por variável do projeto na Hostinger, chat ou repositório. As chaves de terceiros da tabela abaixo (Resend, VAPID, Mercado Pago) continuam como variáveis do projeto e aparecem nas variáveis do container do jogo.
+- Essas três nunca passam por variável do projeto na Hostinger, chat ou repositório. A chave do Resend também não: fica num arquivo do volume `chaves-externas` (ver "Chave do Resend", abaixo). As chaves de VAPID e Mercado Pago da tabela abaixo continuam como variáveis do projeto e aparecem nas variáveis do container do jogo.
 - **Como o `segredos` decide** (P2-075-01 e P2-075-03): primeiro pega uma trava (pasta `.trava-segredos` no volume `segredos-root`; um segundo gerador espera até 60 s e, se a trava não sair, recusa sem mexer em nada). Com a trava, avalia os três arquivos **antes** de mudar qualquer coisa.
   - Sem conseguir ler o volume `dadosdb` (montagem ausente, permissão, erro de leitura): **recusa** (código 1) e nada é gerado. A falha nunca conta como "banco vazio".
   - Banco já criado (volume `dadosdb` não vazio, montado só para leitura) e algum segredo ausente ou inválido (válido = arquivo comum, não link, com exatamente 64 caracteres `0-9a-f`; inválido = vazio, curto, fora de `0-9a-f`, com byte NUL, link): **recusa** (código 1), nada é gerado nem alterado. Uma senha nova não abriria o MySQL existente; ver "Recuperar segredos".
   - Sem banco: gera só o que está ausente ou é arquivo comum vazio (como antes), num arquivo temporário exclusivo (`mktemp`) na mesma pasta, e publica com `ln`, que nunca sobrescreve. Se um arquivo aparecer nesse meio tempo, fica o que apareceu ("apareceu durante a geração, mantido"). O que existe e é inválido (link, curto, fora de `0-9a-f`, com byte NUL) é **recusado** (código 1) sem mudar nada: sem banco nada depende dele, então apague-o e suba de novo (por exemplo `docker run --rm -v truco-meu-galo_segredos-app:/s mysql:8.4 rm /s/jwt`). Segredo válido nunca é trocado.
   - Com recusa, `db`, jogo e backup não sobem (dependem do `segredos` terminar com 0): o projeto fica parado, sem senha nova, até a recuperação.
+
+## Chave do Resend (volume `chaves-externas`)
+O e-mail (confirmação, boas-vindas, recuperação de senha e "primeira senha" de quem só entrava pelo Google) sai pelo Resend. A chave **não** é variável do projeto: o `compose.yml` não repassa mais `RESEND_API_KEY` ao jogo (uma variável com esse nome no projeto é ignorada). O jogo lê a chave só do arquivo `resend_api_key` do volume `truco-meu-galo_chaves-externas`, montado só para leitura em `/chaves` e só no serviço `app` (segredos, db, backup e os passos manuais do `criar-esquema.compose.yml` não montam). O remetente (`EMAIL_FROM`) não é segredo e segue como variável.
+- Formato: arquivo comum (não link), legível pelo usuário 1000, com `re_` seguido só de letras, números e `_`, de 10 a 200 caracteres; uma quebra de linha no fim é aceita. Recomendado: dono 1000, modo 0400.
+- Sem o arquivo: o jogo sobe sem e-mail (como antes) e o log mostra `[Email] AVISO: RESEND_API_KEY ausente`.
+- Arquivo recusado (link, pasta, não legível, sem `re_`, outro caractere, byte NUL, quebra de linha no meio, curto ou longo): o jogo **sobe assim mesmo, sem e-mail**, e o log mostra `chaves: AVISO: /chaves/resend_api_key RECUSADO`. Uma chave errada nunca derruba o jogo.
+- Aceito: o log mostra `chaves: chave do Resend lida de /chaves/resend_api_key` e `[Email] Resend configurado` (este só com `EMAIL_FROM` também preenchido). A chave vai só para o ambiente do processo do jogo; nunca para o log, as variáveis do container ou os argumentos (conferido pelo teste do compose).
+- O volume é criado pelo `docker compose up` do projeto. Não entra no backup diário: se a chave se perder, crie outra no Resend e grave de novo.
+- Gravar ou trocar, no terminal da VPS (a chave é digitada sem aparecer na tela; `printf` é interno do bash, então ela não aparece na lista de processos):
+```
+docker volume inspect truco-meu-galo_chaves-externas >/dev/null && read -rs CHAVE && printf '%s' "$CHAVE" | docker run --rm -i -v truco-meu-galo_chaves-externas:/c mysql:8.4 sh -c 'set -eu; umask 077; t="$(mktemp /c/.novo.XXXXXX)"; cat > "$t"; chown 1000:1000 "$t"; chmod 0400 "$t"; mv -f "$t" /c/resend_api_key'; unset CHAVE
+docker restart truco-meu-galo-app-1
+docker logs --since 2m truco-meu-galo-app-1 2>&1 | grep -E '^chaves:|\[Email\]'
+```
+- O jogo só lê o arquivo ao iniciar: depois de gravar, trocar ou apagar, reinicie o `app`. Para desligar o e-mail: `docker run --rm -v truco-meu-galo_chaves-externas:/c mysql:8.4 rm -f /c/resend_api_key` e reinicie o `app`. Na troca, apague a chave antiga no painel do Resend só depois que o log mostrar a nova lida.
 
 ## Recuperar segredos
 Os segredos **não** entram no backup diário (o dump é só do banco `truco`, sem as senhas do MySQL, e o volume de backups nunca recebe os arquivos de segredo). Os comandos abaixo rodam no terminal da VPS (Hostinger, VPS, terminal do navegador), nunca pelo chat; nenhum deles mostra um segredo na tela. Nomes dos containers e volumes como na VPS (`truco-meu-galo-<serviço>-1`, `truco-meu-galo_<volume>`).
@@ -134,12 +149,19 @@ docker run --rm --network none -v truco-meu-galo_dadosdb:/var/lib/mysql -v truco
 | Variável | Valor |
 |---|---|
 | `IMAGEM_TAG` | `sha-<commit completo>` da main publicada |
-| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br` |
+| `TRUCO_HOST` | domínio sem `https://`, ex.: `teste.trucomeugalo.com.br`; na produção, `www.trucomeugalo.com.br` (o endereço dos links, cartões e QR) |
+| `TRUCO_HOST_REDIRECIONAR` | opcional: endereço que só redireciona (301, mesmo caminho e consulta) para `https://TRUCO_HOST`; na produção, `trucomeugalo.com.br`. Vazio no teste. Ver "Endereço que redireciona" |
 | `INICIALIZAR_BANCO_VAZIO` | só `sim` no passo de criar o esquema; senão `nao` |
-| `RESEND_API_KEY`, `EMAIL_FROM` | e-mail de cadastro (domínio do remetente verificado no Resend) |
+| `EMAIL_FROM` | remetente do e-mail (domínio verificado no Resend). A chave do Resend **não** é variável: ver "Chave do Resend" |
 | `LEGAL_CONTROLLER_NAME`, `LEGAL_CONTACT_EMAIL` | os mesmos da Manus |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | os mesmos da Manus (senão as assinaturas de notificação já feitas deixam de valer) |
 | `MERCADO_PAGO_ACCESS_TOKEN`, `MERCADO_PAGO_WEBHOOK_SECRET`, `MERCADO_PAGO_WEBHOOK_MAX_AGE_SECONDS` | os mesmos da Manus. **Se ficarem vazios, o Pix não funciona** (limitação registrada: o Pix real segue desativado até a homologação). Ao ligar, cadastrar no Mercado Pago a URL do webhook do novo domínio |
+
+## Endereço que redireciona (`TRUCO_HOST_REDIRECIONAR`)
+O jogo atende um endereço só (`TRUCO_HOST`): é dele o `PUBLIC_APP_URL` dos e-mails e as origens aceitas no login e no Socket.IO. O segundo endereço (na produção, o domínio sem `www`) passa por um roteador próprio do Traefik que responde **301** para `https://TRUCO_HOST` com o mesmo caminho e a mesma consulta, sem chegar ao jogo.
+- Certificado próprio: se o do segundo endereço falhar (por exemplo, DNS ainda não propagado), o do `TRUCO_HOST` não é afetado.
+- Sem a variável (ambiente de teste), o roteador repete o `TRUCO_HOST` com prioridade 1 e nunca é escolhido: nada muda e nenhum certificado novo é pedido.
+- Teste: `scripts/vps-traefik-redirecionar-smoke.sh` sobe o serviço `app` pelo próprio `compose.yml` (jogo falso) atrás de um Traefik v3 de verdade, com e sem a variável, e confere o 301, o caminho, o 404 de outro endereço, os roteadores sem erro e que o pedido redirecionado não chega ao jogo. O pedido ao Let's Encrypt não entra no teste: na virada, conferir o certificado dos dois endereços.
 
 ## O que muda só na VPS
 - `BIND_HOST=127.0.0.1` e `STRICT_PORT=1` (já no compose): o jogo escuta só em 127.0.0.1 e, se a porta 38501 estiver ocupada, **sai com erro** em vez de pular para outra porta.
