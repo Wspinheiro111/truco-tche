@@ -605,8 +605,8 @@ ferramenta_x() {  # $1 = opções a mais do docker run (palavras); resto = argum
   echo "$c"
 }
 concorrente() {  # a ferramenta com nome e limite de 60 s: uma trava que esperasse em vez de recusar não prende o teste
-  local c
-  timeout 60 docker run --rm -i --name "$PROJ-ferr-concorrente" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
+  local c  # -k 5: o docker run repassa o TERM ao container e fica esperando; o KILL derruba o cliente, e o rm -f, o container
+  timeout -k 5 60 docker run --rm -i --name "$PROJ-ferr-concorrente" -v "$VOL_CHAVES:/c" --entrypoint /usr/local/bin/chave-resend.sh "$BKP" "$@" >"$FERR" 2>&1
   c=$?
   docker rm -f "$PROJ-ferr-concorrente" >/dev/null 2>&1
   cat "$FERR" >>"$FERR_TODA"
