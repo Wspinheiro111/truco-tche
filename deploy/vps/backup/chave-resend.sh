@@ -18,10 +18,13 @@
 # 0400, trocados por mv -T dentro do mesmo volume (rename atômico). O jogo só lê a chave ao iniciar: reinicie o app
 # depois de gravar, voltar ou desligar.
 # Uma execução por vez (P2-079-R2-02): todo comando pega uma trava exclusiva (flock) no próprio diretório do volume
-# antes de olhar qualquer arquivo; outra execução em andamento no mesmo volume = recusa. O kernel solta a trava quando o
-# processo termina, mesmo morto (kill -9). Execução interrompida: sobra no máximo um temporário .novo.* (arquivo comum,
-# apagado pela próxima operação que altera o volume) e, se parou entre guardar a anterior e publicar a nova, a anterior
-# é cópia exata da chave em uso (a chave em uso não muda; 'estado' avisa; termine com apagar-anterior ou voltar).
+# antes de olhar qualquer arquivo; outra execução em andamento no mesmo volume = recusa. A trava é da execução inteira:
+# os comandos que ela chama (head, cp, mv) herdam o descritor, então ela só sai quando o último deles termina (um
+# comando órfão nunca corre junto com a próxima execução); matar o container (docker kill) solta tudo de uma vez.
+# Execução interrompida: sobram só temporários .novo.* (arquivos comuns, apagados pela próxima operação que altera o
+# volume) e a chave em uso não muda. Da guarda da anterior até a publicação da nova (dois mv), INT, TERM e HUP são
+# ignorados; só kill -9 ou falha do mv param ali, e então a anterior é cópia exata da chave em uso ('estado' avisa;
+# termine com apagar-anterior ou voltar).
 # Códigos: 0 feito; 1 recusado (nada mudou); 2 uso inválido; 3 gravar parou depois de guardar a anterior (a chave em
 #          uso continua a de antes; a anterior é cópia dela).
 set -eu
@@ -81,8 +84,11 @@ T=""
 fase=""
 limpa() {
   c=$?
+  # Código 3 só no estado que ele descreve: a anterior guardada e a nova ainda no temporário (não publicada).
+  pendente=""
+  if [ "$c" -ne 0 ] && [ "$fase" = "anterior-guardada" ] && [ -e "$A" ] && [ -n "$T" ] && [ -e "$T" ]; then pendente=sim; fi
   if [ -n "$T" ]; then rm -f "$T" "$T.ant"; fi
-  if [ "$c" -ne 0 ] && [ "$fase" = "anterior-guardada" ]; then
+  if [ -n "$pendente" ]; then
     echo "chave-resend: ERRO: parou depois de guardar a anterior e antes de publicar a nova. A chave em uso continua a de antes e resend_api_key.anterior é cópia dela. Confira com 'estado' e termine com 'apagar-anterior' ou 'voltar'." >&2
     exit 3
   fi
@@ -107,13 +113,17 @@ case "$1" in
     if [ -e "$F" ]; then
       # Cópia, não mv: resend_api_key continua existindo (e válida) até o rename final.
       cp -p "$F" "$T.ant"
-      mv -T "$T.ant" "$A"
+      # Daqui até publicar a nova, sinal que se pode pegar é ignorado (os comandos herdam): os dois mv vão até o fim.
+      trap '' INT TERM HUP
       fase="anterior-guardada"
+      mv -T "$T.ant" "$A"
       echo "chave-resend: a chave que estava em uso ficou em resend_api_key.anterior ($(resumo "$A"))"
     fi
+    trap '' INT TERM HUP
     mv -Tf "$T" "$F"
     T=""
     fase=""
+    trap 'exit 1' INT TERM HUP
     echo "chave-resend: chave gravada ($(resumo "$F")). Reinicie o app e faça o envio real antes de 'apagar-anterior'."
     ;;
   voltar)

@@ -694,9 +694,10 @@ if [ "$r" = "0" ] && grep -qF "apagado o temporário de uma execução interromp
 else
   falha "interrupção: gravar seguinte (código $r)"; estado_vol; cat "$FERR"
 fi
-# d) Interrompido entre guardar a anterior e publicar a nova. Um mv falso (só neste teste, pelo PATH) age só na
-#    publicação final (destino /c/resend_api_key): "matar" mata a ferramenta com kill -9 (--init: ela não é o PID 1),
-#    "falhar" devolve erro. Sem MV_FALSO ele é o mv de verdade.
+# d) Interrompido entre guardar a anterior e publicar a nova. Um mv falso (só neste teste, pelo PATH): na publicação
+#    final (destino /c/resend_api_key), "matar" mata a ferramenta com kill -9 (--init: ela não é o PID 1) e "falhar"
+#    devolve erro; "sinal-anterior" (destino .anterior) e "sinal-nova" (destino resend_api_key) mandam TERM, INT e HUP
+#    à ferramenta e fazem o mv de verdade. Sem MV_FALSO ele é o mv de verdade.
 FALSO="$SAIDA/falso-mv"; mkdir -p "$FALSO"
 cat >"$FALSO/mv" <<'FIM'
 #!/bin/sh
@@ -705,7 +706,11 @@ if [ "${ultimo:-}" = /c/resend_api_key ]; then
   case "${MV_FALSO:-}" in
     matar) kill -9 "$PPID"; sleep 5; exit 1 ;;
     falhar) echo "mv falso: falha simulada" >&2; exit 1 ;;
+    sinal-nova) kill -TERM "$PPID"; kill -INT "$PPID"; kill -HUP "$PPID"; sleep 1 ;;
   esac
+fi
+if [ "${ultimo:-}" = /c/resend_api_key.anterior ] && [ "${MV_FALSO:-}" = sinal-anterior ]; then
+  kill -TERM "$PPID"; kill -INT "$PPID"; kill -HUP "$PPID"; sleep 1
 fi
 exec /usr/bin/mv "$@"
 FIM
@@ -738,6 +743,26 @@ else
 fi
 r="$(ferramenta voltar </dev/null)"
 if [ "$r" = "0" ] && [ "$(estado_vol)" = "$E1" ]; then ok "falha entre a anterior e a nova: voltar termina a troca (só K1)"; else falha "falha: voltar (código $r)"; estado_vol; cat "$FERR"; fi
+# Sinais (TERM, INT, HUP) chegando durante cada um dos dois mv: ignorados ali, o gravar vai até o fim (código 0, K2 em
+# uso, K1 na anterior, sem temporário e sem a mensagem de troca parada).
+for modo in sinal-anterior sinal-nova; do
+  prepara_vol "$K1_EM_USO"
+  r="$(printf '%s\n' "$k2" | ferramenta_x "$FALSO_OPC -e MV_FALSO=$modo" gravar)"
+  if [ "$r" = "0" ] && [ "$(estado_vol)" = "$(arq resend_api_key "$k2" $((${#k2} + 1)))"$'\n'"$(arq resend_api_key.anterior "$k1" $((${#k1} + 1)))" ] && ! grep -qF "ERRO" "$FERR"; then
+    ok "sinal durante a troca ($modo): ignorado, gravar termina (0), K2 em uso, K1 na anterior, sem temporário"
+  else
+    falha "sinal durante a troca ($modo) (código $r)"; estado_vol; cat "$FERR"
+  fi
+done
+# Controle: fora desse trecho o sinal para o gravar. TERM com a ferramenta parada lendo a chave e a chave entregue
+# depois: sai com 1 sem publicar nada (só K1, sem temporário).
+prepara_vol "$K1_EM_USO"
+essencial "sinal fora da troca: gravar parado lendo a chave" presa_inicia
+docker kill --signal TERM "$PROJ-ferr-presa" >/dev/null 2>&1
+printf '%s\n' "$k2" >&8; exec 8>&-
+wait "$PRESA"; r=$?
+cat "$SAIDA/ferr-presa.txt" >>"$FERR_TODA"
+if [ "$r" = "1" ] && [ "$(estado_vol)" = "$E1" ]; then ok "controle: TERM antes da troca para o gravar (1), nada publicado (só K1, sem temporário)"; else falha "controle: TERM antes da troca (código $r)"; estado_vol; cat "$SAIDA/ferr-presa.txt"; fi
 # e) A mesma chave de novo é recusada (senão a anterior ficaria igual à em uso, o sinal de troca parada no meio).
 prepara_vol "$K1_EM_USO"
 recusa_ferr "gravar a mesma chave que está em uso" "printf '%s' \"\$k1\"" gravar

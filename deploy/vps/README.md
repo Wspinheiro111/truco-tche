@@ -35,8 +35,8 @@ Gravar, trocar, voltar e desligar a chave é sempre pela ferramenta `chave-resen
 - **Nunca sobrescreve a anterior:** `gravar` e `desligar` recusam enquanto `resend_api_key.anterior` existir. Uma troca precisa terminar (`apagar-anterior` se a nova funcionou, `voltar` se falhou) antes da próxima; assim a chave que funcionava não se perde num segundo `gravar`.
 - **Destino que não é arquivo comum** (pasta, link ou outro tipo, na chave ou na anterior): **recusa sem mudar nada**. A ferramenta nunca apaga sozinha uma pasta ou um link: confira e remova à mão.
 - Entrada fora do formato (inclusive duas quebras de linha no fim, vazia ou com mais de 201 bytes): recusa, nada muda, o temporário é apagado.
-- **Uma execução por vez (P2-079-R2-02):** todo comando, até o `estado`, pega uma trava exclusiva (`flock`, do pacote `util-linux-core` que a imagem instala) no próprio diretório do volume antes de olhar qualquer arquivo; nada é criado no volume para isso. Com outra execução em andamento no mesmo volume (outro terminal, outro projeto auxiliar), recusa na hora, sem mudar nada: duas trocas ao mesmo tempo nunca sobrescrevem a anterior. O kernel solta a trava quando o processo termina, mesmo morto com `kill -9`.
-- **Execução interrompida:** sobra no máximo um temporário `.novo.*`, que o `estado` mostra e a próxima operação que altera o volume apaga (só se for arquivo comum). Se o `gravar` parar entre guardar a anterior e publicar a nova, a chave em uso **não muda** e `resend_api_key.anterior` fica cópia exata dela: o `estado` avisa, e a troca termina com `apagar-anterior` ou `voltar` (as duas deixam em uso a chave de antes). Numa falha (sem queda), o `gravar` sai com código 3 e diz isso.
+- **Uma execução por vez (P2-079-R2-02):** todo comando, até o `estado`, pega uma trava exclusiva (`flock`, do pacote `util-linux-core` que a imagem instala) no próprio diretório do volume antes de olhar qualquer arquivo; nada é criado no volume para isso. Com outra execução em andamento no mesmo volume (outro terminal, outro projeto auxiliar), recusa na hora, sem mudar nada: duas trocas ao mesmo tempo nunca sobrescrevem a anterior. A trava é da execução inteira: os comandos que ela chama herdam o descritor, então a trava só sai quando o último deles termina (nenhum comando órfão corre junto com a próxima execução). Como a ferramenta roda num container descartável, matar o container (`docker kill`) solta tudo, mesmo com `kill -9`.
+- **Execução interrompida:** a chave em uso **não muda** e sobram só temporários `.novo.*`, que o `estado` mostra e a próxima operação que altera o volume apaga (só arquivos comuns). Da guarda da anterior até a publicação da nova (dois `mv` no mesmo volume), `INT`, `TERM` e `HUP` são ignorados: um Ctrl-C ou `docker stop` ali não divide a troca. Só um `kill -9` ou uma falha do `mv` param entre as duas; então `resend_api_key.anterior` fica cópia exata da chave em uso: o `estado` avisa, e a troca termina com `apagar-anterior` ou `voltar` (as duas deixam em uso a chave de antes). Na falha do `mv`, o `gravar` sai com código 3 e diz isso.
 - A chave que já está em uso é recusada pelo `gravar` (deixaria a anterior igual à em uso, que é o sinal de troca parada no meio).
 - Códigos: 0 feito; 1 recusado (nada mudou); 2 uso inválido; 3 o `gravar` parou depois de guardar a anterior (a chave em uso não mudou).
 
@@ -312,11 +312,11 @@ hex64() {  # exatamente 64 caracteres de 0-9a-f numa linha só, e não o SHA-256
     && case "$1" in *[!0123456789abcdef]*) return 1;; esac
 }
 impressao() {  # fail-closed: qualquer dúvida sai com código 1 e sem impressão (bash ou sh do alpine; sh sem pipefail, como o dash, recusa sempre)
-  f="$1"
+  f="$1"; fim='^-- Dump completed on [0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}  *[0-9]\{1,2\}:[0-9]\{2\}:[0-9]\{2\}$'  # a mesma forma que o importador exige
   [ -f "$f" ] && [ ! -L "$f" ] && [ -s "$f" ] || { echo "RECUSADO: $f ausente, vazio ou não é arquivo comum" >&2; return 1; }
-  [ "$(grep -c '^-- Dump completed on ' "$f")" = 1 ] && tail -n 1 "$f" | grep -q '^-- Dump completed on ' \
-    || { echo "RECUSADO: $f sem a linha final do mysqldump, com ela repetida ou fora do fim (incompleto ou duplicado)" >&2; return 1; }
-  h="$(set -o pipefail; grep -v '^-- Dump completed on ' "$f" | sha256sum | cut -d' ' -f1)" || { echo "RECUSADO: erro ao ler $f" >&2; return 1; }
+  [ "$(grep -c "$fim" "$f")" = 1 ] && tail -n 1 "$f" | grep -q "$fim" \
+    || { echo "RECUSADO: $f sem a linha final do mysqldump (exata), com ela repetida ou fora do fim (incompleto ou duplicado)" >&2; return 1; }
+  h="$(set -o pipefail; grep -v "$fim" "$f" | sha256sum | cut -d' ' -f1)" || { echo "RECUSADO: erro ao ler $f" >&2; return 1; }
   hex64 "$h" || { echo "RECUSADO: impressão vazia ou malformada" >&2; return 1; }
   echo "$h"
 }
