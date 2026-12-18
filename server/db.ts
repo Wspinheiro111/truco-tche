@@ -1898,6 +1898,25 @@ export async function searchUserByEmail(email: string) {
  */
 export type DeleteUserResult = { mode: 'deleted' | 'anonymized' };
 
+/** Conta como a transação de `deleteUserById` a leu, já travada (`FOR UPDATE`). */
+export type DeleteUserLockedAccount = { id: number; email: string | null; role: string; openId: string };
+
+export interface DeleteUserOptions {
+  /**
+   * Chamada DENTRO da transação, com a conta travada e antes de qualquer escrita. `null` = a conta não existe mais.
+   * Devolver `false` recusa a exclusão (`UserDeletionRefusedError`) e nada é alterado. Sem esta opção, nada muda.
+   */
+  confirmar?: (conta: DeleteUserLockedAccount | null) => boolean;
+}
+
+/** `deleteUserById` recusou porque `confirmar` devolveu `false`: a conta mudou de condição desde que foi aprovada. */
+export class UserDeletionRefusedError extends Error {
+  constructor() {
+    super('A conta mudou de condição e não foi excluída.');
+    this.name = 'UserDeletionRefusedError';
+  }
+}
+
 /** Nome que substitui o do titular nos registros que precisam continuar existindo. */
 export const REMOVED_ACCOUNT_NAME = 'Conta removida';
 
@@ -2047,13 +2066,17 @@ export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string
  * chave estrangeira em vez de deixar um registro financeiro órfão. Operações financeiras novas
  * conferem a conta com trava compartilhada na própria transação (`assertAccountActiveInTx`).
  */
-export async function deleteUserById(userId: number): Promise<DeleteUserResult> {
+export async function deleteUserById(userId: number, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
 
   const result = await db.transaction(async tx => {
-    const [locked] = await tx.select({ id: users.id, email: users.email }).from(users)
+    const [locked] = await tx.select({ id: users.id, email: users.email, role: users.role, openId: users.openId }).from(users)
       .where(eq(users.id, userId)).limit(1).for('update');
+    // Só quem passa `confirmar` (a limpeza de contas de teste) vê isto: com a conta já travada e antes de qualquer
+    // escrita, ela confere se a conta ainda é a que foi aprovada. Recusa = nada é alterado. O painel de
+    // administrador chama sem opções e segue exatamente como antes.
+    if (options.confirmar && !options.confirmar(locked ?? null)) throw new UserDeletionRefusedError();
     if (!locked) return { mode: 'deleted' as const };
 
     const exists = async (table: any, where: any) =>

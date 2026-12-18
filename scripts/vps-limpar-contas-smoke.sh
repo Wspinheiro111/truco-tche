@@ -4,13 +4,17 @@
 #
 # O que o teste prova, com o programa que sai da imagem (dist/scripts/limpar-contas-teste.mjs) rodando como `truco_app`
 # (SELECT/INSERT/UPDATE/DELETE, sem DDL) e a rotina de exclusão do próprio jogo (deleteUserById):
-#   - `listar` só lê (o banco fica igual);
-#   - `limpar` recusa sem --confirmo (2), sem --esperado (2) e com --esperado errado (3), sempre sem mexer no banco;
-#   - com --esperado certo: conta sem histórico financeiro é apagada (com partidas e amizades), conta com saldo de
-#     Pilas é desativada ("Conta removida"), e as contas de gente de verdade, o administrador (mesmo com e-mail de
-#     teste), a conta que já estava removida e um e-mail example.com.br (que NÃO é de teste) ficam exatamente como
-#     estavam;
-#   - uma segunda rodada não acha nada; e a saída nunca traz e-mail, nome nem senha.
+#   - `listar` só lê (o banco fica igual) e mostra uma linha por conta, sem e-mail nem nome;
+#   - `limpar` só age com --confirmo e com --ids IGUAL, conta por conta, às contas de teste de agora: sem --confirmo (2),
+#     sem --ids (2), lista com a mesma QUANTIDADE mas outras contas (3), lista com a mais ou a menos (3), --esperado
+#     (que foi trocado por --ids, 2): sempre sem mexer no banco;
+#   - CONCORRÊNCIA REAL: com a limpeza já em andamento e parada na trava de uma conta, outra sessão promove uma a
+#     administrador e troca o e-mail de outra pelo de uma pessoa de verdade; ao soltar a trava, a conferência DENTRO da
+#     transação RECUSA as duas (código 1) e nenhuma é alterada; as demais são apagadas (ou desativadas, se tinham saldo);
+#   - as contas de gente de verdade, o administrador (mesmo com e-mail de teste), a conta que já estava removida e um
+#     e-mail example.com.br (que NÃO é de teste) ficam exatamente como estavam;
+#   - falha de conexão e senha errada dão erro SEM o texto do erro do banco nem a senha; sem DATABASE_URL, código 2;
+#   - a saída de todas as execuções nunca traz e-mail, nome nem senha.
 #
 # Uso: scripts/vps-limpar-contas-smoke.sh <imagem-do-jogo>
 # Exige: docker. Mostra "N ok, M falha(s)" e sai com código != 0 se houver falha.
@@ -24,9 +28,12 @@ ROOTPW="$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 APPPW="$(head -c 18 /dev/urandom | od -An -tx1 | tr -d ' \n')"
 LOGS="$(mktemp -d)" || exit 2
 : > "$LOGS/todas.txt"
+APID=""
 
 limpar() {
-  docker rm -f "$DB" >/dev/null 2>&1
+  exec 7>&- 2>/dev/null
+  [ -n "$APID" ] && kill "$APID" 2>/dev/null
+  docker rm -f "$DB" "${RUN}-corrida" >/dev/null 2>&1
   rm -rf -- "$LOGS"
 }
 trap limpar EXIT
@@ -42,16 +49,20 @@ essencial() {
   exit 1
 }
 mostra() { sed 's/^/    | /' "$LOGS/saida.txt"; }
+# igual <descrição> <esperado> <real>: só texto fictício (números e rótulos), por isso o valor pode ser mostrado.
+igual() { if [ "$3" = "$2" ]; then ok "$1"; else falha "$1 (esperado '$2', veio '$3')"; fi; }
 
 sql() { docker exec -i -e MYSQL_PWD="$ROOTPW" "$DB" mysql -h 127.0.0.1 -P "$DBP" -uroot -N -B --default-character-set=utf8mb4 "$@"; }
 um() { sql -e "$1" 2>/dev/null | tr -d '\r'; }
+esperar() { local n; for n in $(seq 1 150); do [ "$(um "$1")" = "$2" ] && return 0; sleep 0.2; done; return 1; }
 esquema() {
   docker run --rm --network host -e MYSQL_HOST=127.0.0.1 -e MYSQL_PORT="$DBP" -e MYSQL_ROOT_PASSWORD="$ROOTPW" -e MYSQL_APP_PASSWORD="$APPPW" \
     -e MYSQL_DATABASE=truco -e INICIALIZAR_BANCO_VAZIO=sim "$IMG" node dist/scripts/vps-banco.mjs esquema >"$LOGS/esquema.txt" 2>&1
 }
+URL_APP="mysql://truco_app:$APPPW@127.0.0.1:$DBP/truco"
 # Roda a limpeza como truco_app (o mesmo usuário do jogo); guarda a saída e põe o código de saída em $c.
 limp() {
-  docker run --rm --network host -e DATABASE_URL="mysql://truco_app:$APPPW@127.0.0.1:$DBP/truco" -e DATABASE_SSL=off -e NODE_ENV=production \
+  docker run --rm --network host -e DATABASE_URL="$URL_APP" -e DATABASE_SSL=off -e NODE_ENV=production \
     "$IMG" node dist/scripts/limpar-contas-teste.mjs "$@" >"$LOGS/saida.txt" 2>&1
   c=$?
   cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
@@ -100,22 +111,44 @@ confere "controle: o retrato muda quando uma conta real muda" test "$(retrato_tu
 um "UPDATE truco.users SET name = 'Jogador Dois' WHERE id = 2" >/dev/null
 confere "controle: desfeita a mudança, os retratos voltam ao que eram" test "$(retrato_tudo)" = "$TUDO" -a "$(retrato_reais)" = "$REAIS"
 
-# 3. Uso inválido: código 2, sem tocar no banco.
+# 3. Uso inválido: código 2, sem tocar no banco, sem repetir o que foi digitado.
 limp
-if [ "$c" = 2 ] && grep -qF "Uso: limpar-contas-teste.mjs listar | limpar --esperado <n> --confirmo" "$LOGS/saida.txt"; then ok "sem modo: código 2 com o uso"; else falha "sem modo (código $c)"; mostra; fi
+if [ "$c" = 2 ] && grep -qF "Uso: limpar-contas-teste.mjs listar | limpar --ids" "$LOGS/saida.txt"; then ok "sem modo: código 2 com o uso"; else falha "sem modo (código $c)"; mostra; fi
 limp apagar
 if [ "$c" = 2 ]; then ok "modo desconhecido: código 2"; else falha "modo desconhecido (código $c)"; mostra; fi
-limp limpar --confirmo --esperado 7 --tudo
-if [ "$c" = 2 ] && grep -qF "argumento desconhecido: --tudo" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$TUDO" ]; then ok "argumento desconhecido: código 2 e banco igual"; else falha "argumento desconhecido (código $c)"; mostra; fi
+limp limpar --confirmo --ids 5,6,7,8,9,10,13 --segredo-do-fulano
+if [ "$c" = 2 ] && grep -qF "argumento desconhecido" "$LOGS/saida.txt" && ! grep -qF "segredo-do-fulano" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$TUDO" ]; then ok "argumento desconhecido: código 2, sem repetir o argumento, banco igual"; else falha "argumento desconhecido (código $c)"; mostra; fi
+limp limpar --confirmo --ids 5,6,joao@teste.local
+if [ "$c" = 2 ] && grep -qF "valor inválido em --ids" "$LOGS/saida.txt" && ! grep -qF "joao" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$TUDO" ]; then ok "--ids inválido: código 2, sem repetir o valor, banco igual"; else falha "--ids inválido (código $c)"; mostra; fi
+limp limpar --confirmo --ids 5,5
+if [ "$c" = 2 ] && grep -qF "valor inválido em --ids" "$LOGS/saida.txt"; then ok "--ids com número repetido: código 2"; else falha "--ids repetido (código $c)"; mostra; fi
+limp limpar --confirmo --esperado 7
+if [ "$c" = 2 ] && grep -qF "o --esperado foi trocado por --ids" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$TUDO" ]; then ok "--esperado (antigo): código 2 dizendo que virou --ids, banco igual"; else falha "--esperado antigo (código $c)"; mostra; fi
+c="$(docker run --rm --network host -e DATABASE_SSL=off "$IMG" node dist/scripts/limpar-contas-teste.mjs listar >"$LOGS/saida.txt" 2>&1; echo $?)"
+if [ "$c" = 2 ] && grep -qF "sem DATABASE_URL" "$LOGS/saida.txt"; then ok "sem DATABASE_URL: código 2"; else falha "sem DATABASE_URL (código $c)"; mostra; fi
+cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
+
+# 3b. Falha de conexão: erro com o CÓDIGO do MySQL ou da rede e nada mais (nem a senha, nem o usuário, nem a mensagem).
+c="$(docker run --rm --network host -e DATABASE_URL="mysql://truco_app:senhaerrada@127.0.0.1:$DBP/truco" -e DATABASE_SSL=off "$IMG" node dist/scripts/limpar-contas-teste.mjs listar >"$LOGS/saida.txt" 2>&1; echo $?)"
+if [ "$c" = 1 ] && grep -qF "ERRO (ER_ACCESS_DENIED_ERROR)" "$LOGS/saida.txt" && ! grep -qiE "senhaerrada|truco_app|using password|access denied" "$LOGS/saida.txt"; then ok "senha errada: código 1, só o código ER_ACCESS_DENIED_ERROR, sem senha, usuário nem mensagem"; else falha "senha errada (código $c)"; mostra; fi
+cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
+c="$(docker run --rm --network host -e DATABASE_URL="mysql://truco_app:x@127.0.0.1:48599/truco" -e DATABASE_SSL=off "$IMG" node dist/scripts/limpar-contas-teste.mjs listar >"$LOGS/saida.txt" 2>&1; echo $?)"
+if [ "$c" = 1 ] && grep -qF "ERRO (ECONNREFUSED)" "$LOGS/saida.txt" && ! grep -qiE "127[.]0[.]0[.]1|48599" "$LOGS/saida.txt"; then ok "banco fora do ar: código 1, só ECONNREFUSED, sem endereço nem porta"; else falha "banco fora do ar (código $c)"; mostra; fi
+cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
 
 # 4. listar: só lê. 7 contas de teste (5,6,7,8,9,10,13); o administrador 11, a removida 12 e as reais ficam de fora.
 limp listar
 if [ "$c" = 0 ] && grep -qF -- "--- modo listar" "$LOGS/saida.txt" \
    && grep -qF "contas 13 | de teste (e-mail em domínio reservado) 7 | demais 6" "$LOGS/saida.txt" \
    && grep -qF "ids de teste: 5,6,7,8,9,10,13" "$LOGS/saida.txt" \
+   && grep -qE "^id 5 \| domínio local \| partidas 2 \| histórico financeiro não \(será apagada\) \| criada [0-9]{4}-[0-9]{2}-[0-9]{2} \| último acesso nunca$" "$LOGS/saida.txt" \
+   && grep -qE "^id 9 \| domínio example.com \| partidas 0 \| histórico financeiro não" "$LOGS/saida.txt" \
+   && grep -qE "^id 10 \| domínio local \| partidas 1 \| histórico financeiro sim \(será desativada\)" "$LOGS/saida.txt" \
+   && grep -qE "^id 13 \| domínio example.org \| partidas 1 \|" "$LOGS/saida.txt" \
    && grep -qF "partidas das contas de teste: 5" "$LOGS/saida.txt" \
+   && [ "$(grep -c '^id [0-9]* |' "$LOGS/saida.txt")" = 7 ] \
    && [ "$(retrato_tudo)" = "$TUDO" ]; then
-  ok "listar: código 0, 7 contas de teste (5,6,7,8,9,10,13), 5 partidas delas, banco igual"
+  ok "listar: código 0, 7 linhas (5,6,7,8,9,10,13) com classe do domínio, partidas e histórico financeiro, banco igual"
 else
   falha "listar (código $c)"; mostra
 fi
@@ -130,42 +163,83 @@ recusa() {  # recusa <código> <descrição> <trecho da mensagem> <argumentos...
     falha "$desc (código $c, esperado $rc)"; mostra
   fi
 }
-recusa 2 "limpar sem --confirmo" "RECUSADO: falta --confirmo; nada foi alterado" limpar --esperado 7
-recusa 2 "limpar sem --esperado" "RECUSADO: falta --esperado <quantas contas>; nada foi alterado" limpar --confirmo
-recusa 3 "limpar com --esperado menor" "RECUSADO: --esperado 6 não bate com 7 conta(s) de teste agora; nada foi alterado" limpar --confirmo --esperado 6
-recusa 3 "limpar com --esperado maior" "RECUSADO: --esperado 28 não bate com 7 conta(s) de teste agora; nada foi alterado" limpar --confirmo --esperado 28
-recusa 3 "limpar com --esperado 0" "RECUSADO: --esperado 0 não bate com 7 conta(s) de teste agora; nada foi alterado" limpar --confirmo --esperado 0
+recusa 2 "limpar sem --confirmo" "RECUSADO: falta --confirmo; nada foi alterado" limpar --ids 5,6,7,8,9,10,13
+recusa 2 "limpar sem --ids" "RECUSADO: falta --ids <a lista do listar>" limpar --confirmo
+recusa 3 "lista com uma conta a menos (falta a 13)" "faltam na lista: 13 | a mais na lista: nenhuma" limpar --confirmo --ids 5,6,7,8,9,10
+recusa 3 "lista com uma conta a mais (14)" "faltam na lista: nenhuma | a mais na lista: 14" limpar --confirmo --ids 5,6,7,8,9,10,13,14
+recusa 3 "MESMA QUANTIDADE, outras contas (a removida 12 no lugar da 13)" "faltam na lista: 13 | a mais na lista: 12" limpar --confirmo --ids 5,6,7,8,9,10,12
+recusa 3 "administrador com e-mail de teste (11) na lista no lugar da 13" "faltam na lista: 13 | a mais na lista: 11" limpar --confirmo --ids 5,6,7,8,9,10,11
+recusa 3 "conta real (2) na lista no lugar da 13" "faltam na lista: 13 | a mais na lista: 2" limpar --confirmo --ids 5,6,7,8,9,10,2
+recusa 3 "lista de outro tamanho (28 contas, como se esperava)" "RECUSADO: --ids não bate com as contas de teste de agora" limpar --confirmo --ids 5,6,7,8,9,10,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34
 
-# 6. limpar de verdade, com a contagem certa.
-limp limpar --confirmo --esperado 7
-if [ "$c" = 0 ] && grep -qF "RESUMO apagadas 6 | desativadas (com histórico financeiro) 1 | falhas 0" "$LOGS/saida.txt" \
-   && grep -qF "contas agora 7 | de teste que sobraram 0" "$LOGS/saida.txt"; then
-  ok "limpar --esperado 7 --confirmo: código 0, 6 apagadas, 1 desativada (a que tinha saldo de Pilas), 0 falhas, 7 contas ficaram"
+# 6. CORRIDA REAL. Uma sessão de outra pessoa (A) trava as linhas das contas 7 e 9, a limpeza começa e anda até parar na
+#    trava da 7 (as contas 5 e 6, antes dela, já foram); então A promove a 9 a administrador e troca o e-mail da 7 pelo de
+#    uma pessoa de verdade, e solta. A conferência DENTRO da transação tem de recusar as duas, sem alterar nenhuma.
+mkfifo "$LOGS/a.fifo"
+docker exec -i -e MYSQL_PWD="$ROOTPW" "$DB" mysql -h 127.0.0.1 -P "$DBP" -uroot --default-character-set=utf8mb4 < "$LOGS/a.fifo" >"$LOGS/a.txt" 2>&1 &
+APID=$!
+exec 7>"$LOGS/a.fifo"
+a() { printf '%s\n' "$1" >&7; }
+a "START TRANSACTION; SELECT id FROM truco.users WHERE id IN (7, 9) FOR UPDATE;"
+confere "sessão A (outra pessoa) segurando a trava das contas 7 e 9" esperar "SELECT COUNT(*) FROM information_schema.innodb_trx WHERE trx_rows_locked > 0" 1
+docker run -d --name "${RUN}-corrida" --network host -e DATABASE_URL="$URL_APP" -e DATABASE_SSL=off -e NODE_ENV=production \
+  "$IMG" node dist/scripts/limpar-contas-teste.mjs limpar --confirmo --ids 5,6,7,8,9,10,13 >/dev/null
+confere "a limpeza começou, apagou as contas 5 e 6 e parou na trava da 7" bash -c '
+  for n in $(seq 1 150); do
+    [ "$1" = "$(docker exec -e MYSQL_PWD="$2" "$3" mysql -h 127.0.0.1 -P "$4" -uroot -N -B -e "SELECT CONCAT((SELECT COUNT(*) FROM truco.users WHERE id IN (5,6)), (SELECT COUNT(*) > 0 FROM information_schema.processlist WHERE USER = \"truco_app\" AND COMMAND = \"Query\" AND INFO LIKE \"%for update%\"))" 2>/dev/null)" ] && exit 0
+    sleep 0.2
+  done; exit 1' _ "01" "$ROOTPW" "$DB" "$DBP"
+sleep 0.3
+a "UPDATE truco.users SET role = 'admin' WHERE id = 9; UPDATE truco.users SET email = 'virou@jogadores.com.br' WHERE id = 7; COMMIT;"
+c="$(timeout 120 docker wait "${RUN}-corrida" 2>/dev/null)"
+docker logs "${RUN}-corrida" >"$LOGS/saida.txt" 2>&1
+cat "$LOGS/saida.txt" >> "$LOGS/todas.txt"
+docker rm -f "${RUN}-corrida" >/dev/null 2>&1
+exec 7>&-
+wait "$APID" 2>/dev/null; APID=""
+if [ "$c" = 1 ] \
+   && grep -qF "RESUMO apagadas 4 | desativadas (com histórico financeiro) 1 | recusadas (a conta mudou de condição) 2 (ids: 7,9) | falhas 0" "$LOGS/saida.txt" \
+   && grep -qF "contas agora 9 | de teste que sobraram 0" "$LOGS/saida.txt"; then
+  ok "corrida: código 1, 4 apagadas (5,6,8,13), 1 desativada (10), 2 RECUSADAS pela conferência dentro da transação (7 e 9), 0 falhas"
 else
-  falha "limpar (código $c)"; mostra
+  falha "corrida (código $c)"; mostra
 fi
-confere "contas sem histórico financeiro (5,6,7,8,9,13) sumiram" test "$(um 'SELECT COUNT(*) FROM truco.users WHERE id IN (5,6,7,8,9,13)')" = 0
-confere "a conta com saldo de Pilas (10) virou 'Conta removida' sem e-mail, sem senha, com o saldo mantido" \
-  test "$(um "SELECT CONCAT(u.openId, '|', u.name, '|', IFNULL(u.email,'NULL'), '|', IFNULL(u.pinHash,'NULL'), '|', u.role, '|', p.balance) FROM truco.users u JOIN truco.pilasBalance p ON p.userId = u.id WHERE u.id = 10")" = "removida-10|Conta removida|NULL|NULL|user|150"
-confere "partidas das contas apagadas e da desativada sumiram; as das reais ficaram (2)" test "$(um 'SELECT CONCAT((SELECT COUNT(*) FROM truco.matches WHERE userId IN (5,7,10,13)), "/", (SELECT COUNT(*) FROM truco.matches))')" = "0/2"
-confere "amizades das contas de teste sumiram; a amizade entre as reais (1 e 2) ficou" test "$(um 'SELECT COUNT(*), MIN(requesterId), MIN(addresseeId) FROM truco.friendships' | tr '\t' ' ')" = "1 1 2"
-confere "contas reais, administrador, conta já removida, example.com.br e a sem e-mail ficaram como estavam (incluindo partidas, amizade e saldo)" test "$(retrato_reais)" = "$REAIS"
-confere "o administrador com e-mail de teste (11) continua lá, inteiro" test "$(um "SELECT CONCAT(openId, '|', name, '|', email, '|', role) FROM truco.users WHERE id = 11")" = "t-11|Teste Admin|adm@teste.local|admin"
+confere "corrida: a conta 9 continua lá, agora administradora, com a partida; a 7 continua com o e-mail novo e a partida" \
+  test "$(um "SELECT CONCAT((SELECT CONCAT(role, '/', name) FROM truco.users WHERE id = 9), '|', (SELECT CONCAT(email, '/', name) FROM truco.users WHERE id = 7), '|', (SELECT COUNT(*) FROM truco.matches WHERE userId IN (7)))")" = "admin/Teste Nove|virou@jogadores.com.br/Teste Sete|1"
+confere "corrida: as apagadas (5,6,8,13) sumiram; a 10 virou 'Conta removida' com o saldo; as reais ficaram idênticas" \
+  test "$(um "SELECT CONCAT((SELECT COUNT(*) FROM truco.users WHERE id IN (5,6,8,13)), '|', (SELECT CONCAT(openId, '/', name, '/', IFNULL(email,'NULL')) FROM truco.users WHERE id = 10), '|', (SELECT balance FROM truco.pilasBalance WHERE userId = 10))")" = "0|removida-10/Conta removida/NULL|150"
+confere "corrida: contas reais, administrador de e-mail de teste, conta removida, example.com.br e conta sem e-mail idênticos" test "$(retrato_reais)" = "$REAIS"
 
-# 7. Segunda rodada: não acha nada; limpar com --esperado 0 não faz nada e sai com 0.
+# 7. Segunda fase: as duas contas recusadas voltam a ser de teste (e-mail e papel como antes). O listar mostra só elas e a
+#    limpeza com a lista certa as apaga, de modo que no fim não sobra nenhuma conta de teste.
+um "UPDATE truco.users SET role = 'user' WHERE id = 9; UPDATE truco.users SET email = 't7@test.local' WHERE id = 7" >/dev/null
+limp listar
+if [ "$c" = 0 ] && grep -qF "ids de teste: 7,9" "$LOGS/saida.txt"; then ok "listar depois da corrida: só as contas 7 e 9"; else falha "listar depois da corrida (código $c)"; mostra; fi
+TUDO="$(retrato_tudo)"   # o retrato de referência agora é o do banco depois da corrida
+recusa 3 "a lista antiga (7 contas) não vale mais" "faltam na lista: nenhuma | a mais na lista: 5,6,8,10,13" limpar --confirmo --ids 5,6,7,8,9,10,13
+PARCIAL="$(retrato_tudo)"
+limp limpar --confirmo --ids 9,7
+if [ "$c" = 0 ] && grep -qF "RESUMO apagadas 2 | desativadas (com histórico financeiro) 0 | recusadas (a conta mudou de condição) 0 | falhas 0" "$LOGS/saida.txt" \
+   && grep -qF "contas agora 7 | de teste que sobraram 0" "$LOGS/saida.txt"; then
+  ok "limpar --ids 9,7 --confirmo (ordem da lista não importa): código 0, 2 apagadas, nada sobrou"
+else
+  falha "limpar --ids 9,7 (código $c)"; mostra
+fi
+confere "as contas 7 e 9, com as partidas e a amizade, sumiram; o resto ficou como depois da corrida" test "$(um 'SELECT COUNT(*) FROM truco.users WHERE id IN (7,9)')" = 0
+confere "reais, administradores e removidas continuam idênticos" test "$(retrato_reais)" = "$REAIS"
+igual "7 contas no fim (1,2,3,4,10,11,12), 2 partidas (as da conta desativada 10 também saem), 1 amizade" "1,2,3,4,10,11,12/2/1" "$(um 'SELECT CONCAT((SELECT GROUP_CONCAT(id ORDER BY id) FROM truco.users), "/", (SELECT COUNT(*) FROM truco.matches), "/", (SELECT COUNT(*) FROM truco.friendships))')"
 DEPOIS="$(retrato_tudo)"
 limp listar
-if [ "$c" = 0 ] && grep -qF "de teste (e-mail em domínio reservado) 0 | demais 7" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$DEPOIS" ]; then ok "segundo listar: 0 contas de teste, banco igual"; else falha "segundo listar (código $c)"; mostra; fi
-limp limpar --confirmo --esperado 0
-if [ "$c" = 0 ] && grep -qF "RESUMO apagadas 0 | desativadas (com histórico financeiro) 0 | falhas 0" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$DEPOIS" ]; then ok "segundo limpar --esperado 0: código 0, nada feito, banco igual"; else falha "segundo limpar (código $c)"; mostra; fi
-limp limpar --confirmo --esperado 7
-if [ "$c" = 3 ] && [ "$(retrato_tudo)" = "$DEPOIS" ]; then ok "limpar com o número da rodada anterior: recusado (3), banco igual"; else falha "limpar com o número antigo (código $c)"; mostra; fi
+if [ "$c" = 0 ] && grep -qF "de teste (e-mail em domínio reservado) 0 | demais 7" "$LOGS/saida.txt" && [ "$(retrato_tudo)" = "$DEPOIS" ]; then ok "listar no fim: 0 contas de teste, banco igual"; else falha "listar no fim (código $c)"; mostra; fi
+TUDO="$DEPOIS"
+recusa 3 "limpar com a lista de antes, agora sem contas de teste" "faltam na lista: nenhuma | a mais na lista: 7,9" limpar --confirmo --ids 7,9
+DEPOIS="$(retrato_tudo)"
 
 # 8. A saída de todas as execuções nunca traz e-mail, nome nem senha (controle: a mesma busca acha um texto que está lá).
 confere "controle da busca: acha 'RESUMO' na saída" test "$(grep -c 'RESUMO' "$LOGS/todas.txt")" -ge 1
 confere "nenhuma saída tem '@'" test "$(grep -c '@' "$LOGS/todas.txt")" = 0
 confere "controle da busca: acha um texto de e-mail que está num arquivo de teste" bash -c 'printf "x t5@teste.local y\n" | grep -cE "teste[.]local" | grep -qx 1'
-confere "nenhuma saída tem e-mail, nome, hash de senha ou a senha do banco das contas fictícias" test "$(grep -cE "jogadores[.]com|example|exemplo|teste[.]local|test[.]local|Jogador |Teste [A-Z]|Admin Ficticio|Conta removida|[$]2b[$]|$APPPW" "$LOGS/todas.txt")" = 0
+confere "nenhuma saída tem e-mail, nome, hash de senha ou a senha do banco das contas fictícias" test "$(grep -cE "jogadores[.]com|exemplo|teste[.]local|test[.]local|virou|Jogador |Teste [A-Z]|Admin Ficticio|Conta removida|[$]2b[$]|senhaerrada|$APPPW|$ROOTPW" "$LOGS/todas.txt")" = 0
 
 echo "$pontos ok, $falhas falha(s)"
 [ "$falhas" = 0 ]

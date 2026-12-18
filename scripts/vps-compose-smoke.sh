@@ -843,7 +843,7 @@ docker logs "$nome_lim" >"$SAIDA/lim-logs.txt" 2>&1
 docker rm -f "$nome_lim" >/dev/null 2>&1
 confere "variáveis do container da limpeza sem DATABASE_URL nem senha" bash -c '! grep -Eq "^(DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" "$1"' _ "$SAIDA/lim-env.txt"
 confere "senha do truco_app fora da saída, das variáveis, dos argumentos e dos logs da limpeza" sem_senha_app lim-saida.txt lim-env.txt lim-args.txt lim-logs.txt
-c="$(codigo de run --rm -T limpar-contas-teste limpar --esperado 0)"
+c="$(codigo de run --rm -T limpar-contas-teste limpar --ids 1)"
 if [ "$c" = "2" ] && grep -qF "RECUSADO: falta --confirmo; nada foi alterado" "$SAIDA/saida.txt"; then ok "limpar-contas-teste limpar sem --confirmo recusado pelo compose (2)"; else falha "limpar-contas-teste limpar sem --confirmo (código $c)"; mostra; fi
 
 # 12b. Importador dos dados da Manus pelo compose (serviço importar-dados): senha do root lida do volume, arquivo numa

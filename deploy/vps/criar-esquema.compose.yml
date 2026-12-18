@@ -101,9 +101,11 @@ services:
     # Limpeza ÚNICA das contas de teste que vieram na carga da Manus (e-mail em domínio reservado: .local, .test,
     # .invalid, example.com...). Apaga pela mesma rotina do painel de administrador: conta sem histórico financeiro é
     # apagada; com histórico (Pilas, Pix, compras), desativada ("Conta removida"). Administradores e contas já removidas
-    # nunca entram. README, "Contas de teste": faça um backup antes, rode `listar` e use o número dele em --esperado.
+    # nunca entram. README, "Contas de teste": faça um backup antes, rode `listar` e confira os números (ids) das contas.
     #   listar : só lê. Ex.: docker compose -p truco-meu-galo-banco -f criar-esquema.compose.yml run --rm limpar-contas-teste listar
-    #   limpar : run --rm limpar-contas-teste limpar --esperado <n> --confirmo (recusa se <n> não for a contagem de agora).
+    #   limpar : run --rm limpar-contas-teste limpar --ids <a lista do listar> --confirmo. A lista tem de ser IGUAL, conta por
+    #            conta, às contas de teste de agora (recusa se faltar ou sobrar uma); e cada conta é conferida de novo DENTRO
+    #            da transação de exclusão (e-mail de teste, não administradora, não removida): se mudou, é recusada.
     # Lê a senha do truco_app do volume e monta DATABASE_URL só no ambiente do próprio processo. A saída só tem contagens
     # e números de conta, nunca e-mail, nome ou senha.
     image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
