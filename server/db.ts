@@ -6,12 +6,27 @@ import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
 import { resolveDatabaseConnection } from './dbSsl';
+import { codigoSeguroDoErro } from './erroSeguro';
 
 import mysql from 'mysql2/promise';
 
 // @ts-ignore - Pool type mismatch between mysql2 versions
 let _db: ReturnType<typeof drizzle> | null = null;
 let _pool: mysql.Pool | null = null;
+
+/**
+ * Modo de registro de erros sem dados sensíveis. Desligado por padrão: o jogo e o painel de administrador registram
+ * os erros como sempre. O comando de limpeza das contas de teste (scripts/limpar-contas-teste.ts) liga o modo
+ * antes de qualquer coisa; ligado, os registros de erro do pool e de `deleteUserById` trazem só o código do erro
+ * (ER_..., ECONNREFUSED...), nunca a mensagem, a consulta, os valores nem o objeto do erro.
+ */
+let _logsDeErroSanitizados = false;
+export function sanitizarLogsDeErro(ligado: boolean = true): void {
+  _logsDeErroSanitizados = ligado;
+}
+function erroParaLog(error: unknown, normal: unknown = error): unknown {
+  return _logsDeErroSanitizados ? `(código ${codigoSeguroDoErro(error)})` : normal;
+}
 
 // Cria um pool MySQL com keepAlive e reconexão automática.
 // O pool substitui a conexão única anterior que morria após ECONNRESET
@@ -44,7 +59,7 @@ function createPool(): mysql.Pool {
   // Testa a conexão ao criar e loga o resultado
   pool.getConnection()
     .then(conn => { conn.release(); console.log('[Database] Pool conectado com sucesso'); })
-    .catch(err => console.warn('[Database] Pool criado mas teste de conexão falhou:', err.message));
+    .catch(err => console.warn('[Database] Pool criado mas teste de conexão falhou:', erroParaLog(err, err.message)));
 
   return pool;
 }
@@ -65,7 +80,7 @@ export async function getDb() {
     _db = drizzle(_pool as any);
     return _db;
   } catch (error) {
-    console.warn("[Database] Falha ao criar pool:", error);
+    console.warn("[Database] Falha ao criar pool:", erroParaLog(error));
     _pool = null;
     _db = null;
     return null;
@@ -2137,7 +2152,7 @@ export async function deleteUserById(userId: number, options: DeleteUserOptions 
   // (deadlock). A conta já está desativada e não aceita Pix novo, então nada recoloca o e-mail.
   if (result.mode === 'anonymized') {
     await scrubRemovedAccountPayerEmails().catch(error =>
-      console.error('[Admin] Limpeza do e-mail do pagador adiada para a próxima conciliação:', error));
+      console.error('[Admin] Limpeza do e-mail do pagador adiada para a próxima conciliação:', erroParaLog(error)));
   }
   return result;
 }

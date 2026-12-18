@@ -7,9 +7,14 @@
  *   - uma mudança concorrente (outra sessão promove a conta a administrador enquanto a exclusão espera a trava) é vista
  *     pela conferência, porque ela roda depois que a trava foi obtida.
  *
+ *   - com `sanitizarLogsDeErro(true)` (o modo do comando de limpeza), a falha da limpeza do e-mail do pagador depois de uma
+ *     desativação registra só o código do erro, não a mensagem do banco, a consulta nem o e-mail (P3-084-R2-01). Esse teste
+ *     cria um gatilho em pixPayments, então o usuário do banco de teste precisa do privilégio TRIGGER (como o pilasFase0).
+ *
  *   MYSQL_IT_DATABASE_URL=mysql://root:root@127.0.0.1:3306/truco pnpm vitest run server/exclusaoConfirmar.mysql.test.ts
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { inspect } from "node:util";
 import mysql from "mysql2/promise";
 import { contaElegivel } from "./contasDeTeste";
 
@@ -160,5 +165,68 @@ describe.skipIf(!url)("deleteUserById com confirmar (MySQL real)", () => {
     expect(await resultado).toBe("UserDeletionRefusedError");
     expect((await linha(id)).email).toBe(`${TAG}-troca@gmail.com`);
     expect(await partidas(id)).toBe(1);
+  });
+  /**
+   * Falha da limpeza do e-mail do pagador (`scrubRemovedAccountPayerEmails`, que `deleteUserById` chama fora da transação
+   * depois de desativar uma conta): um gatilho em pixPayments faz o UPDATE falhar com uma mensagem que traz um texto
+   * sensível. A exclusão em si dá certo (a conta é desativada) e o erro só é registrado.
+   */
+  async function desativarComPixEFalhaNaLimpeza(label: string) {
+    const id = await novaConta(label);
+    await conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased) VALUES (?, 150, 150)", [id]);
+    const [p] = await conn.execute("INSERT INTO pilasPackages (name, pilas, priceCents, bonusPilas, active) VALUES (?, 100, 1000, 0, 1)", [`Pacote ${TAG}-${label}`]);
+    const pacote = (p as mysql.ResultSetHeader).insertId;
+    const pagador = `pagador-${TAG}-${label}@sensivel.exemplo`;
+    await conn.execute("INSERT INTO pixPayments (userId, packageId, status, amountCents, pilasToCredit, credited, payerEmail) VALUES (?, ?, 'pending', 1000, 100, 0, ?)", [id, pacote, pagador]);
+    return { id, pacote, pagador };
+  }
+
+  async function comGatilhoNaLimpeza<T>(corpo: () => Promise<T>): Promise<T> {
+    await conn.query("DROP TRIGGER IF EXISTS exc_bloqueia_limpeza_pagador");
+    await conn.query(`CREATE TRIGGER exc_bloqueia_limpeza_pagador BEFORE UPDATE ON pixPayments FOR EACH ROW BEGIN IF OLD.payerEmail LIKE '%${TAG}%' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SEGREDO-GATILHO-${TAG}'; END IF; END`);
+    try {
+      return await corpo();
+    } finally {
+      await conn.query("DROP TRIGGER IF EXISTS exc_bloqueia_limpeza_pagador");
+      await conn.query("DELETE FROM pixPayments WHERE payerEmail LIKE ?", [`%${TAG}%`]);
+      await conn.query("DELETE FROM pilasPackages WHERE name LIKE ?", [`Pacote ${TAG}%`]);
+    }
+  }
+
+  it("falha interna na limpeza do e-mail do pagador, com o modo da limpeza ligado: registra só o código, sem mensagem do banco, consulta nem e-mail", async () => {
+    await comGatilhoNaLimpeza(async () => {
+      const { id, pagador } = await desativarComPixEFalhaNaLimpeza("sanit");
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      db.sanitizarLogsDeErro(true);
+      let saida = "";
+      try {
+        expect(await db.deleteUserById(id, { confirmar: contaElegivel })).toEqual({ mode: "anonymized" });
+        saida = erro.mock.calls.map(a => a.map(x => (typeof x === "string" ? x : inspect(x, { depth: 6 }))).join(" ")).join("\n");
+      } finally {
+        db.sanitizarLogsDeErro(false);
+        erro.mockRestore();
+      }
+      expect(saida).toContain("Limpeza do e-mail do pagador adiada");
+      expect(saida).toContain("(código ER_SIGNAL_EXCEPTION)");
+      expect(saida).not.toMatch(/SEGREDO-GATILHO|sensivel\.exemplo|pixPayments|payerEmail|update|params/i);
+      expect(saida).not.toContain(pagador);
+      // A conta foi desativada mesmo assim, e o e-mail do pagador ficou para a próxima conciliação.
+      expect((await linha(id)).openId).toBe(`removida-${id}`);
+    });
+  });
+
+  it("CONTROLE, modo desligado (o do jogo e do painel): a mesma falha registra a mensagem do banco, então o teste acima enxerga um vazamento", async () => {
+    await comGatilhoNaLimpeza(async () => {
+      const { id } = await desativarComPixEFalhaNaLimpeza("controle");
+      const erro = vi.spyOn(console, "error").mockImplementation(() => {});
+      let saida = "";
+      try {
+        expect(await db.deleteUserById(id, { confirmar: contaElegivel })).toEqual({ mode: "anonymized" });
+        saida = erro.mock.calls.map(a => a.map(x => (typeof x === "string" ? x : inspect(x, { depth: 6 }))).join(" ")).join("\n");
+      } finally {
+        erro.mockRestore();
+      }
+      expect(saida).toContain("SEGREDO-GATILHO");
+    });
   });
 });

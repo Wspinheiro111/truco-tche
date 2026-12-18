@@ -235,6 +235,29 @@ TUDO="$DEPOIS"
 recusa 3 "limpar com a lista de antes, agora sem contas de teste" "faltam na lista: nenhuma | a mais na lista: 7,9" limpar --confirmo --ids 7,9
 DEPOIS="$(retrato_tudo)"
 
+# 7b. Falha INTERNA da rotina reutilizada (P3-084-R2-01): a conta 14 tem Pix e saldo (será desativada) e um gatilho faz a
+#     limpeza do e-mail do pagador (que o jogo faz depois da desativação) falhar com uma mensagem que traz um texto sensível.
+#     O comando tem de terminar bem (a conta foi desativada) e registrar SÓ o código do erro, não a mensagem do banco, a
+#     consulta nem o e-mail do pagador. Isto prova a ligação do modo no comando; os testes de server/ provam o modo em si.
+sql truco >/dev/null 2>&1 <<'SQL'
+INSERT INTO users (id, openId, name, email, role) VALUES (14, 't-14', 'Teste Catorze', 't14@teste.local', 'user');
+INSERT INTO pilasBalance (userId, balance, totalPurchased) VALUES (14, 50, 50);
+INSERT INTO pilasPackages (id, name, pilas, priceCents, bonusPilas, active) VALUES (900, 'Pacote do teste', 100, 1000, 0, 1);
+INSERT INTO pixPayments (userId, packageId, status, amountCents, pilasToCredit, credited, payerEmail) VALUES (14, 900, 'pending', 1000, 100, 0, 'pagador14@sensivel.exemplo');
+CREATE TRIGGER bloqueia_limpeza_pagador BEFORE UPDATE ON pixPayments FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'SEGREDO-GATILHO-14';
+SQL
+confere "conta 14 com Pix, saldo e gatilho criada" test "$(um "SELECT CONCAT((SELECT COUNT(*) FROM truco.users WHERE id = 14), (SELECT COUNT(*) FROM truco.pixPayments WHERE userId = 14), (SELECT COUNT(*) FROM information_schema.triggers WHERE trigger_schema = 'truco' AND trigger_name = 'bloqueia_limpeza_pagador'))")" = "111"
+limp limpar --confirmo --ids 14
+if [ "$c" = 0 ] && grep -qF "RESUMO apagadas 0 | desativadas (com histórico financeiro) 1 | recusadas (a conta mudou de condição) 0 | falhas 0" "$LOGS/saida.txt" \
+   && grep -qF "Limpeza do e-mail do pagador adiada" "$LOGS/saida.txt" && grep -qF "(código ER_SIGNAL_EXCEPTION)" "$LOGS/saida.txt" \
+   && ! grep -qiE "SEGREDO-GATILHO|sensivel|pixPayments|payerEmail|update|params|Failed query" "$LOGS/saida.txt"; then
+  ok "falha interna na limpeza do e-mail do pagador: código 0 (conta desativada), registro só com (código ER_SIGNAL_EXCEPTION), sem mensagem do banco, consulta nem e-mail"
+else
+  falha "falha interna na limpeza do e-mail do pagador (código $c)"; mostra
+fi
+igual "a conta 14 foi desativada mesmo com a falha da limpeza do e-mail do pagador (o e-mail do pagador ficou para a próxima conciliação)" "removida-14|Conta removida|1" "$(um "SELECT CONCAT(openId, '|', name, '|', (SELECT COUNT(*) FROM truco.pixPayments WHERE userId = 14 AND payerEmail IS NOT NULL)) FROM truco.users WHERE id = 14")"
+um "DROP TRIGGER truco.bloqueia_limpeza_pagador; DELETE FROM truco.pixPayments WHERE userId = 14" >/dev/null
+
 # 8. A saída de todas as execuções nunca traz e-mail, nome nem senha (controle: a mesma busca acha um texto que está lá).
 confere "controle da busca: acha 'RESUMO' na saída" test "$(grep -c 'RESUMO' "$LOGS/todas.txt")" -ge 1
 confere "nenhuma saída tem '@'" test "$(grep -c '@' "$LOGS/todas.txt")" = 0

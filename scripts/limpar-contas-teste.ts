@@ -14,14 +14,14 @@
  * do banco: só códigos como ER_ACCESS_DENIED_ERROR.
  */
 import mysql from "mysql2/promise";
-import { deleteUserById } from "../server/db";
+import { deleteUserById, sanitizarLogsDeErro } from "../server/db";
+import { codigoSeguroDoErro } from "../server/erroSeguro";
 import { contaElegivel, lerArgumentos, limparContasDeTeste, type DetalheConta, type LinhaConta } from "../server/contasDeTeste";
 
-/** Só o código do erro (ER_..., ECONNREFUSED...), nunca a mensagem: ela pode trazer usuário, servidor ou valores. */
-function codigoDoErro(e: unknown): string {
-  const c = (e as { code?: unknown } | null)?.code;
-  return typeof c === "string" && /^[A-Z0-9_]{3,40}$/.test(c) ? c : "erro inesperado";
-}
+// Os registros de erro internos que a rotina reutilizada e o pool do jogo fazem (server/db.ts) passam a trazer só o
+// código do erro, como as mensagens deste comando: a mensagem de um erro do banco pode trazer usuário, servidor ou valores.
+sanitizarLogsDeErro(true);
+const codigoDoErro = codigoSeguroDoErro;
 
 function dia(v: unknown): string | null {
   const d = v instanceof Date ? v : typeof v === "string" || typeof v === "number" ? new Date(v) : null;
