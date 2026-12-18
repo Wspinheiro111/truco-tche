@@ -177,7 +177,7 @@ essencial "compose.yml válido" dc config -q
 essencial "criar-esquema.compose.yml válido" de config -q
 
 # 2. Passos manuais antes de existir segredo: recusados pelo compose (volume externo inexistente), nada criado.
-for s in usuario migrar-arquivos; do
+for s in usuario migrar-arquivos limpar-contas-teste; do
   c="$(codigo de run --rm -T "$s")"
   if [ "$c" != "0" ] && grep -q "external volume" "$SAIDA/saida.txt"; then ok "$s recusado sem os volumes de segredos (código $c)"; else falha "$s sem volumes de segredos (código $c)"; mostra; fi
 done
@@ -825,6 +825,26 @@ sem_senha_app() {
     for a in "$@"; do [ -s "/t/$a" ] || exit 3; [ "$(grep -cF -- "$s" "/t/$a")" = 0 ] || exit 1; done' _ "$@"
 }
 confere "senha do truco_app fora da saída, das variáveis, dos argumentos e dos logs da migração" sem_senha_app mig-saida.txt mig-env.txt mig-args.txt mig-logs.txt
+
+# 12a. Limpeza das contas de teste pelo compose (serviço limpar-contas-teste): a senha do truco_app vem do volume, só no
+# ambiente do processo. `listar` só lê; `limpar` sem --confirmo recusa (2) e não altera nada. O comportamento da limpeza
+# em si (apagar, desativar, deixar as reais) é testado em scripts/vps-limpar-contas-smoke.sh.
+nome_lim="truco-smoke-limpar-$TAG"
+c="$(codigo de run -T --name "$nome_lim" limpar-contas-teste listar)"
+cp "$SAIDA/saida.txt" "$SAIDA/lim-saida.txt"
+if [ "$c" = "0" ] && grep -qF -- "--- modo listar" "$SAIDA/lim-saida.txt" && grep -qE "^contas [0-9]+ \| de teste \(e-mail em domínio reservado\) [0-9]+ \| demais [0-9]+$" "$SAIDA/lim-saida.txt"; then
+  ok "limpar-contas-teste listar pelo compose (0), com o banco lido pela senha do volume"
+else
+  falha "limpar-contas-teste listar (código $c)"; mostra "$SAIDA/lim-saida.txt"
+fi
+docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$nome_lim" >"$SAIDA/lim-env.txt" 2>&1
+docker inspect -f '{{.Path}} {{json .Args}} {{json .Config.Entrypoint}} {{json .Config.Cmd}}' "$nome_lim" >"$SAIDA/lim-args.txt" 2>&1
+docker logs "$nome_lim" >"$SAIDA/lim-logs.txt" 2>&1
+docker rm -f "$nome_lim" >/dev/null 2>&1
+confere "variáveis do container da limpeza sem DATABASE_URL nem senha" bash -c '! grep -Eq "^(DATABASE_URL|MYSQL_[A-Z_]*PASSWORD|MYSQL_PWD)=" "$1"' _ "$SAIDA/lim-env.txt"
+confere "senha do truco_app fora da saída, das variáveis, dos argumentos e dos logs da limpeza" sem_senha_app lim-saida.txt lim-env.txt lim-args.txt lim-logs.txt
+c="$(codigo de run --rm -T limpar-contas-teste limpar --esperado 0)"
+if [ "$c" = "2" ] && grep -qF "RECUSADO: falta --confirmo; nada foi alterado" "$SAIDA/saida.txt"; then ok "limpar-contas-teste limpar sem --confirmo recusado pelo compose (2)"; else falha "limpar-contas-teste limpar sem --confirmo (código $c)"; mostra; fi
 
 # 12b. Importador dos dados da Manus pelo compose (serviço importar-dados): senha do root lida do volume, arquivo numa
 # pasta da máquina montada só para leitura. O arquivo é o banco deste teste, tirado com o mesmo mysqldump da Manus.

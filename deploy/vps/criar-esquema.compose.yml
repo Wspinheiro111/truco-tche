@@ -8,6 +8,7 @@
 #   usuario : depois de restaurar o dump da Manus -> só cria/atualiza o usuário truco_app (SELECT/INSERT/UPDATE/DELETE).
 #   migrar-arquivos : copia os arquivos da Manus para o volume de arquivos do jogo (ver o serviço e o README).
 #   importar-dados  : leva para o banco os dados que a Manus entregou num arquivo (ver o serviço e o README).
+#   limpar-contas-teste : apaga uma vez as contas de teste (e-mail em domínio reservado) que vieram na carga (ver o serviço e o README).
 name: truco-meu-galo-banco
 x-comum: &comum
   image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
@@ -96,6 +97,35 @@ services:
         export MYSQL_ROOT_PASSWORD
         exec node dist/scripts/importar-dados-manus.mjs "$$@"
       - importar-dados
+  limpar-contas-teste:
+    # Limpeza ÚNICA das contas de teste que vieram na carga da Manus (e-mail em domínio reservado: .local, .test,
+    # .invalid, example.com...). Apaga pela mesma rotina do painel de administrador: conta sem histórico financeiro é
+    # apagada; com histórico (Pilas, Pix, compras), desativada ("Conta removida"). Administradores e contas já removidas
+    # nunca entram. README, "Contas de teste": faça um backup antes, rode `listar` e use o número dele em --esperado.
+    #   listar : só lê. Ex.: docker compose -p truco-meu-galo-banco -f criar-esquema.compose.yml run --rm limpar-contas-teste listar
+    #   limpar : run --rm limpar-contas-teste limpar --esperado <n> --confirmo (recusa se <n> não for a contagem de agora).
+    # Lê a senha do truco_app do volume e monta DATABASE_URL só no ambiente do próprio processo. A saída só tem contagens
+    # e números de conta, nunca e-mail, nome ou senha.
+    image: "ghcr.io/wspinheiro111/truco-tche:${IMAGEM_TAG:?defina}"
+    network_mode: host
+    restart: "no"
+    environment:
+      DATABASE_SSL: "off"
+      NODE_ENV: production
+    volumes:
+      - segredos-app:/segredos-app:ro
+    entrypoint:
+      - sh
+      - -c
+      - |
+        set -eu
+        senha_app="$$(cat /segredos-app/mysql_app)"
+        [ -n "$$senha_app" ] || { echo "senha do truco_app vazia em /segredos-app" >&2; exit 1; }
+        DATABASE_URL="mysql://truco_app:$$senha_app@127.0.0.1:38502/truco"
+        unset senha_app
+        export DATABASE_URL
+        exec node dist/scripts/limpar-contas-teste.mjs "$$@"
+      - limpar-contas-teste
 volumes:
   segredos-root:
     external: true

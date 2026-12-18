@@ -235,6 +235,25 @@ O que o importador garante (cada item tem teste):
 
 Depois da importação o próximo `id` de cada tabela vem depois do maior `id` importado, ou mais adiante, se uma tentativa recusada antes tiver avançado o contador (ver "Tudo ou nada nas linhas"). As sessões abertas na Manus não valem na VPS (o segredo do login é outro): cada jogador entra de novo com e-mail e senha.
 
+## Contas de teste (limpeza única)
+A carga da Manus trouxe contas fictícias de teste (QA, torneio, discovery, cross-host), com e-mail em domínio **reservado** (RFC 2606 e RFC 6761): `.local`, `.test`, `.invalid`, `.example`, `.localhost`, `example.com`, `example.org` e `example.net` (e subdomínios). Nenhum jogador real tem um desses endereços, e cada envio em massa para elas volta como bounce e pesa na reputação do domínio de envio. O serviço `limpar-contas-teste` (`scripts/limpar-contas-teste.ts`, lógica em `server/contasDeTeste.ts`) tira essas contas, **sempre pela rotina de exclusão do painel de administrador** (`deleteUserById`): conta sem histórico financeiro é apagada (com as partidas e as amizades); conta com Pix, extrato, compra ou saldo de Pilas é desativada e passa a se chamar "Conta removida" (e-mail, nome e senha saem; o registro financeiro fica). Não conecta em lugar nenhum além do MySQL da VPS e não precisa parar o jogo.
+
+Passos, sempre com `docker compose -p truco-meu-galo-banco -f criar-esquema.compose.yml` e `IMAGEM_TAG` de uma imagem que já tenha o serviço:
+1. **Backup antes.** Faça um backup novo (o do serviço `backup` do `compose.yml`, ou reinicie-o) e confira que o conjunto foi publicado.
+2. `run --rm limpar-contas-teste listar`. **Só lê.** Mostra quantas contas existem, quantas são de teste, os números (ids) delas e quantas partidas têm. Nunca mostra e-mail, nome nem senha. Confira se o número bate com o que você espera.
+3. `run --rm limpar-contas-teste limpar --esperado <o número do passo 2> --confirmo`. Sem `--confirmo` (código 2), sem `--esperado` (código 2) ou com um número diferente do de agora (código 3), **nada é alterado**: se alguém criou ou apagou uma conta no meio, a contagem muda e a limpeza recusa. Termina com `RESUMO apagadas A | desativadas (com histórico financeiro) D | falhas F` e `contas agora N | de teste que sobraram S`.
+4. Rode `listar` de novo: tem de mostrar 0 contas de teste. Com código 1 (alguma conta falhou), a saída mostra os números das que falharam; as outras já foram tiradas, e repetir os passos 2 e 3 só pega as que sobraram.
+
+O que a limpeza garante (cada item tem teste, em `server/contasDeTeste.test.ts` e em `scripts/vps-limpar-contas-smoke.sh`, com MySQL de verdade):
+- **Só e-mail de domínio reservado.** `example.com.br`, `gmail.com` e qualquer outro domínio de verdade ficam. Conta sem e-mail também fica.
+- **Administrador nunca entra**, mesmo com e-mail de teste, e conta que já foi removida (`openId` começando por `removida-`) também não.
+- **Três travas para apagar:** `--confirmo`, `--esperado` com o número exato do momento e o `listar` antes. O `listar` não escreve.
+- **Saída sem dados pessoais:** só contagens e números de conta; a senha do `truco_app` é lida do volume e fica só no ambiente do processo (nada nas variáveis do container, nos argumentos nem na saída).
+- **Segunda rodada não faz nada.** Com 0 contas de teste, `limpar --esperado 0 --confirmo` sai com código 0 sem mexer no banco.
+- **Códigos de saída:** 0 = ok; 1 = alguma conta falhou (a saída mostra os números); 2 = uso errado ou falta confirmação; 3 = a contagem esperada não bate.
+
+Antes de qualquer envio em massa de e-mail, filtre também esses domínios reservados: eles nunca recebem.
+
 ## Arquivos que estão na armazenagem da Manus
 Pelo compose (P3-075-02): `docker compose -p truco-meu-galo-banco -f criar-esquema.compose.yml run --rm migrar-arquivos --origem https://<domínio-da-manus> --simular`. O serviço lê a senha do `truco_app` do volume `segredos-app` e monta `DATABASE_URL` só no ambiente do processo (nada nas variáveis do container, nos argumentos, na saída nem nos logs; conferido pelo teste do compose), grava no volume `truco-meu-galo_arquivos` e usa `STORAGE_DIR=/dados/arquivos` e `DATABASE_SSL=off`. Para `--reescrever-patrocinadores`, passe `MIGRACAO_BANCO_DESTINO=127.0.0.1:38502/truco`. Credenciais do Forge, só para esta execução e sem `=valor` na linha de comando: `read -rs BUILT_IN_FORGE_API_KEY; export BUILT_IN_FORGE_API_URL BUILT_IN_FORGE_API_KEY` e `run --rm -e BUILT_IN_FORGE_API_URL -e BUILT_IN_FORGE_API_KEY migrar-arquivos ...` (ficam nas variáveis desse container só enquanto ele roda; `--rm` o apaga no fim).
 
