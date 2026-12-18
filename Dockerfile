@@ -1,5 +1,6 @@
 # Imagem do Truco Meu Galo para a VPS (Node 22 + pnpm). O build gera dist/index.js (servidor), dist/public (site)
-# e dist/scripts (comandos de operação: criar esquema/usuário do banco, importar os dados e migrar os arquivos da Manus).
+# e dist/scripts (comandos de operação: criar esquema/usuário do banco, importar os dados, migrar os arquivos da Manus
+# e limpar uma vez as contas de teste).
 FROM node:22-bookworm-slim AS build
 WORKDIR /app
 RUN corepack enable
@@ -8,7 +9,7 @@ COPY patches ./patches
 RUN pnpm install --frozen-lockfile
 COPY . .
 RUN pnpm build \
- && pnpm exec esbuild scripts/vps-banco.ts scripts/migrar-arquivos-manus.ts scripts/importar-dados-manus.ts --platform=node --packages=external --bundle --format=esm --outdir=dist/scripts --out-extension:.js=.mjs
+ && pnpm exec esbuild scripts/vps-banco.ts scripts/migrar-arquivos-manus.ts scripts/importar-dados-manus.ts scripts/limpar-contas-teste.ts --platform=node --packages=external --bundle --format=esm --outdir=dist/scripts --out-extension:.js=.mjs
 
 FROM node:22-bookworm-slim
 WORKDIR /app
