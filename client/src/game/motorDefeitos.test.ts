@@ -506,6 +506,8 @@ const ENGINE = [
   "cpuFlorBet", "cpuNextFlor", "cpuNextEnvido",
   // PR #62 (rodada 3): o vencedor da vaza sai de cpuRoundWinner, a mesma regra que a validação da partida salva usa.
   "cpuRoundWinner",
+  // Vez depois de um Truco aceito (quem abre a vaza não depende de quem cantou por último).
+  "cpuTurnAfterTruco",
 ];
 
 /** Gerador determinístico (mulberry32): a mesma semente dá a mesma partida. */
@@ -1237,5 +1239,33 @@ describe("barra de ações contra a máquina na vez dela (P2-058-01)", () => {
     expect(html).toContain("humanTruco()");
     expect(html).toContain("openEnvidoPick()");
     expect(html).toContain("humanFold()");
+  });
+});
+
+describe("vez depois de um Truco aceito contra a máquina (relato do Will, 18/12)", () => {
+  it("perdi a 2ª, a máquina abre a 3ª e canta Truco, eu subo para Retruco e ela aceita: ela joga primeiro", () => {
+    const w = engineWorld(hand({ char: gauchao(), phase: "playing", turn: "ai", score: { hu: 0, ai: 0 }, envChain: [], envBet: 0,
+      envChal: null, lastEnvChal: null, envRes: true, rw: ["hu", "ai"], handMano: "hu", table: [], pfirst: { ai: false, hu: false },
+      pHand: [card("h1", 9)], aiHand: [card("a1", 13)], _gen: Symbol("mao") }), { random: () => 0.99 });
+    w.aiCallTruco();
+    expect(w.TT_G).toMatchObject({ phase: "truco_neg", truChal: "ai", turn: "hu" });
+    w.humanRaiseTruco(3);
+    expect(w.TT_G).toMatchObject({ phase: "truco_neg", truLvl: 3, truChal: "hu", turn: "ai" });
+    w.aiRespondTruco();
+    w.clock.advance(3_000);
+    expect(w.TT_G.phase).toBe("playing");
+    // Quem ganhou a 2ª abre a 3ª: a máquina. Antes, a vez ia para quem subiu por último (eu).
+    expect(w.TT_G.table.map((t: { player: string }) => t.player)[0]).toBe("ai");
+  });
+
+  it("eu abro a 3ª, canto Truco, a máquina sobe e eu aceito: eu jogo primeiro", () => {
+    const w = engineWorld(hand({ char: gauchao(), phase: "playing", turn: "hu", score: { hu: 0, ai: 0 }, envChain: [], envBet: 0,
+      envChal: null, lastEnvChal: null, envRes: true, rw: ["ai", "hu"], handMano: "ai", table: [], pfirst: { ai: false, hu: false },
+      pHand: [card("h1", 9)], aiHand: [card("a1", 13)], _gen: Symbol("mao") }), { random: () => 0 });
+    w.humanTruco();
+    w.clock.advance(2_000);
+    expect(w.TT_G).toMatchObject({ phase: "truco_neg", truChal: "ai", turn: "hu" });
+    w.acceptTruco();
+    expect(w.TT_G).toMatchObject({ phase: "playing", turn: "hu" });
   });
 });
