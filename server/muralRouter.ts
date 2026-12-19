@@ -40,6 +40,8 @@ function checkRange(startDate: string | null | undefined, endDate: string | null
   }
 }
 
+let ultimoAvisoMural = 0;
+
 export const muralRouter = router({
   /** Público: os recados que valem hoje (horário de Brasília), só título e texto. */
   listActive: publicProcedure.query(async () => {
@@ -49,7 +51,13 @@ export const muralRouter = router({
     } catch (err) {
       // O mural é enfeite da Home: se a tabela ainda não existe (SQL manual pendente na VPS) ou o banco oscilou,
       // a Home abre sem mural em vez de dar erro. O painel (listAll) continua mostrando o erro de verdade.
-      console.warn("[mural] listActive indisponível:", err instanceof Error ? err.message : "erro");
+      // No máximo um aviso por minuto: a Home consulta a cada abertura e um banco fora do ar não pode encher o log.
+      // Para o monitoramento: procure "[mural] listActive indisponível" nos logs; lista vazia sem esse aviso = sem recados.
+      const agora = Date.now();
+      if (agora - ultimoAvisoMural >= 60_000) {
+        ultimoAvisoMural = agora;
+        console.warn("[mural] listActive indisponível:", err instanceof Error ? err.message : "erro");
+      }
       return [];
     }
   }),

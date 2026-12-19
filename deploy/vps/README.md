@@ -282,7 +282,9 @@ A conta do jogo (`truco_app`) só tem SELECT/INSERT/UPDATE/DELETE: o código nov
 2. Rode o arquivo com a conta ROOT, dentro do container do banco, que já tem a senha em `/segredos-root`: `docker exec -i <container-do-db> sh -c 'MYSQL_PWD="$(cat /segredos-root/mysql_root)" mysql -h 127.0.0.1 -P 38502 -uroot truco' < 0029_mural_recados.sql` (o nome do container vem de `docker ps`; no projeto `truco-meu-galo` costuma ser `truco-meu-galo-db-1`).
 3. Confira: `SHOW CREATE TABLE muralNotices;` (mesmo comando, com `-e`).
 4. Só então publique a imagem nova. Se publicar antes, a Home segue funcionando (a rota do mural responde lista vazia) mas o painel não grava recados até a tabela existir.
-5. Desfazer: `DROP TABLE muralNotices;` (a tabela é nova, nada mais depende dela).
+5. Desfazer: **preferir voltar a imagem** (recriar o projeto com a `IMAGEM_TAG` anterior): a tabela fica e os recados gravados ficam preservados; o código antigo simplesmente não a usa. `DROP TABLE muralNotices;` apaga os recados e só serve se for preciso desfazer o próprio SQL, depois de um backup.
+6. Depois de publicar: abrir a Home, criar um recado de teste no painel (aba Mural), conferir que aparece e apagar; nos logs, procurar `[mural] listActive indisponível` (aparece no máximo 1 vez por minuto; lista vazia sem esse aviso = só não há recados).
+7. Registro para reconciliar com o drizzle depois: esta tabela existe só por SQL manual (`drizzle/manual/0029`), fora do histórico `drizzle/meta`; quem for reorganizar as migrações deve incluí-la.
 
 ## Backup
 - O serviço `backup` gera um **conjunto** por dia no volume `backups`: a pasta `conjunto-<AAAAMMDD-HHMMSS>-<aleatório>/` com `truco.sql.gz` (dump), `arquivos.tar.gz` (certificados e mídias) e `COMPLETO` (manifesto com o SHA-256 dos dois, escrito por último).

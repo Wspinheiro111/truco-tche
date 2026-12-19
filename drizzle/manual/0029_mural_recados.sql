@@ -23,4 +23,5 @@ CREATE TABLE IF NOT EXISTS `muralNotices` (
 -- Sem CHARSET/COLLATE de propósito: a tabela herda o padrão do banco (utf8mb4), como as outras.
 
 -- Conferir depois: SHOW CREATE TABLE `muralNotices`;
--- Desfazer (só se ainda não houver recados que valham a pena): DROP TABLE `muralNotices`;
+-- Desfazer: prefira voltar a imagem do jogo (a tabela e os recados ficam). DROP TABLE apaga os recados: só depois de backup.
+-- Fora do histórico drizzle/meta de propósito (o gerador arrastava outras tabelas); reconciliar numa reorganização futura.
