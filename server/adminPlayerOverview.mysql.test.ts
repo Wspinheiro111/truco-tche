@@ -246,6 +246,38 @@ describe.skipIf(!mysqlTestUrl)("painel de jogadores (MySQL real, datas fixas)", 
       } finally { await pool.end(); }
     });
 
+    it.each([
+      ["o isolamento da próxima transação", /^\s*SET TRANSACTION ISOLATION/i],
+      ["o início da transação", /^\s*START TRANSACTION/i],
+    ])("falha durante %s: estado indeterminado, a conexão é destruída e o pool entrega outra (P3-085-R3-01)", async (_nome, alvo) => {
+      const pool = abrirPool();
+      try {
+        const c0 = await pool.getConnection();
+        await c0.query("SET SESSION time_zone = '+05:00'");
+        const thread = c0.threadId;
+        c0.release();
+        const log: string[] = [];
+        const falhaNoInicio = async () => {
+          const real = await pool.getConnection();
+          return {
+            query: async (text: string, params?: unknown[]) => {
+              // Para o START a falha vem DEPOIS de o SET TRANSACTION ter sido aceito pelo servidor.
+              if (alvo.test(text)) throw new Error("falha simulada na preparação");
+              return real.query(text, params as never);
+            },
+            release: () => { log.push("release"); real.release(); },
+            destroy: () => { log.push("destroy"); real.destroy(); },
+          };
+        };
+        await expect(getPlayerOverview(NOW, falhaNoInicio as never)).rejects.toThrow("falha simulada na preparação");
+        expect(log).toEqual(["destroy"]);
+        const c1 = await pool.getConnection();
+        expect(c1.threadId).not.toBe(thread); // nunca a conexão de estado duvidoso
+        expect(await fusoDe(c1)).not.toBe("+05:00");
+        c1.release();
+      } finally { await pool.end(); }
+    });
+
     it("se o fuso não puder ser restaurado, a conexão é destruída e nunca volta ao pool", async () => {
       const pool = abrirPool();
       try {

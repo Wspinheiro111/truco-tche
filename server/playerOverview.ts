@@ -103,13 +103,18 @@ export async function getPlayerOverview(
   let podeDevolver = true;
   let fusoOriginal: string | null = null;
   let emTransacao = false;
+  let preparandoTransacao = false;
   try {
     fusoOriginal = String((await q(conn, "SELECT @@session.time_zone AS tz"))[0]?.tz ?? "");
     if (!fusoOriginal) throw new Error("Não foi possível ler o fuso da sessão");
     await conn.query("SET SESSION time_zone = '+00:00'");
     // Vale só para a próxima transação (sem SESSION): não sobra nada na conexão depois.
+    // Entre este comando e o START bem-sucedido a conexão guarda um "próximo isolamento" pendente: se algo falhar
+    // nesse intervalo o estado é indeterminado e a conexão é destruída, nunca devolvida ao pool.
+    preparandoTransacao = true;
     await conn.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     await conn.query("START TRANSACTION WITH CONSISTENT SNAPSHOT");
+    preparandoTransacao = false;
     emTransacao = true;
 
     const T = utcText(nowMs);
@@ -220,7 +225,7 @@ export async function getPlayerOverview(
     if (fusoOriginal) {
       try { await conn.query("SET SESSION time_zone = ?", [fusoOriginal]); } catch { podeDevolver = false; }
     }
-    if (emTransacao) podeDevolver = false;
+    if (emTransacao || preparandoTransacao) podeDevolver = false;
     if (podeDevolver && fusoOriginal !== null) conn.release?.();
     else if (conn.destroy) conn.destroy();
     else conn.release?.();
