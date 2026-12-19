@@ -1,5 +1,7 @@
 import { z } from "zod";
+import { TRPCError } from "@trpc/server";
 import { adminProcedure, router } from "./_core/trpc";
+import { getPlayerOverview } from "./playerOverview";
 import {
   listUsersWithStats,
   searchUserByEmail,
@@ -16,6 +18,19 @@ export const adminRouter = router({
    */
   matchStats: adminProcedure.query(async () => {
     return getMatchStats();
+  }),
+
+  /**
+   * Painel de jogadores: ativos/inativos há mais de 15 dias, partidas por
+   * período, novos jogadores por semana e horários de pico.
+   */
+  playerOverview: adminProcedure.query(async () => {
+    try {
+      return await getPlayerOverview();
+    } catch {
+      // Falha de banco não vira "zero jogadores": o painel mostra indisponibilidade.
+      throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Não foi possível consultar os jogadores agora." });
+    }
   }),
 
   /**

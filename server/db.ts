@@ -2203,6 +2203,13 @@ export async function getMatchStats() {
   }
 }
 
+/** Conexão dedicada do pool, para consultas administrativas que precisam de sessão própria (fuso, retrato do banco). */
+export async function getAdminConnection(): Promise<mysql.PoolConnection | null> {
+  const database = await getDb();
+  if (!database || !_pool) return null;
+  return _pool.getConnection();
+}
+
 /**
  * Get top players by number of matches played (admin).
  */

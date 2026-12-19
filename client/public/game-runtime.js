@@ -7845,6 +7845,7 @@ async function renderOnlineHistory() {
     try { cpuSaveSessionChecked(u && u.id != null ? String(u.id) : null); } catch (e) { console.error('[Partida salva]', e); }
     updateHomeCTA();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   }
@@ -8521,6 +8522,7 @@ async function renderOnlineHistory() {
     updateHomeCTA();
     if (u) updateLoggedScreen();
     if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
+    if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
   };
@@ -13673,6 +13675,70 @@ async function adminDeleteSponsor(id) {
 }
 
 // ─── STATS ───
+// PAINEL-JOGADORES:INICIO
+/** Data civil de Brasília no contrato fixo UTC-03:00 (sem horário de verão histórico), igual ao servidor. */
+function formatBrtDate(iso) {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '-';
+  return new Date(t - 3 * 3600000).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+}
+var adminPanelEpoch = 0;
+function adminPanelEl(id) { return document.getElementById(id); }
+function adminPanelFill(id, html) { const el = adminPanelEl(id); if (el) el.innerHTML = html; }
+function adminPanelStatus(msg) { const el = adminPanelEl('po-status'); if (el) el.textContent = msg || ''; }
+function clearPlayerOverview(msg) {
+  ['po-total', 'po-active', 'po-inactive', 'po-never', 'po-day', 'po-week', 'po-fortnight', 'po-month'].forEach(id => {
+    const el = adminPanelEl(id); if (el) el.textContent = '-';
+  });
+  ['po-weekly', 'po-monthly', 'po-peak', 'po-inactive-list'].forEach(id => adminPanelFill(id, ''));
+  adminPanelStatus(msg || '');
+}
+// Troca de conta, saída ou sessão revogada: apaga o que o painel mostrava e invalida resposta que ainda esteja a caminho.
+function onAdminPanelAccountChanged() {
+  adminPanelEpoch++;
+  clearPlayerOverview('');
+}
+function renderPlayerOverview(o) {
+  if (!o) return;
+  const n = v => Number(v || 0).toLocaleString('pt-BR');
+  const set = (id, v) => { const el = adminPanelEl(id); if (el) el.textContent = n(v); };
+  set('po-total', o.players.total); set('po-active', o.players.active);
+  set('po-inactive', o.players.inactive); set('po-never', o.players.neverPlayed);
+  set('po-day', o.periods.day); set('po-week', o.periods.week);
+  set('po-fortnight', o.periods.fortnight); set('po-month', o.periods.month);
+  const brDay = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  const parcial = p => p ? ' <span style="color:#888">(em andamento)</span>' : '';
+  adminPanelFill('po-weekly', o.weekly.map(w =>
+    '<div>Semana de ' + brDay(w.week) + ': <b>' + n(w.matches) + '</b> partidas, <b>' + n(w.newPlayers) + '</b> jogadores novos' + parcial(w.partial) + '</div>').join(''));
+  adminPanelFill('po-monthly', o.monthly.map(m =>
+    '<div>' + m.month.slice(5, 7) + '/' + m.month.slice(0, 4) + ': <b>' + n(m.matches) + '</b> partidas' + parcial(m.partial) + '</div>').join(''));
+  const maxH = Math.max(1, ...o.peakHours.map(h => h.matches));
+  adminPanelFill('po-peak', o.peakHours.length ? o.peakHours.map(h =>
+    '<div style="display:flex;align-items:center;gap:.4rem"><span style="min-width:2.6rem">' + String(h.hour).padStart(2, '0') + 'h</span>' +
+    '<span style="display:inline-block;height:8px;border-radius:4px;background:#e94560;width:' + Math.max(2, Math.round(h.matches / maxH * 100)) + 'px"></span> ' + n(h.matches) + '</div>').join('') : '<span style="color:#666">Sem partidas nos últimos 30 dias</span>');
+  adminPanelFill('po-inactive-list', (o.inactivePlayers.length ? o.inactivePlayers.map(p =>
+    '<div style="display:flex;justify-content:space-between;gap:.5rem"><span>' + escapeRoomText(p.name || p.email || 'Anônimo') + '</span>' +
+    '<span style="color:#888;flex-shrink:0">' + formatBrtDate(p.lastActivity) + '</span></div>').join('')
+    : '<span style="color:#666">Nenhum inativo</span>') +
+    (o.inactiveListTruncated ? '<div style="color:#888;margin-top:.3rem">Mostrando os 100 mais antigos.</div>' : ''));
+  adminPanelStatus('');
+}
+async function loadPlayerOverview() {
+  const epoch = ++adminPanelEpoch;
+  const quem = window.localUser && window.localUser.id != null ? String(window.localUser.id) : null;
+  clearPlayerOverview('Carregando...');
+  try {
+    const o = await trpcQuery('admin.playerOverview');
+    const agora = window.localUser && window.localUser.id != null ? String(window.localUser.id) : null;
+    if (epoch !== adminPanelEpoch || quem !== agora) return; // resposta de outra conta ou de consulta antiga
+    renderPlayerOverview(o);
+  } catch (e) {
+    if (epoch !== adminPanelEpoch) return;
+    clearPlayerOverview('Não foi possível consultar os jogadores agora.');
+  }
+}
+// PAINEL-JOGADORES:FIM
+
 async function loadAdminStats() {
   try {
     const stats = await trpcQuery('admin.matchStats');
@@ -13697,6 +13763,9 @@ async function loadAdminStats() {
     } else {
       chartEl.innerHTML = '<div style="color:#666;text-align:center;width:100%;padding:2rem">Sem dados</div>';
     }
+
+    // Painel de jogadores: ativos/inativos, períodos, semanas, meses e horários de pico
+    loadPlayerOverview();
 
     // Top players
     const topPlayers = await trpcQuery('admin.topPlayers', { limit: 10 });
