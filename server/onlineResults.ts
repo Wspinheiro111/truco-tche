@@ -27,7 +27,7 @@
 import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import { activeOnlineGames, onlineMatches, onlineRooms } from "../drizzle/schema";
-import { applyAutoBlockForMatch } from "./onlineBlocks";
+import { applyAutoBlockForMatch, lockPairUsers } from "./onlineBlocks";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ResultDb = MySql2Database<any>;
@@ -173,6 +173,7 @@ export async function settleOnlineResult(database: ResultDb, roomCode: string, a
         obligation.tournamentId = stored?.tournamentId ?? null;
       }
       const winnerId = obligation.winner === "p1" ? row.player1Id : row.player2Id;
+      if (obligation.kind === "1v1") await lockPairUsers(tx, [row.player1Id, row.player2Id]);
       const [inserted] = await tx.insert(onlineMatches).values({
         roomCode,
         player1Id: row.player1Id,

@@ -14,9 +14,12 @@
  */
 import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
-import { onlineBlocks, onlineMatches } from "../drizzle/schema";
+import { onlineBlocks, onlineMatches, users } from "../drizzle/schema";
 
 type Executor = Pick<MySql2Database<any>, "select" | "insert" | "update">;
+
+/** Leitura com trava (`FOR UPDATE`): vê o que já foi gravado por outra transação, mesmo com o retrato antigo da transação. */
+const LOCK = "update" as const;
 
 export const AUTO_BLOCK_MS = 48 * 60 * 60 * 1000;
 export const AUTO_BLOCK_SCORE = 18;
@@ -75,6 +78,15 @@ export function formatBlockEnd(until: Date | null): string {
   return `até ${pad(t.getUTCDate())}/${pad(t.getUTCMonth() + 1)} às ${pad(t.getUTCHours())}:${pad(t.getUTCMinutes())} (horário de Brasília)`;
 }
 
+/**
+ * Duas salas da mesma dupla resolvidas ao mesmo tempo (ex.: duas instâncias) passam uma de cada vez: trava as
+ * duas contas em ordem de id. Tem de rodar ANTES de gravar a partida (a chave estrangeira da partida já pega
+ * trava compartilhada nas contas; pedir a trava exclusiva depois disso gera impasse entre as duas transações).
+ */
+export async function lockPairUsers(tx: Executor, userIds: number[]) {
+  await tx.select({ id: users.id }).from(users).where(inArray(users.id, userIds)).orderBy(users.id).for(LOCK);
+}
+
 export function blockMessage(block: Pick<ActiveBlock, "kind" | "reason" | "blockedUntil">): string {
   const why = block.kind === "auto"
     ? "porque as suas duas últimas partidas contra o mesmo adversário terminaram 18-0"
@@ -99,14 +111,15 @@ export async function applyAutoBlockForMatch(
     ),
     eq(onlineMatches.mode, "1v1"),
   );
-  const recent = await tx.select().from(onlineMatches).where(pair).orderBy(desc(onlineMatches.id)).limit(2);
+  // As contas já devem estar travadas por lockPairUsers (antes de gravar a partida); aqui a releitura é travada.
+  const recent = await tx.select().from(onlineMatches).where(pair).orderBy(desc(onlineMatches.id)).limit(2).for(LOCK);
   if (recent.length < 2 || recent[0].id !== match.id) return [];
   const previous = recent[1];
   if (!isBlowout(previous)) return [];
 
   // A partida anterior já ter servido de gatilho de um bloqueio automático não conta de novo.
   const used = await tx.select({ triggerMatchId: onlineBlocks.triggerMatchId }).from(onlineBlocks)
-    .where(and(eq(onlineBlocks.kind, "auto"), inArray(onlineBlocks.userId, [match.player1Id, match.player2Id])));
+    .where(and(eq(onlineBlocks.kind, "auto"), inArray(onlineBlocks.userId, [match.player1Id, match.player2Id]))).for(LOCK);
   const lastTrigger = used.reduce((max, row) => Math.max(max, row.triggerMatchId ?? 0), 0);
   if (previous.id <= lastTrigger) return [];
 

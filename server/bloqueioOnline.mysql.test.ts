@@ -60,7 +60,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara"]) await addUser(k);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara", "tata", "ugo"]) await addUser(k);
     await addUser("chefe", "admin");
     await addUser("chefe2", "admin");
   });
@@ -224,6 +224,24 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     const [m] = await conn.execute("SELECT COUNT(*) AS n FROM onlineMatches WHERE roomCode = ?", [code]);
     expect(Number((m as any[])[0].n)).toBe(1);
     const [b] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId IN (?, ?) AND kind = 'auto'", [ids.paulo, ids.quita]);
+    expect(Number((b as any[])[0].n)).toBe(2);
+  });
+
+  it("duas salas da mesma dupla resolvidas ao mesmo tempo bloqueiam uma vez só (sem perder nem duplicar)", async () => {
+    await play("tata", "ugo", 18, 0);
+    const db = (await getDb())!;
+    const codes: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const code = `D${String(Date.now() % 1e6).padStart(6, "0")}${seq++}`.slice(0, 10);
+      codes.push(code); roomCodes.push(code);
+      const obligation = newOnlineResultObligation({ kind: "1v1", winner: "p1", isWalkover: false, startTime: Date.now() - 60_000, mode: "1v1", tournamentId: null, score: { p1: 18, p2: 0 } });
+      await conn.execute(
+        "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, 'tata', ?, 'ugo', ?, 'finished')",
+        [code, ids.tata, ids.ugo, JSON.stringify({ [ONLINE_RESULT_KEY]: obligation })],
+      );
+    }
+    await Promise.all(codes.map(code => settleOnlineResult(db as any, code, noBracket as any)));
+    const [b] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId IN (?, ?) AND kind = 'auto'", [ids.tata, ids.ugo]);
     expect(Number((b as any[])[0].n)).toBe(2);
   });
 
