@@ -3,10 +3,9 @@ import { TRPCError } from "@trpc/server";
 import { publicProcedure, adminProcedure, router } from "./_core/trpc";
 import {
   listAllMuralNotices,
-  listActiveMuralNotices,
-  getMuralNoticeById,
+  listPublicMuralNotices,
   createMuralNotice,
-  updateMuralNotice,
+  updateMuralNoticeAtomic,
   deleteMuralNotice,
 } from "./db";
 import {
@@ -15,8 +14,9 @@ import {
   MURAL_TITLE_MAX,
   brToday,
   cleanMuralText,
+  createWarnThrottle,
   isValidMuralDate,
-  muralRunningOn,
+  muralStatus,
   publicMuralNotice,
 } from "./muralRules";
 
@@ -40,22 +40,20 @@ function checkRange(startDate: string | null | undefined, endDate: string | null
   }
 }
 
-let ultimoAvisoMural = 0;
+const avisoListActive = createWarnThrottle(60_000);
 
 export const muralRouter = router({
   /** Público: os recados que valem hoje (horário de Brasília), só título e texto. */
   listActive: publicProcedure.query(async () => {
     try {
-      const rows = muralRunningOn(await listActiveMuralNotices(), brToday());
-      return rows.slice(0, MURAL_PUBLIC_LIMIT).map(publicMuralNotice);
+      // Filtro de vigência e limite de 5 feitos no banco (a camada de banco lança se não houver conexão).
+      return (await listPublicMuralNotices(brToday(), MURAL_PUBLIC_LIMIT)).map(publicMuralNotice);
     } catch (err) {
       // O mural é enfeite da Home: se a tabela ainda não existe (SQL manual pendente na VPS) ou o banco oscilou,
       // a Home abre sem mural em vez de dar erro. O painel (listAll) continua mostrando o erro de verdade.
-      // No máximo um aviso por minuto: a Home consulta a cada abertura e um banco fora do ar não pode encher o log.
-      // Para o monitoramento: procure "[mural] listActive indisponível" nos logs; lista vazia sem esse aviso = sem recados.
-      const agora = Date.now();
-      if (agora - ultimoAvisoMural >= 60_000) {
-        ultimoAvisoMural = agora;
+      // No máximo um aviso por minuto POR PROCESSO: falhas dentro do intervalo não geram linha nova. Por isso a ausência
+      // do aviso não prova que não houve falha; para saber, use a primeira linha do aviso e o horário dela.
+      if (avisoListActive(Date.now())) {
         console.warn("[mural] listActive indisponível:", err instanceof Error ? err.message : "erro");
       }
       return [];
@@ -75,13 +73,7 @@ export const muralRouter = router({
       endDate: n.endDate ?? null,
       createdAt: n.createdAt,
       updatedAt: n.updatedAt,
-      status: !n.active
-        ? ("desligado" as const)
-        : n.startDate && n.startDate > today
-          ? ("agendado" as const)
-          : n.endDate && n.endDate < today
-            ? ("vencido" as const)
-            : ("no_ar" as const),
+      status: muralStatus(n, today),
     }));
   }),
 
@@ -121,15 +113,18 @@ export const muralRouter = router({
     )
     .mutation(async ({ input }) => {
       const { id, ...rest } = input;
-      const current = await getMuralNoticeById(id);
-      if (!current) throw new TRPCError({ code: "NOT_FOUND", message: "Recado não encontrado." });
-      const patch: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(rest)) if (value !== undefined) patch[key] = value;
-      checkRange(
-        "startDate" in patch ? (patch.startDate as string | null) : current.startDate,
-        "endDate" in patch ? (patch.endDate as string | null) : current.endDate,
-      );
-      await updateMuralNotice(id, patch);
+      // Ler o estado atual, conferir o período e gravar acontecem na mesma transação, com a linha travada:
+      // duas edições ao mesmo tempo não conseguem, juntas, deixar o fim antes do início.
+      const found = await updateMuralNoticeAtomic(id, current => {
+        const patch: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(rest)) if (value !== undefined) patch[key] = value;
+        checkRange(
+          "startDate" in patch ? (patch.startDate as string | null) : current.startDate,
+          "endDate" in patch ? (patch.endDate as string | null) : current.endDate,
+        );
+        return patch;
+      });
+      if (!found) throw new TRPCError({ code: "NOT_FOUND", message: "Recado não encontrado." });
       return { success: true };
     }),
 

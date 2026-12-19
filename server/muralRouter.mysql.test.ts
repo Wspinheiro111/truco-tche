@@ -201,11 +201,93 @@ describe.skipIf(!mysqlTestUrl)("mural de recados: endpoints com a conta limitada
     expect(JSON.stringify(await anonimo().mural.listActive())).not.toMatch(/authorId/);
   });
 
+  it("duas edições ao mesmo tempo não conseguem deixar o fim antes do início (linha travada na transação)", async () => {
+    const r = await criar({ title: "concorrente", startDate: "2027-03-10", endDate: "2027-03-20" });
+    let liberar: () => void = () => {};
+    const portao = new Promise<void>(resolve => { liberar = resolve; });
+    let aTemALinha: () => void = () => {};
+    const aComecou = new Promise<void>(resolve => { aTemALinha = resolve; });
+    // A: já dentro da transação e com a linha travada, espera o portão antes de gravar o início 15/03.
+    const a = db.updateMuralNoticeAtomic(r.id, async atual => {
+      expect(atual.endDate).toBe("2027-03-20");
+      aTemALinha();
+      await portao;
+      return { startDate: "2027-03-15" };
+    });
+    await aComecou;
+    // B: quer o fim 12/03 (válido contra o início 10/03 que B "veria" sem o bloqueio; inválido contra o 15/03 de A).
+    let bTerminou = false;
+    const b = admin().mural.update({ id: r.id, endDate: "2027-03-12" }).finally(() => { bTerminou = true; });
+    b.catch(() => {});
+    await new Promise(res => setTimeout(res, 400));
+    expect(bTerminou).toBe(false); // B espera a linha: sem o bloqueio terminaria já aqui, em cima do estado velho
+    liberar();
+    expect(await a).toBe(true);
+    await expect(b).rejects.toThrow(/data final/);
+    expect((await meus()).find(x => x.id === r.id)).toMatchObject({ startDate: "2027-03-15", endDate: "2027-03-20" });
+  });
+
+  it("rajada de edições concorrentes de início e fim: o período gravado nunca fica invertido", async () => {
+    const r = await criar({ title: "rajada", startDate: "2027-05-10", endDate: "2027-05-20" });
+    const dias = [11, 12, 13, 14, 15, 16, 17, 18, 19];
+    for (let rodada = 0; rodada < 5; rodada++) {
+      await Promise.allSettled(dias.flatMap(d => [
+        admin().mural.update({ id: r.id, startDate: `2027-05-${String(d).padStart(2, "0")}` }),
+        admin().mural.update({ id: r.id, endDate: `2027-05-${String(d + 1).padStart(2, "0")}` }),
+      ]));
+      const linha = (await meus()).find(x => x.id === r.id)!;
+      expect(linha.startDate! <= linha.endDate!).toBe(true);
+    }
+  });
+
+  it("a Home recebe do banco só os 5 mais novos que valem hoje (filtro e limite na consulta, sem ler o histórico todo)", async () => {
+    const [antes] = (await h.state.conn.query("SELECT id FROM muralNotices WHERE active = 1 AND title NOT LIKE ?", [`${tag}%`])) as unknown as [Array<{ id: number }>];
+    await h.state.conn.query("UPDATE muralNotices SET active = 0 WHERE title LIKE ? OR active = 1", [`${tag}%`]);
+    try {
+      const h0 = hoje();
+      const vigentes: number[] = [];
+      for (let i = 0; i < 6; i++) {
+        vigentes.push((await criar({ title: `vig-${i}`, endDate: i % 2 ? h0 : undefined, startDate: i % 3 ? h0 : undefined })).id);
+        await h.state.conn.query("UPDATE muralNotices SET createdAt = DATE_SUB(NOW(), INTERVAL ? MINUTE) WHERE id = ?", [10 - i, vigentes[i]]);
+      }
+      await criar({ title: "vencido-novo", endDate: somaDias(h0, -1) });
+      await criar({ title: "agendado-novo", startDate: somaDias(h0, 1) });
+      const linhas = await db.listPublicMuralNotices(h0, 5);
+      expect(linhas.map(x => x.id)).toEqual([...vigentes].reverse().slice(0, 5));
+      expect((await db.listPublicMuralNotices(h0, 2)).map(x => x.id)).toEqual([...vigentes].reverse().slice(0, 2));
+    } finally {
+      if (antes.length) await h.state.conn.query(`UPDATE muralNotices SET active = 1 WHERE id IN (${antes.map(() => "?").join(",")})`, antes.map(x => x.id));
+    }
+  });
+
   it("sem a tabela (SQL manual ainda não rodou) a Home abre sem mural e o painel mostra o erro de verdade", async () => {
     const falha = new Error("Table 'truco.muralNotices' doesn't exist");
-    vi.spyOn(db, "listActiveMuralNotices").mockRejectedValueOnce(falha);
+    vi.spyOn(db, "listPublicMuralNotices").mockRejectedValueOnce(falha);
     await expect(anonimo().mural.listActive()).resolves.toEqual([]);
     vi.spyOn(db, "listAllMuralNotices").mockRejectedValueOnce(falha);
     await expect(admin().mural.listAll()).rejects.toThrow();
+  });
+
+  it("aviso de falha da Home: um por minuto (relógio controlado), outro depois do intervalo; a Home responde vazia em todas", async () => {
+    const aviso = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(db, "listPublicMuralNotices").mockRejectedValue(new Error("banco fora do ar"));
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(new Date("2031-01-01T12:00:00Z")); // bem depois de qualquer aviso já emitido por outros testes
+      const avisosMural = () => aviso.mock.calls.filter(c => String(c[0]).startsWith("[mural]")).length;
+      const base = avisosMural();
+      await expect(anonimo().mural.listActive()).resolves.toEqual([]);
+      expect(avisosMural() - base).toBe(1);
+      vi.setSystemTime(new Date("2031-01-01T12:00:30Z"));
+      await expect(anonimo().mural.listActive()).resolves.toEqual([]);
+      await expect(anonimo().mural.listActive()).resolves.toEqual([]);
+      expect(avisosMural() - base).toBe(1); // dentro dos 60 s: falhas continuam, mas sem linha nova
+      vi.setSystemTime(new Date("2031-01-01T12:01:01Z"));
+      await expect(anonimo().mural.listActive()).resolves.toEqual([]);
+      expect(avisosMural() - base).toBe(2);
+    } finally {
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+    }
   });
 });

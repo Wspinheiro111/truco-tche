@@ -9,16 +9,27 @@ export const MURAL_BODY_MAX = 1000;
 /** Quantos recados a Home mostra ao mesmo tempo. */
 export const MURAL_PUBLIC_LIMIT = 5;
 
-type DatedNotice = { active?: boolean | null; startDate?: string | null; endDate?: string | null };
+export type MuralStatus = "no_ar" | "agendado" | "vencido" | "desligado";
 
-/** Recado valendo no dia `today` (AAAA-MM-DD em Brasília): ligado e dentro do período, pontas inclusivas. */
-export function muralRunningOn<T extends DatedNotice>(list: T[], today: string): T[] {
-  return list.filter(n => {
-    if (!n.active) return false;
-    if (n.startDate && n.startDate > today) return false;
-    if (n.endDate && n.endDate < today) return false;
+/** Situação do recado no dia `today` (AAAA-MM-DD de Brasília). Mesma regra do filtro que o banco aplica na Home. */
+export function muralStatus(n: { active?: boolean | null; startDate?: string | null; endDate?: string | null }, today: string): MuralStatus {
+  if (!n.active) return "desligado";
+  if (n.startDate && n.startDate > today) return "agendado";
+  if (n.endDate && n.endDate < today) return "vencido";
+  return "no_ar";
+}
+
+/**
+ * Limite de avisos de log: devolve true no máximo uma vez por `intervalMs` (por processo). Falhas dentro do intervalo
+ * continuam acontecendo, só não geram linha nova no log.
+ */
+export function createWarnThrottle(intervalMs: number) {
+  let last = -Infinity;
+  return (now: number): boolean => {
+    if (now - last < intervalMs) return false;
+    last = now;
     return true;
-  });
+  };
 }
 
 /** Só o que a Home precisa: nenhum campo interno (autor, datas, ligado) vai para o jogo. */
