@@ -12,7 +12,7 @@ import { appRouter } from "./routers";
 import type { TrpcContext } from "./_core/context";
 import { getDb } from "./db";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, settleOnlineResult } from "./onlineResults";
-import { blockMessage, getActiveBlock, getActiveBlocks, AUTO_BLOCK_MS } from "./onlineBlocks";
+import { blockMessage, getActiveBlock, getActiveBlocks, applyAutoBlockForMatch, AUTO_BLOCK_MS } from "./onlineBlocks";
 
 const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
 const url = rawUrl && ["127.0.0.1", "localhost"].includes(new URL(rawUrl).hostname) ? rawUrl : undefined;
@@ -60,7 +60,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia"]) await addUser(k);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto"]) await addUser(k);
     await addUser("chefe", "admin");
     await addUser("chefe2", "admin");
   });
@@ -165,6 +165,46 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     expect((await admin.admin.unblockUser({ userId: ids.joao })).lifted).toBe(1);
     expect(await blockOf("joao")).toBeNull();
     expect((await admin.admin.unblockUser({ userId: ids.joao })).lifted).toBe(0);
+  });
+
+  it("reprocessar o resultado (varredura, outra instância) não duplica partida nem bloqueio", async () => {
+    await play("nina", "otto", 18, 0);
+    const second = await play("nina", "otto", 18, 0);
+    expect(second.blocked?.length).toBe(2);
+    const code = roomCodes[roomCodes.length - 1];
+    const db = (await getDb())!;
+    const again = await settleOnlineResult(db as any, code, noBracket as any);
+    expect(again.status).toBe("done");
+    expect((again as any).blocked ?? []).toEqual([]);
+    const [blocks] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId IN (?, ?) AND kind = 'auto'", [ids.nina, ids.otto]);
+    expect(Number((blocks as any[])[0].n)).toBe(2);
+    const [matches] = await conn.execute("SELECT COUNT(*) AS n FROM onlineMatches WHERE roomCode = ?", [code]);
+    expect(Number((matches as any[])[0].n)).toBe(1);
+  });
+
+  it("equipes (2v2) não geram bloqueio, mesmo com duas 18-0 gravadas", async () => {
+    const db = (await getDb())! as any;
+    const ins = async () => {
+      const [r] = await conn.execute("INSERT INTO onlineMatches (roomCode, player1Id, player1Name, player2Id, player2Name, winnerId, scoreP1, scoreP2, mode, isWalkover) VALUES ('TEAM1', ?, 'a', ?, 'b', ?, 18, 0, '2v2', 0)", [ids.iara, ids.joao, ids.iara]);
+      return (r as mysql.ResultSetHeader).insertId;
+    };
+    await ins();
+    const id = await ins();
+    const out = await applyAutoBlockForMatch(db, { id, player1Id: ids.iara, player2Id: ids.joao, scoreP1: 18, scoreP2: 0, mode: "2v2", isWalkover: false });
+    expect(out).toEqual([]);
+    expect(await blockOf("joao")).toBeNull();
+  });
+
+  it("desbloquear encerra o bloqueio e preserva o histórico (linha com liftedAt e liftedBy)", async () => {
+    const admin = adminCaller("chefe");
+    await admin.admin.blockUser({ userId: ids.dani });
+    await admin.admin.unblockUser({ userId: ids.dani });
+    const [rows] = await conn.execute("SELECT kind, liftedAt, liftedBy, createdBy FROM onlineBlocks WHERE userId = ? AND kind = 'manual'", [ids.dani]);
+    const row = (rows as any[])[0];
+    expect(row.liftedAt).not.toBeNull();
+    expect(row.liftedBy).toBe(ids.chefe);
+    expect(row.createdBy).toBe(ids.chefe);
+    expect(await blockOf("dani")).toBeNull();
   });
 
   it("painel: não bloqueia a si mesmo nem outro administrador; jogador comum não acessa", async () => {

@@ -99,6 +99,21 @@ describe.skipIf(!mysqlTestUrl)("bloqueio de jogo online nas entradas do servidor
     expect(res.error).toMatch(/decisão da administração.*até um administrador desbloquear/);
   });
 
+  it("banco do bloqueio indisponível: recusa a entrada (não libera) e volta ao normal depois", async () => {
+    const p = await newPlayer("sem-banco");
+    await conn.query("RENAME TABLE onlineBlocks TO onlineBlocks_off");
+    try {
+      const res = await p.client.timeout(6000).emitWithAck("create_room", { mode: "1v1" });
+      expect(res.error).toMatch(/Não foi possível verificar o seu acesso/);
+      expect(res.success).toBeUndefined();
+    } finally {
+      await conn.query("RENAME TABLE onlineBlocks_off TO onlineBlocks");
+    }
+    const ok = await p.client.timeout(6000).emitWithAck("create_room", { mode: "1v1" });
+    expect(ok?.success).toBe(true);
+    roomCodes.push(ok.code);
+  });
+
   it("o aviso do bloqueio automático chega na hora a quem está conectado", async () => {
     const p = await newPlayer("aviso");
     const got = new Promise<{ message: string; blockedUntil: string }>(resolve => p.client.once("online_blocked", resolve));
