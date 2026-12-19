@@ -32,6 +32,7 @@ import { roomTasks, type RoomTaskController } from "./roomTasks";
 import { RoomBusyError, setRoomLockObserver, withRoomLock } from "./roomLock";
 import { SocketBindings } from "./socketBindings";
 import { gateUntilRelease, holdUntil, isReleasePending, pickOpeningSponsor, registerTimeSync, releaseInfo, settleRelease, type ReleaseStore, type SnapshotStatus } from "./sponsorCountdown";
+import { blockMessage, formatBlockEnd, getActiveBlock } from "./onlineBlocks";
 import { newOnlineResultObligation, ONLINE_RESULT_KEY, ONLINE_RESULT_SWEEP_MS, readOnlineResult, settleOnlineResult, sweepOnlineResults, type BracketApplier, type OnlineResultObligation, type ResultTx } from "./onlineResults";
 
 // Lazy DB helper
@@ -1356,6 +1357,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on("create_room", async (data: { mode?: string; stakeTier?: string; region?: string; tournamentId?: number; privateInviteeId?: number }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
+      const blockedMessage = await onlineBlockError(user.userId);
+      if (blockedMessage) return cb?.({ error: blockedMessage });
       const privateInviteeId = Number.isInteger(data?.privateInviteeId) && Number(data.privateInviteeId) > 0 ? Number(data.privateInviteeId) : null;
       if (privateInviteeId && !await areFriends(user.userId, privateInviteeId)) return cb?.({ error: "Convites privados exigem amizade confirmada" });
       const preferences = normalizeRoomPreferences(data);
@@ -1508,6 +1511,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!user) return cb?.({ error: "Not authenticated" });
 
       if (typeof data?.code !== "string") return cb?.({ error: "Informe o código da sala" });
+      const blockedMessage = await onlineBlockError(user.userId);
+      if (blockedMessage) return cb?.({ error: blockedMessage });
       const code = data.code.toUpperCase();
       if (!canUseRoomScope(userToRoom.get(user.userId), code)) return cb?.({ error: "Você já está vinculado a outra mesa" });
       const teamInvite = typeof data.inPersonToken === "string" && data.inPersonToken.length >= 20
@@ -1633,9 +1638,11 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Matchmaking ──
-    socket.on("find_match", (data: { mode?: string }, cb) => {
+    socket.on("find_match", async (data: { mode?: string }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
+      const blockedMessage = await onlineBlockError(user.userId);
+      if (blockedMessage) return cb?.({ error: blockedMessage });
 
       // Guard against race conditions: although Node.js is single-threaded, async gaps
       // between the queue check and room creation could allow two concurrent find_match
@@ -2356,6 +2363,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
     socket.on("join_tournament", async (data: { tournamentId: number }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
+      const blockedMessage = await onlineBlockError(user.userId);
+      if (blockedMessage) return cb?.({ error: blockedMessage });
 
       try {
         const d = await db();
@@ -4287,6 +4296,27 @@ async function endOnlineGame(io: Server, room: RoomData, winner: Player, isWalko
   return true;
 }
 
+/** Mensagem de bloqueio do jogador (ou null se pode jogar). Falha de banco recusa com aviso genérico. */
+async function onlineBlockError(userId: number): Promise<string | null> {
+  try {
+    const block = await getActiveBlock(await db(), userId);
+    return block ? blockMessage(block) : null;
+  } catch (error) {
+    console.error("[OnlineBlock] falha ao consultar o bloqueio:", error);
+    return "Não foi possível verificar o seu acesso agora. Tente de novo em instantes.";
+  }
+}
+
+/** Aviso na hora, para quem está conectado, de que o bloqueio automático de 48 h foi aplicado. */
+export function notifyAutoBlock(io: Server, blocked: Array<{ userId: number; blockedUntil: Date }>) {
+  for (const { userId, blockedUntil } of blocked) {
+    const message = `Duas partidas seguidas de 18-0 contra o mesmo adversário: você ficará bloqueado de jogar online por 48 horas, ${formatBlockEnd(blockedUntil)}.`;
+    for (const [socketId, user] of Array.from(socketToUser.entries())) {
+      if (user.userId === userId) io.to(socketId).emit("online_blocked", { message, blockedUntil: blockedUntil.toISOString() });
+    }
+  }
+}
+
 /**
  * Cumpre a obrigação do resultado gravada com o snapshot final (partida em
  * `onlineMatches`, sala encerrada, chave do torneio). Repetível e seguro entre
@@ -4299,6 +4329,7 @@ async function recordOnlineResult(io: Server, room: RoomData) {
   if (outcome.status === "inconsistent") {
     console.error(`[OnlineResult] sala ${room.code}: chave inconsistente, resultado segue pendente: ${outcome.reason}`);
   }
+  if (outcome.status === "done" && outcome.blocked?.length) notifyAutoBlock(io, outcome.blocked);
 }
 
 // ── Helper: get player role ──

@@ -27,6 +27,7 @@
 import { and, asc, eq, lt, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
 import { activeOnlineGames, onlineMatches, onlineRooms } from "../drizzle/schema";
+import { applyAutoBlockForMatch, lockPairUsers } from "./onlineBlocks";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export type ResultDb = MySql2Database<any>;
@@ -126,7 +127,7 @@ export type BracketApplier = (tx: ResultTx, input: BracketInput) => Promise<
 
 export type SettleOutcome =
   | { status: "none" }
-  | { status: "done"; obligation: OnlineResultObligation }
+  | { status: "done"; obligation: OnlineResultObligation; blocked?: Array<{ userId: number; blockedUntil: Date }> }
   | { status: "inconsistent"; reason: string };
 
 type GameRow = typeof activeOnlineGames.$inferSelect;
@@ -154,6 +155,7 @@ async function writeObligation(tx: ResultTx, row: GameRow, state: Record<string,
  */
 export async function settleOnlineResult(database: ResultDb, roomCode: string, applyBracket: BracketApplier): Promise<SettleOutcome> {
   // Passo 1: partida gravada e sala encerrada.
+  let blockedNow: Array<{ userId: number; blockedUntil: Date }> = [];
   const first = await database.transaction(async tx => {
     const row = await lockGame(tx, roomCode);
     if (!row || row.status !== "finished") return null;
@@ -171,6 +173,7 @@ export async function settleOnlineResult(database: ResultDb, roomCode: string, a
         obligation.tournamentId = stored?.tournamentId ?? null;
       }
       const winnerId = obligation.winner === "p1" ? row.player1Id : row.player2Id;
+      if (obligation.kind === "1v1") await lockPairUsers(tx, [row.player1Id, row.player2Id]);
       const [inserted] = await tx.insert(onlineMatches).values({
         roomCode,
         player1Id: row.player1Id,
@@ -186,6 +189,12 @@ export async function settleOnlineResult(database: ResultDb, roomCode: string, a
         isWalkover: obligation.isWalkover,
       });
       obligation.matchId = inserted.insertId;
+      // Duas partidas 1x1 seguidas de 18-0 entre os mesmos jogadores: bloqueio de 48 h, na mesma transação.
+      blockedNow = await applyAutoBlockForMatch(tx, {
+        id: inserted.insertId, player1Id: row.player1Id, player2Id: row.player2Id,
+        scoreP1: obligation.scoreP1 ?? 0, scoreP2: obligation.scoreP2 ?? 0,
+        mode: obligation.mode, isWalkover: obligation.isWalkover,
+      });
     }
     await tx.update(onlineRooms).set({ status: "finished" }).where(eq(onlineRooms.code, roomCode));
     obligation.roomFinished = true;
@@ -196,7 +205,7 @@ export async function settleOnlineResult(database: ResultDb, roomCode: string, a
     return { row, obligation, done: !obligation.pending };
   });
   if (!first) return { status: "none" };
-  if (first.done) return { status: "done", obligation: first.obligation };
+  if (first.done) return { status: "done", obligation: first.obligation, blocked: blockedNow };
 
   // Passo 2: chave do torneio.
   let after: (() => Promise<void> | void) | undefined;
@@ -234,7 +243,7 @@ export async function settleOnlineResult(database: ResultDb, roomCode: string, a
   if (after) {
     try { await after(); } catch (error) { console.error(`[OnlineResult] sala ${roomCode}: aviso depois da chave falhou:`, error); }
   }
-  return { status: "done", obligation: second.obligation };
+  return { status: "done", obligation: second.obligation, blocked: blockedNow };
 }
 
 /** Anota a falha na obrigação (tentativas, próxima tentativa e motivo). */
