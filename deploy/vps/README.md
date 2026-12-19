@@ -276,6 +276,14 @@ Pelo compose (P3-075-02): `docker compose -p truco-meu-galo-banco -f criar-esque
 - Só lê da Manus (GET). Certificados privados exigem as credenciais do Forge passadas apenas por ambiente, nunca gravadas.
 - `--reescrever-patrocinadores` troca o `mediaUrl` dos patrocinadores pela chave local. Travas conferidas antes de qualquer consulta (código 2): não vale com `--simular`; `DATABASE_URL` em loopback (banco da VPS, nunca o da Manus); `MIGRACAO_BANCO_DESTINO=<host>:<porta>/<banco>` repetindo exatamente o destino. E só reescreve com **tudo** resolvido: zero falhas, pulados, não verificados e patrocinadores sem chave. `--aceitar-pulados` **nunca** libera a reescrita: com qualquer pendência sai com código 1 e "nenhum patrocinador foi reescrito". As atualizações vão numa transação só, desfeita se alguma chave não tiver cópia verificada.
 
+## Novo recurso com tabela nova (SQL manual, ANTES de publicar)
+A conta do jogo (`truco_app`) só tem SELECT/INSERT/UPDATE/DELETE: o código novo não consegue criar a tabela sozinho, e nada disto roda na subida. Cada PR que cria tabela traz um arquivo em `drizzle/manual/` (idempotente: `CREATE TABLE IF NOT EXISTS`). Exemplo, mural de recados (`drizzle/manual/0029_mural_recados.sql`):
+1. Faça um backup (o serviço `backup` já gera um por dia; confira o conjunto mais recente).
+2. Rode o arquivo com a conta ROOT, dentro do container do banco, que já tem a senha em `/segredos-root`: `docker exec -i <container-do-db> sh -c 'MYSQL_PWD="$(cat /segredos-root/mysql_root)" mysql -h 127.0.0.1 -P 38502 -uroot truco' < 0029_mural_recados.sql` (o nome do container vem de `docker ps`; no projeto `truco-meu-galo` costuma ser `truco-meu-galo-db-1`).
+3. Confira: `SHOW CREATE TABLE muralNotices;` (mesmo comando, com `-e`).
+4. Só então publique a imagem nova. Se publicar antes, a Home segue funcionando (a rota do mural responde lista vazia) mas o painel não grava recados até a tabela existir.
+5. Desfazer: `DROP TABLE muralNotices;` (a tabela é nova, nada mais depende dela).
+
 ## Backup
 - O serviço `backup` gera um **conjunto** por dia no volume `backups`: a pasta `conjunto-<AAAAMMDD-HHMMSS>-<aleatório>/` com `truco.sql.gz` (dump), `arquivos.tar.gz` (certificados e mídias) e `COMPLETO` (manifesto com o SHA-256 dos dois, escrito por último).
 - O conjunto é montado em `.parcial-<data>/`, validado (`gzip -t`, linha final `Dump completed`, `CREATE TABLE` contado lendo o dump inteiro, `tar -tzf`, manifesto conferido) e publicado com **uma** renomeação da pasta. Interrompido em qualquer ponto (queda, `kill -9`), não aparece conjunto pela metade e nenhum conjunto anterior é tocado; sobra só a `.parcial-*`, que nunca conta como backup e é apagada por uma rodada seguinte depois de 6 h (`BACKUP_PARCIAL_HORAS`; uma mais nova pode ser de outro backup em curso e fica, com aviso).

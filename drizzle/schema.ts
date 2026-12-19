@@ -658,6 +658,33 @@ export type Sponsor = typeof sponsors.$inferSelect;
 export type InsertSponsor = typeof sponsors.$inferInsert;
 
 /**
+ * Mural de recados: avisos escritos no painel do administrador que aparecem na Home do jogo.
+ * Valem enquanto `active` estiver ligado e hoje (horário de Brasília) estiver entre `startDate` e `endDate`
+ * (as duas pontas são opcionais e inclusivas).
+ */
+export const muralNotices = mysqlTable("muralNotices", {
+  id: int("id").autoincrement().primaryKey(),
+  /** Título curto (texto puro, nunca HTML) */
+  title: varchar("title", { length: 120 }).notNull(),
+  /** Corpo do recado (texto puro, nunca HTML) */
+  body: varchar("body", { length: 1000 }).notNull(),
+  active: boolean("active").default(true).notNull(),
+  /** Primeiro dia em que aparece (null = já aparece) */
+  startDate: date("startDate", { mode: "string" }),
+  /** Último dia em que aparece (null = sem fim) */
+  endDate: date("endDate", { mode: "string" }),
+  /** Quem escreveu (id do usuário administrador) */
+  authorId: int("authorId"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  activeEndIdx: index("mural_active_end_idx").on(table.active, table.endDate),
+}));
+
+export type MuralNotice = typeof muralNotices.$inferSelect;
+export type InsertMuralNotice = typeof muralNotices.$inferInsert;
+
+/**
  * Sponsor events table — tracks impressions and clicks per sponsor.
  * Aggregated daily for efficient reporting.
  */

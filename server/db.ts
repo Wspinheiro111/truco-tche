@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments, muralNotices, InsertMuralNotice } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
@@ -2294,6 +2294,50 @@ export async function deleteSponsor(id: number) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   await db.delete(sponsors).where(eq(sponsors.id, id));
+}
+
+// ─── Mural de recados ────────────────────────────────────────────────────────
+
+/** Painel: todos os recados, do mais novo para o mais antigo (inclui desligados e vencidos). */
+export async function listAllMuralNotices() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(muralNotices).orderBy(desc(muralNotices.createdAt), desc(muralNotices.id));
+}
+
+/** Home: recados ligados (o filtro de datas é feito em `muralRunningOn`, no horário de Brasília). */
+export async function listActiveMuralNotices() {
+  const db = await getDb();
+  if (!db) return [];
+  return db.select().from(muralNotices).where(eq(muralNotices.active, true)).orderBy(desc(muralNotices.createdAt), desc(muralNotices.id));
+}
+
+export async function getMuralNoticeById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  const rows = await db.select().from(muralNotices).where(eq(muralNotices.id, id)).limit(1);
+  return rows[0];
+}
+
+export async function createMuralNotice(data: Omit<InsertMuralNotice, 'id' | 'createdAt' | 'updatedAt'>) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  await db.insert(muralNotices).values(data);
+}
+
+/** Devolve quantas linhas existiam com esse id (0 = não achou). */
+export async function updateMuralNotice(id: number, data: Partial<Omit<InsertMuralNotice, 'id' | 'createdAt' | 'updatedAt' | 'authorId'>>) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const [result] = await db.update(muralNotices).set({ ...data, updatedAt: new Date() }).where(eq(muralNotices.id, id));
+  return (result as { affectedRows?: number }).affectedRows ?? 0;
+}
+
+export async function deleteMuralNotice(id: number) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const [result] = await db.delete(muralNotices).where(eq(muralNotices.id, id));
+  return (result as { affectedRows?: number }).affectedRows ?? 0;
 }
 
 /**

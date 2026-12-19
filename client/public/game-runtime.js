@@ -1746,6 +1746,7 @@ function renderHome(){
   document.getElementById('pb-xp').style.width=Math.min(100,xc/xn*100)+'%';
   refreshHomeActiveRooms();
   refreshNotificationBadge();
+  if (typeof refreshHomeMural === 'function') refreshHomeMural();
 }
 
 const STYLE_TAGS={agressivo:'tag-agr',blefador:'tag-blf',conservador:'tag-con',malandro:'tag-mal',gauchesco:'tag-gau',online:'tag-gau'};
@@ -13298,7 +13299,7 @@ function checkAdminAccess() {
 let _monitoringAutoInterval = null;
 
 function switchAdminTab(tab, btn) {
-  ['sponsors','stats','users','metrics','monitoring'].forEach(t => {
+  ['sponsors','stats','users','metrics','monitoring','mural'].forEach(t => {
     const el = document.getElementById('admin-tab-' + t);
     if (el) el.style.display = t === tab ? '' : 'none';
   });
@@ -13673,6 +13674,192 @@ async function adminDeleteSponsor(id) {
     toast('Erro ao excluir', 'error');
   }
 }
+
+// ─── MURAL DE RECADOS ───
+// MURAL:INICIO
+var _muralAdminList = [];
+var _muralEditingId = null;
+
+/** Home: mostra os recados que valem hoje. Texto sempre por textContent (nunca HTML) e qualquer falha esconde o painel. */
+async function refreshHomeMural() {
+  const box = document.getElementById('hm-mural');
+  const list = document.getElementById('hm-mural-list');
+  if (!box || !list) return;
+  try {
+    const notices = await trpcQuery('mural.listActive');
+    list.textContent = '';
+    (Array.isArray(notices) ? notices : []).forEach(function(n) {
+      const li = document.createElement('li');
+      const title = document.createElement('b');
+      title.textContent = String(n && n.title != null ? n.title : '');
+      const body = document.createElement('p');
+      body.textContent = String(n && n.body != null ? n.body : '');
+      li.appendChild(title);
+      li.appendChild(body);
+      list.appendChild(li);
+    });
+    box.hidden = list.children.length === 0;
+  } catch (_) {
+    box.hidden = true;
+  }
+}
+
+/** AAAA-MM-DD -> DD/MM/AAAA (a data já é o dia de Brasília; sem conversão de fuso). */
+function formatMuralDate(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ''));
+  return m ? m[3] + '/' + m[2] + '/' + m[1] : '';
+}
+
+function muralStatusLabel(status) {
+  return ({ no_ar: '\ud83d\udfe2 No ar', agendado: '\u23f3 Agendado', vencido: '\u26d4 Vencido', desligado: '\u274c Desligado' })[status] || '';
+}
+
+function setMuralError(message) {
+  const el = document.getElementById('mu-error');
+  if (!el) return;
+  el.textContent = message || '';
+  el.style.display = message ? 'block' : 'none';
+}
+
+async function loadAdminMural() {
+  const list = document.getElementById('admin-mural-list');
+  if (!list) return;
+  list.textContent = 'Carregando...';
+  try {
+    const notices = await trpcQuery('mural.listAll');
+    _muralAdminList = Array.isArray(notices) ? notices : [];
+    list.textContent = '';
+    if (!_muralAdminList.length) {
+      list.textContent = 'Nenhum recado ainda. Escreva o primeiro acima.';
+      return;
+    }
+    _muralAdminList.forEach(function(n) {
+      const card = document.createElement('div');
+      card.style.cssText = 'background:#1a1a2e;border:1px solid #333;border-radius:10px;padding:.7rem;display:flex;flex-direction:column;gap:.35rem';
+      const title = document.createElement('div');
+      title.style.cssText = 'color:#fff;font-weight:700;font-size:.85rem;overflow-wrap:anywhere';
+      title.textContent = n.title;
+      const body = document.createElement('div');
+      body.style.cssText = 'color:#ccc;font-size:.78rem;white-space:pre-line;overflow-wrap:anywhere';
+      body.textContent = n.body;
+      const meta = document.createElement('div');
+      meta.style.cssText = 'color:#888;font-size:.7rem';
+      const range = n.startDate || n.endDate
+        ? ' \u2022 ' + (n.startDate ? formatMuralDate(n.startDate) : '...') + ' a ' + (n.endDate ? formatMuralDate(n.endDate) : '...')
+        : '';
+      meta.textContent = muralStatusLabel(n.status) + range;
+      const actions = document.createElement('div');
+      actions.style.cssText = 'display:flex;gap:.3rem;flex-wrap:wrap';
+      const mk = function(label, fn) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = label;
+        b.style.cssText = 'background:#333;color:#fff;border:none;padding:.4rem .6rem;border-radius:6px;cursor:pointer;font-size:.75rem';
+        b.onclick = fn;
+        return b;
+      };
+      actions.appendChild(mk(n.active ? 'Desligar' : 'Ligar', function() { toggleMuralNotice(n.id, !n.active); }));
+      actions.appendChild(mk('Editar', function() { editMuralNotice(n.id); }));
+      const del = mk('Excluir', function() { deleteMuralNotice(n.id); });
+      del.style.background = '#ff4444';
+      actions.appendChild(del);
+      card.appendChild(title);
+      card.appendChild(body);
+      card.appendChild(meta);
+      card.appendChild(actions);
+      list.appendChild(card);
+    });
+  } catch (e) {
+    list.textContent = 'Erro ao carregar o mural.' + (e && e.message ? ' ' + e.message : '');
+  }
+}
+
+function resetMuralForm() {
+  _muralEditingId = null;
+  const set = function(id, v) { const el = document.getElementById(id); if (el) el.value = v; };
+  set('mu-title', '');
+  set('mu-body', '');
+  set('mu-start', '');
+  set('mu-end', '');
+  const active = document.getElementById('mu-active');
+  if (active) active.checked = true;
+  const title = document.getElementById('mu-form-title');
+  if (title) title.textContent = 'Novo recado';
+  const save = document.getElementById('mu-save');
+  if (save) save.textContent = 'Publicar recado';
+  const cancel = document.getElementById('mu-cancel');
+  if (cancel) cancel.style.display = 'none';
+  setMuralError('');
+}
+
+function cancelMuralEdit() { resetMuralForm(); }
+
+function editMuralNotice(id) {
+  const n = _muralAdminList.find(function(x) { return x.id === id; });
+  if (!n) return;
+  _muralEditingId = id;
+  document.getElementById('mu-title').value = n.title;
+  document.getElementById('mu-body').value = n.body;
+  document.getElementById('mu-start').value = n.startDate || '';
+  document.getElementById('mu-end').value = n.endDate || '';
+  document.getElementById('mu-active').checked = !!n.active;
+  document.getElementById('mu-form-title').textContent = 'Editando recado';
+  document.getElementById('mu-save').textContent = 'Salvar alterações';
+  document.getElementById('mu-cancel').style.display = '';
+  setMuralError('');
+  document.getElementById('mu-title').focus();
+}
+
+async function saveMuralNotice(ev) {
+  if (ev && ev.preventDefault) ev.preventDefault();
+  const save = document.getElementById('mu-save');
+  const payload = {
+    title: document.getElementById('mu-title').value,
+    body: document.getElementById('mu-body').value,
+    active: document.getElementById('mu-active').checked ? 1 : 0,
+    startDate: document.getElementById('mu-start').value || null,
+    endDate: document.getElementById('mu-end').value || null,
+  };
+  if (save) save.disabled = true;
+  setMuralError('');
+  try {
+    if (_muralEditingId != null) {
+      payload.id = _muralEditingId;
+      await trpcMutation('mural.update', payload);
+    } else {
+      await trpcMutation('mural.create', payload);
+    }
+    toast(_muralEditingId != null ? 'Recado atualizado' : 'Recado publicado', 'success');
+    resetMuralForm();
+    loadAdminMural();
+  } catch (e) {
+    setMuralError((e && e.message) || 'N\u00e3o foi poss\u00edvel salvar o recado.');
+  } finally {
+    if (save) save.disabled = false;
+  }
+}
+
+async function toggleMuralNotice(id, active) {
+  try {
+    await trpcMutation('mural.update', { id: id, active: active ? 1 : 0 });
+    loadAdminMural();
+  } catch (e) {
+    toast('Erro ao alterar o recado', 'error');
+  }
+}
+
+async function deleteMuralNotice(id) {
+  if (!confirm('Excluir este recado?')) return;
+  try {
+    await trpcMutation('mural.delete', { id: id });
+    if (_muralEditingId === id) resetMuralForm();
+    toast('Recado exclu\u00eddo', 'success');
+    loadAdminMural();
+  } catch (e) {
+    toast('Erro ao excluir', 'error');
+  }
+}
+// MURAL:FIM
 
 // ─── STATS ───
 // PAINEL-JOGADORES:INICIO
