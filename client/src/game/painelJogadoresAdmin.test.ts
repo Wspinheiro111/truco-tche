@@ -57,6 +57,20 @@ describe("painel de jogadores do admin: dados da tela", () => {
     expect(p.els["po-status"].textContent).toBe("");
   });
 
+  it("data histórica usa o deslocamento fixo -03:00, não o horário de verão antigo de America/Sao_Paulo", async () => {
+    const p = painel();
+    // 01/12/2018 02:30 UTC: com horário de verão (-02:00) seria 01/12 00:30; no contrato fixo (-03:00) ainda é 30/11 23:30.
+    const done = p.run<Promise<void>>("loadPlayerOverview()");
+    p.pendentes[0].resolve(resposta({ inactivePlayers: [
+      { id: 7, name: "Antigo", email: null, lastActivity: "2018-12-01T02:30:00.000Z" },
+      { id: 8, name: "Meio-dia", email: null, lastActivity: "2018-12-01T15:00:00.000Z" },
+    ] }));
+    await done;
+    expect(p.els["po-inactive-list"].innerHTML).toContain("30/11/2018");
+    expect(p.els["po-inactive-list"].innerHTML).toContain("01/12/2018");
+    expect(p.els["po-inactive-list"].innerHTML).not.toMatch(/01\/12\/2018[\s\S]*01\/12\/2018/);
+  });
+
   it("falha na consulta limpa o painel e avisa, sem exibir 'Nenhum inativo' nem zeros", async () => {
     const p = painel();
     let done = p.run<Promise<void>>("loadPlayerOverview()");

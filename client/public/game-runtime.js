@@ -13676,6 +13676,12 @@ async function adminDeleteSponsor(id) {
 
 // ─── STATS ───
 // PAINEL-JOGADORES:INICIO
+/** Data civil de Brasília no contrato fixo UTC-03:00 (sem horário de verão histórico), igual ao servidor. */
+function formatBrtDate(iso) {
+  const t = new Date(iso).getTime();
+  if (Number.isNaN(t)) return '-';
+  return new Date(t - 3 * 3600000).toLocaleDateString('pt-BR', { timeZone: 'UTC' });
+}
 var adminPanelEpoch = 0;
 function adminPanelEl(id) { return document.getElementById(id); }
 function adminPanelFill(id, html) { const el = adminPanelEl(id); if (el) el.innerHTML = html; }
@@ -13712,7 +13718,7 @@ function renderPlayerOverview(o) {
     '<span style="display:inline-block;height:8px;border-radius:4px;background:#e94560;width:' + Math.max(2, Math.round(h.matches / maxH * 100)) + 'px"></span> ' + n(h.matches) + '</div>').join('') : '<span style="color:#666">Sem partidas nos últimos 30 dias</span>');
   adminPanelFill('po-inactive-list', (o.inactivePlayers.length ? o.inactivePlayers.map(p =>
     '<div style="display:flex;justify-content:space-between;gap:.5rem"><span>' + escapeRoomText(p.name || p.email || 'Anônimo') + '</span>' +
-    '<span style="color:#888;flex-shrink:0">' + new Date(p.lastActivity).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' }) + '</span></div>').join('')
+    '<span style="color:#888;flex-shrink:0">' + formatBrtDate(p.lastActivity) + '</span></div>').join('')
     : '<span style="color:#666">Nenhum inativo</span>') +
     (o.inactiveListTruncated ? '<div style="color:#888;margin-top:.3rem">Mostrando os 100 mais antigos.</div>' : ''));
   adminPanelStatus('');

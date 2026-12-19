@@ -6,8 +6,13 @@
  * servidor MySQL, do driver nem do processo Node. A conversão para Brasília (UTC-03:00 fixo, sem horário de
  * verão) é explícita em cada consulta (`DATE_SUB(..., INTERVAL 3 HOUR)`).
  *
- * Contrato de leitura: as consultas rodam numa transação com retrato consistente (só leituras; a única escrita é uma
- * tabela temporária da própria conexão, apagada ao fim).
+ * Contrato de leitura: só SELECT, dentro de uma transação REPEATABLE READ com retrato consistente (leitura comum,
+ * sem trava: não bloqueia cadastro nem gravação de partida). Não cria tabela, nem temporária: a conta do aplicativo
+ * na VPS só tem SELECT, INSERT, UPDATE e DELETE.
+ *
+ * Contrato da conexão: a conexão vem do pool compartilhado. O fuso da sessão é lido antes, trocado para UTC e
+ * restaurado antes de devolver a conexão; se a restauração (ou o fim da transação) falhar, a conexão é DESTRUÍDA em
+ * vez de voltar ao pool.
  * Falha de banco levanta erro; nunca vira "zero jogadores".
  */
 import { getAdminConnection } from "./db";
@@ -79,6 +84,7 @@ export type PlayerOverview = {
 type Conn = {
   query: (sql: string, params?: unknown[]) => Promise<any>;
   release?: () => void;
+  destroy?: () => void;
 };
 
 const q = async (c: Conn, sql: string, params: unknown[] = []): Promise<any[]> => (await c.query(sql, params))[0] as any[];
@@ -93,9 +99,18 @@ export async function getPlayerOverview(
   const nowMs = now.getTime();
   const conn = await getConnection();
   if (!conn) throw new Error("Banco indisponível");
+  // A conexão só volta ao pool se estiver exatamente como veio (fuso restaurado, sem transação aberta).
+  let podeDevolver = true;
+  let fusoOriginal: string | null = null;
+  let emTransacao = false;
   try {
+    fusoOriginal = String((await q(conn, "SELECT @@session.time_zone AS tz"))[0]?.tz ?? "");
+    if (!fusoOriginal) throw new Error("Não foi possível ler o fuso da sessão");
     await conn.query("SET SESSION time_zone = '+00:00'");
+    // Vale só para a próxima transação (sem SESSION): não sobra nada na conexão depois.
+    await conn.query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ");
     await conn.query("START TRANSACTION WITH CONSISTENT SNAPSHOT");
+    emTransacao = true;
 
     const T = utcText(nowMs);
     const cutoff = utcText(nowMs - INACTIVE_AFTER_DAYS * DAY_MS);
@@ -108,24 +123,27 @@ export async function getPlayerOverview(
     const calendarStartMs = Math.min(brtMidnightMs(weeks[0]), brtMidnightMs(`${months[0]}-01`));
     const since = utcText(calendarStartMs);
 
-    // 1) Última partida de cada jogador: uma única agregação do histórico, guardada numa tabela temporária da
-    //    própria conexão (some ao fim) para os totais e para a lista não repetirem a varredura.
-    await conn.query("DROP TEMPORARY TABLE IF EXISTS tmp_ultima_partida");
-    await conn.query(`
-      CREATE TEMPORARY TABLE tmp_ultima_partida (uid INT NOT NULL PRIMARY KEY, ultima DATETIME NOT NULL)
-      SELECT uid, MAX(at) AS ultima FROM (
-        SELECT userId AS uid, MAX(playedAt) AS at FROM matches WHERE playedAt <= ? GROUP BY userId
-        UNION ALL SELECT player1Id, MAX(playedAt) FROM onlineMatches WHERE playedAt <= ? GROUP BY player1Id
-        UNION ALL SELECT player2Id, MAX(playedAt) FROM onlineMatches WHERE playedAt <= ? GROUP BY player2Id
-      ) x GROUP BY uid`, [T, T, T]);
+    // 1) Totais e lista de inativos numa só leitura: a última partida de cada jogador é agregada uma vez (tabela
+    //    derivada interna do MySQL, sem permissão extra) e os totais saem de funções de janela sobre todos os
+    //    jogadores. Primeiro vêm os inativos (mais antigos primeiro); só eles voltam, no máximo 100 linhas.
     const ACT = "GREATEST(COALESCE(u.lastSignedIn, u.createdAt), COALESCE(p.ultima, u.createdAt))";
-    const totals = await q(conn, `
-      SELECT COUNT(*) AS total, COALESCE(SUM(${ACT} >= ?), 0) AS active, COALESCE(SUM(p.uid IS NULL), 0) AS neverPlayed
-      FROM users u LEFT JOIN tmp_ultima_partida p ON p.uid = u.id`, [cutoff]);
     const inactive = await q(conn, `
-      SELECT u.id, u.name, u.email, DATE_FORMAT(${ACT}, '%Y-%m-%dT%H:%i:%sZ') AS lastIso
-      FROM users u LEFT JOIN tmp_ultima_partida p ON p.uid = u.id
-      WHERE ${ACT} < ? ORDER BY ${ACT} ASC, u.id ASC LIMIT ${INACTIVE_LIST_LIMIT}`, [cutoff]);
+      SELECT u.id, u.name, u.email, ${ACT} < ? AS isInactive,
+             DATE_FORMAT(${ACT}, '%Y-%m-%dT%H:%i:%sZ') AS lastIso,
+             COUNT(*) OVER () AS total,
+             SUM(${ACT} >= ?) OVER () AS active,
+             SUM(p.uid IS NULL) OVER () AS neverPlayed
+      FROM users u
+      LEFT JOIN (
+        SELECT uid, MAX(at) AS ultima FROM (
+          SELECT userId AS uid, MAX(playedAt) AS at FROM matches WHERE playedAt <= ? GROUP BY userId
+          UNION ALL SELECT player1Id, MAX(playedAt) FROM onlineMatches WHERE playedAt <= ? GROUP BY player1Id
+          UNION ALL SELECT player2Id, MAX(playedAt) FROM onlineMatches WHERE playedAt <= ? GROUP BY player2Id
+        ) x GROUP BY uid
+      ) p ON p.uid = u.id
+      ORDER BY (${ACT} >= ?) ASC, ${ACT} ASC, u.id ASC
+      LIMIT ${INACTIVE_LIST_LIMIT}`, [cutoff, cutoff, T, T, T, cutoff]);
+    const totals = inactive.length ? [inactive[0]] : [];
 
     // 2) Períodos móveis e horários de pico: no máximo 30 dias, agrupado em cada tabela antes de somar.
     const perSql = (table: string) => `
@@ -154,12 +172,12 @@ export async function getPlayerOverview(
       [since, T]);
 
     await conn.query("COMMIT");
-    await conn.query("DROP TEMPORARY TABLE IF EXISTS tmp_ultima_partida");
+    emTransacao = false;
 
     const first = totals[0];
     const total = Number(first?.total ?? 0);
     const active = Number(first?.active ?? 0);
-    const inactiveRows = inactive;
+    const inactiveRows = inactive.filter(r => Number(r.isInactive) === 1);
     const periodsSum = (k: string) => per.reduce((a, r) => a + Number(r[k] || 0), 0);
 
     const weekMatches = new Map<string, number>();
@@ -193,10 +211,18 @@ export async function getPlayerOverview(
       inactiveListTruncated: total - active > inactiveRows.length,
     };
   } catch (error) {
-    try { await conn.query("ROLLBACK"); } catch { /* conexão já perdida */ }
-    try { await conn.query("DROP TEMPORARY TABLE IF EXISTS tmp_ultima_partida"); } catch { /* idem */ }
+    if (emTransacao) {
+      try { await conn.query("ROLLBACK"); emTransacao = false; } catch { podeDevolver = false; }
+    }
     throw error;
   } finally {
-    conn.release?.();
+    // Restaura o fuso da sessão antes de devolver a conexão ao pool; sem garantia de limpeza, destrói a conexão.
+    if (fusoOriginal) {
+      try { await conn.query("SET SESSION time_zone = ?", [fusoOriginal]); } catch { podeDevolver = false; }
+    }
+    if (emTransacao) podeDevolver = false;
+    if (podeDevolver && fusoOriginal !== null) conn.release?.();
+    else if (conn.destroy) conn.destroy();
+    else conn.release?.();
   }
 }

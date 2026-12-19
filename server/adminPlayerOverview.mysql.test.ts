@@ -8,6 +8,7 @@
  *     pnpm vitest run --no-file-parallelism server/adminPlayerOverview.mysql.test.ts
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import mysql from "mysql2/promise";
 import { createAuthMysqlHarness, mysqlTestUrl } from "./authMysqlTestHarness";
 import { getAdminConnection } from "./db";
 import { getPlayerOverview, INACTIVE_LIST_LIMIT, type PlayerOverview } from "./playerOverview";
@@ -177,8 +178,165 @@ describe.skipIf(!mysqlTestUrl)("painel de jogadores (MySQL real, datas fixas)", 
     };
     await expect(getPlayerOverview(NOW, async () => falho as never)).rejects.toThrow("segunda consulta");
     expect(gasto).toContain("ROLLBACK");
-    expect(gasto.indexOf("ROLLBACK")).toBeLessThan(gasto.lastIndexOf("DROP"));
+    expect(gasto.indexOf("ROLLBACK")).toBeLessThan(gasto.lastIndexOf("SET"));
     expect(gasto[gasto.length - 1]).toBe("RELEASE");
+  });
+
+  describe("higiene da conexão devolvida ao pool (P2-085-R2-01)", () => {
+    const abrirPool = () => mysql.createPool({ uri: mysqlTestUrl!, connectionLimit: 1 });
+    const fusoDe = async (c: mysql.PoolConnection) => ((await c.query("SELECT @@session.time_zone AS tz"))[0] as Array<{ tz: string }>)[0].tz;
+    /**
+     * Prova de que não sobrou transação aberta na conexão: com um retrato (REPEATABLE READ) aberto, uma linha gravada
+     * por outra conexão continuaria invisível; sem transação, a leitura seguinte a enxerga. (Transação só de leitura
+     * não aparece em information_schema.innodb_trx, por isso o teste é por comportamento.)
+     */
+    const semTransacaoAberta = async (c: mysql.PoolConnection) => {
+      const contar = async () => Number(((await c.query("SELECT COUNT(*) AS n FROM authRateLimits"))[0] as Array<{ n: number }>)[0].n);
+      const antes = await contar();
+      const chave = `po-trx-${tag}-${Math.random().toString(36).slice(2)}`;
+      h.trackRawKey(chave);
+      await sql("INSERT INTO authRateLimits (bucketKey, hits, resetAt) VALUES (?, 1, NOW(3))", [chave]);
+      expect(await contar()).toBe(antes + 1);
+    };
+
+    it("depois de sucesso, a mesma conexão volta ao pool com o fuso que tinha e sem transação aberta", async () => {
+      const pool = abrirPool();
+      try {
+        const c0 = await pool.getConnection();
+        await c0.query("SET SESSION time_zone = '-03:00'");
+        const thread = c0.threadId;
+        c0.release();
+        expect(await getPlayerOverview(NOW, () => pool.getConnection() as never)).toEqual(after);
+        const c1 = await pool.getConnection(); // connectionLimit 1: só pode ser a mesma conexão
+        expect(c1.threadId).toBe(thread);
+        expect(await fusoDe(c1)).toBe("-03:00");
+        await semTransacaoAberta(c1);
+        // E uma leitura de TIMESTAMP nessa conexão continua no fuso original, não em UTC.
+        const [r] = await c1.query("SELECT UNIX_TIMESTAMP('2027-01-01 00:00:00') AS t");
+        expect(Number((r as Array<{ t: number }>)[0].t)).toBe(Date.parse("2027-01-01T03:00:00Z") / 1000);
+        c1.release();
+      } finally { await pool.end(); }
+    });
+
+    it("depois de falha no meio da consulta, o fuso também é restaurado e a conexão segue utilizável", async () => {
+      const pool = abrirPool();
+      try {
+        const c0 = await pool.getConnection();
+        await c0.query("SET SESSION time_zone = '+09:00'");
+        const thread = c0.threadId;
+        c0.release();
+        let selects = 0;
+        const quebrado = async () => {
+          const real = await pool.getConnection();
+          return {
+            query: async (text: string, params?: unknown[]) => {
+              if (/^\s*SELECT\s/i.test(text) && ++selects === 2) throw new Error("falha simulada");
+              return real.query(text, params as never);
+            },
+            release: () => real.release(),
+            destroy: () => real.destroy(),
+          };
+        };
+        await expect(getPlayerOverview(NOW, quebrado as never)).rejects.toThrow("falha simulada");
+        const c1 = await pool.getConnection();
+        expect(c1.threadId).toBe(thread);
+        expect(await fusoDe(c1)).toBe("+09:00");
+        await semTransacaoAberta(c1);
+        c1.release();
+      } finally { await pool.end(); }
+    });
+
+    it("se o fuso não puder ser restaurado, a conexão é destruída e nunca volta ao pool", async () => {
+      const pool = abrirPool();
+      try {
+        const c0 = await pool.getConnection();
+        await c0.query("SET SESSION time_zone = '+05:00'");
+        const thread = c0.threadId;
+        c0.release();
+        const log: string[] = [];
+        const semRestauracao = async () => {
+          const real = await pool.getConnection();
+          return {
+            query: async (text: string, params?: unknown[]) => {
+              if (/^\s*SET SESSION time_zone = \?/i.test(text)) throw new Error("não restaura");
+              return real.query(text, params as never);
+            },
+            release: () => { log.push("release"); real.release(); },
+            destroy: () => { log.push("destroy"); real.destroy(); },
+          };
+        };
+        await getPlayerOverview(NOW, semRestauracao as never); // o resultado em si sai certo
+        expect(log).toEqual(["destroy"]);
+        const c1 = await pool.getConnection();
+        expect(c1.threadId).not.toBe(thread); // conexão nova, com o fuso padrão
+        expect(await fusoDe(c1)).not.toBe("UTC");
+        expect(await fusoDe(c1)).not.toBe("+00:00");
+        c1.release();
+      } finally { await pool.end(); }
+    });
+  });
+
+  describe("retrato consistente sob concorrência (P2-085-R2-02)", () => {
+    it("cadastro e partida gravados por outra conexão durante a leitura não entram no resultado e não esperam por ela", async () => {
+      const base = await getPlayerOverview(NOW);
+      const gravacao: { ms: number | null } = { ms: null };
+      const comGravacaoNoMeio = async () => {
+        const real = (await getAdminConnection())!;
+        let iniciou = false;
+        return {
+          query: async (text: string, params?: unknown[]) => {
+            const resultado = await real.query(text, params as never);
+            if (!iniciou && /^\s*START TRANSACTION WITH CONSISTENT SNAPSHOT/i.test(text)) {
+              iniciou = true;
+              const t0 = Date.now();
+              // Outra conexão (a do teste) grava no meio do retrato: novo jogador e nova partida recente.
+              const novo = await h.addUser("concorrente");
+              await sql("UPDATE users SET lastSignedIn = ?, createdAt = ? WHERE id = ?", [iso(NOW_MS - 3_600_000), iso(NOW_MS - 3_600_000), novo.id]);
+              await sql("INSERT INTO matches (userId, result, score, playedAt) VALUES (?, 'win', '12-3', ?)", [novo.id, iso(NOW_MS - 1_800_000)]);
+              gravacao.ms = Date.now() - t0;
+            }
+            return resultado;
+          },
+          release: () => real.release(),
+          destroy: () => real.destroy(),
+        };
+      };
+      const durante = await getPlayerOverview(NOW, comGravacaoNoMeio as never);
+      expect(gravacao.ms).not.toBeNull();
+      expect(gravacao.ms!).toBeLessThan(3000); // sem trava: o INSERT não esperou o painel terminar
+      expect(durante).toEqual(base); // o retrato não viu a gravação feita depois que ele começou
+      const depois = await getPlayerOverview(NOW);
+      expect(depois.players.total).toBe(base.players.total + 1); // a gravação existe e a próxima leitura a vê
+      expect(depois.periods.day).toBe(base.periods.day + 1);
+    });
+
+    it("impõe REPEATABLE READ mesmo numa conexão que chega em READ COMMITTED, e a devolve como veio", async () => {
+      const real = await mysql.createConnection(mysqlTestUrl!);
+      try {
+        await real.query("SET SESSION transaction_isolation = 'READ-COMMITTED'");
+        const base = await getPlayerOverview(NOW, async () => ({ query: real.query.bind(real) as never, release: () => {} }));
+        let gravou = false;
+        const comGravacaoNoMeio = {
+          query: async (text: string, params?: unknown[]) => {
+            const r = await real.query(text, params as never);
+            if (!gravou && /^\s*START TRANSACTION WITH CONSISTENT SNAPSHOT/i.test(text)) {
+              gravou = true;
+              await local("autor", iso(NOW_MS - 1_200_000)); // partida nova, gravada por outra conexão logo após o retrato
+            }
+            return r;
+          },
+          release: () => {},
+        };
+        const durante = await getPlayerOverview(NOW, async () => comGravacaoNoMeio as never);
+        // Em READ COMMITTED a partida nova apareceria na leitura seguinte; em REPEATABLE READ o retrato não a vê.
+        expect(gravou).toBe(true);
+        expect(durante).toEqual(base);
+        const [r] = await real.query("SELECT @@session.transaction_isolation AS i");
+        expect((r as Array<{ i: string }>)[0].i).toBe("READ-COMMITTED"); // a sessão ficou como veio
+        const depois = await getPlayerOverview(NOW, async () => ({ query: real.query.bind(real) as never, release: () => {} }));
+        expect(depois.periods.day).toBe(base.periods.day + 1); // e a gravação existe
+      } finally { await real.end(); }
+    });
   });
 });
 
