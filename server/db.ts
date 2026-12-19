@@ -7,6 +7,7 @@ import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
 import { resolveDatabaseConnection } from './dbSsl';
 import { codigoSeguroDoErro } from './erroSeguro';
+import { getActiveBlocks } from './onlineBlocks';
 
 import mysql from 'mysql2/promise';
 
@@ -1871,10 +1872,29 @@ export async function listUsersWithStats(limit = 100, offset = 0) {
       ORDER BY totalMatches DESC
       LIMIT ${limit} OFFSET ${offset}
     `);
-    return { users: Array.isArray(result) ? result : (result as any).rows || [], total };
+    const rows: any[] = Array.isArray(result) ? result : (result as any).rows || [];
+    await attachBlocks(db, rows);
+    return { users: rows, total };
   } catch (error) {
     console.error('[Admin] listUsersWithStats error:', error);
     return { users: [], total: 0 };
+  }
+}
+
+/** Acrescenta `blockKind` e `blockedUntil` (bloqueio de jogo online em vigor) a cada jogador da lista do painel. */
+async function attachBlocks(database: any, rows: any[]) {
+  let blocks: Awaited<ReturnType<typeof getActiveBlocks>>;
+  try {
+    blocks = await getActiveBlocks(database, rows.map(row => Number(row.id)));
+  } catch (error) {
+    // Tabela ainda não criada (SQL manual por aplicar): a lista do painel continua abrindo, sem a coluna de bloqueio.
+    console.error('[Admin] bloqueios indisponíveis:', error);
+    blocks = new Map();
+  }
+  for (const row of rows) {
+    const block = blocks.get(Number(row.id));
+    row.blockKind = block ? block.kind : null;
+    row.blockedUntil = block ? (block.blockedUntil ? block.blockedUntil.toISOString() : "sem-prazo") : null;
   }
 }
 
@@ -1901,6 +1921,7 @@ export async function searchUserByEmail(email: string) {
   }).from(users)
     .where(sql`LOWER(${users.email}) LIKE LOWER(${`%${email}%`})`)
     .limit(20);
+  await attachBlocks(db, result as any[]);
   return result;
 }
 

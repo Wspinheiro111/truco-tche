@@ -2,6 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { adminProcedure, router } from "./_core/trpc";
 import { getPlayerOverview } from "./playerOverview";
+import { blockUserManually, unblockUser } from "./onlineBlocks";
 import {
   listUsersWithStats,
   searchUserByEmail,
@@ -10,6 +11,7 @@ import {
   getTopPlayers,
   getUserById,
   getAdminMonitoring,
+  getDb,
 } from "./db";
 
 export const adminRouter = router({
@@ -63,6 +65,33 @@ export const adminRouter = router({
     .input(z.object({ query: z.string().min(1) }))
     .query(async ({ input }) => {
       return searchUserByEmail(input.query);
+    }),
+
+  /**
+   * Bloqueia o jogo online de um jogador, sem prazo, até alguém desbloquear.
+   */
+  blockUser: adminProcedure
+    .input(z.object({ userId: z.number().int().positive(), reason: z.string().max(200).optional() }))
+    .mutation(async ({ input, ctx }) => {
+      if (input.userId === ctx.user.id) throw new Error("Você não pode bloquear a sua própria conta.");
+      const user = await getUserById(input.userId);
+      if (!user) throw new Error("Usuário não encontrado.");
+      if (user.role === "admin") throw new Error("Não é possível bloquear outro administrador.");
+      const database = await getDb();
+      if (!database) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível." });
+      return blockUserManually(database, input.userId, ctx.user.id, input.reason);
+    }),
+
+  /**
+   * Desbloqueia o jogo online do jogador (bloqueio automático de 48 h ou manual).
+   */
+  unblockUser: adminProcedure
+    .input(z.object({ userId: z.number().int().positive() }))
+    .mutation(async ({ input, ctx }) => {
+      const database = await getDb();
+      if (!database) throw new TRPCError({ code: "INTERNAL_SERVER_ERROR", message: "Banco indisponível." });
+      const lifted = await unblockUser(database, input.userId, ctx.user.id);
+      return { lifted };
     }),
 
   /**
