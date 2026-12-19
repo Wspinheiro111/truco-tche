@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments, muralNotices, InsertMuralNotice, MuralNotice } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
@@ -2294,6 +2294,68 @@ export async function deleteSponsor(id: number) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   await db.delete(sponsors).where(eq(sponsors.id, id));
+}
+
+// ─── Mural de recados ────────────────────────────────────────────────────────
+
+/** Sem conexão com o banco é FALHA (lança), nunca "lista vazia": quem chama decide se esconde ou mostra o erro. */
+async function muralDb() {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db;
+}
+
+/** Painel: todos os recados, do mais novo para o mais antigo (inclui desligados e vencidos). */
+export async function listAllMuralNotices() {
+  const db = await muralDb();
+  return db.select().from(muralNotices).orderBy(desc(muralNotices.createdAt), desc(muralNotices.id));
+}
+
+/**
+ * Home: os recados que valem em `today` (AAAA-MM-DD de Brasília; início e fim inclusivos), no máximo `limit`,
+ * do mais novo para o mais antigo (desempate pelo id). Filtro e limite são feitos no banco, com o índice (active, endDate).
+ */
+export async function listPublicMuralNotices(today: string, limit: number) {
+  const db = await muralDb();
+  return db.select().from(muralNotices)
+    .where(and(
+      eq(muralNotices.active, true),
+      or(isNull(muralNotices.startDate), lte(muralNotices.startDate, today)),
+      or(isNull(muralNotices.endDate), gte(muralNotices.endDate, today)),
+    ))
+    .orderBy(desc(muralNotices.createdAt), desc(muralNotices.id))
+    .limit(limit);
+}
+
+export async function createMuralNotice(data: Omit<InsertMuralNotice, 'id' | 'createdAt' | 'updatedAt'>) {
+  const db = await muralDb();
+  await db.insert(muralNotices).values(data);
+}
+
+/**
+ * Edita um recado de forma atômica: dentro de uma transação, trava a linha (SELECT ... FOR UPDATE), entrega o estado
+ * ATUAL a `buildPatch` (que valida e devolve o que mudar; pode lançar para recusar) e grava. Duas edições ao mesmo tempo
+ * no mesmo recado passam uma de cada vez, e a segunda já enxerga o que a primeira gravou.
+ * Devolve false se o recado não existe.
+ */
+export async function updateMuralNoticeAtomic(
+  id: number,
+  buildPatch: (current: MuralNotice) => Partial<Omit<InsertMuralNotice, 'id' | 'createdAt' | 'updatedAt' | 'authorId'>> | Promise<Partial<Omit<InsertMuralNotice, 'id' | 'createdAt' | 'updatedAt' | 'authorId'>>>,
+): Promise<boolean> {
+  const db = await muralDb();
+  return db.transaction(async tx => {
+    const [current] = await tx.select().from(muralNotices).where(eq(muralNotices.id, id)).limit(1).for('update');
+    if (!current) return false;
+    const patch = await buildPatch(current);
+    await tx.update(muralNotices).set({ ...patch, updatedAt: new Date() }).where(eq(muralNotices.id, id));
+    return true;
+  });
+}
+
+export async function deleteMuralNotice(id: number) {
+  const db = await muralDb();
+  const [result] = await db.delete(muralNotices).where(eq(muralNotices.id, id));
+  return (result as { affectedRows?: number }).affectedRows ?? 0;
 }
 
 /**
