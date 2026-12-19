@@ -31,7 +31,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     ids[key] = (res as mysql.ResultSetHeader).insertId;
   }
   /** Termina uma partida 1x1 pelo caminho real do servidor (obrigação gravada + settleOnlineResult). */
-  async function play(p1: string, p2: string, s1: number, s2: number, opts: { walkover?: boolean } = {}) {
+  async function play(p1: string, p2: string, s1: number, s2: number, opts: { walkover?: boolean; hold?: boolean } = {}) {
     const code = `B${String(Date.now() % 1e6).padStart(6, "0")}${seq++}`.slice(0, 10);
     roomCodes.push(code);
     await conn.execute("INSERT INTO onlineRooms (code, hostId, hostName, mode) VALUES (?, ?, ?, '1v1')", [code, ids[p1], p1]).catch(() => undefined);
@@ -43,6 +43,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
       "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, ?, ?, ?, ?, 'finished')",
       [code, ids[p1], p1, ids[p2], p2, JSON.stringify({ [ONLINE_RESULT_KEY]: obligation })],
     );
+    if (opts.hold) return { code } as any;
     const db = (await getDb())!;
     const outcome = await settleOnlineResult(db as any, code, noBracket as any);
     expect(outcome.status).toBe("done");
@@ -60,7 +61,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara", "tata", "ugo"]) await addUser(k);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara", "tata", "ugo", "vera", "wando", "xica", "yuri", "zeca", "abel"]) await addUser(k);
     await addUser("chefe", "admin");
     await addUser("chefe2", "admin");
   });
@@ -243,6 +244,36 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     await Promise.all(codes.map(code => settleOnlineResult(db as any, code, noBracket as any)));
     const [b] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId IN (?, ?) AND kind = 'auto'", [ids.tata, ids.ugo]);
     expect(Number((b as any[])[0].n)).toBe(2);
+  });
+
+  it("concorrência administrativa: 6 bloqueios manuais ao mesmo tempo gravam 1 só; 6 desbloqueios ao mesmo tempo encerram 1 só", async () => {
+    const admin = adminCaller("chefe");
+    const blocks = await Promise.all(Array.from({ length: 6 }, () => admin.admin.blockUser({ userId: ids.vera })));
+    expect(blocks.filter(b => !(b as any).alreadyBlocked).length).toBe(1);
+    const [a] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId = ? AND kind = 'manual' AND liftedAt IS NULL", [ids.vera]);
+    expect(Number((a as any[])[0].n)).toBe(1);
+    const lifts = await Promise.all(Array.from({ length: 6 }, () => admin.admin.unblockUser({ userId: ids.vera })));
+    expect(lifts.reduce((sum, l) => sum + l.lifted, 0)).toBe(1);
+    expect(await blockOf("vera")).toBeNull();
+  });
+
+  it("concorrência entre o bloqueio automático e o manual do mesmo jogador: o manual sem prazo sempre prevalece e não há linha dupla do mesmo tipo", async () => {
+    const admin = adminCaller("chefe");
+    for (const [x, y] of [["wando", "xica"], ["yuri", "zeca"]] as const) {
+      await play(x, y, 18, 0);
+      const { code } = (await play(x, y, 18, 0, { hold: true })) as any;
+      const db = (await getDb())!;
+      await Promise.all([
+        settleOnlineResult(db as any, code, noBracket as any),
+        admin.admin.blockUser({ userId: ids[x] }),
+      ]);
+      const top = (await blockOf(x))!;
+      expect(top.kind).toBe("manual");
+      expect(top.blockedUntil).toBeNull();
+      expect((await blockOf(y))!.kind).toBe("auto");
+      const [rows] = await conn.execute("SELECT kind, COUNT(*) AS n FROM onlineBlocks WHERE userId = ? AND liftedAt IS NULL GROUP BY kind", [ids[x]]);
+      for (const r of rows as any[]) expect(Number(r.n)).toBe(1);
+    }
   });
 
   it("precedência: o manual sem prazo vale mais que o automático (o automático não o encurta, e o fim do automático não o libera)", async () => {

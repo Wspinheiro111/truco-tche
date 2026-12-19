@@ -39,9 +39,11 @@ function isActive(row: { blockedUntil: Date | null; liftedAt: Date | null }, now
 }
 
 /** O bloqueio em vigor do jogador (o que termina mais tarde; sem prazo vence qualquer prazo), ou null. */
-export async function getActiveBlock(database: Executor, userId: number, now = Date.now()): Promise<ActiveBlock | null> {
-  const rows = await database.select().from(onlineBlocks)
+export async function getActiveBlock(database: Executor, userId: number, now = Date.now(), locked = false): Promise<ActiveBlock | null> {
+  const query = database.select().from(onlineBlocks)
     .where(and(eq(onlineBlocks.userId, userId), isNull(onlineBlocks.liftedAt)));
+  // locked: leitura travada (a mais recente gravada), para decidir dentro de uma transação que já trava a conta.
+  const rows = locked ? await query.for(LOCK) : await query;
   const active = rows.filter(row => isActive(row, now));
   if (active.length === 0) return null;
   active.sort((a, b) => {
@@ -126,7 +128,7 @@ export async function applyAutoBlockForMatch(
   const until = new Date(now + AUTO_BLOCK_MS);
   const blocked: Array<{ userId: number; blockedUntil: Date }> = [];
   for (const userId of [match.player1Id, match.player2Id]) {
-    const current = await getActiveBlock(tx, userId, now);
+    const current = await getActiveBlock(tx, userId, now, true);
     if (current && (current.blockedUntil === null || current.blockedUntil.getTime() >= until.getTime())) continue;
     await tx.insert(onlineBlocks).values({
       userId, kind: "auto", reason: AUTO_BLOCK_REASON, blockedUntil: until, triggerMatchId: match.id,
@@ -141,23 +143,35 @@ function isBlowout(m: { scoreP1: number; scoreP2: number; mode: string; isWalkov
   return (m.scoreP1 === AUTO_BLOCK_SCORE && m.scoreP2 === 0) || (m.scoreP2 === AUTO_BLOCK_SCORE && m.scoreP1 === 0);
 }
 
+/**
+ * As operações do painel travam a conta do jogador (a mesma trava da gravação da partida) e leem os bloqueios com
+ * leitura travada: manual, desbloqueio e bloqueio automático do mesmo jogador passam uma de cada vez.
+ */
+type TxRunner = { transaction: <T>(fn: (tx: any) => Promise<T>) => Promise<T> };
+
 /** Bloqueio manual do painel: sem prazo. Já bloqueado sem prazo = não duplica. */
-export async function blockUserManually(database: Executor, userId: number, adminId: number, reason?: string) {
-  const current = await getActiveBlock(database, userId);
-  if (current && current.blockedUntil === null) return { alreadyBlocked: true as const };
-  await database.insert(onlineBlocks).values({
-    userId, kind: "manual", reason: (reason?.trim() || "Bloqueio manual da administração").slice(0, 255),
-    blockedUntil: null, createdBy: adminId,
+export async function blockUserManually(database: TxRunner, userId: number, adminId: number, reason?: string) {
+  return database.transaction(async (tx: Executor) => {
+    await lockPairUsers(tx, [userId]);
+    const current = await getActiveBlock(tx, userId, Date.now(), true);
+    if (current && current.blockedUntil === null) return { alreadyBlocked: true as const };
+    await tx.insert(onlineBlocks).values({
+      userId, kind: "manual", reason: (reason?.trim() || "Bloqueio manual da administração").slice(0, 255),
+      blockedUntil: null, createdBy: adminId,
+    });
+    return { alreadyBlocked: false as const };
   });
-  return { alreadyBlocked: false as const };
 }
 
 /** Desbloqueia o jogador (automático ou manual). Devolve quantos bloqueios foram encerrados. */
-export async function unblockUser(database: Executor, userId: number, adminId: number): Promise<number> {
-  const rows = await database.select().from(onlineBlocks)
-    .where(and(eq(onlineBlocks.userId, userId), isNull(onlineBlocks.liftedAt)));
-  const ids = rows.filter(row => isActive(row, Date.now())).map(row => row.id);
-  if (ids.length === 0) return 0;
-  await database.update(onlineBlocks).set({ liftedAt: new Date(), liftedBy: adminId }).where(inArray(onlineBlocks.id, ids));
-  return ids.length;
+export async function unblockUser(database: TxRunner, userId: number, adminId: number): Promise<number> {
+  return database.transaction(async (tx: Executor) => {
+    await lockPairUsers(tx, [userId]);
+    const rows = await tx.select().from(onlineBlocks)
+      .where(and(eq(onlineBlocks.userId, userId), isNull(onlineBlocks.liftedAt))).for(LOCK);
+    const ids = rows.filter(row => isActive(row, Date.now())).map(row => row.id);
+    if (ids.length === 0) return 0;
+    await tx.update(onlineBlocks).set({ liftedAt: new Date(), liftedBy: adminId }).where(inArray(onlineBlocks.id, ids));
+    return ids.length;
+  });
 }
