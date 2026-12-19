@@ -5,6 +5,7 @@ import {
   searchUserByEmail,
   deleteUserById,
   getMatchStats,
+  getPlayerOverview,
   getTopPlayers,
   getUserById,
   getAdminMonitoring,
@@ -16,6 +17,14 @@ export const adminRouter = router({
    */
   matchStats: adminProcedure.query(async () => {
     return getMatchStats();
+  }),
+
+  /**
+   * Painel de jogadores: ativos/inativos há mais de 15 dias, partidas por
+   * período, novos jogadores por semana e horários de pico.
+   */
+  playerOverview: adminProcedure.query(async () => {
+    return getPlayerOverview();
   }),
 
   /**

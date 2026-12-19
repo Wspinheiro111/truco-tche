@@ -2203,6 +2203,127 @@ export async function getMatchStats() {
   }
 }
 
+/** Brasília não tem horário de verão: -03:00 fixo para fechar dia, semana e hora. */
+const BRT_OFFSET_HOURS = 3;
+export const INACTIVE_AFTER_DAYS = 15;
+
+function rows(result: unknown): any[] {
+  return Array.isArray(result) ? (Array.isArray((result as any)[0]) ? (result as any)[0] : (result as any)) : (result as any)?.rows || [];
+}
+
+/**
+ * Painel de jogadores (admin): ativos e inativos, partidas por período, novos
+ * jogadores por semana e horários de pico. "Partida" = jogada contra a máquina
+ * (matches, uma linha por jogador) + partida online (onlineMatches, uma linha
+ * por partida). "Ativo" = entrou ou jogou nos últimos 15 dias.
+ */
+export async function getPlayerOverview(now: Date = new Date()) {
+  const empty = {
+    inactiveAfterDays: INACTIVE_AFTER_DAYS,
+    players: { total: 0, active: 0, inactive: 0, neverPlayed: 0 },
+    periods: { day: 0, week: 0, fortnight: 0, month: 0 },
+    weekly: [] as Array<{ week: string; matches: number; newPlayers: number }>,
+    monthly: [] as Array<{ month: string; matches: number }>,
+    peakHours: [] as Array<{ hour: number; matches: number }>,
+    inactivePlayers: [] as Array<{ id: number; name: string | null; email: string | null; lastActivity: string | null }>,
+  };
+  const db = await getDb();
+  if (!db) return empty;
+  try {
+    const cutoff = new Date(now.getTime() - INACTIVE_AFTER_DAYS * 86_400_000);
+    const day = new Date(now.getTime() - 1 * 86_400_000);
+    const week = new Date(now.getTime() - 7 * 86_400_000);
+    const month = new Date(now.getTime() - 30 * 86_400_000);
+    const since = new Date(now.getTime() - 8 * 7 * 86_400_000);
+    const since6m = new Date(now.getTime() - 180 * 86_400_000);
+
+    const all = sql`(SELECT playedAt FROM matches UNION ALL SELECT playedAt FROM onlineMatches)`;
+    const per = rows(await db.execute(sql`
+      SELECT
+        COUNT(CASE WHEN playedAt >= ${day} THEN 1 END) AS d,
+        COUNT(CASE WHEN playedAt >= ${week} THEN 1 END) AS w,
+        COUNT(CASE WHEN playedAt >= ${cutoff} THEN 1 END) AS f,
+        COUNT(CASE WHEN playedAt >= ${month} THEN 1 END) AS m
+      FROM ${all} t`))[0] || {};
+
+    const act = rows(await db.execute(sql`
+      SELECT
+        COUNT(*) AS total,
+        COUNT(CASE WHEN a.last >= ${cutoff} THEN 1 END) AS active,
+        COUNT(CASE WHEN a.pl IS NULL THEN 1 END) AS neverPlayed
+      FROM (
+        SELECT u.id,
+          GREATEST(COALESCE(u.lastSignedIn, u.createdAt), COALESCE(p.pl, u.createdAt)) AS last,
+          p.pl
+        FROM users u
+        LEFT JOIN (
+          SELECT uid, MAX(at) AS pl FROM (
+            SELECT userId AS uid, playedAt AS at FROM matches
+            UNION ALL SELECT player1Id, playedAt FROM onlineMatches
+            UNION ALL SELECT player2Id, playedAt FROM onlineMatches
+          ) x GROUP BY uid
+        ) p ON p.uid = u.id
+      ) a`))[0] || {};
+
+    const inactive = rows(await db.execute(sql`
+      SELECT u.id, u.name, u.email,
+        GREATEST(COALESCE(u.lastSignedIn, u.createdAt), COALESCE(p.pl, u.createdAt)) AS last
+      FROM users u
+      LEFT JOIN (
+        SELECT uid, MAX(at) AS pl FROM (
+          SELECT userId AS uid, playedAt AS at FROM matches
+          UNION ALL SELECT player1Id, playedAt FROM onlineMatches
+          UNION ALL SELECT player2Id, playedAt FROM onlineMatches
+        ) x GROUP BY uid
+      ) p ON p.uid = u.id
+      WHERE GREATEST(COALESCE(u.lastSignedIn, u.createdAt), COALESCE(p.pl, u.createdAt)) < ${cutoff}
+      ORDER BY last ASC
+      LIMIT 100`));
+
+    // Semana de segunda a domingo no horário de Brasília.
+    const weekly = rows(await db.execute(sql`
+      SELECT YEARWEEK(DATE_SUB(playedAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR), 1) AS yw,
+             DATE_FORMAT(DATE_SUB(DATE_SUB(playedAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR),
+               INTERVAL WEEKDAY(DATE_SUB(playedAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR)) DAY), '%Y-%m-%d') AS wk,
+             COUNT(*) AS cnt
+      FROM ${all} t WHERE playedAt >= ${since} GROUP BY yw, wk ORDER BY yw ASC`));
+    const newByWeek = rows(await db.execute(sql`
+      SELECT DATE_FORMAT(DATE_SUB(DATE_SUB(createdAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR),
+               INTERVAL WEEKDAY(DATE_SUB(createdAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR)) DAY), '%Y-%m-%d') AS wk,
+             COUNT(*) AS cnt
+      FROM users WHERE createdAt >= ${since} GROUP BY wk`));
+    const monthlyRows = rows(await db.execute(sql`
+      SELECT DATE_FORMAT(DATE_SUB(playedAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR), '%Y-%m') AS mo, COUNT(*) AS cnt
+      FROM ${all} t WHERE playedAt >= ${since6m} GROUP BY mo ORDER BY mo ASC`));
+    const peak = rows(await db.execute(sql`
+      SELECT HOUR(DATE_SUB(playedAt, INTERVAL ${BRT_OFFSET_HOURS} HOUR)) AS h, COUNT(*) AS cnt
+      FROM ${all} t WHERE playedAt >= ${month} GROUP BY h ORDER BY h ASC`));
+
+    const newMap = new Map<string, number>(newByWeek.map((r: any) => [String(r.wk), Number(r.cnt)]));
+    const wkMap = new Map<string, number>(weekly.map((r: any) => [String(r.wk), Number(r.cnt)]));
+    const keys = Array.from(new Set([...Array.from(wkMap.keys()), ...Array.from(newMap.keys())])).sort();
+    const total = Number(act.total || 0);
+    const active = Number(act.active || 0);
+    return {
+      inactiveAfterDays: INACTIVE_AFTER_DAYS,
+      players: { total, active, inactive: total - active, neverPlayed: Number(act.neverPlayed || 0) },
+      periods: { day: Number(per.d || 0), week: Number(per.w || 0), fortnight: Number(per.f || 0), month: Number(per.m || 0) },
+      weekly: keys.map(k => ({ week: k, matches: wkMap.get(k) || 0, newPlayers: newMap.get(k) || 0 })),
+      monthly: monthlyRows.map((r: any) => ({ month: String(r.mo), matches: Number(r.cnt) })),
+      peakHours: peak.map((r: any) => ({ hour: Number(r.h), matches: Number(r.cnt) })),
+      inactivePlayers: inactive.map((r: any) => ({
+        id: Number(r.id),
+        name: r.name ?? null,
+        email: r.email ?? null,
+        lastActivity: r.last ? new Date(r.last).toISOString() : null,
+      })),
+    };
+  } catch (error) {
+    console.error('[Admin] getPlayerOverview error:', erroParaLog(error));
+    return empty;
+  }
+}
+
 /**
  * Get top players by number of matches played (admin).
  */

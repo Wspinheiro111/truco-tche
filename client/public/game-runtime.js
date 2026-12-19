@@ -13673,6 +13673,30 @@ async function adminDeleteSponsor(id) {
 }
 
 // ─── STATS ───
+function renderPlayerOverview(o) {
+  if (!o) return;
+  const n = v => Number(v || 0).toLocaleString('pt-BR');
+  const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = n(v); };
+  set('po-total', o.players.total); set('po-active', o.players.active);
+  set('po-inactive', o.players.inactive); set('po-never', o.players.neverPlayed);
+  set('po-day', o.periods.day); set('po-week', o.periods.week);
+  set('po-fortnight', o.periods.fortnight); set('po-month', o.periods.month);
+  const fill = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  const empty = '<span style="color:#666">Sem dados</span>';
+  const brDay = iso => iso.slice(8, 10) + '/' + iso.slice(5, 7);
+  fill('po-weekly', o.weekly.length ? o.weekly.map(w =>
+    '<div>Semana de ' + brDay(w.week) + ': <b>' + n(w.matches) + '</b> partidas, <b>' + n(w.newPlayers) + '</b> jogadores novos</div>').join('') : empty);
+  fill('po-monthly', o.monthly.length ? o.monthly.map(m =>
+    '<div>' + m.month.slice(5, 7) + '/' + m.month.slice(0, 4) + ': <b>' + n(m.matches) + '</b> partidas</div>').join('') : empty);
+  const maxH = Math.max(1, ...o.peakHours.map(h => h.matches));
+  fill('po-peak', o.peakHours.length ? o.peakHours.map(h =>
+    '<div style="display:flex;align-items:center;gap:.4rem"><span style="min-width:2.6rem">' + String(h.hour).padStart(2, '0') + 'h</span>' +
+    '<span style="display:inline-block;height:8px;border-radius:4px;background:#e94560;width:' + Math.max(2, Math.round(h.matches / maxH * 100)) + 'px"></span> ' + n(h.matches) + '</div>').join('') : empty);
+  fill('po-inactive-list', o.inactivePlayers.length ? o.inactivePlayers.map(p =>
+    '<div style="display:flex;justify-content:space-between;gap:.5rem"><span>' + escapeRoomText(p.name || p.email || 'Anônimo') + '</span>' +
+    '<span style="color:#888;flex-shrink:0">' + (p.lastActivity ? new Date(p.lastActivity).toLocaleDateString('pt-BR') : '-') + '</span></div>').join('') : '<span style="color:#666">Nenhum inativo</span>');
+}
+
 async function loadAdminStats() {
   try {
     const stats = await trpcQuery('admin.matchStats');
@@ -13697,6 +13721,10 @@ async function loadAdminStats() {
     } else {
       chartEl.innerHTML = '<div style="color:#666;text-align:center;width:100%;padding:2rem">Sem dados</div>';
     }
+
+    // Painel de jogadores: ativos/inativos, períodos, semanas, meses e horários de pico
+    try { renderPlayerOverview(await trpcQuery('admin.playerOverview')); }
+    catch (e) { console.error('Admin playerOverview error:', e); }
 
     // Top players
     const topPlayers = await trpcQuery('admin.topPlayers', { limit: 10 });
