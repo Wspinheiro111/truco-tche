@@ -60,7 +60,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto"]) await addUser(k);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara"]) await addUser(k);
     await addUser("chefe", "admin");
     await addUser("chefe2", "admin");
   });
@@ -205,6 +205,46 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     expect(row.liftedBy).toBe(ids.chefe);
     expect(row.createdBy).toBe(ids.chefe);
     expect(await blockOf("dani")).toBeNull();
+  });
+
+  it("concorrência: o mesmo resultado resolvido por 6 chamadas ao mesmo tempo grava 1 partida e 2 bloqueios", async () => {
+    await play("paulo", "quita", 18, 0);
+    // A segunda partida é gravada, mas só resolvida por várias instâncias ao mesmo tempo.
+    const code = `C${String(Date.now() % 1e6).padStart(6, "0")}${seq++}`.slice(0, 10);
+    roomCodes.push(code);
+    const obligation = newOnlineResultObligation({ kind: "1v1", winner: "p2", isWalkover: false, startTime: Date.now() - 60_000, mode: "1v1", tournamentId: null, score: { p1: 0, p2: 18 } });
+    await conn.execute(
+      "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, 'paulo', ?, 'quita', ?, 'finished')",
+      [code, ids.paulo, ids.quita, JSON.stringify({ [ONLINE_RESULT_KEY]: obligation })],
+    );
+    const db = (await getDb())!;
+    const outcomes = await Promise.all(Array.from({ length: 6 }, () => settleOnlineResult(db as any, code, noBracket as any)));
+    expect(outcomes.every(o => o.status === "done")).toBe(true);
+    expect(outcomes.filter(o => (o as any).blocked?.length).length).toBe(1);
+    const [m] = await conn.execute("SELECT COUNT(*) AS n FROM onlineMatches WHERE roomCode = ?", [code]);
+    expect(Number((m as any[])[0].n)).toBe(1);
+    const [b] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId IN (?, ?) AND kind = 'auto'", [ids.paulo, ids.quita]);
+    expect(Number((b as any[])[0].n)).toBe(2);
+  });
+
+  it("precedência: o manual sem prazo vale mais que o automático (o automático não o encurta, e o fim do automático não o libera)", async () => {
+    const admin = adminCaller("chefe");
+    await admin.admin.blockUser({ userId: ids.rui });
+    await play("rui", "sara", 18, 0);
+    const second = await play("rui", "sara", 18, 0);
+    expect(second.blocked?.map(b => b.userId)).toEqual([ids.sara]); // rui já está bloqueado sem prazo
+    expect((await blockOf("rui"))!.kind).toBe("manual");
+    expect((await blockOf("sara"))!.kind).toBe("auto");
+    // O automático da sara vence; o manual do rui continua.
+    await conn.execute("UPDATE onlineBlocks SET blockedUntil = DATE_SUB(NOW(3), INTERVAL 1 MINUTE) WHERE userId = ? AND kind = 'auto'", [ids.sara]);
+    expect(await blockOf("sara")).toBeNull();
+    expect((await blockOf("rui"))!.blockedUntil).toBeNull();
+    // Manual depois do automático: vence o manual, mesmo quando o automático acabar.
+    await admin.admin.blockUser({ userId: ids.sara });
+    expect((await blockOf("sara"))!.kind).toBe("manual");
+    await admin.admin.unblockUser({ userId: ids.sara });
+    await admin.admin.unblockUser({ userId: ids.rui });
+    expect(await blockOf("rui")).toBeNull();
   });
 
   it("painel: não bloqueia a si mesmo nem outro administrador; jogador comum não acessa", async () => {
