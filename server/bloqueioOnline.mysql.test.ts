@@ -1,0 +1,182 @@
+/**
+ * Bloqueio de jogo online (Will, 19/12): duas partidas 1x1 seguidas de 18-0 entre os mesmos
+ * jogadores bloqueiam os dois por 48 horas, com aviso; o painel de administração bloqueia e
+ * desbloqueia à mão (e desbloqueia o automático).
+ *
+ * Roda só com MYSQL_IT_DATABASE_URL apontando para um MySQL local (127.0.0.1 ou localhost), com
+ * a tabela onlineBlocks criada (drizzle/manual/0029_bloqueio_online.sql). Apaga tudo no fim.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import mysql from "mysql2/promise";
+import { appRouter } from "./routers";
+import type { TrpcContext } from "./_core/context";
+import { getDb } from "./db";
+import { newOnlineResultObligation, ONLINE_RESULT_KEY, settleOnlineResult } from "./onlineResults";
+import { blockMessage, getActiveBlock, getActiveBlocks, AUTO_BLOCK_MS } from "./onlineBlocks";
+
+const rawUrl = process.env.MYSQL_IT_DATABASE_URL;
+const url = rawUrl && ["127.0.0.1", "localhost"].includes(new URL(rawUrl).hostname) ? rawUrl : undefined;
+const TAG = `bq-test-${Date.now()}`;
+
+describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
+  let conn: mysql.Connection;
+  const ids: Record<string, number> = {};
+  const roomCodes: string[] = [];
+  let seq = 0;
+  const savedEnv = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
+  const noBracket = async () => ({ kind: "applied" as const });
+
+  async function addUser(key: string, role: "user" | "admin" = "user") {
+    const [res] = await conn.execute("INSERT INTO users (openId, name, role, state, city) VALUES (?, ?, ?, 'ZB', 'T')", [`${TAG}-${key}`, key, role]);
+    ids[key] = (res as mysql.ResultSetHeader).insertId;
+  }
+  /** Termina uma partida 1x1 pelo caminho real do servidor (obrigação gravada + settleOnlineResult). */
+  async function play(p1: string, p2: string, s1: number, s2: number, opts: { walkover?: boolean } = {}) {
+    const code = `B${String(Date.now() % 1e6).padStart(6, "0")}${seq++}`.slice(0, 10);
+    roomCodes.push(code);
+    await conn.execute("INSERT INTO onlineRooms (code, hostId, hostName, mode) VALUES (?, ?, ?, '1v1')", [code, ids[p1], p1]).catch(() => undefined);
+    const obligation = newOnlineResultObligation({
+      kind: "1v1", winner: s1 > s2 ? "p1" : "p2", isWalkover: Boolean(opts.walkover), startTime: Date.now() - 60_000,
+      mode: "1v1", tournamentId: null, score: { p1: s1, p2: s2 },
+    });
+    await conn.execute(
+      "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, ?, ?, ?, ?, 'finished')",
+      [code, ids[p1], p1, ids[p2], p2, JSON.stringify({ [ONLINE_RESULT_KEY]: obligation })],
+    );
+    const db = (await getDb())!;
+    const outcome = await settleOnlineResult(db as any, code, noBracket as any);
+    expect(outcome.status).toBe("done");
+    return outcome as Extract<typeof outcome, { status: "done" }>;
+  }
+  const blockOf = async (key: string) => getActiveBlock((await getDb())! as any, ids[key]);
+  const adminCaller = (key: string) => appRouter.createCaller({
+    user: { id: ids[key], openId: `${TAG}-${key}`, email: null, name: key, loginMethod: "email", role: "admin", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+    req: { protocol: "https", headers: {} },
+    res: { clearCookie: () => {} },
+  } as unknown as TrpcContext);
+
+  beforeAll(async () => {
+    delete process.env.VITEST;
+    process.env.NODE_ENV = "development";
+    process.env.DATABASE_URL = url!;
+    conn = await mysql.createConnection(url!);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia"]) await addUser(k);
+    await addUser("chefe", "admin");
+    await addUser("chefe2", "admin");
+  });
+
+  afterAll(async () => {
+    const list = Object.values(ids);
+    if (list.length) {
+      const marks = list.map(() => "?").join(",");
+      await conn.execute(`DELETE FROM onlineBlocks WHERE userId IN (${marks})`, list);
+      await conn.execute(`DELETE FROM onlineMatches WHERE player1Id IN (${marks})`, list);
+      if (roomCodes.length) {
+        const rm = roomCodes.map(() => "?").join(",");
+        await conn.execute(`DELETE FROM activeOnlineGames WHERE roomCode IN (${rm})`, roomCodes);
+        await conn.execute(`DELETE FROM onlineRooms WHERE code IN (${rm})`, roomCodes);
+      }
+      await conn.execute(`DELETE FROM users WHERE id IN (${marks})`, list);
+    }
+    await conn.end();
+    for (const [k, v] of Object.entries(savedEnv)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  });
+
+  it("a primeira partida 18-0 não bloqueia ninguém", async () => {
+    const out = await play("ana", "beto", 18, 0);
+    expect(out.blocked ?? []).toEqual([]);
+    expect(await blockOf("ana")).toBeNull();
+    expect(await blockOf("beto")).toBeNull();
+  });
+
+  it("a segunda partida 18-0 seguida da mesma dupla bloqueia os dois por 48 h e avisa", async () => {
+    const before = Date.now();
+    const out = await play("beto", "ana", 0, 18); // quem ganhou e a ordem dos assentos não importam
+    expect(out.blocked?.map(b => b.userId).sort()).toEqual([ids.ana, ids.beto].sort());
+    for (const k of ["ana", "beto"]) {
+      const block = (await blockOf(k))!;
+      expect(block.kind).toBe("auto");
+      const dt = block.blockedUntil!.getTime() - before;
+      expect(dt).toBeGreaterThanOrEqual(AUTO_BLOCK_MS - 5_000);
+      expect(dt).toBeLessThanOrEqual(AUTO_BLOCK_MS + 60_000);
+      expect(blockMessage(block)).toMatch(/18-0.*até \d{2}\/\d{2} às \d{2}:\d{2} \(horário de Brasília\)/);
+    }
+  });
+
+  it("depois do bloqueio, uma nova 18-0 sozinha não bloqueia de novo; duas novas bloqueiam", async () => {
+    const db = (await getDb())! as any;
+    // Libera o primeiro bloqueio (painel) e joga: a partida anterior (18-0) já serviu de gatilho.
+    await adminCaller("chefe").admin.unblockUser({ userId: ids.ana });
+    await adminCaller("chefe").admin.unblockUser({ userId: ids.beto });
+    expect(await getActiveBlock(db, ids.ana)).toBeNull();
+    const one = await play("ana", "beto", 18, 0);
+    expect(one.blocked ?? []).toEqual([]);
+    const two = await play("ana", "beto", 18, 0);
+    expect(two.blocked?.length).toBe(2);
+  });
+
+  it("um placar diferente no meio (18-1) quebra a sequência", async () => {
+    await play("caio", "dani", 18, 0);
+    await play("caio", "dani", 18, 1);
+    const out = await play("caio", "dani", 18, 0);
+    expect(out.blocked ?? []).toEqual([]);
+    expect(await blockOf("caio")).toBeNull();
+  });
+
+  it("partidas 18-0 com jogadores diferentes no meio continuam seguidas da dupla; com outra dupla não contam", async () => {
+    await play("eva", "fabi", 18, 0);
+    await play("eva", "gus", 18, 0); // outro adversário: não conta para a dupla eva/fabi
+    expect(await blockOf("eva")).toBeNull();
+    const out = await play("fabi", "eva", 18, 0);
+    expect(out.blocked?.length).toBe(2);
+    expect(await blockOf("gus")).toBeNull();
+  });
+
+  it("W.O. 18-0 não conta", async () => {
+    await play("hugo", "iara", 18, 0, { walkover: true });
+    const out = await play("hugo", "iara", 18, 0, { walkover: true });
+    expect(out.blocked ?? []).toEqual([]);
+    const third = await play("hugo", "iara", 18, 0);
+    expect(third.blocked ?? []).toEqual([]);
+  });
+
+  it("bloqueio vencido (passou das 48 h) deixa de valer", async () => {
+    await conn.execute("UPDATE onlineBlocks SET blockedUntil = DATE_SUB(NOW(3), INTERVAL 1 MINUTE) WHERE userId = ? AND liftedAt IS NULL", [ids.eva]);
+    expect(await blockOf("eva")).toBeNull();
+  });
+
+  it("painel: bloquear à mão (sem prazo), listar com o bloqueio e desbloquear", async () => {
+    const admin = adminCaller("chefe");
+    await admin.admin.blockUser({ userId: ids.joao });
+    const block = (await blockOf("joao"))!;
+    expect(block.kind).toBe("manual");
+    expect(block.blockedUntil).toBeNull();
+    expect(blockMessage(block)).toMatch(/administra/);
+    const found = (await admin.admin.searchUsers({ query: "bq-test" })) as any[];
+    // searchUsers procura por e-mail: a conta de teste não tem e-mail; confere pela lista com o mapa direto.
+    expect(Array.isArray(found)).toBe(true);
+    const map = await getActiveBlocks((await getDb())! as any, [ids.joao, ids.kleber]);
+    expect(map.get(ids.joao)?.kind).toBe("manual");
+    expect(map.has(ids.kleber)).toBe(false);
+    const again = await admin.admin.blockUser({ userId: ids.joao });
+    expect((again as any).alreadyBlocked).toBe(true);
+    const [rows] = await conn.execute("SELECT COUNT(*) AS n FROM onlineBlocks WHERE userId = ? AND liftedAt IS NULL", [ids.joao]);
+    expect(Number((rows as any[])[0].n)).toBe(1);
+    expect((await admin.admin.unblockUser({ userId: ids.joao })).lifted).toBe(1);
+    expect(await blockOf("joao")).toBeNull();
+    expect((await admin.admin.unblockUser({ userId: ids.joao })).lifted).toBe(0);
+  });
+
+  it("painel: não bloqueia a si mesmo nem outro administrador; jogador comum não acessa", async () => {
+    const admin = adminCaller("chefe");
+    await expect(admin.admin.blockUser({ userId: ids.chefe })).rejects.toThrow(/própria conta/);
+    await expect(admin.admin.blockUser({ userId: ids.chefe2 })).rejects.toThrow(/outro administrador/);
+    const comum = appRouter.createCaller({
+      user: { id: ids.lia, openId: `${TAG}-lia`, email: null, name: "lia", loginMethod: "email", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+      req: { protocol: "https", headers: {} }, res: { clearCookie: () => {} },
+    } as unknown as TrpcContext);
+    await expect(comum.admin.blockUser({ userId: ids.kleber })).rejects.toThrow();
+    await expect(comum.admin.unblockUser({ userId: ids.kleber })).rejects.toThrow();
+    expect(await blockOf("kleber")).toBeNull();
+  });
+});

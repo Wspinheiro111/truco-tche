@@ -8872,6 +8872,7 @@ function ensureSocket() {
   }
   sio.on('rooms_invalidated', refreshRoomsAfterInvalidation);
   sio.on('rooms_updated', refreshRoomsAfterInvalidation);
+  sio.on('online_blocked', (info) => { try { const m = info && info.message ? String(info.message) : 'Voc\u00ea foi bloqueado de jogar online por 48 horas.'; toast(m, 'warn'); window.alert(m); } catch (e) { console.error(e); } });
 
   sio.on('friend_game_invite', function(invite) {
     toast((invite.senderName || 'Um amigo') + ' enviou um convite privado!', 'info');
@@ -13869,8 +13870,44 @@ function renderAdminUserCard(u) {
       <div style="color:#666;font-size:.6rem;margin-top:.15rem">${escapeRoomText(u.city||'')} ${u.state?'\u2022 '+escapeRoomText(u.state):''} \u2022 Desde ${created} \u2022 \u00daltimo: ${lastLogin}</div>
       <div style="color:#4ecdc4;font-size:.65rem">${matches} partidas \u2022 ${wins}V ${losses}D</div>
     </div>
+    ${!isAdmin ? adminBlockButton(u) : ''}
     ${!isAdmin ? `<button data-name="${escapeRoomText(u.name||'')}" data-email="${escapeRoomText(u.email||'')}" onclick="promptDeleteUser(${Number(u.id)}, this.dataset.name, this.dataset.email)" style="background:#ff4444;color:#fff;border:none;padding:.35rem .5rem;border-radius:6px;cursor:pointer;font-size:.65rem;flex-shrink:0">Excluir</button>` : ''}
   </div>`;
+}
+
+function adminBlockButton(u) {
+  const id = Number(u.id);
+  if (u.blockKind) {
+    const ate = u.blockedUntil && u.blockedUntil !== 'sem-prazo' ? ' at\u00e9 ' + new Date(u.blockedUntil).toLocaleString('pt-BR') : ' sem prazo';
+    const tipo = u.blockKind === 'auto' ? 'Bloqueio autom\u00e1tico (18-0)' : 'Bloqueado';
+    return `<div style="display:flex;flex-direction:column;gap:.2rem;flex-shrink:0;align-items:stretch">
+      <span style="color:#ffb347;font-size:.58rem;max-width:7.5rem">${tipo}${escapeRoomText(ate)}</span>
+      <button onclick="adminUnblockUser(${id})" style="background:#2e8b57;color:#fff;border:none;padding:.35rem .5rem;border-radius:6px;cursor:pointer;font-size:.65rem">Desbloquear</button>
+    </div>`;
+  }
+  return `<button onclick="adminBlockUser(${id})" style="background:#b8860b;color:#fff;border:none;padding:.35rem .5rem;border-radius:6px;cursor:pointer;font-size:.65rem;flex-shrink:0">Bloquear</button>`;
+}
+
+async function adminRefreshUsersView() {
+  const searchVal = document.getElementById('au-search').value.trim();
+  if (searchVal) await adminSearchUsers(); else await loadAdminUsers();
+}
+
+async function adminBlockUser(id) {
+  if (!window.confirm('Bloquear este jogador de jogar online, sem prazo, at\u00e9 voc\u00ea desbloquear?')) return;
+  try {
+    await trpcMutation('admin.blockUser', { userId: id });
+    toast('Jogador bloqueado', 'success');
+    await adminRefreshUsersView();
+  } catch (e) { toast('Erro: ' + (e.message || e), 'error'); }
+}
+
+async function adminUnblockUser(id) {
+  try {
+    await trpcMutation('admin.unblockUser', { userId: id });
+    toast('Jogador desbloqueado', 'success');
+    await adminRefreshUsersView();
+  } catch (e) { toast('Erro: ' + (e.message || e), 'error'); }
 }
 
 function promptDeleteUser(id, name, email) {

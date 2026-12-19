@@ -34,7 +34,7 @@ describe.skipIf(!mysqlTestUrl)("N-01: busca de contas do administrador sem o has
     const found = await appRouter.createCaller(ctx).admin.searchUsers({ query: `alvo-${tag}` });
     expect(found).toHaveLength(1);
     const [row] = found;
-    expect(Object.keys(row).sort()).toEqual(["city", "createdAt", "email", "id", "lastSignedIn", "loginMethod", "name", "phone", "role", "state"]);
+    expect(Object.keys(row).sort()).toEqual(["blockKind", "blockedUntil", "city", "createdAt", "email", "id", "lastSignedIn", "loginMethod", "name", "phone", "role", "state"]);
     expect(row).toMatchObject({ id: target.id, email: target.email, city: "Bagé", state: "RS", role: "user" });
     expect(JSON.stringify(found)).not.toContain(BCRYPT);
   });
