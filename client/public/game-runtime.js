@@ -2337,15 +2337,24 @@ function showTrucoModal(){
   setPh('🔥 '+TT_TN[lvl],'ph-truco');
 }
 
+// Quem joga depois de um Truco aceito (contra a máquina): a vez que já era de alguém antes do canto, e não quem cantou
+// por último. Com uma carta na mesa joga quem ainda não jogou; com a mesa vazia abre a vaza quem ganhou a anterior
+// (empate ou 1ª vaza: o mão). Antes valia quem cantou por último: com Retruco/Vale quatro do outro lado, abria a vaza
+// o jogador errado (ex.: perdi a 2ª, a máquina abre a 3ª e canta Truco, subo para Retruco, ela aceita e eu abria).
+function cpuTurnAfterTruco(){
+  const t=TT_G.table||[];
+  if(t.length===1)return t[0].player==='hu'?'ai':'hu';
+  const rw=TT_G.rw||[];const last=rw.length?rw[rw.length-1]:null;
+  return last==='hu'||last==='ai'?last:TT_G.handMano;
+}
+
 // Aceitar, correr ou aumentar só valem com um Truco da máquina esperando resposta do jogador
 // (trucoAnswerOpen: fase de Truco, vez do jogador, ainda sem resposta) e nenhum passo pendente.
 function acceptTruco(){
   if(!trucoAnswerOpen()||stepPending())return;if(!markAction('truco-aceito'))return;TT_G._trucoAnswered=true;hideTrucoCall();
   closeModal('m-truco');SFX.click();typeof fxCallVoice==='function'&&fxCallVoice('quero');
   addHist(`Você disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`Quero! ${TT_TN[TT_G.truLvl]} 🔥`,'info');
-  let nt=TT_G.truChal;
-  // Se turno iria para IA mas ela já jogou nesta rodada, passa para humano
-  if(nt==='ai'&&TT_G.pfirst&&TT_G.pfirst.ai&&TT_G.table&&TT_G.table.some(t=>t.player==='ai'))nt='hu';
+  const nt=cpuTurnAfterTruco();
   TT_G.phase='playing';TT_G.turn=nt;
   renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
   if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
@@ -2725,7 +2734,7 @@ function aiRespondTruco(){
   closeModal('m-truco');
   if(accept){
     addHist(`${escapeRoomText(TT_G.char.name)} disse Quero ao ${TT_TN[TT_G.truLvl]}!`);toast(`${TT_G.char.name} disse Quero! 🔥`,'info');SFX.click();typeof fxCallVoice==='function'&&fxCallVoice('quero');
-    const nt=TT_G.truChal;TT_G.phase='playing';TT_G.turn=nt;
+    const nt=cpuTurnAfterTruco();TT_G.phase='playing';TT_G.turn=nt;
     renderAll();setPh(nt==='hu'?'▶ Sua vez':'⏳ '+aiName()+' pensa...',nt==='hu'?'ph-play':'ph-wait');
     if(nt==='hu')startTimer();else guardedTimeout(aiTurn,aiDelay(900));
   }else{

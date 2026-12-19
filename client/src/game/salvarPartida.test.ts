@@ -38,7 +38,7 @@ const canto = /const CPU_CANTO=\{[^}]*\};/.exec(runtime)?.[0] ?? "";
 
 const MOTOR = [
   "startGame", "deal", "humanPlay", "aiTurn", "aiPlay", "pickCard", "checkRound", "cpuRoundWinner", "handWinner", "aiAdaptiveAggression",
-  "humanTruco", "aiCallTruco", "aiRespondTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "trucoAnswerOpen", "humanFold", "machineFoldPoints",
+  "humanTruco", "aiCallTruco", "aiRespondTruco", "acceptTruco", "refuseTruco", "humanRaiseTruco", "trucoAnswerOpen", "cpuTurnAfterTruco", "humanFold", "machineFoldPoints",
   "canHumanEnvido", "humanEnvido", "humanCounter", "resolveEnvido", "afterEnvido", "aiCallEnvido", "aiRespondEnvido",
   "foldBlocked", "canHumanOpenFlor", "canHumanAnswerEnvidoWithFlor", "humanFlor", "resolveFlor", "aiCallFlor", "aiRespondFlor", "envRefusePts", "florRefusePts",
   "cpuEnvidoBet", "cpuNextEnvido", "cpuFlorBet", "cpuNextFlor", "cpuFaltaEnvidoValue", "cpuBetText",
