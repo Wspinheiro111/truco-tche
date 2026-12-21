@@ -7,6 +7,7 @@ import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
 import { resolveDatabaseConnection } from './dbSsl';
 import { codigoSeguroDoErro } from './erroSeguro';
+import { getActiveBlocks } from './onlineBlocks';
 
 import mysql from 'mysql2/promise';
 
@@ -670,6 +671,94 @@ export async function createLocalUser(data: {
     const [user] = await tx.select().from(users).where(eq(users.id, (inserted as unknown as { insertId: number }).insertId)).limit(1);
     return user;
   });
+}
+
+/** Atualiza dados de perfil editáveis pelo jogador (nunca e-mail, senha ou papel). */
+export async function updateUserProfile(userId: number, data: {
+  name?: string;
+  phone?: string | null;
+  state?: string | null;
+  city?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const set: Partial<InsertUser> = {};
+  if (data.name !== undefined) set.name = data.name;
+  if (data.phone !== undefined) set.phone = data.phone;
+  if (data.state !== undefined) set.state = data.state;
+  if (data.city !== undefined) set.city = data.city ? normalizeCityName(data.city) : null;
+  if (Object.keys(set).length === 0) return;
+  await db.update(users).set(set).where(eq(users.id, userId));
+}
+
+/** O arquivo da foto nova sumiu antes de ser vinculado (a varredura de órfãs o recolheu): nada foi gravado. */
+export class AvatarFileMissingError extends Error {
+  constructor() {
+    super('A foto enviada não está mais no armazenamento');
+    this.name = 'AvatarFileMissingError';
+  }
+}
+
+/** Id da conta escrito na chave da foto (`avatars/<id>-<16 hex>.jpg`), ou null. */
+export function avatarOwnerId(key: string): number | null {
+  const match = /^avatars\/(\d+)-[0-9a-f]{16}\.jpg$/.exec(key);
+  return match ? Number(match[1]) : null;
+}
+
+/**
+ * Troca a foto da conta e devolve a chave anterior. A linha da conta fica travada (SELECT ... FOR UPDATE) até o fim:
+ * trocas, remoções, a varredura de órfãs e a reconciliação depois de erro, para a mesma conta, entram uma de cada vez,
+ * em qualquer instância do servidor (a trava é do banco). Com `fileExists`, a foto nova só é vinculada se o arquivo
+ * ainda existe, conferido com a linha travada: a varredura, que apaga com a mesma trava, não pode apagá-la depois.
+ */
+export async function replaceUserAvatar(
+  userId: number,
+  newKey: string | null,
+  options: { fileExists?: (key: string) => Promise<boolean> } = {},
+): Promise<string | null> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, userId)).limit(1).for('update');
+    if (!row) throw new Error('Conta inexistente');
+    if (newKey && options.fileExists && !(await options.fileExists(newKey))) throw new AvatarFileMissingError();
+    await tx.update(users).set({ avatarKey: newKey }).where(eq(users.id, userId));
+    return row.avatarKey ?? null;
+  });
+}
+
+/**
+ * Apaga o arquivo de uma foto só se ela não é a foto atual do dono, com a linha do dono travada durante a conferência
+ * E a exclusão (a mesma trava de `replaceUserAvatar`). Devolve 'linked' (a foto está vinculada: nada é apagado) ou
+ * 'unlinked' (não está; `remove` foi chamado). Uma conta apagada não tem linha para travar e não pode vincular nada.
+ */
+export async function deleteAvatarIfUnlinked(key: string, remove: (key: string) => Promise<unknown>): Promise<'linked' | 'unlinked'> {
+  const ownerId = avatarOwnerId(key);
+  if (ownerId === null) throw new Error(`Chave de foto inválida: ${key}`);
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, ownerId)).limit(1).for('update');
+    if (row?.avatarKey === key) return 'linked' as const;
+    await remove(key);
+    return 'unlinked' as const;
+  });
+}
+
+/** A chave é a foto atual de alguma conta? (a rota pública só entrega fotos vinculadas) */
+export async function isAvatarKeyLinked(key: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db.select({ id: users.id }).from(users).where(eq(users.avatarKey, key)).limit(1);
+  return rows.length > 0;
+}
+
+/** Todas as chaves de foto hoje vinculadas a contas (para o varredor de fotos órfãs). */
+export async function listLinkedAvatarKeys(): Promise<Set<string>> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const rows = await db.select({ avatarKey: users.avatarKey }).from(users).where(isNotNull(users.avatarKey));
+  return new Set(rows.map(row => row.avatarKey as string));
 }
 
 export async function updateUserLastSignedIn(userId: number) {
@@ -1871,10 +1960,29 @@ export async function listUsersWithStats(limit = 100, offset = 0) {
       ORDER BY totalMatches DESC
       LIMIT ${limit} OFFSET ${offset}
     `);
-    return { users: Array.isArray(result) ? result : (result as any).rows || [], total };
+    const rows: any[] = Array.isArray(result) ? result : (result as any).rows || [];
+    await attachBlocks(db, rows);
+    return { users: rows, total };
   } catch (error) {
     console.error('[Admin] listUsersWithStats error:', error);
     return { users: [], total: 0 };
+  }
+}
+
+/** Acrescenta `blockKind` e `blockedUntil` (bloqueio de jogo online em vigor) a cada jogador da lista do painel. */
+async function attachBlocks(database: any, rows: any[]) {
+  let blocks: Awaited<ReturnType<typeof getActiveBlocks>>;
+  try {
+    blocks = await getActiveBlocks(database, rows.map(row => Number(row.id)));
+  } catch (error) {
+    // Tabela ainda não criada (SQL manual por aplicar): a lista do painel continua abrindo, sem a coluna de bloqueio.
+    console.error('[Admin] bloqueios indisponíveis:', error);
+    blocks = new Map();
+  }
+  for (const row of rows) {
+    const block = blocks.get(Number(row.id));
+    row.blockKind = block ? block.kind : null;
+    row.blockedUntil = block ? (block.blockedUntil ? block.blockedUntil.toISOString() : "sem-prazo") : null;
   }
 }
 
@@ -1901,6 +2009,7 @@ export async function searchUserByEmail(email: string) {
   }).from(users)
     .where(sql`LOWER(${users.email}) LIKE LOWER(${`%${email}%`})`)
     .limit(20);
+  await attachBlocks(db, result as any[]);
   return result;
 }
 

@@ -17,6 +17,9 @@ import {
   type RateLimitReservation,
 } from './authRateLimit';
 import * as db from './db';
+import { storageDelete, storagePut } from './storage';
+import { AvatarImageError, processAvatarUpload, AVATAR_MAX_INPUT_BYTES } from './avatarImage';
+import { avatarFileExists, deleteAvatarFile, maybeSweepOrphanAvatars } from './avatarStorage';
 import { processPasswordResetJobs } from './passwordResetJobs';
 import {
   canSendEmail,
@@ -220,6 +223,58 @@ export function isEmailVerified(user: Pick<User, 'emailVerifiedAt'>): boolean {
   return Boolean(user.emailVerifiedAt);
 }
 
+/**
+ * Depois de um erro ao vincular a foto nova, descobre o que de fato ficou no banco: 'linked' (a transação foi
+ * efetivada), 'deleted' (não foi; o arquivo novo foi apagado com a linha travada) ou 'unknown' (o banco não
+ * respondeu; o arquivo fica para a varredura).
+ */
+export async function reconcileAvatarAfterError(key: string): Promise<'linked' | 'deleted' | 'unknown'> {
+  try {
+    const outcome = await db.deleteAvatarIfUnlinked(key, storageDelete);
+    return outcome === 'linked' ? 'linked' : 'deleted';
+  } catch (error) {
+    console.error('[Avatar] Não deu para conferir o vínculo depois do erro; o arquivo fica para a varredura:', error instanceof Error ? error.message : error);
+    return 'unknown';
+  }
+}
+
+/**
+ * P2-89-R3-01: a janela de edição diz para qual conta foi aberta. Se a sessão deste navegador já é de outra conta
+ * (login em outra aba), nada é feito: CONFLICT, antes do limite de envios e de qualquer gravação. O id esperado é só
+ * uma precondição: a conta alterada é sempre a da sessão (ctx.user.id).
+ */
+const expectedUserIdSchema = z.number().int().positive();
+function assertExpectedUser(ctxUserId: number, expectedUserId: number): void {
+  if (ctxUserId !== expectedUserId) {
+    throw new TRPCError({ code: 'CONFLICT', message: 'A conta deste navegador mudou. Feche e abra o perfil de novo.' });
+  }
+}
+
+/** Endereço público da foto de perfil (rota do armazenamento), ou null sem foto. */
+export function avatarUrlOf(user: Pick<User, 'avatarKey'>): string | null {
+  return user.avatarKey ? `/manus-storage/${user.avatarKey}` : null;
+}
+
+/**
+ * Telefone com DDD: vazio, ou 10 (fixo) / 11 (celular com 9) dígitos, DDD de 11 a 99. Devolve "(53) 99999-0000".
+ * Aceita máscara, espaços e o prefixo +55; devolve null se não for um telefone brasileiro válido.
+ */
+export function normalizeBrazilPhone(raw: string): string | null {
+  let digits = raw.replace(/\D/g, '');
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) digits = digits.slice(2);
+  if (digits.length !== 10 && digits.length !== 11) return null;
+  if (Number(digits.slice(0, 2)) < 11) return null;
+  if (digits.length === 11 && digits[2] !== '9') return null;
+  if (digits.length === 10 && !/[2-5]/.test(digits[2])) return null; // fixo começa em 2 a 5
+  const number = digits.slice(2);
+  const cut = number.length - 4;
+  return `(${digits.slice(0, 2)}) ${number.slice(0, cut)}-${number.slice(cut)}`;
+}
+
+/** As 27 unidades da federação. */
+export const BRAZIL_UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'] as const;
+const ufSchema = z.enum(BRAZIL_UFS, { error: 'Escolha o estado na lista.' });
+
 function publicUser(user: User) {
   return {
     id: user.id,
@@ -230,6 +285,7 @@ function publicUser(user: User) {
     city: user.city,
     role: user.role,
     emailVerified: isEmailVerified(user),
+    avatarUrl: avatarUrlOf(user),
   };
 }
 
@@ -581,9 +637,100 @@ export const localAuthRouter = router({
       emailVerified: isEmailVerified(ctx.user),
       loginMethod: ctx.user.loginMethod,
       googleLinked: ctx.user.googleLinked ?? false,
+      avatarUrl: avatarUrlOf(ctx.user),
       createdAt: ctx.user.createdAt,
     };
   }),
+
+  /** Edita nome, telefone, estado e cidade da própria conta. E-mail e senha têm fluxos próprios. */
+  updateProfile: protectedProcedure
+    .input(z.object({
+      name: displayText(100).pipe(z.string().min(2, 'Informe seu nome com pelo menos 2 letras.')),
+      phone: z.string().trim().max(30, 'Confira o telefone.').optional(),
+      state: ufSchema.nullable().optional(),
+      city: displayText(100).nullable().optional(),
+      expectedUserId: expectedUserIdSchema,
+    }))
+    .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
+      let phone: string | null | undefined;
+      if (input.phone !== undefined) {
+        phone = input.phone === '' ? null : normalizeBrazilPhone(input.phone);
+        if (phone === null && input.phone !== '') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Confira o telefone: informe o DDD e o número (celular com 9 dígitos).' });
+        }
+      }
+      await db.updateUserProfile(ctx.user.id, {
+        name: input.name,
+        phone,
+        state: input.state === undefined ? undefined : (input.state || null),
+        city: input.city === undefined ? undefined : (input.city || null),
+      });
+      const fresh = await db.getUserById(ctx.user.id);
+      return { success: true, user: publicUser(fresh ?? ctx.user) };
+    }),
+
+  /**
+   * Troca a foto de perfil. Recebe um JPEG em base64 (o app reduz para ~256 px, mas o servidor não confia nisso):
+   * o limite de envios é reservado ANTES de decodificar e gravar; a imagem é decodificada, recortada, reduzida e
+   * recodificada aqui (sem EXIF); a troca no banco trava a linha da conta, então envios e remoções simultâneos
+   * entram um de cada vez; depois de um erro do banco, o vínculo é reconciliado antes de apagar qualquer arquivo; a
+   * foto anterior é apagada depois.
+   */
+  uploadAvatar: protectedProcedure
+    .input(z.object({
+      imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_INPUT_BYTES * 4 / 3) + 8),
+      expectedUserId: expectedUserIdSchema,
+    }))
+    .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
+      await rateLimited('avatarUploadPerUser', String(ctx.user.id), wait =>
+        `Você trocou a foto muitas vezes em pouco tempo. Tente de novo em ${wait}.`);
+      await rateLimited('avatarUploadPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+        `Muitas fotos enviadas desta rede em pouco tempo. Tente de novo em ${wait}.`);
+      let jpeg: Buffer;
+      try {
+        jpeg = processAvatarUpload(input.imageBase64);
+      } catch (error) {
+        if (error instanceof AvatarImageError) throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+        throw error;
+      }
+      const key = `avatars/${ctx.user.id}-${crypto.randomBytes(8).toString('hex')}.jpg`;
+      await storagePut(key, jpeg, 'image/jpeg');
+      let previousKey: string | null;
+      try {
+        previousKey = await db.replaceUserAvatar(ctx.user.id, key, { fileExists: avatarFileExists });
+      } catch (error) {
+        // P2-89-R2-03: um erro aqui não prova que a transação não foi efetivada (a conexão pode cair depois do
+        // COMMIT e antes da resposta). Reconcilia com a linha travada, que espera a transação anterior terminar:
+        // se a foto nova ficou vinculada, o envio deu certo; se não, o arquivo é apagado com a mesma trava; se nem
+        // isso for possível, o arquivo fica para a varredura, que também confere o vínculo com trava.
+        const outcome = await reconcileAvatarAfterError(key);
+        if (outcome === 'linked') {
+          // A foto anterior não é conhecida aqui; desvinculada, ela é recolhida pela varredura.
+          maybeSweepOrphanAvatars();
+          return { success: true, avatarUrl: `/manus-storage/${key}` };
+        }
+        if (error instanceof db.AvatarFileMissingError) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Não foi possível salvar a foto. Envie de novo.' });
+        }
+        throw error;
+      }
+      if (previousKey !== key) await deleteAvatarFile(previousKey);
+      maybeSweepOrphanAvatars();
+      return { success: true, avatarUrl: `/manus-storage/${key}` };
+    }),
+
+  /** Tira a foto: a conta deixa de apontar para ela (o endereço antigo passa a dar 404) e o arquivo é apagado. */
+  removeAvatar: protectedProcedure
+    .input(z.object({ expectedUserId: expectedUserIdSchema }))
+    .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
+      const previousKey = await db.replaceUserAvatar(ctx.user.id, null);
+      await deleteAvatarFile(previousKey);
+      maybeSweepOrphanAvatars();
+      return { success: true };
+    }),
 
   /** Perfil completo com indicadores persistidos e linha do tempo de partidas. */
   profileDashboard: protectedProcedure.query(async ({ ctx }) => {
@@ -601,6 +748,8 @@ export const localAuthRouter = router({
         email: ctx.user.email,
         state: ctx.user.state,
         city: ctx.user.city,
+        phone: ctx.user.phone,
+        avatarUrl: avatarUrlOf(ctx.user),
         createdAt: ctx.user.createdAt,
       },
       ...dashboard,

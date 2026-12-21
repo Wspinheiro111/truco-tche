@@ -22,6 +22,8 @@ export const users = mysqlTable("users", {
   phone: varchar("phone", { length: 20 }),
   state: varchar("state", { length: 2 }),
   city: varchar("city", { length: 100 }),
+  /** Chave da foto de perfil no armazenamento (`avatars/<id>-<hex>.jpg`). Nulo = sem foto. */
+  avatarKey: varchar("avatarKey", { length: 100 }),
   /** Hash bcrypt da senha. A coluna mantém o nome antigo para não exigir renomeação em produção. */
   passwordHash: varchar("pinHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),
@@ -397,6 +399,30 @@ export const onlineMatches = mysqlTable("onlineMatches", {
   winnerIdx: index("om_winner_idx").on(table.winnerId),
   tournamentIdx: index("om_tournament_idx").on(table.tournamentId),
 }));
+
+/**
+ * Bloqueios de jogo online. `auto`: duas partidas 1x1 seguidas de 18-0 entre os mesmos
+ * jogadores (48 horas). `manual`: botão do painel de administração (sem prazo até desbloquear).
+ * Desbloquear grava `liftedAt` (a linha fica como histórico).
+ */
+export const onlineBlocks = mysqlTable("onlineBlocks", {
+  id: int("id").autoincrement().primaryKey(),
+  userId: int("userId").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: mysqlEnum("kind", ["auto", "manual"]).notNull(),
+  reason: varchar("reason", { length: 255 }).notNull(),
+  /** Fim do bloqueio. Nulo = sem prazo (só o desbloqueio manual encerra). */
+  blockedUntil: timestamp("blockedUntil", { fsp: 3 }),
+  /** Partida (onlineMatches.id) que disparou o bloqueio automático. */
+  triggerMatchId: int("triggerMatchId"),
+  createdBy: int("createdBy"),
+  createdAt: timestamp("createdAt", { fsp: 3 }).defaultNow().notNull(),
+  liftedAt: timestamp("liftedAt", { fsp: 3 }),
+  liftedBy: int("liftedBy"),
+}, (table) => ({
+  userIdx: index("ob_user_idx").on(table.userId),
+}));
+
+export type OnlineBlock = typeof onlineBlocks.$inferSelect;
 
 export type OnlineMatch = typeof onlineMatches.$inferSelect;
 export type InsertOnlineMatch = typeof onlineMatches.$inferInsert;
