@@ -9,6 +9,11 @@ import { localStorageEnabled, localStorageOpen } from "../storageLocal";
  *   - imagens do jogo na raiz, com o nome que o envio da Manus dá (`<nome>_<8 hex>.<png|jpg|webp>`: avatares,
  *     ícone do PWA): públicas;
  *   - mídias de patrocinador (`sponsors/<id>.<imagem ou vídeo>`, enviadas pelo administrador): públicas;
+ *   - foto de perfil (`avatars/<id>-<16 hex>.jpg`, gerada pelo servidor): só enquanto estiver vinculada à conta de
+ *     alguém (a que foi trocada ou removida responde 404, mesmo que o arquivo ainda exista no armazenamento). No
+ *     armazenamento da Manus os bytes passam pelo servidor em vez de um redirecionamento para URL assinada, que
+ *     continuaria valendo depois da troca. Revogar o acesso não é apagar: a Manus não oferece exclusão, e o objeto
+ *     antigo continua guardado lá;
  *   - certificado do campeão (`certificates/tournament-<id>-champion[-<aleatório>].pdf`): só o campeão daquele
  *     torneio ou um administrador, com sessão válida;
  *   - qualquer outra chave (outras pastas, `generated/`, outras extensões): 404, sem consultar o armazenamento.
@@ -17,12 +22,15 @@ const PUBLIC_ROOT_MEDIA = /^[a-z0-9]+(?:-[a-z0-9]+)*_[0-9a-f]{8}\.(?:png|jpe?g|w
 /** Formatos aceitos para mídia de patrocinador (o envio do administrador recusa os demais). */
 export const SPONSOR_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] as const;
 const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_MEDIA_EXTENSIONS.join("|")})$`);
+/** Foto de perfil enviada pelo próprio jogador (sempre JPEG reduzido pelo servidor). */
+const PROFILE_AVATAR = /^avatars\/\d+-[0-9a-f]{16}\.jpg$/;
 const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;
 
-export type StorageKeyAccess = "public" | "champion_certificate" | "denied";
+export type StorageKeyAccess = "public" | "profile_avatar" | "champion_certificate" | "denied";
 
 export function classifyStorageKey(key: string): StorageKeyAccess {
   if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key)) return "public";
+  if (PROFILE_AVATAR.test(key)) return "profile_avatar";
   if (CHAMPION_CERTIFICATE.test(key)) return "champion_certificate";
   return "denied";
 }
@@ -43,11 +51,71 @@ export function championCertificateLink(key: string | null | undefined): string 
   return `/manus-storage/${key}`;
 }
 
+/** Maior foto de perfil que a rota entrega: o servidor grava no máximo 200 KiB; a folga cobre só o que não é a foto. */
+export const AVATAR_PROXY_MAX_BYTES = 256 * 1024;
+/** Prazo de cada pedido ao armazenamento remoto para a foto de perfil (URL assinada e bytes). Mutável só por testes. */
+export const avatarProxyLimits = { timeoutMs: 10_000 };
+
+async function sendRemoteAvatar(res: import("express").Response, signedUrl: string): Promise<void> {
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(avatarProxyLimits.timeoutMs) });
+  } catch (err) {
+    console.error("[StorageProxy] avatar fetch failed:", err instanceof Error ? err.message : err);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  if (upstream.status === 404) {
+    res.status(404).send("Not found");
+    return;
+  }
+  if (!upstream.ok) {
+    console.error(`[StorageProxy] avatar fetch error: ${upstream.status}`);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  const declared = Number(upstream.headers.get("content-length") ?? "0");
+  if (declared > AVATAR_PROXY_MAX_BYTES) {
+    await upstream.body?.cancel().catch(() => {});
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  // P3-89-R3-01: lê aos pedaços e para assim que passa do limite (sem confiar no Content-Length).
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    const reader = upstream.body?.getReader();
+    if (!reader) throw new Error("resposta sem corpo");
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > AVATAR_PROXY_MAX_BYTES) {
+        await reader.cancel().catch(() => {});
+        res.status(502).send("Storage backend error");
+        return;
+      }
+      chunks.push(value);
+    }
+  } catch (err) {
+    console.error("[StorageProxy] avatar read failed:", err instanceof Error ? err.message : err);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  const bytes = Buffer.concat(chunks);
+  res.set("Cache-Control", "no-store");
+  res.set("X-Content-Type-Options", "nosniff");
+  res.type("image/jpeg");
+  res.send(bytes);
+}
+
 export type StorageProxyDeps = {
   /** Usuário da sessão do pedido, ou null sem sessão válida. */
   authenticate: (req: Request) => Promise<{ id: number; role: string } | null>;
   /** Id do campeão do torneio cujo certificado tem esta chave, ou null. */
   certificateOwnerId: (key: string) => Promise<number | null>;
+  /** A chave é a foto de perfil atual de alguma conta? Foto trocada ou removida deixa de ser servida. */
+  avatarLinked: (key: string) => Promise<boolean>;
 };
 
 const defaultDeps: StorageProxyDeps = {
@@ -60,6 +128,7 @@ const defaultDeps: StorageProxyDeps = {
       return null;
     }
   },
+  avatarLinked: async key => (await import("../db")).isAvatarKeyLinked(key),
   certificateOwnerId: async key => {
     const { getDb } = await import("../db");
     const { onlineTournaments } = await import("../../drizzle/schema");
@@ -99,6 +168,15 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
     if (access === "denied") {
       res.status(404).send("Not found");
       return;
+    }
+    if (access === "profile_avatar") {
+      // Foto de perfil: só a que ainda está vinculada a uma conta. Trocada ou removida, some (404), mesmo que o
+      // arquivo ainda exista no armazenamento.
+      const linked = await deps.avatarLinked(key).catch(() => false);
+      if (!linked) {
+        res.status(404).send("Not found");
+        return;
+      }
     }
     if (access === "champion_certificate") {
       const user = await deps.authenticate(req).catch(() => null);
@@ -147,6 +225,8 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
 
       const forgeResp = await fetch(forgeUrl, {
         headers: { Authorization: `Bearer ${ENV.forgeApiKey}` },
+        // P3-89-R3-01: para a foto de perfil, o pedido da URL assinada também tem prazo (as demais rotas ficam como estão).
+        ...(access === "profile_avatar" ? { signal: AbortSignal.timeout(avatarProxyLimits.timeoutMs) } : {}),
       });
 
       if (!forgeResp.ok) {
@@ -159,6 +239,14 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
       const { url } = (await forgeResp.json()) as { url: string };
       if (!url) {
         res.status(502).send("Empty signed URL from backend");
+        return;
+      }
+
+      if (access === "profile_avatar") {
+        // P2-89-R2-01: a foto de perfil nunca sai como URL assinada (ela continuaria valendo depois de a foto ser
+        // trocada ou removida, até expirar). O servidor busca os bytes e os entrega; cada pedido passa pela
+        // conferência do vínculo acima.
+        await sendRemoteAvatar(res, url);
         return;
       }
 

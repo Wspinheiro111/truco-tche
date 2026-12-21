@@ -32,6 +32,10 @@ export const AUTH_RATE_LIMITS = {
   passwordResetPerEmail: { limit: 3, windowMs: 60 * 60 * 1000 },
   /** Reenvios do e-mail de confirmação pela mesma conta. */
   verificationResendPerUser: { limit: 3, windowMs: 15 * 60 * 1000 },
+  /** Envios de foto de perfil pela mesma conta (reservados antes de decodificar e gravar). */
+  avatarUploadPerUser: { limit: 5, windowMs: 10 * 60 * 1000 },
+  /** Envios de foto de perfil vindos do mesmo IP (várias contas na mesma rede). */
+  avatarUploadPerIp: { limit: 30, windowMs: 10 * 60 * 1000 },
   /** Tentativas de abrir links de confirmação ou de nova senha a partir do mesmo IP. */
   tokenChecksPerIp: { limit: 30, windowMs: 15 * 60 * 1000 },
 } satisfies Record<string, RateLimitRule>;

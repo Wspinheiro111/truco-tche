@@ -1604,7 +1604,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // Uma chave nova (ou trocada, como `truco_P6` no lugar de `truco_P5`) quebra aqui para alguém conferir o que a Home lê.
     expect(Object.fromEntries(Object.entries(used).sort(([a], [b]) => a.localeCompare(b)))).toEqual({
       "localStorage.removeItem (Identifier) k": 1, // PR #62 (rodada 3): cpuSaveRemove apaga a gravação da conta
-      "localStorage.removeItem truco_local_user": 2,
+      "localStorage.removeItem truco_local_user": 1,
       "localStorage.removeItem truco_save": 1, // a chave única das rodadas 1 e 2, apagada ao abrir (checkSavedGame)
       "localStorage.setItem (CallExpression) cpuSaveKey(G._owner)": 1, // cpuSaveWrite: a gravação, na chave da conta da partida
       "localStorage.setItem (Identifier) BRACKET_QUEUE_KEY": 1,
@@ -1623,7 +1623,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "localStorage.setItem truco_hist": 1,
       "localStorage.setItem truco_lang": 1,
       "localStorage.setItem truco_leaderboard": 1,
-      "localStorage.setItem truco_local_user": 2,
+      "localStorage.setItem truco_local_user": 1,
       "localStorage.setItem truco_ob_done": 1,
       "localStorage.setItem truco_region": 1,
       "localStorage.setItem truco_tips_done": 2,

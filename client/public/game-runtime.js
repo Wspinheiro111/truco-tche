@@ -958,13 +958,23 @@ function renderProfileMatch(match) {
   </article>`;
 }
 
+// P2-89-R3-01: cada carga do perfil tem um número; a troca de conta invalida as que estão a caminho.
+let _profileReq = 0;
+/** Id da conta desta aba (o mesmo que a troca de conta entre abas acompanha), ou null. */
+function profileSessionUserId() {
+  const u = window.localUser;
+  return u && u.id != null ? String(u.id) : null;
+}
 async function renderProfile() {
   const body = document.getElementById('profile-body');
   if (!body) return;
+  const req = ++_profileReq;
   body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding:1rem 0"><div style="padding:1.5rem;text-align:center;color:var(--txt3)">Carregando seu desempenho...</div></div>`;
   try {
     const data = await trpcQuery('localAuth.profileDashboard');
+    if (req !== _profileReq) return;
     const profile = data.profile;
+    window._profileData = profile;
     const stats = data.stats;
     const displayName = escapeProfileText(profile.name || 'Gaudério');
     const location = [profile.city, profile.state].filter(Boolean).map(escapeProfileText).join(' · ') || 'Região não informada';
@@ -974,9 +984,9 @@ async function renderProfile() {
     const statCard = (label, value, color, hint) => `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;min-width:0"><div style="font-size:.6rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.09em">${label}</div><div style="font-size:1.25rem;font-weight:800;color:${color};margin-top:.18rem">${value}</div>${hint ? `<div style="font-size:.62rem;color:var(--txt3);margin-top:.15rem">${hint}</div>` : ''}</div>`;
     body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding-bottom:1.25rem">
       <section style="background:linear-gradient(135deg,var(--surf),var(--surf2));border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;margin-bottom:.85rem;display:flex;gap:.85rem;align-items:center">
-        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">${charAvatarHTML('🤠')}</div>
+        <div id="profile-avatar" style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem;overflow:hidden">${profileAvatarHTML(profile.avatarUrl)}</div>
         <div style="min-width:0;flex:1"><h2 style="margin:0;color:var(--txt);font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${displayName}</h2><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.72rem">${location}</p><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.62rem">Na cancha desde ${formatProfileDate(profile.createdAt)}</p></div>
-        <button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button>
+        <div style="display:flex;flex-direction:column;gap:.35rem"><button onclick="openProfileEdit()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem;font-weight:700">Editar perfil</button><button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button></div>
       </section>
       <section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-bottom:.85rem">
         ${statCard('Vitórias', stats.wins, 'var(--green)', `${stats.total} partidas`)}
@@ -999,10 +1009,262 @@ async function renderProfile() {
       </section>
     </div>`;
   } catch (error) {
+    if (req !== _profileReq) return; // P3-89-R4-01: falha de um pedido antigo não apaga o perfil atual
     console.error('Erro ao carregar perfil:', error);
     body.innerHTML = `<div style="max-width:520px;margin:2rem auto;text-align:center;padding:1.25rem;background:var(--surf);border:1px solid var(--red);border-radius:var(--r)"><div style="font-size:1.5rem">⚠️</div><strong style="display:block;margin:.45rem 0;color:var(--txt)">Não foi possível carregar o perfil</strong><p style="font-size:.75rem;color:var(--txt3);margin:0 0 .8rem">Verifique sua conexão e tente novamente.</p><button onclick="renderProfile()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.5rem .8rem;cursor:pointer;font-family:inherit;font-weight:700">Tentar novamente</button></div>`;
   }
 }
+// ══ EDITAR PERFIL (nome, telefone, estado, cidade e foto) ══
+function profileAvatarHTML(url) {
+  return url ? `<img src="${escapeProfileText(url)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : charAvatarHTML('🤠');
+}
+function profileReadPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = document.createElement('img');
+    img.onload = () => {
+      try {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const side = Math.min(img.width, img.height);
+        canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        resolve(dataUrl.split(',')[1]);
+      } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a foto. Escolha uma imagem JPG, PNG ou WebP.')); };
+    img.src = url;
+  });
+}
+let _profileEditToken = 0;
+let _profileEditOpener = null;
+/**
+ * P2-89-R3-01: a conta desta aba mudou (login ou saída aqui ou em outra aba). A janela de edição aberta para a conta
+ * anterior é fechada e as respostas dela passam a ser ignoradas; o perfil antigo sai da memória.
+ */
+function onProfileAccountChanged() {
+  _profileReq++;
+  window._profileData = null;
+  if (document.getElementById('profile-edit-overlay')) closeProfileEdit();
+  const screen = document.getElementById('profile-scr');
+  if (screen && screen.classList.contains('on')) {
+    if (profileSessionUserId()) renderProfile();
+    else { const body = document.getElementById('profile-body'); if (body) body.innerHTML = ''; }
+  }
+}
+function closeProfileEdit() {
+  _profileEditToken++; // invalida qualquer resposta que ainda esteja a caminho
+  const el = document.getElementById('profile-edit-overlay');
+  if (el) el.remove();
+  const opener = _profileEditOpener;
+  _profileEditOpener = null;
+  if (opener && document.body.contains(opener) && typeof opener.focus === 'function') opener.focus();
+}
+/** Cidades do IBGE por UF (arquivo estático, baixado uma vez). Se falhar, o campo vira texto livre. */
+function loadCidadesBR() {
+  if (!window._cidadesBRPromise) {
+    window._cidadesBRPromise = fetch('/cidades-br.json', { credentials: 'omit' })
+      .then(r => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.json(); })
+      .catch(err => { window._cidadesBRPromise = null; throw err; });
+  }
+  return window._cidadesBRPromise;
+}
+function openProfileEdit() {
+  const p = window._profileData || {};
+  const opener = document.activeElement;
+  closeProfileEdit();
+  _profileEditOpener = opener;
+  const token = ++_profileEditToken;
+  const field = 'width:100%;box-sizing:border-box;padding:.55rem .6rem;border-radius:var(--r);border:1px solid var(--bdr2);background:var(--surf2);color:var(--txt);font-family:inherit;font-size:.85rem';
+  const label = 'display:block;font-size:.66rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.08em;margin:.6rem 0 .2rem';
+  const overlay = document.createElement('div');
+  overlay.id = 'profile-edit-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-labelledby', 'pe-title');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:1rem';
+  overlay.innerHTML = `<div style="background:var(--surf);border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;width:100%;max-width:420px;max-height:92vh;overflow-y:auto">
+    <h3 id="pe-title" style="margin:0 0 .6rem;color:var(--txt)">Editar perfil</h3>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <div id="pe-photo" style="width:4.2rem;height:4.2rem;border-radius:50%;overflow:hidden;background:var(--gold-bg);border:1px solid var(--gold-bdr);display:grid;place-items:center;font-size:2rem">${p.avatarUrl ? `<img src="${escapeProfileText(p.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : '🤠'}</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        <button type="button" id="pe-pick" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.4rem .6rem;cursor:pointer;font-family:inherit;font-size:.72rem;font-weight:700">Trocar foto</button>
+        <input id="pe-file" type="file" accept="image/*" style="display:none" aria-label="Escolher foto">
+        <button type="button" id="pe-remove" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.35rem .6rem;cursor:pointer;font-family:inherit;font-size:.7rem">Remover foto</button>
+      </div>
+    </div>
+    <p style="font-size:.64rem;color:var(--txt3);margin:.4rem 0 0">A foto é salva na hora que você escolhe. Os dados abaixo só são salvos ao clicar em "Salvar".</p>
+    <label style="${label}" for="pe-name">Nome</label><input id="pe-name" style="${field}" maxlength="100" value="">
+    <label style="${label}" for="pe-ddd">Celular</label>
+    <div style="display:flex;gap:.5rem"><input id="pe-ddd" aria-label="DDD" placeholder="DDD" style="${field};width:5rem;flex:none" maxlength="2" inputmode="numeric" autocomplete="tel-area-code" value=""><input id="pe-phone" aria-label="Número do celular" placeholder="99999-0000" style="${field}" maxlength="10" inputmode="numeric" autocomplete="tel-local" value=""></div>
+    <label style="${label}" for="pe-state">Estado</label><select id="pe-state" style="${field}"><option value="">Não informar</option>${ESTADOS_BR.map(e => `<option value="${e.uf}">${e.uf} - ${e.nome}</option>`).join('')}</select>
+    <label style="${label}" for="pe-city">Cidade</label><select id="pe-city" style="${field}"><option value="">Escolha o estado primeiro</option></select>
+    <input id="pe-city-text" aria-label="Cidade" style="${field};display:none;margin-top:.4rem" maxlength="100" placeholder="Digite a cidade" value="">
+    <p style="font-size:.65rem;color:var(--txt3);margin:.6rem 0 0">O e-mail e a senha são alterados em "Conta".</p>
+    <div id="pe-msg" role="status" aria-live="polite" style="min-height:1.1rem;font-size:.72rem;margin-top:.4rem;color:var(--red)"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.5rem"><button type="button" id="pe-save" style="flex:1;background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.6rem;cursor:pointer;font-family:inherit;font-weight:700">Salvar</button><button type="button" id="pe-cancel" style="flex:1;background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.6rem;cursor:pointer;font-family:inherit">Cancelar</button></div>
+  </div>`;
+  document.body.appendChild(overlay);
+  const $ = id => overlay.querySelector('#' + id);
+  // Esta janela ainda é a atual? Respostas de operações antigas são ignoradas.
+  const live = () => token === _profileEditToken && document.getElementById('profile-edit-overlay') === overlay;
+  // O perfil carregado ainda é o desta janela (mesma conta)? Sem isso, nada de estado compartilhado é alterado.
+  // A sessão desta aba ainda é a da conta para a qual a janela foi aberta?
+  const sameAccount = () => p.id != null && profileSessionUserId() === String(p.id);
+  const sameProfile = () => window._profileData === p && sameAccount();
+  const accountChanged = () => { msg('A conta deste navegador mudou. Feche e abra o perfil de novo.', false); };
+  // Foto salva na hora: atualiza também o perfil atrás da janela, mesmo que depois o jogador clique em Cancelar.
+  const showSavedPhoto = url => {
+    p.avatarUrl = url;
+    const head = document.getElementById('profile-avatar');
+    if (head) head.innerHTML = profileAvatarHTML(url);
+    $('pe-photo').innerHTML = url ? `<img src="${escapeProfileText(url)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : '🤠';
+  };
+  let busy = 0;
+  const msg = (text, ok) => { if (!live()) return; const el = $('pe-msg'); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; };
+  const setBusy = on => {
+    busy += on ? 1 : -1;
+    const lock = busy > 0;
+    overlay.setAttribute('aria-busy', lock ? 'true' : 'false');
+    ['pe-pick', 'pe-remove', 'pe-save', 'pe-cancel', 'pe-file'].forEach(id => { const el = $(id); if (el) el.disabled = lock; });
+  };
+
+  // ── telefone ──
+  (function () {
+    let d = String(p.phone || '').replace(/\D/g, '');
+    if ((d.length === 12 || d.length === 13) && d.indexOf('55') === 0) d = d.slice(2);
+    if (d.length === 10 || d.length === 11) {
+      $('pe-ddd').value = d.slice(0, 2);
+      $('pe-phone').value = d.slice(2, d.length - 4) + '-' + d.slice(-4);
+    } else if (d) {
+      $('pe-phone').value = d; // formato antigo: o jogador confere e completa
+    }
+  })();
+  $('pe-ddd').addEventListener('input', e => { e.target.value = e.target.value.replace(/\D/g, '').slice(0, 2); if (e.target.value.length === 2) $('pe-phone').focus(); });
+  $('pe-phone').addEventListener('input', e => {
+    const d = e.target.value.replace(/\D/g, '').slice(0, 9);
+    e.target.value = d.length > 4 ? d.slice(0, d.length - 4) + '-' + d.slice(-4) : d;
+  });
+
+  // ── estado e cidade ──
+  $('pe-name').value = p.name || '';
+  $('pe-state').value = p.state || '';
+  const norm = t => String(t || '').trim().toLocaleLowerCase('pt-BR');
+  let cityToken = 0;
+  // A lista de cidades ainda está a caminho? Enquanto estiver, o seletor não tem o valor atual.
+  let cityLoading = false;
+  const fillCities = async (uf, wanted) => {
+    const mine = ++cityToken;
+    cityLoading = false;
+    const sel = $('pe-city'), txt = $('pe-city-text');
+    txt.style.display = 'none'; txt.value = '';
+    sel.style.display = '';
+    if (!uf) { sel.innerHTML = '<option value="">Escolha o estado primeiro</option>'; sel.disabled = true; return; }
+    sel.disabled = true;
+    sel.innerHTML = '<option value="">Carregando cidades...</option>';
+    cityLoading = true;
+    try {
+      const all = await loadCidadesBR();
+      if (!live() || mine !== cityToken) return;
+      cityLoading = false;
+      const list = all[uf] || [];
+      let html = '<option value="">Escolha a cidade</option>' + list.map(c => `<option value="${escapeProfileText(c)}">${escapeProfileText(c)}</option>`).join('');
+      const match = wanted ? list.find(c => norm(c) === norm(wanted)) : null;
+      if (wanted && !match) html += `<option value="${escapeProfileText(wanted)}">${escapeProfileText(wanted)} (atual)</option>`;
+      sel.innerHTML = html;
+      sel.value = match || wanted || '';
+      sel.disabled = false;
+    } catch (_) {
+      if (!live() || mine !== cityToken) return;
+      cityLoading = false;
+      // sem a lista: o jogador digita a cidade
+      sel.style.display = 'none'; sel.disabled = true;
+      txt.style.display = ''; txt.value = wanted || '';
+    }
+  };
+  $('pe-state').addEventListener('change', e => fillCities(e.target.value, ''));
+  fillCities(p.state || '', p.city || '');
+
+  // ── foto: salva na hora ──
+  $('pe-pick').onclick = () => $('pe-file').click();
+  $('pe-file').onchange = async e => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!sameProfile()) { accountChanged(); return; }
+    setBusy(true);
+    msg('Enviando a foto...', true);
+    try {
+      const imageBase64 = await profileReadPhoto(file);
+      if (!live()) return;
+      if (!sameProfile()) { accountChanged(); return; }
+      const res = await window.trpcMutation('localAuth.uploadAvatar', { imageBase64, expectedUserId: p.id });
+      if (!live() || !sameProfile()) return;
+      showSavedPhoto(res.avatarUrl);
+      msg('Foto atualizada.', true);
+    } catch (err) { msg(err.message || 'Não foi possível enviar a foto.', false); }
+    finally { if (live()) setBusy(false); }
+  };
+  $('pe-remove').onclick = async () => {
+    if (!sameProfile()) { accountChanged(); return; }
+    setBusy(true);
+    msg('Removendo a foto...', true);
+    try {
+      await window.trpcMutation('localAuth.removeAvatar', { expectedUserId: p.id });
+      if (!live() || !sameProfile()) return;
+      showSavedPhoto(null);
+      msg('Foto removida.', true);
+    } catch (err) { msg(err.message || 'Não foi possível remover a foto.', false); }
+    finally { if (live()) setBusy(false); }
+  };
+
+  // ── salvar / cancelar ──
+  const tryClose = () => { if (busy === 0) closeProfileEdit(); };
+  $('pe-cancel').onclick = tryClose;
+  overlay.addEventListener('mousedown', e => { if (e.target === overlay) tryClose(); });
+  $('pe-save').onclick = async () => {
+    const stateChanged = ($('pe-state').value || '') !== (p.state || '');
+    // P2-89-R2-04: com a lista de cidades ainda carregando, o seletor está vazio. Se o estado não mudou, a cidade
+    // não é enviada (o servidor mantém a atual); se mudou, espera a lista para o jogador escolher a cidade nova.
+    if (cityLoading && stateChanged) { msg('Espere carregar as cidades e escolha a sua.', false); return; }
+    if (!sameProfile()) { accountChanged(); return; }
+    setBusy(true);
+    $('pe-save').textContent = 'Salvando...';
+    try {
+      const payload = {
+        name: $('pe-name').value,
+        phone: ($('pe-ddd').value + $('pe-phone').value).replace(/\D/g, ''),
+        state: $('pe-state').value || null,
+        expectedUserId: p.id,
+      };
+      if (!cityLoading) {
+        const city = $('pe-city').style.display === 'none' ? $('pe-city-text').value : $('pe-city').value;
+        payload.city = city || null;
+      }
+      const res = await window.trpcMutation('localAuth.updateProfile', payload);
+      if (!live() || !sameProfile()) return;
+      try { if (typeof AUTH !== 'undefined' && AUTH.user && res.user && String(AUTH.user.id) === String(res.user.id)) AUTH.user.name = res.user.name; } catch (_) {}
+      closeProfileEdit();
+      renderProfile();
+    } catch (err) {
+      if (live()) { $('pe-save').textContent = 'Salvar'; msg(err.message || 'Não foi possível salvar. Tente de novo.', false); }
+    } finally { if (live()) setBusy(false); }
+  };
+
+  // ── teclado: Esc fecha, Tab fica dentro da janela ──
+  overlay.onkeydown = e => {
+    if (e.key === 'Escape') { e.preventDefault(); tryClose(); return; }
+    if (e.key !== 'Tab') return;
+    const items = Array.from(overlay.querySelectorAll('button, input:not([type=file]), select')).filter(el => !el.disabled && el.offsetParent !== null);
+    if (!items.length) { e.preventDefault(); return; }
+    const first = items[0], last = items[items.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !overlay.contains(document.activeElement))) { e.preventDefault(); last.focus(); }
+    else if (!e.shiftKey && (document.activeElement === last || !overlay.contains(document.activeElement))) { e.preventDefault(); first.focus(); }
+ };
+  $('pe-name').focus();
+}
+
 // ══ FUNÇÕES UNIFICADAS (deal/humanPlay/startGame/checkRound/endGame) ══
 
 function startGame(ch){
@@ -7846,18 +8108,10 @@ async function renderOnlineHistory() {
   let localUser = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   let resetToken = null;
 
+  // P2-89-R4-01: cadastro, login, senha nova, saída e conferência da sessão passam pela única implementação,
+  // window.saveLocalUser (no fim deste bloco). Sem origem = conta confirmada pelo servidor (partida salva, PR #62).
   function saveLocalUser(u) {
-    localUser = u;
-    window.localUser = u;
-    if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
-    else localStorage.removeItem('truco_local_user');
-    // Partida salva (PR #62): a conta confirmada pelo servidor (sessão conferida, login, saída).
-    try { cpuSaveSessionChecked(u && u.id != null ? String(u.id) : null); } catch (e) { console.error('[Partida salva]', e); }
-    updateHomeCTA();
-    if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
-    if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
-    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
-    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
+    window.saveLocalUser(u);
   }
 
   function readNewPassword(id, errorId) {
@@ -8535,6 +8789,8 @@ async function renderOnlineHistory() {
     if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
+    // P2-89-R3-01 e P2-89-R4-01: nesta aba ou vinda de outra, a troca de conta fecha o editor e invalida o perfil anterior.
+    if (prevId !== nextId && typeof onProfileAccountChanged === 'function') onProfileAccountChanged();
   };
 
 })();

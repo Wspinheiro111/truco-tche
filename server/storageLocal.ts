@@ -124,3 +124,40 @@ export async function localStoragePut(
   }
   return { key, url: `/manus-storage/${key}` };
 }
+
+/** Apaga o arquivo da chave. Devolve false se já não existia. Mesma conferência de caminho das demais operações. */
+export async function localStorageDelete(key: string): Promise<boolean> {
+  const target = localStorageFilePath(key);
+  if (!target) throw new Error(`Chave de armazenamento inválida: ${key}`);
+  const root = path.resolve(ENV.storageDir);
+  await assertNoSymlinks(root, path.dirname(target));
+  try {
+    const stat = await fs.lstat(target);
+    if (!stat.isFile()) throw new Error("Armazenamento: só arquivos comuns são apagados");
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw err;
+  }
+  await fs.unlink(target);
+  return true;
+}
+
+/** Arquivos comuns diretamente dentro de `prefix/` (sem recursão), com a data da última alteração. */
+export async function localStorageList(prefix: string): Promise<Array<{ key: string; mtimeMs: number }>> {
+  const dir = localStorageFilePath(`${prefix}/x`);
+  if (!dir) return [];
+  const folder = path.dirname(dir);
+  let names: string[];
+  try {
+    names = await fs.readdir(folder);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw err;
+  }
+  const files: Array<{ key: string; mtimeMs: number }> = [];
+  for (const name of names) {
+    const stat = await fs.lstat(path.join(folder, name)).catch(() => null);
+    if (stat?.isFile()) files.push({ key: `${prefix}/${name}`, mtimeMs: stat.mtimeMs });
+  }
+  return files;
+}
