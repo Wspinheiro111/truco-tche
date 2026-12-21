@@ -679,7 +679,6 @@ export async function updateUserProfile(userId: number, data: {
   phone?: string | null;
   state?: string | null;
   city?: string | null;
-  avatarKey?: string | null;
 }) {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
@@ -688,9 +687,40 @@ export async function updateUserProfile(userId: number, data: {
   if (data.phone !== undefined) set.phone = data.phone;
   if (data.state !== undefined) set.state = data.state;
   if (data.city !== undefined) set.city = data.city ? normalizeCityName(data.city) : null;
-  if (data.avatarKey !== undefined) set.avatarKey = data.avatarKey;
   if (Object.keys(set).length === 0) return;
   await db.update(users).set(set).where(eq(users.id, userId));
+}
+
+/**
+ * Troca (ou tira, com null) a foto da conta e devolve a chave que estava vinculada antes. A linha do jogador é
+ * travada (SELECT ... FOR UPDATE) durante a troca: envios, remoções e trocas simultâneos da mesma conta entram um
+ * de cada vez, e cada um enxerga e devolve exatamente a foto que o anterior deixou. A mais recente decide.
+ */
+export async function replaceUserAvatar(userId: number, newKey: string | null): Promise<string | null> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, userId)).limit(1).for('update');
+    if (!row) throw new Error('Conta inexistente');
+    await tx.update(users).set({ avatarKey: newKey }).where(eq(users.id, userId));
+    return row.avatarKey ?? null;
+  });
+}
+
+/** A chave é a foto atual de alguma conta? (a rota pública só entrega fotos vinculadas) */
+export async function isAvatarKeyLinked(key: string): Promise<boolean> {
+  const db = await getDb();
+  if (!db) return false;
+  const rows = await db.select({ id: users.id }).from(users).where(eq(users.avatarKey, key)).limit(1);
+  return rows.length > 0;
+}
+
+/** Todas as chaves de foto hoje vinculadas a contas (para o varredor de fotos órfãs). */
+export async function listLinkedAvatarKeys(): Promise<Set<string>> {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const rows = await db.select({ avatarKey: users.avatarKey }).from(users).where(isNotNull(users.avatarKey));
+  return new Set(rows.map(row => row.avatarKey as string));
 }
 
 export async function updateUserLastSignedIn(userId: number) {

@@ -18,6 +18,8 @@ import {
 } from './authRateLimit';
 import * as db from './db';
 import { storagePut } from './storage';
+import { AvatarImageError, processAvatarUpload, AVATAR_MAX_INPUT_BYTES } from './avatarImage';
+import { deleteAvatarFile, maybeSweepOrphanAvatars } from './avatarStorage';
 import { processPasswordResetJobs } from './passwordResetJobs';
 import {
   canSendEmail,
@@ -226,12 +228,25 @@ export function avatarUrlOf(user: Pick<User, 'avatarKey'>): string | null {
   return user.avatarKey ? `/manus-storage/${user.avatarKey}` : null;
 }
 
-/** Foto enviada pelo celular já reduzida (JPEG). O servidor só aceita JPEG de verdade e pequeno. */
-export const AVATAR_MAX_BYTES = 200 * 1024;
-export function isJpeg(buffer: Buffer): boolean {
-  return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
-    && buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9;
+/**
+ * Telefone com DDD: vazio, ou 10 (fixo) / 11 (celular com 9) dígitos, DDD de 11 a 99. Devolve "(53) 99999-0000".
+ * Aceita máscara, espaços e o prefixo +55; devolve null se não for um telefone brasileiro válido.
+ */
+export function normalizeBrazilPhone(raw: string): string | null {
+  let digits = raw.replace(/\D/g, '');
+  if ((digits.length === 12 || digits.length === 13) && digits.startsWith('55')) digits = digits.slice(2);
+  if (digits.length !== 10 && digits.length !== 11) return null;
+  if (Number(digits.slice(0, 2)) < 11) return null;
+  if (digits.length === 11 && digits[2] !== '9') return null;
+  if (digits.length === 10 && !/[2-5]/.test(digits[2])) return null; // fixo começa em 2 a 5
+  const number = digits.slice(2);
+  const cut = number.length - 4;
+  return `(${digits.slice(0, 2)}) ${number.slice(0, cut)}-${number.slice(cut)}`;
 }
+
+/** As 27 unidades da federação. */
+export const BRAZIL_UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'] as const;
+const ufSchema = z.enum(BRAZIL_UFS, { error: 'Escolha o estado na lista.' });
 
 function publicUser(user: User) {
   return {
@@ -604,14 +619,21 @@ export const localAuthRouter = router({
   updateProfile: protectedProcedure
     .input(z.object({
       name: displayText(100).pipe(z.string().min(2, 'Informe seu nome com pelo menos 2 letras.')),
-      phone: z.string().trim().max(20, 'Confira o telefone: use no máximo 20 caracteres.').regex(NO_MARKUP).optional(),
-      state: z.string().length(2, 'Escolha o estado na lista.').regex(NO_MARKUP).nullable().optional(),
+      phone: z.string().trim().max(30, 'Confira o telefone.').optional(),
+      state: ufSchema.nullable().optional(),
       city: displayText(100).nullable().optional(),
     }))
     .mutation(async ({ input, ctx }) => {
+      let phone: string | null | undefined;
+      if (input.phone !== undefined) {
+        phone = input.phone === '' ? null : normalizeBrazilPhone(input.phone);
+        if (phone === null && input.phone !== '') {
+          throw new TRPCError({ code: 'BAD_REQUEST', message: 'Confira o telefone: informe o DDD e o número (celular com 9 dígitos).' });
+        }
+      }
       await db.updateUserProfile(ctx.user.id, {
         name: input.name,
-        phone: input.phone === undefined ? undefined : (input.phone || null),
+        phone,
         state: input.state === undefined ? undefined : (input.state || null),
         city: input.city === undefined ? undefined : (input.city || null),
       });
@@ -619,25 +641,46 @@ export const localAuthRouter = router({
       return { success: true, user: publicUser(fresh ?? ctx.user) };
     }),
 
-  /** Troca a foto de perfil. Recebe JPEG em base64 (o app reduz para ~256 px antes de enviar). */
+  /**
+   * Troca a foto de perfil. Recebe um JPEG em base64 (o app reduz para ~256 px, mas o servidor não confia nisso):
+   * o limite de envios é reservado ANTES de decodificar e gravar; a imagem é decodificada, recortada, reduzida e
+   * recodificada aqui (sem EXIF); a troca no banco trava a linha da conta, então envios e remoções simultâneos
+   * entram um de cada vez; falha do banco apaga o arquivo recém-gravado; a foto anterior é apagada depois.
+   */
   uploadAvatar: protectedProcedure
-    .input(z.object({ imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_BYTES * 1.4)) }))
+    .input(z.object({ imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_INPUT_BYTES * 4 / 3) + 8) }))
     .mutation(async ({ input, ctx }) => {
-      const buffer = Buffer.from(input.imageBase64, 'base64');
-      if (buffer.length > AVATAR_MAX_BYTES) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'A foto ficou grande demais. Escolha outra.' });
-      }
-      if (!isJpeg(buffer)) {
-        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Não foi possível ler a foto. Escolha uma imagem JPG, PNG ou WebP.' });
+      await rateLimited('avatarUploadPerUser', String(ctx.user.id), wait =>
+        `Você trocou a foto muitas vezes em pouco tempo. Tente de novo em ${wait}.`);
+      await rateLimited('avatarUploadPerIp', rateLimitKeyForRequest(ctx.req), wait =>
+        `Muitas fotos enviadas desta rede em pouco tempo. Tente de novo em ${wait}.`);
+      let jpeg: Buffer;
+      try {
+        jpeg = processAvatarUpload(input.imageBase64);
+      } catch (error) {
+        if (error instanceof AvatarImageError) throw new TRPCError({ code: 'BAD_REQUEST', message: error.message });
+        throw error;
       }
       const key = `avatars/${ctx.user.id}-${crypto.randomBytes(8).toString('hex')}.jpg`;
-      await storagePut(key, buffer, 'image/jpeg');
-      await db.updateUserProfile(ctx.user.id, { avatarKey: key });
+      await storagePut(key, jpeg, 'image/jpeg');
+      let previousKey: string | null;
+      try {
+        previousKey = await db.replaceUserAvatar(ctx.user.id, key);
+      } catch (error) {
+        // O arquivo novo nunca chegou a ser vinculado: apaga já (e a varredura recolhe se isto também falhar).
+        await deleteAvatarFile(key);
+        throw error;
+      }
+      if (previousKey !== key) await deleteAvatarFile(previousKey);
+      maybeSweepOrphanAvatars();
       return { success: true, avatarUrl: `/manus-storage/${key}` };
     }),
 
+  /** Tira a foto: a conta deixa de apontar para ela (o endereço antigo passa a dar 404) e o arquivo é apagado. */
   removeAvatar: protectedProcedure.mutation(async ({ ctx }) => {
-    await db.updateUserProfile(ctx.user.id, { avatarKey: null });
+    const previousKey = await db.replaceUserAvatar(ctx.user.id, null);
+    await deleteAvatarFile(previousKey);
+    maybeSweepOrphanAvatars();
     return { success: true };
   }),
 

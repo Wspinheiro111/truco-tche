@@ -9,6 +9,8 @@ import { localStorageEnabled, localStorageOpen } from "../storageLocal";
  *   - imagens do jogo na raiz, com o nome que o envio da Manus dá (`<nome>_<8 hex>.<png|jpg|webp>`: avatares,
  *     ícone do PWA): públicas;
  *   - mídias de patrocinador (`sponsors/<id>.<imagem ou vídeo>`, enviadas pelo administrador): públicas;
+ *   - foto de perfil (`avatars/<id>-<16 hex>.jpg`, gerada pelo servidor): só enquanto estiver vinculada à conta de
+ *     alguém (a que foi trocada ou removida responde 404, mesmo que o arquivo ainda exista no armazenamento);
  *   - certificado do campeão (`certificates/tournament-<id>-champion[-<aleatório>].pdf`): só o campeão daquele
  *     torneio ou um administrador, com sessão válida;
  *   - qualquer outra chave (outras pastas, `generated/`, outras extensões): 404, sem consultar o armazenamento.
@@ -21,10 +23,11 @@ const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_M
 const PROFILE_AVATAR = /^avatars\/\d+-[0-9a-f]{16}\.jpg$/;
 const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;
 
-export type StorageKeyAccess = "public" | "champion_certificate" | "denied";
+export type StorageKeyAccess = "public" | "profile_avatar" | "champion_certificate" | "denied";
 
 export function classifyStorageKey(key: string): StorageKeyAccess {
-  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key) || PROFILE_AVATAR.test(key)) return "public";
+  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key)) return "public";
+  if (PROFILE_AVATAR.test(key)) return "profile_avatar";
   if (CHAMPION_CERTIFICATE.test(key)) return "champion_certificate";
   return "denied";
 }
@@ -50,6 +53,8 @@ export type StorageProxyDeps = {
   authenticate: (req: Request) => Promise<{ id: number; role: string } | null>;
   /** Id do campeão do torneio cujo certificado tem esta chave, ou null. */
   certificateOwnerId: (key: string) => Promise<number | null>;
+  /** A chave é a foto de perfil atual de alguma conta? Foto trocada ou removida deixa de ser servida. */
+  avatarLinked: (key: string) => Promise<boolean>;
 };
 
 const defaultDeps: StorageProxyDeps = {
@@ -62,6 +67,7 @@ const defaultDeps: StorageProxyDeps = {
       return null;
     }
   },
+  avatarLinked: async key => (await import("../db")).isAvatarKeyLinked(key),
   certificateOwnerId: async key => {
     const { getDb } = await import("../db");
     const { onlineTournaments } = await import("../../drizzle/schema");
@@ -101,6 +107,15 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
     if (access === "denied") {
       res.status(404).send("Not found");
       return;
+    }
+    if (access === "profile_avatar") {
+      // Foto de perfil: só a que ainda está vinculada a uma conta. Trocada ou removida, some (404), mesmo que o
+      // arquivo ainda exista no armazenamento.
+      const linked = await deps.avatarLinked(key).catch(() => false);
+      if (!linked) {
+        res.status(404).send("Not found");
+        return;
+      }
     }
     if (access === "champion_certificate") {
       const user = await deps.authenticate(req).catch(() => null);

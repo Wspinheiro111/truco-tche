@@ -2,7 +2,7 @@
 // Uses the Biz-provided storage proxy (Authorization: Bearer <token>)
 
 import { ENV } from './_core/env';
-import { localStorageEnabled, localStoragePut } from './storageLocal';
+import { localStorageDelete, localStorageEnabled, localStoragePut } from './storageLocal';
 
 type StorageConfig = { baseUrl: string; apiKey: string };
 
@@ -105,4 +105,14 @@ export async function storageGet(relKey: string): Promise<{ key: string; url: st
     key,
     url: await buildDownloadUrl(baseUrl, key, apiKey),
   };
+}
+
+/**
+ * Apaga um arquivo do armazenamento. No disco da VPS apaga de verdade. O armazenamento da Manus não oferece
+ * exclusão a este servidor: devolve "unsupported" (o arquivo deixa de ser servido porque a rota pública só entrega
+ * fotos que ainda estão vinculadas a uma conta, ver `_core/storageProxy.ts`).
+ */
+export async function storageDelete(relKey: string): Promise<'deleted' | 'missing' | 'unsupported'> {
+  if (!localStorageEnabled()) return 'unsupported';
+  return (await localStorageDelete(normalizeKey(relKey))) ? 'deleted' : 'missing';
 }
