@@ -17,12 +17,14 @@ const PUBLIC_ROOT_MEDIA = /^[a-z0-9]+(?:-[a-z0-9]+)*_[0-9a-f]{8}\.(?:png|jpe?g|w
 /** Formatos aceitos para mídia de patrocinador (o envio do administrador recusa os demais). */
 export const SPONSOR_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] as const;
 const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_MEDIA_EXTENSIONS.join("|")})$`);
+/** Foto de perfil enviada pelo próprio jogador (sempre JPEG reduzido pelo servidor). */
+const PROFILE_AVATAR = /^avatars\/\d+-[0-9a-f]{16}\.jpg$/;
 const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;
 
 export type StorageKeyAccess = "public" | "champion_certificate" | "denied";
 
 export function classifyStorageKey(key: string): StorageKeyAccess {
-  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key)) return "public";
+  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key) || PROFILE_AVATAR.test(key)) return "public";
   if (CHAMPION_CERTIFICATE.test(key)) return "champion_certificate";
   return "denied";
 }

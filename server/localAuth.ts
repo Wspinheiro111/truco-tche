@@ -17,6 +17,7 @@ import {
   type RateLimitReservation,
 } from './authRateLimit';
 import * as db from './db';
+import { storagePut } from './storage';
 import { processPasswordResetJobs } from './passwordResetJobs';
 import {
   canSendEmail,
@@ -220,6 +221,18 @@ export function isEmailVerified(user: Pick<User, 'emailVerifiedAt'>): boolean {
   return Boolean(user.emailVerifiedAt);
 }
 
+/** Endereço público da foto de perfil (rota do armazenamento), ou null sem foto. */
+export function avatarUrlOf(user: Pick<User, 'avatarKey'>): string | null {
+  return user.avatarKey ? `/manus-storage/${user.avatarKey}` : null;
+}
+
+/** Foto enviada pelo celular já reduzida (JPEG). O servidor só aceita JPEG de verdade e pequeno. */
+export const AVATAR_MAX_BYTES = 200 * 1024;
+export function isJpeg(buffer: Buffer): boolean {
+  return buffer.length > 4 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff
+    && buffer[buffer.length - 2] === 0xff && buffer[buffer.length - 1] === 0xd9;
+}
+
 function publicUser(user: User) {
   return {
     id: user.id,
@@ -230,6 +243,7 @@ function publicUser(user: User) {
     city: user.city,
     role: user.role,
     emailVerified: isEmailVerified(user),
+    avatarUrl: avatarUrlOf(user),
   };
 }
 
@@ -581,8 +595,50 @@ export const localAuthRouter = router({
       emailVerified: isEmailVerified(ctx.user),
       loginMethod: ctx.user.loginMethod,
       googleLinked: ctx.user.googleLinked ?? false,
+      avatarUrl: avatarUrlOf(ctx.user),
       createdAt: ctx.user.createdAt,
     };
+  }),
+
+  /** Edita nome, telefone, estado e cidade da própria conta. E-mail e senha têm fluxos próprios. */
+  updateProfile: protectedProcedure
+    .input(z.object({
+      name: displayText(100).pipe(z.string().min(2, 'Informe seu nome com pelo menos 2 letras.')),
+      phone: z.string().trim().max(20, 'Confira o telefone: use no máximo 20 caracteres.').regex(NO_MARKUP).optional(),
+      state: z.string().length(2, 'Escolha o estado na lista.').regex(NO_MARKUP).nullable().optional(),
+      city: displayText(100).nullable().optional(),
+    }))
+    .mutation(async ({ input, ctx }) => {
+      await db.updateUserProfile(ctx.user.id, {
+        name: input.name,
+        phone: input.phone === undefined ? undefined : (input.phone || null),
+        state: input.state === undefined ? undefined : (input.state || null),
+        city: input.city === undefined ? undefined : (input.city || null),
+      });
+      const fresh = await db.getUserById(ctx.user.id);
+      return { success: true, user: publicUser(fresh ?? ctx.user) };
+    }),
+
+  /** Troca a foto de perfil. Recebe JPEG em base64 (o app reduz para ~256 px antes de enviar). */
+  uploadAvatar: protectedProcedure
+    .input(z.object({ imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_BYTES * 1.4)) }))
+    .mutation(async ({ input, ctx }) => {
+      const buffer = Buffer.from(input.imageBase64, 'base64');
+      if (buffer.length > AVATAR_MAX_BYTES) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'A foto ficou grande demais. Escolha outra.' });
+      }
+      if (!isJpeg(buffer)) {
+        throw new TRPCError({ code: 'BAD_REQUEST', message: 'Não foi possível ler a foto. Escolha uma imagem JPG, PNG ou WebP.' });
+      }
+      const key = `avatars/${ctx.user.id}-${crypto.randomBytes(8).toString('hex')}.jpg`;
+      await storagePut(key, buffer, 'image/jpeg');
+      await db.updateUserProfile(ctx.user.id, { avatarKey: key });
+      return { success: true, avatarUrl: `/manus-storage/${key}` };
+    }),
+
+  removeAvatar: protectedProcedure.mutation(async ({ ctx }) => {
+    await db.updateUserProfile(ctx.user.id, { avatarKey: null });
+    return { success: true };
   }),
 
   /** Perfil completo com indicadores persistidos e linha do tempo de partidas. */
@@ -601,6 +657,8 @@ export const localAuthRouter = router({
         email: ctx.user.email,
         state: ctx.user.state,
         city: ctx.user.city,
+        phone: ctx.user.phone,
+        avatarUrl: avatarUrlOf(ctx.user),
         createdAt: ctx.user.createdAt,
       },
       ...dashboard,

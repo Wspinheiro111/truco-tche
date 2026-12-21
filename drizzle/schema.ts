@@ -22,6 +22,8 @@ export const users = mysqlTable("users", {
   phone: varchar("phone", { length: 20 }),
   state: varchar("state", { length: 2 }),
   city: varchar("city", { length: 100 }),
+  /** Chave da foto de perfil no armazenamento (`avatars/<id>-<hex>.jpg`). Nulo = sem foto. */
+  avatarKey: varchar("avatarKey", { length: 100 }),
   /** Hash bcrypt da senha. A coluna mantém o nome antigo para não exigir renomeação em produção. */
   passwordHash: varchar("pinHash", { length: 255 }),
   loginMethod: varchar("loginMethod", { length: 64 }),

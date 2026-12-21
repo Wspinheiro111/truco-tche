@@ -673,6 +673,26 @@ export async function createLocalUser(data: {
   });
 }
 
+/** Atualiza dados de perfil editáveis pelo jogador (nunca e-mail, senha ou papel). */
+export async function updateUserProfile(userId: number, data: {
+  name?: string;
+  phone?: string | null;
+  state?: string | null;
+  city?: string | null;
+  avatarKey?: string | null;
+}) {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  const set: Partial<InsertUser> = {};
+  if (data.name !== undefined) set.name = data.name;
+  if (data.phone !== undefined) set.phone = data.phone;
+  if (data.state !== undefined) set.state = data.state;
+  if (data.city !== undefined) set.city = data.city ? normalizeCityName(data.city) : null;
+  if (data.avatarKey !== undefined) set.avatarKey = data.avatarKey;
+  if (Object.keys(set).length === 0) return;
+  await db.update(users).set(set).where(eq(users.id, userId));
+}
+
 export async function updateUserLastSignedIn(userId: number) {
   const db = await getDb();
   if (!db) return;

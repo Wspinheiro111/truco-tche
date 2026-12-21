@@ -965,6 +965,7 @@ async function renderProfile() {
   try {
     const data = await trpcQuery('localAuth.profileDashboard');
     const profile = data.profile;
+    window._profileData = profile;
     const stats = data.stats;
     const displayName = escapeProfileText(profile.name || 'Gaudério');
     const location = [profile.city, profile.state].filter(Boolean).map(escapeProfileText).join(' · ') || 'Região não informada';
@@ -974,9 +975,9 @@ async function renderProfile() {
     const statCard = (label, value, color, hint) => `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;min-width:0"><div style="font-size:.6rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.09em">${label}</div><div style="font-size:1.25rem;font-weight:800;color:${color};margin-top:.18rem">${value}</div>${hint ? `<div style="font-size:.62rem;color:var(--txt3);margin-top:.15rem">${hint}</div>` : ''}</div>`;
     body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding-bottom:1.25rem">
       <section style="background:linear-gradient(135deg,var(--surf),var(--surf2));border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;margin-bottom:.85rem;display:flex;gap:.85rem;align-items:center">
-        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem">${charAvatarHTML('🤠')}</div>
+        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem;overflow:hidden">${profile.avatarUrl ? `<img src="${escapeProfileText(profile.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : charAvatarHTML('🤠')}</div>
         <div style="min-width:0;flex:1"><h2 style="margin:0;color:var(--txt);font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${displayName}</h2><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.72rem">${location}</p><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.62rem">Na cancha desde ${formatProfileDate(profile.createdAt)}</p></div>
-        <button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button>
+        <div style="display:flex;flex-direction:column;gap:.35rem"><button onclick="openProfileEdit()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem;font-weight:700">Editar perfil</button><button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button></div>
       </section>
       <section style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.55rem;margin-bottom:.85rem">
         ${statCard('Vitórias', stats.wins, 'var(--green)', `${stats.total} partidas`)}
@@ -1003,6 +1004,109 @@ async function renderProfile() {
     body.innerHTML = `<div style="max-width:520px;margin:2rem auto;text-align:center;padding:1.25rem;background:var(--surf);border:1px solid var(--red);border-radius:var(--r)"><div style="font-size:1.5rem">⚠️</div><strong style="display:block;margin:.45rem 0;color:var(--txt)">Não foi possível carregar o perfil</strong><p style="font-size:.75rem;color:var(--txt3);margin:0 0 .8rem">Verifique sua conexão e tente novamente.</p><button onclick="renderProfile()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.5rem .8rem;cursor:pointer;font-family:inherit;font-weight:700">Tentar novamente</button></div>`;
   }
 }
+// ══ EDITAR PERFIL (nome, telefone, estado, cidade e foto) ══
+function profileReadPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const size = 256;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const side = Math.min(img.width, img.height);
+        canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.85);
+        resolve(dataUrl.split(',')[1]);
+      } catch (e) { reject(e); } finally { URL.revokeObjectURL(url); }
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Não foi possível ler a foto. Escolha uma imagem JPG, PNG ou WebP.')); };
+    img.src = url;
+  });
+}
+function closeProfileEdit() {
+  const el = document.getElementById('profile-edit-overlay');
+  if (el) el.remove();
+}
+function openProfileEdit() {
+  const p = window._profileData || {};
+  closeProfileEdit();
+  const field = 'width:100%;box-sizing:border-box;padding:.55rem .6rem;border-radius:var(--r);border:1px solid var(--bdr2);background:var(--surf2);color:var(--txt);font-family:inherit;font-size:.85rem';
+  const label = 'display:block;font-size:.66rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.08em;margin:.6rem 0 .2rem';
+  const overlay = document.createElement('div');
+  overlay.id = 'profile-edit-overlay';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', 'Editar perfil');
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:1rem';
+  overlay.innerHTML = `<div style="background:var(--surf);border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;width:100%;max-width:420px;max-height:92vh;overflow-y:auto">
+    <h3 style="margin:0 0 .6rem;color:var(--txt)">Editar perfil</h3>
+    <div style="display:flex;align-items:center;gap:.75rem">
+      <div id="pe-photo" style="width:4.2rem;height:4.2rem;border-radius:50%;overflow:hidden;background:var(--gold-bg);border:1px solid var(--gold-bdr);display:grid;place-items:center;font-size:2rem">${p.avatarUrl ? `<img src="${escapeProfileText(p.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : '🤠'}</div>
+      <div style="display:flex;flex-direction:column;gap:.35rem">
+        <label style="background:var(--gold);color:#fff;border-radius:var(--r);padding:.4rem .6rem;cursor:pointer;font-size:.72rem;font-weight:700;text-align:center">Trocar foto<input id="pe-file" type="file" accept="image/*" style="display:none"></label>
+        <button type="button" id="pe-remove" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.35rem .6rem;cursor:pointer;font-family:inherit;font-size:.7rem">Remover foto</button>
+      </div>
+    </div>
+    <label style="${label}" for="pe-name">Nome</label><input id="pe-name" style="${field}" maxlength="100" value="">
+    <label style="${label}" for="pe-phone">Telefone</label><input id="pe-phone" style="${field}" maxlength="20" inputmode="tel" value="">
+    <label style="${label}" for="pe-state">Estado</label><select id="pe-state" style="${field}"><option value="">Não informar</option>${ESTADOS_BR.map(e => `<option value="${e.uf}">${e.uf} - ${e.nome}</option>`).join('')}</select>
+    <label style="${label}" for="pe-city">Cidade</label><input id="pe-city" style="${field}" maxlength="100" value="">
+    <p style="font-size:.65rem;color:var(--txt3);margin:.6rem 0 0">O e-mail e a senha são alterados em "Conta".</p>
+    <div id="pe-msg" role="status" style="min-height:1.1rem;font-size:.72rem;margin-top:.4rem;color:var(--red)"></div>
+    <div style="display:flex;gap:.5rem;margin-top:.5rem"><button type="button" id="pe-save" style="flex:1;background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.6rem;cursor:pointer;font-family:inherit;font-weight:700">Salvar</button><button type="button" id="pe-cancel" style="flex:1;background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.6rem;cursor:pointer;font-family:inherit">Cancelar</button></div>
+  </div>`;
+  document.body.appendChild(overlay);
+  document.getElementById('pe-name').value = p.name || '';
+  document.getElementById('pe-phone').value = p.phone || '';
+  document.getElementById('pe-state').value = p.state || '';
+  document.getElementById('pe-city').value = p.city || '';
+  const msg = (text, ok) => { const el = document.getElementById('pe-msg'); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; };
+  const photo = document.getElementById('pe-photo');
+  document.getElementById('pe-cancel').onclick = closeProfileEdit;
+  overlay.addEventListener('click', e => { if (e.target === overlay) closeProfileEdit(); });
+  overlay.addEventListener('keydown', e => { if (e.key === 'Escape') closeProfileEdit(); });
+  document.getElementById('pe-file').onchange = async e => {
+    const file = e.target.files && e.target.files[0];
+    if (!file) return;
+    msg('Enviando a foto...', true);
+    try {
+      const imageBase64 = await profileReadPhoto(file);
+      const res = await window.trpcMutation('localAuth.uploadAvatar', { imageBase64 });
+      photo.innerHTML = `<img src="${escapeProfileText(res.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">`;
+      if (window._profileData) window._profileData.avatarUrl = res.avatarUrl;
+      msg('Foto atualizada.', true);
+    } catch (err) { msg(err.message || 'Não foi possível enviar a foto.', false); }
+  };
+  document.getElementById('pe-remove').onclick = async () => {
+    try {
+      await window.trpcMutation('localAuth.removeAvatar');
+      photo.textContent = '🤠';
+      if (window._profileData) window._profileData.avatarUrl = null;
+      msg('Foto removida.', true);
+    } catch (err) { msg(err.message || 'Não foi possível remover a foto.', false); }
+  };
+  document.getElementById('pe-save').onclick = async () => {
+    const btn = document.getElementById('pe-save');
+    btn.disabled = true;
+    try {
+      const res = await window.trpcMutation('localAuth.updateProfile', {
+        name: document.getElementById('pe-name').value,
+        phone: document.getElementById('pe-phone').value,
+        state: document.getElementById('pe-state').value || null,
+        city: document.getElementById('pe-city').value || null,
+      });
+      try { if (typeof AUTH !== 'undefined' && AUTH.user && res.user) AUTH.user.name = res.user.name; } catch (_) {}
+      closeProfileEdit();
+      renderProfile();
+    } catch (err) {
+      msg(err.message || 'Não foi possível salvar. Tente de novo.', false);
+      btn.disabled = false;
+    }
+  };
+  document.getElementById('pe-name').focus();
+}
+
 // ══ FUNÇÕES UNIFICADAS (deal/humanPlay/startGame/checkRound/endGame) ══
 
 function startGame(ch){
