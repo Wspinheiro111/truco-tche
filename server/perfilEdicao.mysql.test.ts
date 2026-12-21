@@ -16,7 +16,7 @@ import type { Server } from "node:http";
 import jpeg from "jpeg-js";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ENV } from "./_core/env";
-import { registerStorageProxy } from "./_core/storageProxy";
+import { avatarProxyLimits, registerStorageProxy } from "./_core/storageProxy";
 import { createAuthMysqlHarness, mysqlTestUrl } from "./authMysqlTestHarness";
 import { avatarFileExists, resetAvatarSweepClock, startAvatarSweeper, stopAvatarSweeper, sweepOrphanAvatars } from "./avatarStorage";
 import * as db from "./db";
@@ -61,17 +61,26 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     const user = await db.getUserById(id);
     // um IP por jogador: os limites por IP não misturam os testes
     const ctx = h.context(`198.51.100.${100 + counter}`, user!).ctx;
-    return { id, ctx, api: localAuthRouter.createCaller(ctx) };
+    return { id, ctx, api: editorFor(id, localAuthRouter.createCaller(ctx)), raw: localAuthRouter.createCaller(ctx) };
+  }
+  type Caller = ReturnType<typeof localAuthRouter.createCaller>;
+  /** O editor de perfil do app: manda sempre o id da conta para a qual a janela foi aberta. */
+  function editorFor(expectedUserId: number, raw: Caller) {
+    return {
+      updateProfile: (input: Omit<Parameters<Caller["updateProfile"]>[0], "expectedUserId">) => raw.updateProfile({ ...input, expectedUserId }),
+      uploadAvatar: (input: { imageBase64: string }) => raw.uploadAvatar({ ...input, expectedUserId }),
+      removeAvatar: () => raw.removeAvatar({ expectedUserId }),
+    };
   }
   const files = async () => (await fs.readdir(path.join(dir, "avatars")).catch(() => [])).sort();
   const avatarKey = async (id: number) => (await h.row<{ avatarKey: string | null }>("SELECT avatarKey FROM users WHERE id = ?", [id])).avatarKey;
-  const upload = (api: ReturnType<typeof localAuthRouter.createCaller>, buf = makeJpeg(500, 400)) => api.uploadAvatar({ imageBase64: buf.toString("base64") });
+  const upload = (api: ReturnType<typeof editorFor>, buf = makeJpeg(500, 400)) => api.uploadAvatar({ imageBase64: buf.toString("base64") });
 
   it("sem sessão nenhuma das três operações funciona", async () => {
     const anon = localAuthRouter.createCaller(h.context("198.51.100.250").ctx);
-    await expect(anon.updateProfile({ name: "Fulano" })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    await expect(anon.uploadAvatar({ imageBase64: makeJpeg(300, 300).toString("base64") })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    await expect(anon.removeAvatar()).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(anon.updateProfile({ name: "Fulano", expectedUserId: 1 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(anon.uploadAvatar({ imageBase64: makeJpeg(300, 300).toString("base64"), expectedUserId: 1 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    await expect(anon.removeAvatar({ expectedUserId: 1 })).rejects.toMatchObject({ code: "UNAUTHORIZED" });
   });
 
   it("edita só a própria conta; e-mail, senha, papel e foto não mudam por updateProfile, e o outro jogador não é tocado", async () => {
@@ -152,7 +161,9 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     for (let i = 0; i < 7; i++) {
       const { id } = await h.addUser(`ip${++counter}`);
       const user = await db.getUserById(id);
-      players.push({ id, ctx: h.context(ip, user!).ctx, api: localAuthRouter.createCaller(h.context(ip, user!).ctx) });
+      const ctx = h.context(ip, user!).ctx;
+      const raw = localAuthRouter.createCaller(ctx);
+      players.push({ id, ctx, api: editorFor(id, raw), raw });
     }
     let ok = 0, blocked = 0;
     for (let round = 0; round < 5 && blocked === 0; round++) {
@@ -440,6 +451,107 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
       expect(media.headers.get("location")).toBe("https://signed.example.test/obj?sig=1");
     } finally {
       Object.assign(ENV, saved);
+      vi.unstubAllGlobals();
+    }
+  });
+
+  // ── Rodada 4 ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  it("P2-89-R3-01: janela aberta para outra conta (troca de conta em outra aba): CONFLICT nas três operações, sem efeito nenhum", async () => {
+    const a = await newPlayer();
+    const b = await newPlayer();
+    // a sessão do navegador passou a ser a de B, mas a janela foi aberta para A
+    const stale = editorFor(a.id, b.raw);
+    await upload(b.api);
+    const before = await h.row<Record<string, unknown>>("SELECT * FROM users WHERE id = ?", [b.id]);
+    const aBefore = await h.row<Record<string, unknown>>("SELECT * FROM users WHERE id = ?", [a.id]);
+    const filesBefore = await files();
+    const put = vi.spyOn(storage, "storagePut");
+    const del = vi.spyOn(storage, "storageDelete");
+    await expect(stale.updateProfile({ name: "Dados de A", city: "Pelotas", state: "RS", phone: "(53) 99999-0000" })).rejects.toMatchObject({ code: "CONFLICT" });
+    for (let i = 0; i < 6; i++) await expect(upload(stale)).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(stale.removeAvatar()).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(put).not.toHaveBeenCalled();
+    expect(del).not.toHaveBeenCalled();
+    expect(await h.row<Record<string, unknown>>("SELECT * FROM users WHERE id = ?", [b.id])).toEqual(before);
+    expect(await h.row<Record<string, unknown>>("SELECT * FROM users WHERE id = ?", [a.id])).toEqual(aBefore);
+    expect(await files()).toEqual(filesBefore);
+    // as 6 recusas não gastaram o limite de envios de B (a precondição vem antes da reserva)
+    vi.restoreAllMocks();
+    for (let i = 0; i < 4; i++) await upload(b.api);
+    // e o id esperado nunca escolhe a conta: com o id certo, quem muda é sempre a da sessão
+    await b.raw.updateProfile({ name: "Bia", expectedUserId: b.id });
+    expect((await h.row<{ name: string }>("SELECT name FROM users WHERE id = ?", [b.id])).name).toBe("Bia");
+    expect((await h.row<{ name: string }>("SELECT name FROM users WHERE id = ?", [a.id])).name).toBe(aBefore.name);
+  });
+
+  it("P2-89-R3-01: sem o id esperado a operação é recusada (o app sempre manda)", async () => {
+    const a = await newPlayer();
+    await expect(a.raw.updateProfile({ name: "Ana" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(a.raw.removeAvatar(undefined as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+  });
+
+  it("P3-89-R3-01: armazenamento remoto: corpo em pedaços sem Content-Length para no limite; URL assinada com prazo", async () => {
+    const a = await newPlayer();
+    const { avatarUrl } = await upload(a.api);
+    const key = avatarUrl.replace("/manus-storage/", "");
+    const bytes = await fs.readFile(path.join(dir, key));
+    const saved = { storageDir: ENV.storageDir, forgeApiUrl: ENV.forgeApiUrl, forgeApiKey: ENV.forgeApiKey, timeoutMs: avatarProxyLimits.timeoutMs };
+    const realFetch = globalThis.fetch;
+    let pulls = 0;
+    let presignSignal: AbortSignal | undefined;
+    let presign: (init?: RequestInit) => Promise<Response> = async () => new Response(JSON.stringify({ url: "https://signed.example.test/obj" }));
+    let remote: () => Response = () => new Response(null);
+    const chunked = (chunk: Uint8Array, max: number) => new ReadableStream<Uint8Array>({
+      pull(controller) { pulls++; if (pulls > max) controller.close(); else controller.enqueue(chunk); },
+    });
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith(base)) return realFetch(input, init);
+      if (url.includes("/v1/storage/presign/get")) { presignSignal = init?.signal ?? undefined; return presign(init); }
+      return remote();
+    });
+    Object.assign(ENV, { storageDir: "", forgeApiUrl: "https://forge.example.test", forgeApiKey: "k" });
+    try {
+      // pedaços pequenos, sem Content-Length: entrega inteiro
+      const half = Math.ceil(bytes.length / 2);
+      let part = 0;
+      remote = () => new Response(new ReadableStream<Uint8Array>({ pull(c) { if (part === 0) c.enqueue(bytes.subarray(0, half)); else if (part === 1) c.enqueue(bytes.subarray(half)); else c.close(); part++; } }));
+      const ok = await realFetch(base + avatarUrl, { redirect: "manual" });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("content-length")).toBe(String(bytes.length));
+      expect(Buffer.from(await ok.arrayBuffer()).equals(bytes)).toBe(true);
+      expect(presignSignal).toBeInstanceOf(AbortSignal); // a URL assinada da foto tem prazo
+
+      // corpo sem fim, em pedaços de 64 KiB, sem Content-Length: 502 e a leitura para logo depois de 256 KiB
+      pulls = 0;
+      remote = () => new Response(chunked(new Uint8Array(64 * 1024), 10_000));
+      const big = await realFetch(base + avatarUrl, { redirect: "manual" });
+      expect(big.status).toBe(502);
+      expect(big.headers.get("location")).toBeNull();
+      expect(pulls).toBeLessThanOrEqual(8); // 5 pedaços passam do limite; nada além de um pouco de folga do stream
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const pullsAfter = pulls;
+      await new Promise(resolve => setTimeout(resolve, 200));
+      expect(pulls).toBe(pullsAfter); // cancelado: ninguém continua lendo
+
+      // URL assinada que não responde: 502 no prazo, sem redirecionar
+      avatarProxyLimits.timeoutMs = 300;
+      presign = init => new Promise((_, reject) => init?.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
+      const started = Date.now();
+      const hung = await realFetch(base + avatarUrl, { redirect: "manual" });
+      expect(hung.status).toBe(502);
+      expect(Date.now() - started).toBeLessThan(5000);
+
+      // as outras mídias não ganharam prazo novo nem mudaram de comportamento
+      presign = async () => new Response(JSON.stringify({ url: "https://signed.example.test/obj" }));
+      presignSignal = undefined;
+      const media = await realFetch(`${base}/manus-storage/sponsors/abcdef12.png`, { redirect: "manual" });
+      expect(media.status).toBe(307);
+      expect(presignSignal).toBeUndefined();
+    } finally {
+      Object.assign(ENV, { storageDir: saved.storageDir, forgeApiUrl: saved.forgeApiUrl, forgeApiKey: saved.forgeApiKey });
+      avatarProxyLimits.timeoutMs = saved.timeoutMs;
       vi.unstubAllGlobals();
     }
   });

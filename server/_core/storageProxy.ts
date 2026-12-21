@@ -53,12 +53,13 @@ export function championCertificateLink(key: string | null | undefined): string 
 
 /** Maior foto de perfil que a rota entrega: o servidor grava no máximo 200 KiB; a folga cobre só o que não é a foto. */
 export const AVATAR_PROXY_MAX_BYTES = 256 * 1024;
-const AVATAR_FETCH_TIMEOUT_MS = 10_000;
+/** Prazo de cada pedido ao armazenamento remoto para a foto de perfil (URL assinada e bytes). Mutável só por testes. */
+export const avatarProxyLimits = { timeoutMs: 10_000 };
 
 async function sendRemoteAvatar(res: import("express").Response, signedUrl: string): Promise<void> {
   let upstream: globalThis.Response;
   try {
-    upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS) });
+    upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(avatarProxyLimits.timeoutMs) });
   } catch (err) {
     console.error("[StorageProxy] avatar fetch failed:", err instanceof Error ? err.message : err);
     res.status(502).send("Storage backend error");
@@ -79,18 +80,29 @@ async function sendRemoteAvatar(res: import("express").Response, signedUrl: stri
     res.status(502).send("Storage backend error");
     return;
   }
-  let bytes: Buffer;
+  // P3-89-R3-01: lê aos pedaços e para assim que passa do limite (sem confiar no Content-Length).
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    bytes = Buffer.from(await upstream.arrayBuffer());
+    const reader = upstream.body?.getReader();
+    if (!reader) throw new Error("resposta sem corpo");
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > AVATAR_PROXY_MAX_BYTES) {
+        await reader.cancel().catch(() => {});
+        res.status(502).send("Storage backend error");
+        return;
+      }
+      chunks.push(value);
+    }
   } catch (err) {
     console.error("[StorageProxy] avatar read failed:", err instanceof Error ? err.message : err);
     res.status(502).send("Storage backend error");
     return;
   }
-  if (bytes.length > AVATAR_PROXY_MAX_BYTES) {
-    res.status(502).send("Storage backend error");
-    return;
-  }
+  const bytes = Buffer.concat(chunks);
   res.set("Cache-Control", "no-store");
   res.set("X-Content-Type-Options", "nosniff");
   res.type("image/jpeg");
@@ -213,6 +225,8 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
 
       const forgeResp = await fetch(forgeUrl, {
         headers: { Authorization: `Bearer ${ENV.forgeApiKey}` },
+        // P3-89-R3-01: para a foto de perfil, o pedido da URL assinada também tem prazo (as demais rotas ficam como estão).
+        ...(access === "profile_avatar" ? { signal: AbortSignal.timeout(avatarProxyLimits.timeoutMs) } : {}),
       });
 
       if (!forgeResp.ok) {

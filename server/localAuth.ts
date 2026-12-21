@@ -238,6 +238,18 @@ export async function reconcileAvatarAfterError(key: string): Promise<'linked' |
   }
 }
 
+/**
+ * P2-89-R3-01: a janela de edição diz para qual conta foi aberta. Se a sessão deste navegador já é de outra conta
+ * (login em outra aba), nada é feito: CONFLICT, antes do limite de envios e de qualquer gravação. O id esperado é só
+ * uma precondição: a conta alterada é sempre a da sessão (ctx.user.id).
+ */
+const expectedUserIdSchema = z.number().int().positive();
+function assertExpectedUser(ctxUserId: number, expectedUserId: number): void {
+  if (ctxUserId !== expectedUserId) {
+    throw new TRPCError({ code: 'CONFLICT', message: 'A conta deste navegador mudou. Feche e abra o perfil de novo.' });
+  }
+}
+
 /** Endereço público da foto de perfil (rota do armazenamento), ou null sem foto. */
 export function avatarUrlOf(user: Pick<User, 'avatarKey'>): string | null {
   return user.avatarKey ? `/manus-storage/${user.avatarKey}` : null;
@@ -637,8 +649,10 @@ export const localAuthRouter = router({
       phone: z.string().trim().max(30, 'Confira o telefone.').optional(),
       state: ufSchema.nullable().optional(),
       city: displayText(100).nullable().optional(),
+      expectedUserId: expectedUserIdSchema,
     }))
     .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
       let phone: string | null | undefined;
       if (input.phone !== undefined) {
         phone = input.phone === '' ? null : normalizeBrazilPhone(input.phone);
@@ -664,8 +678,12 @@ export const localAuthRouter = router({
    * foto anterior é apagada depois.
    */
   uploadAvatar: protectedProcedure
-    .input(z.object({ imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_INPUT_BYTES * 4 / 3) + 8) }))
+    .input(z.object({
+      imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_INPUT_BYTES * 4 / 3) + 8),
+      expectedUserId: expectedUserIdSchema,
+    }))
     .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
       await rateLimited('avatarUploadPerUser', String(ctx.user.id), wait =>
         `Você trocou a foto muitas vezes em pouco tempo. Tente de novo em ${wait}.`);
       await rateLimited('avatarUploadPerIp', rateLimitKeyForRequest(ctx.req), wait =>
@@ -704,12 +722,15 @@ export const localAuthRouter = router({
     }),
 
   /** Tira a foto: a conta deixa de apontar para ela (o endereço antigo passa a dar 404) e o arquivo é apagado. */
-  removeAvatar: protectedProcedure.mutation(async ({ ctx }) => {
-    const previousKey = await db.replaceUserAvatar(ctx.user.id, null);
-    await deleteAvatarFile(previousKey);
-    maybeSweepOrphanAvatars();
-    return { success: true };
-  }),
+  removeAvatar: protectedProcedure
+    .input(z.object({ expectedUserId: expectedUserIdSchema }))
+    .mutation(async ({ input, ctx }) => {
+      assertExpectedUser(ctx.user.id, input.expectedUserId);
+      const previousKey = await db.replaceUserAvatar(ctx.user.id, null);
+      await deleteAvatarFile(previousKey);
+      maybeSweepOrphanAvatars();
+      return { success: true };
+    }),
 
   /** Perfil completo com indicadores persistidos e linha do tempo de partidas. */
   profileDashboard: protectedProcedure.query(async ({ ctx }) => {

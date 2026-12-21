@@ -958,12 +958,21 @@ function renderProfileMatch(match) {
   </article>`;
 }
 
+// P2-89-R3-01: cada carga do perfil tem um número; a troca de conta invalida as que estão a caminho.
+let _profileReq = 0;
+/** Id da conta desta aba (o mesmo que a troca de conta entre abas acompanha), ou null. */
+function profileSessionUserId() {
+  const u = window.localUser;
+  return u && u.id != null ? String(u.id) : null;
+}
 async function renderProfile() {
   const body = document.getElementById('profile-body');
   if (!body) return;
+  const req = ++_profileReq;
   body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding:1rem 0"><div style="padding:1.5rem;text-align:center;color:var(--txt3)">Carregando seu desempenho...</div></div>`;
   try {
     const data = await trpcQuery('localAuth.profileDashboard');
+    if (req !== _profileReq) return;
     const profile = data.profile;
     window._profileData = profile;
     const stats = data.stats;
@@ -1029,6 +1038,20 @@ function profileReadPhoto(file) {
 }
 let _profileEditToken = 0;
 let _profileEditOpener = null;
+/**
+ * P2-89-R3-01: a conta desta aba mudou (login ou saída aqui ou em outra aba). A janela de edição aberta para a conta
+ * anterior é fechada e as respostas dela passam a ser ignoradas; o perfil antigo sai da memória.
+ */
+function onProfileAccountChanged() {
+  _profileReq++;
+  window._profileData = null;
+  if (document.getElementById('profile-edit-overlay')) closeProfileEdit();
+  const screen = document.getElementById('profile-scr');
+  if (screen && screen.classList.contains('on')) {
+    if (profileSessionUserId()) renderProfile();
+    else { const body = document.getElementById('profile-body'); if (body) body.innerHTML = ''; }
+  }
+}
 function closeProfileEdit() {
   _profileEditToken++; // invalida qualquer resposta que ainda esteja a caminho
   const el = document.getElementById('profile-edit-overlay');
@@ -1086,7 +1109,10 @@ function openProfileEdit() {
   // Esta janela ainda é a atual? Respostas de operações antigas são ignoradas.
   const live = () => token === _profileEditToken && document.getElementById('profile-edit-overlay') === overlay;
   // O perfil carregado ainda é o desta janela (mesma conta)? Sem isso, nada de estado compartilhado é alterado.
-  const sameProfile = () => window._profileData === p && p.id != null;
+  // A sessão desta aba ainda é a da conta para a qual a janela foi aberta?
+  const sameAccount = () => p.id != null && profileSessionUserId() === String(p.id);
+  const sameProfile = () => window._profileData === p && sameAccount();
+  const accountChanged = () => { msg('A conta deste navegador mudou. Feche e abra o perfil de novo.', false); };
   // Foto salva na hora: atualiza também o perfil atrás da janela, mesmo que depois o jogador clique em Cancelar.
   const showSavedPhoto = url => {
     p.avatarUrl = url;
@@ -1165,11 +1191,14 @@ function openProfileEdit() {
     const file = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!file) return;
+    if (!sameProfile()) { accountChanged(); return; }
     setBusy(true);
     msg('Enviando a foto...', true);
     try {
       const imageBase64 = await profileReadPhoto(file);
-      const res = await window.trpcMutation('localAuth.uploadAvatar', { imageBase64 });
+      if (!live()) return;
+      if (!sameProfile()) { accountChanged(); return; }
+      const res = await window.trpcMutation('localAuth.uploadAvatar', { imageBase64, expectedUserId: p.id });
       if (!live() || !sameProfile()) return;
       showSavedPhoto(res.avatarUrl);
       msg('Foto atualizada.', true);
@@ -1177,10 +1206,11 @@ function openProfileEdit() {
     finally { if (live()) setBusy(false); }
   };
   $('pe-remove').onclick = async () => {
+    if (!sameProfile()) { accountChanged(); return; }
     setBusy(true);
     msg('Removendo a foto...', true);
     try {
-      await window.trpcMutation('localAuth.removeAvatar');
+      await window.trpcMutation('localAuth.removeAvatar', { expectedUserId: p.id });
       if (!live() || !sameProfile()) return;
       showSavedPhoto(null);
       msg('Foto removida.', true);
@@ -1197,6 +1227,7 @@ function openProfileEdit() {
     // P2-89-R2-04: com a lista de cidades ainda carregando, o seletor está vazio. Se o estado não mudou, a cidade
     // não é enviada (o servidor mantém a atual); se mudou, espera a lista para o jogador escolher a cidade nova.
     if (cityLoading && stateChanged) { msg('Espere carregar as cidades e escolha a sua.', false); return; }
+    if (!sameProfile()) { accountChanged(); return; }
     setBusy(true);
     $('pe-save').textContent = 'Salvando...';
     try {
@@ -1204,6 +1235,7 @@ function openProfileEdit() {
         name: $('pe-name').value,
         phone: ($('pe-ddd').value + $('pe-phone').value).replace(/\D/g, ''),
         state: $('pe-state').value || null,
+        expectedUserId: p.id,
       };
       if (!cityLoading) {
         const city = $('pe-city').style.display === 'none' ? $('pe-city-text').value : $('pe-city').value;
@@ -8764,6 +8796,8 @@ async function renderOnlineHistory() {
     if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
+    // P2-89-R3-01: editor de perfil aberto para a conta anterior é fechado e invalidado.
+    if (prevId !== nextId && typeof onProfileAccountChanged === 'function') onProfileAccountChanged();
   };
 
 })();
