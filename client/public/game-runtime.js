@@ -1009,6 +1009,7 @@ async function renderProfile() {
       </section>
     </div>`;
   } catch (error) {
+    if (req !== _profileReq) return; // P3-89-R4-01: falha de um pedido antigo não apaga o perfil atual
     console.error('Erro ao carregar perfil:', error);
     body.innerHTML = `<div style="max-width:520px;margin:2rem auto;text-align:center;padding:1.25rem;background:var(--surf);border:1px solid var(--red);border-radius:var(--r)"><div style="font-size:1.5rem">⚠️</div><strong style="display:block;margin:.45rem 0;color:var(--txt)">Não foi possível carregar o perfil</strong><p style="font-size:.75rem;color:var(--txt3);margin:0 0 .8rem">Verifique sua conexão e tente novamente.</p><button onclick="renderProfile()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.5rem .8rem;cursor:pointer;font-family:inherit;font-weight:700">Tentar novamente</button></div>`;
   }
@@ -8107,18 +8108,10 @@ async function renderOnlineHistory() {
   let localUser = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
   let resetToken = null;
 
+  // P2-89-R4-01: cadastro, login, senha nova, saída e conferência da sessão passam pela única implementação,
+  // window.saveLocalUser (no fim deste bloco). Sem origem = conta confirmada pelo servidor (partida salva, PR #62).
   function saveLocalUser(u) {
-    localUser = u;
-    window.localUser = u;
-    if (u) localStorage.setItem('truco_local_user', JSON.stringify(u));
-    else localStorage.removeItem('truco_local_user');
-    // Partida salva (PR #62): a conta confirmada pelo servidor (sessão conferida, login, saída).
-    try { cpuSaveSessionChecked(u && u.id != null ? String(u.id) : null); } catch (e) { console.error('[Partida salva]', e); }
-    updateHomeCTA();
-    if (u && typeof onTourneyAccountChanged === 'function') onTourneyAccountChanged();
-    if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
-    if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
-    if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
+    window.saveLocalUser(u);
   }
 
   function readNewPassword(id, errorId) {
@@ -8796,7 +8789,7 @@ async function renderOnlineHistory() {
     if (typeof onAdminPanelAccountChanged === 'function') onAdminPanelAccountChanged();
     if (typeof onHistoryAccountChanged === 'function') onHistoryAccountChanged();
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
-    // P2-89-R3-01: editor de perfil aberto para a conta anterior é fechado e invalidado.
+    // P2-89-R3-01 e P2-89-R4-01: nesta aba ou vinda de outra, a troca de conta fecha o editor e invalida o perfil anterior.
     if (prevId !== nextId && typeof onProfileAccountChanged === 'function') onProfileAccountChanged();
   };
 

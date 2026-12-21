@@ -489,6 +489,8 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     const a = await newPlayer();
     await expect(a.raw.updateProfile({ name: "Ana" } as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
     await expect(a.raw.removeAvatar(undefined as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(upload(a.raw as never)).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    expect((await h.row<{ avatarKey: string | null }>("SELECT avatarKey FROM users WHERE id = ?", [a.id])).avatarKey).toBeNull();
   });
 
   it("P3-89-R3-01: armazenamento remoto: corpo em pedaços sem Content-Length para no limite; URL assinada com prazo", async () => {

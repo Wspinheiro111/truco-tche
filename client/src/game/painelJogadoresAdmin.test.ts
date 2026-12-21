@@ -120,11 +120,11 @@ describe("painel de jogadores do admin: dados da tela", () => {
     expect(p.els["po-status"].textContent).toBe("");
   });
 
-  it("os dois pontos que gravam a conta avisam o painel", () => {
+  it("o ponto único que grava a conta avisa o painel", () => {
     const chamadas = runtime.match(/if \(typeof onAdminPanelAccountChanged === 'function'\) onAdminPanelAccountChanged\(\);/g) ?? [];
-    expect(chamadas).toHaveLength(2);
-    // Ficam dentro de saveLocalUser (a interna e a exposta em window).
-    expect(runtime).toMatch(/function saveLocalUser\(u\) \{[\s\S]*?onAdminPanelAccountChanged[\s\S]*?\n  \}/);
+    expect(chamadas).toHaveLength(1);
+    // A função interna só repassa para a exposta em window, que é a única implementação (P2-89-R4-01).
+    expect(runtime).toMatch(/function saveLocalUser\(u\) \{\n    window\.saveLocalUser\(u\);\n  \}/);
     expect(runtime).toMatch(/window\.saveLocalUser = function\(u, origem\) \{[\s\S]*?onAdminPanelAccountChanged[\s\S]*?\n  \};/);
   });
 });
