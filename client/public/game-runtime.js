@@ -1009,7 +1009,7 @@ async function renderProfile() {
         <div style="margin-top:.45rem">${history.length ? history.map(renderProfileMatch).join('') : `<div style="text-align:center;padding:1.5rem .5rem;color:var(--txt3)"><div style="font-size:1.4rem">🃏</div><strong style="display:block;color:var(--txt2);margin:.35rem 0">Ainda não há partidas registradas</strong><span style="font-size:.72rem">Jogue contra a IA ou entre em uma sala online para construir seu histórico.</span></div>`}</div>
       </section>
     </div>`;
-    if (typeof renderBirthdayCard === 'function') renderBirthdayCard();
+    if (typeof renderBirthdayCard === 'function') renderBirthdayCard(profile.id);
   } catch (error) {
     if (req !== _profileReq) return; // P3-89-R4-01: falha de um pedido antigo não apaga o perfil atual
     console.error('Erro ao carregar perfil:', error);
@@ -8794,6 +8794,7 @@ async function renderOnlineHistory() {
     if (typeof onBracketAccountChanged === 'function') onBracketAccountChanged();
     // P2-89-R3-01 e P2-89-R4-01: nesta aba ou vinda de outra, a troca de conta fecha o editor e invalida o perfil anterior.
     if (prevId !== nextId && typeof onProfileAccountChanged === 'function') onProfileAccountChanged();
+    if (prevId !== nextId && typeof onBirthdayAccountChanged === 'function') onBirthdayAccountChanged();
   };
 
 })();
@@ -14135,6 +14136,13 @@ async function deleteMuralNotice(id) {
 // ANIVERSARIO:INICIO
 var _BIRTHDAY_WEEKDAYS = ['dom', 'seg', 'ter', 'qua', 'qui', 'sex', 's\u00e1b'];
 
+// Cada pedido tem um n\u00famero: um pedido mais novo ou a troca de conta invalida as respostas que ainda est\u00e3o a caminho.
+var _birthdayHomeReq = 0;
+var _birthdayCardReq = 0;
+var _birthdayAdminReq = 0;
+/** Conta para a qual o cart\u00e3o do perfil foi aberto; vai em todo pedido e o servidor recusa se a sess\u00e3o j\u00e1 \u00e9 de outra. */
+var _birthdayOwnerId = null;
+
 function birthdayLoggedIn() {
   try { return !!JSON.parse(localStorage.getItem('truco_local_user') || 'null'); } catch (_) { return false; }
 }
@@ -14151,9 +14159,13 @@ async function refreshHomeBirthdays() {
   const box = document.getElementById('hm-birthdays');
   const list = document.getElementById('hm-birthdays-list');
   if (!box || !list) return;
-  if (!birthdayLoggedIn()) { list.textContent = ''; box.hidden = true; return; }
+  const req = ++_birthdayHomeReq;
+  const hide = function() { list.textContent = ''; box.hidden = true; };
+  if (!birthdayLoggedIn()) { hide(); return; }
   try {
     const items = await trpcQuery('birthday.thisWeek');
+    if (req !== _birthdayHomeReq) return;
+    if (!birthdayLoggedIn()) { hide(); return; } // saiu da conta enquanto a resposta vinha
     list.textContent = '';
     (Array.isArray(items) ? items : []).forEach(function(b) {
       const li = document.createElement('li');
@@ -14168,8 +14180,33 @@ async function refreshHomeBirthdays() {
     });
     box.hidden = list.children.length === 0;
   } catch (_) {
-    box.hidden = true;
+    if (req === _birthdayHomeReq) hide();
   }
+}
+
+/**
+ * A conta desta aba mudou (login ou sa\u00edda, aqui ou em outra aba; chamado pela saveLocalUser). O cart\u00e3o e o painel da
+ * conta anterior saem da tela, as respostas dela passam a ser ignoradas e a faixa da Home \u00e9 refeita para a conta atual.
+ */
+function onBirthdayAccountChanged() {
+  _birthdayCardReq++;
+  _birthdayAdminReq++;
+  _birthdayOwnerId = null;
+  ['profile-birthday', 'admin-birthdays-counts', 'admin-birthdays-list'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = '';
+  });
+  refreshHomeBirthdays();
+}
+
+/** Trava campos e bot\u00f5es enquanto h\u00e1 um pedido a caminho (ou enquanto a data guardada ainda n\u00e3o chegou). */
+function setBirthdayBusy(busy) {
+  ['bd-date', 'bd-show', 'bd-save', 'bd-remove'].forEach(function(id) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.disabled = busy;
+    el.style.opacity = busy ? '.55' : '';
+  });
 }
 
 function setBirthdayMsg(text, bad) {
@@ -14179,10 +14216,15 @@ function setBirthdayMsg(text, bad) {
   el.style.color = bad ? 'var(--red)' : 'var(--txt3)';
 }
 
-/** Perfil: o jogador informa a data e decide se autoriza aparecer no mural. Tudo montado com DOM (nada de HTML de fora). */
-async function renderBirthdayCard() {
+/**
+ * Perfil: o jogador informa a data e decide se autoriza aparecer no mural. Tudo montado com DOM (nada de HTML de fora).
+ * `ownerId` \u00e9 a conta do perfil que est\u00e1 na tela.
+ */
+async function renderBirthdayCard(ownerId) {
   const box = document.getElementById('profile-birthday');
   if (!box) return;
+  const req = ++_birthdayCardReq;
+  _birthdayOwnerId = ownerId;
   box.textContent = '';
   const mk = function(tag, css, text) {
     const el = document.createElement(tag);
@@ -14226,44 +14268,63 @@ async function renderBirthdayCard() {
   box.appendChild(actions);
   const msg = mk('div', 'font-size:.72rem;margin-top:.45rem;min-height:1em');
   msg.id = 'bd-msg';
+  msg.setAttribute('role', 'status');
   box.appendChild(msg);
+  // Sem saber o que est\u00e1 guardado, nada pode ser salvo por cima nem removido.
+  setBirthdayBusy(true);
   try {
-    const mine = await trpcQuery('birthday.getMine');
+    const mine = await trpcQuery('birthday.getMine', { expectedUserId: ownerId });
+    if (req !== _birthdayCardReq) return;
     date.value = (mine && mine.birthDate) || '';
     check.checked = !!(mine && mine.showOnMural);
+    setBirthdayBusy(false);
   } catch (_) {
-    setBirthdayMsg('N\u00e3o foi poss\u00edvel carregar o seu anivers\u00e1rio agora.', true);
+    if (req !== _birthdayCardReq) return;
+    setBirthdayMsg('N\u00e3o foi poss\u00edvel carregar o seu anivers\u00e1rio agora. Toque em Atualizar, logo abaixo.', true);
   }
 }
 
 async function saveMyBirthday() {
   const date = document.getElementById('bd-date');
   const check = document.getElementById('bd-show');
-  if (!date || !check) return;
+  if (!date || !check || date.disabled) return;
   if (!date.value) { setBirthdayMsg('Escolha a data de nascimento.', true); return; }
+  const req = ++_birthdayCardReq;
+  const sent = { birthDate: date.value, showOnMural: !!check.checked, expectedUserId: _birthdayOwnerId };
+  setBirthdayBusy(true);
   setBirthdayMsg('Salvando...', false);
   try {
-    await trpcMutation('birthday.saveMine', { birthDate: date.value, showOnMural: !!check.checked });
-    setBirthdayMsg(check.checked ? 'Salvo. Voc\u00ea aparece no mural na semana do seu anivers\u00e1rio.' : 'Salvo. Ningu\u00e9m al\u00e9m de voc\u00ea v\u00ea a sua data.', false);
-    if (typeof refreshHomeBirthdays === 'function') refreshHomeBirthdays();
+    await trpcMutation('birthday.saveMine', sent);
+    refreshHomeBirthdays();
+    if (req !== _birthdayCardReq) return;
+    setBirthdayMsg(sent.showOnMural ? 'Salvo. Voc\u00ea aparece no mural na semana do seu anivers\u00e1rio.' : 'Salvo. Ningu\u00e9m al\u00e9m de voc\u00ea v\u00ea a sua data.', false);
   } catch (e) {
+    if (req !== _birthdayCardReq) return;
     setBirthdayMsg((e && e.message) || 'N\u00e3o foi poss\u00edvel salvar.', true);
   }
+  setBirthdayBusy(false);
 }
 
 async function removeMyBirthday() {
+  const date = document.getElementById('bd-date');
+  const check = document.getElementById('bd-show');
+  if (!date || !check || date.disabled) return;
   if (!confirm('Remover a sua data de nascimento?')) return;
+  const req = ++_birthdayCardReq;
+  setBirthdayBusy(true);
+  setBirthdayMsg('Removendo...', false);
   try {
-    await trpcMutation('birthday.removeMine', {});
-    const date = document.getElementById('bd-date');
-    const check = document.getElementById('bd-show');
-    if (date) date.value = '';
-    if (check) check.checked = false;
+    await trpcMutation('birthday.removeMine', { expectedUserId: _birthdayOwnerId });
+    refreshHomeBirthdays();
+    if (req !== _birthdayCardReq) return;
+    date.value = '';
+    check.checked = false;
     setBirthdayMsg('Data removida.', false);
-    if (typeof refreshHomeBirthdays === 'function') refreshHomeBirthdays();
   } catch (e) {
+    if (req !== _birthdayCardReq) return;
     setBirthdayMsg((e && e.message) || 'N\u00e3o foi poss\u00edvel remover.', true);
   }
+  setBirthdayBusy(false);
 }
 
 /** Painel: quantos informaram, quantos autorizaram e quem faz anivers\u00e1rio nesta semana. */
@@ -14271,10 +14332,12 @@ async function loadAdminBirthdays() {
   const counts = document.getElementById('admin-birthdays-counts');
   const list = document.getElementById('admin-birthdays-list');
   if (!counts || !list) return;
+  const req = ++_birthdayAdminReq;
   counts.textContent = 'Carregando...';
   list.textContent = '';
   try {
     const o = await trpcQuery('birthday.adminOverview');
+    if (req !== _birthdayAdminReq) return;
     counts.textContent = o.registered + ' informaram a data \u00b7 ' + o.visible + ' autorizaram aparecer';
     if (!o.week || !o.week.length) {
       const li = document.createElement('li');
@@ -14288,6 +14351,7 @@ async function loadAdminBirthdays() {
       list.appendChild(li);
     });
   } catch (e) {
+    if (req !== _birthdayAdminReq) return;
     counts.textContent = 'Erro ao carregar os aniversariantes.' + (e && e.message ? ' ' + e.message : '');
   }
 }

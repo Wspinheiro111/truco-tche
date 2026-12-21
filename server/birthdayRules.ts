@@ -80,14 +80,17 @@ export function weekMonthDays(today: string): string[] {
   return Array.from(keys);
 }
 
-/** Primeiro nome para exibir: primeira palavra, sem caracteres de controle, no máximo 30 letras. */
+/**
+ * Primeiro nome para exibir: primeira palavra, sem caracteres de controle, no máximo 30 letras. Se a palavra parece um
+ * e-mail ou um telefone (o campo de nome aceita qualquer texto), sai o nome genérico: contato de ninguém vai para a Home.
+ */
 export function firstNameOf(name: string | null | undefined): string {
   const cleaned = String(name ?? "")
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001F\u007F]/g, " ")
     .trim();
   const first = cleaned.split(/\s+/)[0] ?? "";
-  if (!first) return BIRTHDAY_FALLBACK_NAME;
+  if (!first || first.includes("@") || (first.match(/\d/g) ?? []).length >= 6) return BIRTHDAY_FALLBACK_NAME;
   return Array.from(first).slice(0, FIRST_NAME_MAX).join("");
 }
 

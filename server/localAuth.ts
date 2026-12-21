@@ -243,8 +243,8 @@ export async function reconcileAvatarAfterError(key: string): Promise<'linked' |
  * (login em outra aba), nada é feito: CONFLICT, antes do limite de envios e de qualquer gravação. O id esperado é só
  * uma precondição: a conta alterada é sempre a da sessão (ctx.user.id).
  */
-const expectedUserIdSchema = z.number().int().positive();
-function assertExpectedUser(ctxUserId: number, expectedUserId: number): void {
+export const expectedUserIdSchema = z.number().int().positive();
+export function assertExpectedUser(ctxUserId: number, expectedUserId: number): void {
   if (ctxUserId !== expectedUserId) {
     throw new TRPCError({ code: 'CONFLICT', message: 'A conta deste navegador mudou. Feche e abra o perfil de novo.' });
   }

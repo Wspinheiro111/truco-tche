@@ -17,6 +17,17 @@ describe("aniversariantes: sem conexão com o banco as funções lançam em vez 
     await expect(db.countBirthdayProfiles()).rejects.toThrow(/Database not available/);
   });
 
+  it("conta trocada é recusada antes de qualquer consulta ao banco (CONFLICT, não erro de banco)", async () => {
+    const eu = appRouter.createCaller({
+      user: { id: 1, openId: "x", email: "a@example.test", name: "A", loginMethod: "email", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+      req: { protocol: "https", headers: {} },
+      res: { clearCookie: () => {} },
+    } as never).birthday;
+    await expect(eu.getMine({ expectedUserId: 2 })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(eu.saveMine({ birthDate: "1990-01-01", showOnMural: true, expectedUserId: 2 })).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(eu.removeMine({ expectedUserId: 2 })).rejects.toMatchObject({ code: "CONFLICT" });
+  });
+
   it("a Home esconde a faixa (lista vazia) e o painel do administrador mostra o erro de verdade", async () => {
     const ctx = (role: "user" | "admin") => ({
       user: { id: 1, openId: "x", email: "a@example.test", name: "A", loginMethod: "email", role, createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
@@ -25,6 +36,6 @@ describe("aniversariantes: sem conexão com o banco as funções lançam em vez 
     }) as never;
     expect(await appRouter.createCaller(ctx("user")).birthday.thisWeek()).toEqual([]);
     await expect(appRouter.createCaller(ctx("admin")).birthday.adminOverview()).rejects.toThrow(/Database not available/);
-    await expect(appRouter.createCaller(ctx("user")).birthday.getMine()).rejects.toThrow(/Database not available/);
+    await expect(appRouter.createCaller(ctx("user")).birthday.getMine({ expectedUserId: 1 })).rejects.toThrow(/Database not available/);
   });
 });

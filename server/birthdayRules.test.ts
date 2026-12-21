@@ -102,4 +102,13 @@ describe("aniversariantes: primeiro nome", () => {
     expect(Array.from(firstNameOf("A".repeat(80))).length).toBe(30);
     expect(firstNameOf("<b>Ana</b> x")).toBe("<b>Ana</b>");
   });
+
+  it("e-mail ou telefone digitado no campo do nome não vai para a Home", () => {
+    expect(firstNameOf("ana.souza@example.test")).toBe("Jogador");
+    expect(firstNameOf("ana@example.test Souza")).toBe("Jogador");
+    expect(firstNameOf("51999990000")).toBe("Jogador");
+    expect(firstNameOf("51-99999-0000 Ana")).toBe("Jogador");
+    // Apelido com poucos números continua como a pessoa escreveu.
+    expect(firstNameOf("Ana1990 Souza")).toBe("Ana1990");
+  });
 });
