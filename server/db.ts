@@ -691,19 +691,57 @@ export async function updateUserProfile(userId: number, data: {
   await db.update(users).set(set).where(eq(users.id, userId));
 }
 
+/** O arquivo da foto nova sumiu antes de ser vinculado (a varredura de órfãs o recolheu): nada foi gravado. */
+export class AvatarFileMissingError extends Error {
+  constructor() {
+    super('A foto enviada não está mais no armazenamento');
+    this.name = 'AvatarFileMissingError';
+  }
+}
+
+/** Id da conta escrito na chave da foto (`avatars/<id>-<16 hex>.jpg`), ou null. */
+export function avatarOwnerId(key: string): number | null {
+  const match = /^avatars\/(\d+)-[0-9a-f]{16}\.jpg$/.exec(key);
+  return match ? Number(match[1]) : null;
+}
+
 /**
- * Troca (ou tira, com null) a foto da conta e devolve a chave que estava vinculada antes. A linha do jogador é
- * travada (SELECT ... FOR UPDATE) durante a troca: envios, remoções e trocas simultâneos da mesma conta entram um
- * de cada vez, e cada um enxerga e devolve exatamente a foto que o anterior deixou. A mais recente decide.
+ * Troca a foto da conta e devolve a chave anterior. A linha da conta fica travada (SELECT ... FOR UPDATE) até o fim:
+ * trocas, remoções, a varredura de órfãs e a reconciliação depois de erro, para a mesma conta, entram uma de cada vez,
+ * em qualquer instância do servidor (a trava é do banco). Com `fileExists`, a foto nova só é vinculada se o arquivo
+ * ainda existe, conferido com a linha travada: a varredura, que apaga com a mesma trava, não pode apagá-la depois.
  */
-export async function replaceUserAvatar(userId: number, newKey: string | null): Promise<string | null> {
+export async function replaceUserAvatar(
+  userId: number,
+  newKey: string | null,
+  options: { fileExists?: (key: string) => Promise<boolean> } = {},
+): Promise<string | null> {
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   return db.transaction(async tx => {
     const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, userId)).limit(1).for('update');
     if (!row) throw new Error('Conta inexistente');
+    if (newKey && options.fileExists && !(await options.fileExists(newKey))) throw new AvatarFileMissingError();
     await tx.update(users).set({ avatarKey: newKey }).where(eq(users.id, userId));
     return row.avatarKey ?? null;
+  });
+}
+
+/**
+ * Apaga o arquivo de uma foto só se ela não é a foto atual do dono, com a linha do dono travada durante a conferência
+ * E a exclusão (a mesma trava de `replaceUserAvatar`). Devolve 'linked' (a foto está vinculada: nada é apagado) ou
+ * 'unlinked' (não está; `remove` foi chamado). Uma conta apagada não tem linha para travar e não pode vincular nada.
+ */
+export async function deleteAvatarIfUnlinked(key: string, remove: (key: string) => Promise<unknown>): Promise<'linked' | 'unlinked'> {
+  const ownerId = avatarOwnerId(key);
+  if (ownerId === null) throw new Error(`Chave de foto inválida: ${key}`);
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, ownerId)).limit(1).for('update');
+    if (row?.avatarKey === key) return 'linked' as const;
+    await remove(key);
+    return 'unlinked' as const;
   });
 }
 

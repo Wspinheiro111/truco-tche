@@ -5,6 +5,7 @@ import net from "net";
 import { createExpressMiddleware } from "@trpc/server/adapters/express";
 import { registerOAuthRoutes } from "./oauth";
 import { startPasswordResetWorker } from "../passwordResetJobs";
+import { startAvatarSweeper } from "../avatarStorage";
 import { appRouter } from "../routers";
 import { createContext } from "./context";
 import { serveStatic, setupVite } from "./vite";
@@ -72,6 +73,8 @@ async function startServer() {
   // Pedidos de nova senha gravados e ainda não enviados (inclusive os largados por uma
   // instância que caiu) são retomados ao subir e depois a cada 30 s.
   startPasswordResetWorker();
+  // Fotos de perfil órfãs no disco local: recolhidas ao subir e a cada 6 h, mesmo sem novos envios.
+  startAvatarSweeper();
 
   // Development uses Vite's history fallback; production serves dist/public and
   // falls back to client/index.html only for non-API routes. Socket.IO remains

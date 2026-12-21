@@ -17,9 +17,9 @@ import {
   type RateLimitReservation,
 } from './authRateLimit';
 import * as db from './db';
-import { storagePut } from './storage';
+import { storageDelete, storagePut } from './storage';
 import { AvatarImageError, processAvatarUpload, AVATAR_MAX_INPUT_BYTES } from './avatarImage';
-import { deleteAvatarFile, maybeSweepOrphanAvatars } from './avatarStorage';
+import { avatarFileExists, deleteAvatarFile, maybeSweepOrphanAvatars } from './avatarStorage';
 import { processPasswordResetJobs } from './passwordResetJobs';
 import {
   canSendEmail,
@@ -221,6 +221,21 @@ function hashToken(token: string): string {
  */
 export function isEmailVerified(user: Pick<User, 'emailVerifiedAt'>): boolean {
   return Boolean(user.emailVerifiedAt);
+}
+
+/**
+ * Depois de um erro ao vincular a foto nova, descobre o que de fato ficou no banco: 'linked' (a transação foi
+ * efetivada), 'deleted' (não foi; o arquivo novo foi apagado com a linha travada) ou 'unknown' (o banco não
+ * respondeu; o arquivo fica para a varredura).
+ */
+export async function reconcileAvatarAfterError(key: string): Promise<'linked' | 'deleted' | 'unknown'> {
+  try {
+    const outcome = await db.deleteAvatarIfUnlinked(key, storageDelete);
+    return outcome === 'linked' ? 'linked' : 'deleted';
+  } catch (error) {
+    console.error('[Avatar] Não deu para conferir o vínculo depois do erro; o arquivo fica para a varredura:', error instanceof Error ? error.message : error);
+    return 'unknown';
+  }
 }
 
 /** Endereço público da foto de perfil (rota do armazenamento), ou null sem foto. */
@@ -645,7 +660,8 @@ export const localAuthRouter = router({
    * Troca a foto de perfil. Recebe um JPEG em base64 (o app reduz para ~256 px, mas o servidor não confia nisso):
    * o limite de envios é reservado ANTES de decodificar e gravar; a imagem é decodificada, recortada, reduzida e
    * recodificada aqui (sem EXIF); a troca no banco trava a linha da conta, então envios e remoções simultâneos
-   * entram um de cada vez; falha do banco apaga o arquivo recém-gravado; a foto anterior é apagada depois.
+   * entram um de cada vez; depois de um erro do banco, o vínculo é reconciliado antes de apagar qualquer arquivo; a
+   * foto anterior é apagada depois.
    */
   uploadAvatar: protectedProcedure
     .input(z.object({ imageBase64: z.string().min(100).max(Math.ceil(AVATAR_MAX_INPUT_BYTES * 4 / 3) + 8) }))
@@ -665,10 +681,21 @@ export const localAuthRouter = router({
       await storagePut(key, jpeg, 'image/jpeg');
       let previousKey: string | null;
       try {
-        previousKey = await db.replaceUserAvatar(ctx.user.id, key);
+        previousKey = await db.replaceUserAvatar(ctx.user.id, key, { fileExists: avatarFileExists });
       } catch (error) {
-        // O arquivo novo nunca chegou a ser vinculado: apaga já (e a varredura recolhe se isto também falhar).
-        await deleteAvatarFile(key);
+        // P2-89-R2-03: um erro aqui não prova que a transação não foi efetivada (a conexão pode cair depois do
+        // COMMIT e antes da resposta). Reconcilia com a linha travada, que espera a transação anterior terminar:
+        // se a foto nova ficou vinculada, o envio deu certo; se não, o arquivo é apagado com a mesma trava; se nem
+        // isso for possível, o arquivo fica para a varredura, que também confere o vínculo com trava.
+        const outcome = await reconcileAvatarAfterError(key);
+        if (outcome === 'linked') {
+          // A foto anterior não é conhecida aqui; desvinculada, ela é recolhida pela varredura.
+          maybeSweepOrphanAvatars();
+          return { success: true, avatarUrl: `/manus-storage/${key}` };
+        }
+        if (error instanceof db.AvatarFileMissingError) {
+          throw new TRPCError({ code: 'CONFLICT', message: 'Não foi possível salvar a foto. Envie de novo.' });
+        }
         throw error;
       }
       if (previousKey !== key) await deleteAvatarFile(previousKey);

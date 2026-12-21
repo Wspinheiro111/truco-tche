@@ -10,7 +10,10 @@ import { localStorageEnabled, localStorageOpen } from "../storageLocal";
  *     ícone do PWA): públicas;
  *   - mídias de patrocinador (`sponsors/<id>.<imagem ou vídeo>`, enviadas pelo administrador): públicas;
  *   - foto de perfil (`avatars/<id>-<16 hex>.jpg`, gerada pelo servidor): só enquanto estiver vinculada à conta de
- *     alguém (a que foi trocada ou removida responde 404, mesmo que o arquivo ainda exista no armazenamento);
+ *     alguém (a que foi trocada ou removida responde 404, mesmo que o arquivo ainda exista no armazenamento). No
+ *     armazenamento da Manus os bytes passam pelo servidor em vez de um redirecionamento para URL assinada, que
+ *     continuaria valendo depois da troca. Revogar o acesso não é apagar: a Manus não oferece exclusão, e o objeto
+ *     antigo continua guardado lá;
  *   - certificado do campeão (`certificates/tournament-<id>-champion[-<aleatório>].pdf`): só o campeão daquele
  *     torneio ou um administrador, com sessão válida;
  *   - qualquer outra chave (outras pastas, `generated/`, outras extensões): 404, sem consultar o armazenamento.
@@ -46,6 +49,52 @@ export function tournamentIdFromCertificateKey(key: string): number | null {
 export function championCertificateLink(key: string | null | undefined): string | null {
   if (!key || classifyStorageKey(key) !== "champion_certificate") return null;
   return `/manus-storage/${key}`;
+}
+
+/** Maior foto de perfil que a rota entrega: o servidor grava no máximo 200 KiB; a folga cobre só o que não é a foto. */
+export const AVATAR_PROXY_MAX_BYTES = 256 * 1024;
+const AVATAR_FETCH_TIMEOUT_MS = 10_000;
+
+async function sendRemoteAvatar(res: import("express").Response, signedUrl: string): Promise<void> {
+  let upstream: globalThis.Response;
+  try {
+    upstream = await fetch(signedUrl, { signal: AbortSignal.timeout(AVATAR_FETCH_TIMEOUT_MS) });
+  } catch (err) {
+    console.error("[StorageProxy] avatar fetch failed:", err instanceof Error ? err.message : err);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  if (upstream.status === 404) {
+    res.status(404).send("Not found");
+    return;
+  }
+  if (!upstream.ok) {
+    console.error(`[StorageProxy] avatar fetch error: ${upstream.status}`);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  const declared = Number(upstream.headers.get("content-length") ?? "0");
+  if (declared > AVATAR_PROXY_MAX_BYTES) {
+    await upstream.body?.cancel().catch(() => {});
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  let bytes: Buffer;
+  try {
+    bytes = Buffer.from(await upstream.arrayBuffer());
+  } catch (err) {
+    console.error("[StorageProxy] avatar read failed:", err instanceof Error ? err.message : err);
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  if (bytes.length > AVATAR_PROXY_MAX_BYTES) {
+    res.status(502).send("Storage backend error");
+    return;
+  }
+  res.set("Cache-Control", "no-store");
+  res.set("X-Content-Type-Options", "nosniff");
+  res.type("image/jpeg");
+  res.send(bytes);
 }
 
 export type StorageProxyDeps = {
@@ -176,6 +225,14 @@ export function registerStorageProxy(app: Express, deps: StorageProxyDeps = defa
       const { url } = (await forgeResp.json()) as { url: string };
       if (!url) {
         res.status(502).send("Empty signed URL from backend");
+        return;
+      }
+
+      if (access === "profile_avatar") {
+        // P2-89-R2-01: a foto de perfil nunca sai como URL assinada (ela continuaria valendo depois de a foto ser
+        // trocada ou removida, até expirar). O servidor busca os bytes e os entrega; cada pedido passa pela
+        // conferência do vínculo acima.
+        await sendRemoteAvatar(res, url);
         return;
       }
 

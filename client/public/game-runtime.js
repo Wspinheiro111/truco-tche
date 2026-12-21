@@ -975,7 +975,7 @@ async function renderProfile() {
     const statCard = (label, value, color, hint) => `<div style="background:var(--surf);border:1px solid var(--bdr);border-radius:var(--r);padding:.75rem;min-width:0"><div style="font-size:.6rem;color:var(--txt3);text-transform:uppercase;letter-spacing:.09em">${label}</div><div style="font-size:1.25rem;font-weight:800;color:${color};margin-top:.18rem">${value}</div>${hint ? `<div style="font-size:.62rem;color:var(--txt3);margin-top:.15rem">${hint}</div>` : ''}</div>`;
     body.innerHTML = `<div style="max-width:720px;margin:0 auto;padding-bottom:1.25rem">
       <section style="background:linear-gradient(135deg,var(--surf),var(--surf2));border:1px solid var(--gold-bdr);border-radius:calc(var(--r) + 4px);padding:1rem;margin-bottom:.85rem;display:flex;gap:.85rem;align-items:center">
-        <div style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem;overflow:hidden">${profile.avatarUrl ? `<img src="${escapeProfileText(profile.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : charAvatarHTML('🤠')}</div>
+        <div id="profile-avatar" style="width:3.5rem;height:3.5rem;border-radius:50%;display:grid;place-items:center;background:var(--gold-bg);border:1px solid var(--gold-bdr);font-size:1.75rem;overflow:hidden">${profileAvatarHTML(profile.avatarUrl)}</div>
         <div style="min-width:0;flex:1"><h2 style="margin:0;color:var(--txt);font-size:1.1rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${displayName}</h2><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.72rem">${location}</p><p style="margin:.18rem 0 0;color:var(--txt3);font-size:.62rem">Na cancha desde ${formatProfileDate(profile.createdAt)}</p></div>
         <div style="display:flex;flex-direction:column;gap:.35rem"><button onclick="openProfileEdit()" style="background:var(--gold);border:0;color:#fff;border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem;font-weight:700">Editar perfil</button><button onclick="openModal('m-auth');renderAuthModal()" style="background:transparent;border:1px solid var(--bdr2);color:var(--txt2);border-radius:var(--r);padding:.45rem .55rem;cursor:pointer;font-family:inherit;font-size:.7rem">Conta</button></div>
       </section>
@@ -1005,6 +1005,9 @@ async function renderProfile() {
   }
 }
 // ══ EDITAR PERFIL (nome, telefone, estado, cidade e foto) ══
+function profileAvatarHTML(url) {
+  return url ? `<img src="${escapeProfileText(url)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : charAvatarHTML('🤠');
+}
 function profileReadPhoto(file) {
   return new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -1082,6 +1085,15 @@ function openProfileEdit() {
   const $ = id => overlay.querySelector('#' + id);
   // Esta janela ainda é a atual? Respostas de operações antigas são ignoradas.
   const live = () => token === _profileEditToken && document.getElementById('profile-edit-overlay') === overlay;
+  // O perfil carregado ainda é o desta janela (mesma conta)? Sem isso, nada de estado compartilhado é alterado.
+  const sameProfile = () => window._profileData === p && p.id != null;
+  // Foto salva na hora: atualiza também o perfil atrás da janela, mesmo que depois o jogador clique em Cancelar.
+  const showSavedPhoto = url => {
+    p.avatarUrl = url;
+    const head = document.getElementById('profile-avatar');
+    if (head) head.innerHTML = profileAvatarHTML(url);
+    $('pe-photo').innerHTML = url ? `<img src="${escapeProfileText(url)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">` : '🤠';
+  };
   let busy = 0;
   const msg = (text, ok) => { if (!live()) return; const el = $('pe-msg'); el.textContent = text; el.style.color = ok ? 'var(--green)' : 'var(--red)'; };
   const setBusy = on => {
@@ -1113,17 +1125,22 @@ function openProfileEdit() {
   $('pe-state').value = p.state || '';
   const norm = t => String(t || '').trim().toLocaleLowerCase('pt-BR');
   let cityToken = 0;
+  // A lista de cidades ainda está a caminho? Enquanto estiver, o seletor não tem o valor atual.
+  let cityLoading = false;
   const fillCities = async (uf, wanted) => {
     const mine = ++cityToken;
+    cityLoading = false;
     const sel = $('pe-city'), txt = $('pe-city-text');
     txt.style.display = 'none'; txt.value = '';
     sel.style.display = '';
     if (!uf) { sel.innerHTML = '<option value="">Escolha o estado primeiro</option>'; sel.disabled = true; return; }
     sel.disabled = true;
     sel.innerHTML = '<option value="">Carregando cidades...</option>';
+    cityLoading = true;
     try {
       const all = await loadCidadesBR();
       if (!live() || mine !== cityToken) return;
+      cityLoading = false;
       const list = all[uf] || [];
       let html = '<option value="">Escolha a cidade</option>' + list.map(c => `<option value="${escapeProfileText(c)}">${escapeProfileText(c)}</option>`).join('');
       const match = wanted ? list.find(c => norm(c) === norm(wanted)) : null;
@@ -1133,6 +1150,7 @@ function openProfileEdit() {
       sel.disabled = false;
     } catch (_) {
       if (!live() || mine !== cityToken) return;
+      cityLoading = false;
       // sem a lista: o jogador digita a cidade
       sel.style.display = 'none'; sel.disabled = true;
       txt.style.display = ''; txt.value = wanted || '';
@@ -1152,8 +1170,8 @@ function openProfileEdit() {
     try {
       const imageBase64 = await profileReadPhoto(file);
       const res = await window.trpcMutation('localAuth.uploadAvatar', { imageBase64 });
-      if (window._profileData) window._profileData.avatarUrl = res.avatarUrl;
-      if (live()) $('pe-photo').innerHTML = `<img src="${escapeProfileText(res.avatarUrl)}" alt="Sua foto" style="width:100%;height:100%;object-fit:cover">`;
+      if (!live() || !sameProfile()) return;
+      showSavedPhoto(res.avatarUrl);
       msg('Foto atualizada.', true);
     } catch (err) { msg(err.message || 'Não foi possível enviar a foto.', false); }
     finally { if (live()) setBusy(false); }
@@ -1163,8 +1181,8 @@ function openProfileEdit() {
     msg('Removendo a foto...', true);
     try {
       await window.trpcMutation('localAuth.removeAvatar');
-      if (window._profileData) window._profileData.avatarUrl = null;
-      if (live()) $('pe-photo').textContent = '🤠';
+      if (!live() || !sameProfile()) return;
+      showSavedPhoto(null);
       msg('Foto removida.', true);
     } catch (err) { msg(err.message || 'Não foi possível remover a foto.', false); }
     finally { if (live()) setBusy(false); }
@@ -1175,18 +1193,25 @@ function openProfileEdit() {
   $('pe-cancel').onclick = tryClose;
   overlay.addEventListener('mousedown', e => { if (e.target === overlay) tryClose(); });
   $('pe-save').onclick = async () => {
+    const stateChanged = ($('pe-state').value || '') !== (p.state || '');
+    // P2-89-R2-04: com a lista de cidades ainda carregando, o seletor está vazio. Se o estado não mudou, a cidade
+    // não é enviada (o servidor mantém a atual); se mudou, espera a lista para o jogador escolher a cidade nova.
+    if (cityLoading && stateChanged) { msg('Espere carregar as cidades e escolha a sua.', false); return; }
     setBusy(true);
     $('pe-save').textContent = 'Salvando...';
     try {
-      const city = $('pe-city').style.display === 'none' ? $('pe-city-text').value : $('pe-city').value;
-      const res = await window.trpcMutation('localAuth.updateProfile', {
+      const payload = {
         name: $('pe-name').value,
         phone: ($('pe-ddd').value + $('pe-phone').value).replace(/\D/g, ''),
         state: $('pe-state').value || null,
-        city: city || null,
-      });
-      try { if (typeof AUTH !== 'undefined' && AUTH.user && res.user) AUTH.user.name = res.user.name; } catch (_) {}
-      if (!live()) return;
+      };
+      if (!cityLoading) {
+        const city = $('pe-city').style.display === 'none' ? $('pe-city-text').value : $('pe-city').value;
+        payload.city = city || null;
+      }
+      const res = await window.trpcMutation('localAuth.updateProfile', payload);
+      if (!live() || !sameProfile()) return;
+      try { if (typeof AUTH !== 'undefined' && AUTH.user && res.user && String(AUTH.user.id) === String(res.user.id)) AUTH.user.name = res.user.name; } catch (_) {}
       closeProfileEdit();
       renderProfile();
     } catch (err) {

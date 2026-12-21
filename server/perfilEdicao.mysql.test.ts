@@ -18,7 +18,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { ENV } from "./_core/env";
 import { registerStorageProxy } from "./_core/storageProxy";
 import { createAuthMysqlHarness, mysqlTestUrl } from "./authMysqlTestHarness";
-import { resetAvatarSweepClock, sweepOrphanAvatars } from "./avatarStorage";
+import { avatarFileExists, resetAvatarSweepClock, startAvatarSweeper, stopAvatarSweeper, sweepOrphanAvatars } from "./avatarStorage";
 import * as db from "./db";
 import { localAuthRouter } from "./localAuth";
 import * as storage from "./storage";
@@ -266,5 +266,181 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     expect((await fetch(`${base}/manus-storage/generated/x.png`)).status).toBe(404);
     expect((await fetch(`${base}/manus-storage/avatars/1-0123456789abcdef.png`)).status).toBe(404);
     expect((await fetch(`${base}/manus-storage/certificates/tournament-1-champion.pdf`)).status).toBe(401);
+  });
+
+  // ── Rodada 3 ──────────────────────────────────────────────────────────────────────────────────────────────
+
+  it("P2-89-R2-03: transação efetivada e erro na resposta: a foto nova fica (vinculada, no disco, servida)", async () => {
+    const a = await newPlayer();
+    const first = await upload(a.api);
+    const real = db.replaceUserAvatar;
+    vi.spyOn(db, "replaceUserAvatar").mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+      await real(...args); // o COMMIT aconteceu ...
+      throw new Error("Connection lost: The server closed the connection."); // ... e a resposta se perdeu
+    });
+    const res = await upload(a.api);
+    const key = await avatarKey(a.id);
+    expect(res.avatarUrl).toBe(`/manus-storage/${key}`);
+    expect(key).not.toBe(first.avatarUrl.replace("/manus-storage/", ""));
+    expect(await files()).toContain(key!.replace("avatars/", ""));
+    expect((await fetch(base + res.avatarUrl)).status).toBe(200);
+    expect((await fetch(base + first.avatarUrl)).status).toBe(404); // a anterior, desvinculada, não é servida
+  });
+
+  it("P2-89-R2-03: erro sem efetivar: o arquivo novo é apagado com a linha travada e a foto atual segue", async () => {
+    const a = await newPlayer();
+    await upload(a.api);
+    const key = await avatarKey(a.id);
+    const filesBefore = await files();
+    vi.spyOn(db, "replaceUserAvatar").mockRejectedValueOnce(new Error("Deadlock found when trying to get lock"));
+    await expect(upload(a.api)).rejects.toThrow("Deadlock");
+    expect(await avatarKey(a.id)).toBe(key);
+    expect(await files()).toEqual(filesBefore);
+  });
+
+  it("P2-89-R2-03: sem como reconciliar (banco fora): o arquivo novo NÃO é apagado; fica para a varredura", async () => {
+    const a = await newPlayer();
+    const put = vi.spyOn(storage, "storagePut");
+    vi.spyOn(db, "replaceUserAvatar").mockRejectedValueOnce(new Error("banco caiu"));
+    vi.spyOn(db, "deleteAvatarIfUnlinked").mockRejectedValueOnce(new Error("banco continua fora"));
+    const del = vi.spyOn(storage, "storageDelete");
+    await expect(upload(a.api)).rejects.toThrow("banco caiu");
+    const newKey = put.mock.calls.at(-1)![0] as string;
+    expect(del).not.toHaveBeenCalled();
+    expect(await files()).toContain(newKey.replace("avatars/", ""));
+    expect(await avatarKey(a.id)).toBeNull();
+    // depois, com o banco de volta e a idade vencida, a varredura recolhe (conferindo o vínculo com trava)
+    vi.restoreAllMocks();
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    await fs.utimes(path.join(dir, newKey), old, old);
+    await sweepOrphanAvatars();
+    await sweepOrphanAvatars();
+    expect(await files()).not.toContain(newKey.replace("avatars/", ""));
+  });
+
+  it("P2-89-R2-02: foto vinculada DEPOIS da foto da varredura e antes da exclusão não é apagada", async () => {
+    const a = await newPlayer();
+    const name = `${a.id}-cccccccccccccccc.jpg`;
+    const key = `avatars/${name}`;
+    await sweepOrphanAvatars(); // termina alguma varredura em andamento
+    await fs.writeFile(path.join(dir, key), makeJpeg(256, 256));
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await fs.utimes(path.join(dir, key), old, old); // velha o bastante: a folga de 15 min não a protege
+    const removed = await sweepOrphanAvatars(Date.now(), undefined, {
+      // entre a listagem/leitura dos vínculos e a exclusão, um envio vincula exatamente esta foto
+      afterSnapshot: async () => { await db.replaceUserAvatar(a.id, key, { fileExists: avatarFileExists }); },
+    });
+    expect(removed).toBe(0);
+    expect(await avatarKey(a.id)).toBe(key);
+    expect(await files()).toContain(name);
+    expect((await fetch(`${base}/manus-storage/${key}`)).status).toBe(200);
+  });
+
+  it("P2-89-R2-02: com a varredura apagando (linha travada), a vinculação espera e depois recusa: nunca aponta para arquivo inexistente", async () => {
+    const a = await newPlayer();
+    const key = `avatars/${a.id}-dddddddddddddddd.jpg`;
+    await fs.writeFile(path.join(dir, key), makeJpeg(256, 256));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let entered!: () => void;
+    const inside = new Promise<void>(resolve => { entered = resolve; });
+    // a varredura confere (não vinculada) e começa a apagar com a linha do dono travada
+    const sweeping = db.deleteAvatarIfUnlinked(key, async k => { entered(); await gate; await storage.storageDelete(k); });
+    await inside;
+    let settled = false;
+    const linking = db.replaceUserAvatar(a.id, key, { fileExists: avatarFileExists }).finally(() => { settled = true; });
+    linking.catch(() => undefined);
+    await new Promise(resolve => setTimeout(resolve, 400));
+    expect(settled).toBe(false); // bloqueada pela trava da varredura
+    release();
+    await expect(sweeping).resolves.toBe("unlinked");
+    await expect(linking).rejects.toBeInstanceOf(db.AvatarFileMissingError);
+    expect(await avatarKey(a.id)).toBeNull();
+    expect(await files()).not.toContain(key.replace("avatars/", ""));
+  });
+
+  it("P2-89-R2-02: o envio cujo arquivo foi recolhido antes de vincular recebe CONFLICT e nada é gravado", async () => {
+    const a = await newPlayer();
+    vi.spyOn(storage, "storagePut").mockImplementationOnce(async () => ({ key: "x", url: "x" })); // arquivo "sumiu"
+    await expect(upload(a.api)).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(await avatarKey(a.id)).toBeNull();
+  });
+
+  it("P3-89-R2-03: a varredura roda ao subir o servidor, sem depender de envios ou remoções", async () => {
+    const a = await newPlayer();
+    const name = `${a.id}-eeeeeeeeeeeeeeee.jpg`;
+    await fs.writeFile(path.join(dir, "avatars", name), "x");
+    const old = new Date(Date.now() - 2 * 60 * 60 * 1000);
+    await fs.utimes(path.join(dir, "avatars", name), old, old);
+    await sweepOrphanAvatars(); // termina alguma em andamento
+    // a de cima já apagou; recria para ver a do temporizador fazer o mesmo sozinha
+    await fs.writeFile(path.join(dir, "avatars", name), "x");
+    await fs.utimes(path.join(dir, "avatars", name), old, old);
+    resetAvatarSweepClock();
+    vi.useFakeTimers({ toFake: ["setTimeout", "setInterval"] });
+    try {
+      startAvatarSweeper();
+      expect(vi.getTimerCount()).toBe(2); // a da subida (1 min) e a periódica (6 h)
+      vi.advanceTimersByTime(60 * 1000);
+    } finally {
+      vi.useRealTimers();
+      stopAvatarSweeper();
+    }
+    await sweepOrphanAvatars(); // devolve a varredura que o temporizador disparou
+    expect(await files()).not.toContain(name);
+  });
+
+  it("P2-89-R2-01: no armazenamento da Manus a foto passa pelo servidor (sem redirecionar para URL assinada)", async () => {
+    const a = await newPlayer();
+    const { avatarUrl } = await upload(a.api);
+    const key = avatarUrl.replace("/manus-storage/", "");
+    const bytes = await fs.readFile(path.join(dir, key));
+    const saved = { storageDir: ENV.storageDir, forgeApiUrl: ENV.forgeApiUrl, forgeApiKey: ENV.forgeApiKey };
+    const realFetch = globalThis.fetch;
+    let remote: () => Response = () => new Response(bytes, { headers: { "content-type": "image/jpeg", "content-length": String(bytes.length) } });
+    const backendCalls: string[] = [];
+    vi.stubGlobal("fetch", async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.startsWith(base)) return realFetch(input, init);
+      backendCalls.push(url);
+      if (url.includes("/v1/storage/presign/get")) return new Response(JSON.stringify({ url: "https://signed.example.test/obj?sig=1" }), { headers: { "content-type": "application/json" } });
+      if (url.startsWith("https://signed.example.test/")) return remote();
+      throw new Error("inesperado: " + url);
+    });
+    Object.assign(ENV, { storageDir: "", forgeApiUrl: "https://forge.example.test", forgeApiKey: "k" });
+    try {
+      const ok = await realFetch(base + avatarUrl, { redirect: "manual" });
+      expect(ok.status).toBe(200);
+      expect(ok.headers.get("location")).toBeNull();
+      expect(ok.headers.get("content-type")).toMatch(/^image\/jpeg/);
+      expect(ok.headers.get("cache-control")).toBe("no-store");
+      expect(ok.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(Buffer.from(await ok.arrayBuffer()).equals(bytes)).toBe(true);
+
+      // desvinculada: 404 sem nem pedir URL assinada
+      backendCalls.length = 0;
+      await h.state.conn.execute("UPDATE users SET avatarKey = NULL WHERE id = ?", [a.id]);
+      expect((await realFetch(base + avatarUrl, { redirect: "manual" })).status).toBe(404);
+      expect(backendCalls).toEqual([]);
+      await h.state.conn.execute("UPDATE users SET avatarKey = ? WHERE id = ?", [key, a.id]);
+
+      // objeto ausente no armazenamento: 404; resposta grande demais ou erro do armazenamento: 502, sem URL
+      remote = () => new Response("", { status: 404 });
+      expect((await realFetch(base + avatarUrl, { redirect: "manual" })).status).toBe(404);
+      remote = () => new Response(Buffer.alloc(300 * 1024), { headers: { "content-length": String(300 * 1024) } });
+      const big = await realFetch(base + avatarUrl, { redirect: "manual" });
+      expect(big.status).toBe(502);
+      expect(big.headers.get("location")).toBeNull();
+      remote = () => new Response("", { status: 500 });
+      expect((await realFetch(base + avatarUrl, { redirect: "manual" })).status).toBe(502);
+
+      // as outras mídias públicas continuam como antes (redirecionamento 307 para a URL assinada)
+      const media = await realFetch(`${base}/manus-storage/sponsors/abcdef12.png`, { redirect: "manual" });
+      expect(media.status).toBe(307);
+      expect(media.headers.get("location")).toBe("https://signed.example.test/obj?sig=1");
+    } finally {
+      Object.assign(ENV, saved);
+      vi.unstubAllGlobals();
+    }
   });
 });
