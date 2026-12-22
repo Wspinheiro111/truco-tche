@@ -279,12 +279,18 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     const { getDb } = await import("./db");
     const { newOnlineResultObligation } = await import("./onlineResults");
     const applier = (serverA as any).tournamentBracketApplier(io);
+    // Melhor de 3: a série só termina com 2 vitórias; a 2ª partida nasce em sala nova, lida da chave.
     const liquidar = async (m: any, vencedor: number, perdedor: number) => {
+      await liquidarPartida(m.roomCode, vencedor, perdedor);
+      const atual = (await row(id)).bracket.rounds[0].find((x: any) => x.matchIndex === m.matchIndex);
+      await liquidarPartida(atual.roomCode, vencedor, perdedor);
+    };
+    const liquidarPartida = async (roomCode: string, vencedor: number, perdedor: number) => {
       const d = (await getDb())!;
       let depois: any;
       await d.transaction(async (tx: any) => {
         const out = await applier(tx, {
-          tournamentId: id, roomCode: m.roomCode, winnerId: vencedor, winnerName: `Jogador ${vencedor}`, loserId: perdedor,
+          tournamentId: id, roomCode, winnerId: vencedor, winnerName: `Jogador ${vencedor}`, loserId: perdedor,
           obligation: newOnlineResultObligation({ kind: "1v1", winner: "p1", isWalkover: false, startTime: Date.now(), mode: "1v1", tournamentId: id, score: { p1: 18, p2: 7 } }),
         });
         expect(out.kind).toBe("applied");
@@ -476,7 +482,7 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
       expect(t.status).toBe("active");
       expect(t.rooms[0].status).toBe("playing");
       expect(t.bracket.rounds[0][0].winnerId ?? null).toBeNull();
-      expect(await serverA.applyTournamentWalkover(io, id, host.userId)).toMatchObject({ error: expect.any(String) });
+      expect(await serverA.applyTournamentWalkover(io, id, host.userId, { expectedRoomCode: code })).toMatchObject({ error: expect.any(String) });
     }
     // (c) ninguém na sala: a regra é fixa, o 1º sorteado avança (não há quem presente premiar).
     {

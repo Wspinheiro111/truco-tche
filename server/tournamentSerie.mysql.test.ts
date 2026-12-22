@@ -169,7 +169,7 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
     expect(final.roomCode).toBeTruthy();
     // W.O. na final decide a série inteira e fecha o torneio.
     await ageRooms(id, 11);
-    const wo = await mod.applyTournamentWalkover(fakeIo, id, final.p1UserId);
+    const wo = await mod.applyTournamentWalkover(fakeIo, id, final.p1UserId, { expectedRoomCode: final.roomCode });
     expect("error" in wo, JSON.stringify(wo)).toBe(false);
     expect((await tournament(id)).status).toBe("completed");
   });
@@ -180,7 +180,7 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
     await settle(id, m.roomCode, m.p2UserId, m.p1UserId); // p2 vence a 1ª
     const nm = (await tournament(id)).bracket.rounds[0][0];
     await ageRooms(id, 11);
-    const wo = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId); // p1 (anfitrião) presente, p2 ausente na 2ª
+    const wo = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId, { expectedRoomCode: nm.roomCode }); // p1 (anfitrião) presente, p2 ausente na 2ª
     expect("error" in wo, JSON.stringify(wo)).toBe(false);
     const after = (await tournament(id)).bracket.rounds[0][0];
     expect(after.winnerId).toBe(m.p1UserId);
@@ -255,8 +255,9 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
     const { id, t } = await startFour();
     const m = t.bracket.rounds[0][0];
     await settle(id, m.roomCode, m.p2UserId, m.p1UserId); // p2 vence a 1ª partida
+    const atual = (await tournament(id)).bracket.rounds[0][0];
     await ageRooms(id, 11);
-    const wo = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId);
+    const wo = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId, { expectedRoomCode: atual.roomCode });
     expect("error" in wo, JSON.stringify(wo)).toBe(false);
     const after = (await tournament(id)).bracket.rounds[0][0];
     expect(after.winnerId).toBe(m.p1UserId);
