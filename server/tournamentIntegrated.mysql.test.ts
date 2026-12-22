@@ -176,7 +176,9 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     // 6 minutos depois (31 min desde a criação): a edição não deslocou o prazo.
     await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 31 MINUTE) WHERE id = ?", [id]);
     expect((await ack(a, "update_tournament", { tournamentId: id, name: "Mais uma edição" })).ok).toBe(true);
-    expect(await serverA.cancelExpiredRegistration(io, id)).toBe("cancelled");
+    // A edição re-arma o temporizador com atraso 0 (prazo já vencido): ele pode cancelar antes desta chamada direta.
+    // Quem chegar primeiro cancela ("cancelled"); a outra encontra o torneio já cancelado ("gone"). Nunca dois cancelamentos.
+    expect(["cancelled", "gone"]).toContain(await serverA.cancelExpiredRegistration(io, id));
     expect((await row(id)).status).toBe("cancelled");
   });
 
