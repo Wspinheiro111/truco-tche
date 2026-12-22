@@ -15,7 +15,27 @@ export type OnlineTournamentMatch = {
   winnerId?: number;
   winnerName?: string;
   isBye?: boolean;
+  /** Melhor de N partidas (3 por padrão nos torneios novos); ausente = partida única (chaves antigas). */
+  bestOf?: number;
+  /** Partidas já decididas da série, na ordem. A sala da partida em andamento fica em `roomCode`. */
+  games?: Array<{ roomCode: string; winnerId: number }>;
 };
+
+/** Torneios novos são melhor de 3 em todas as rodadas (regra do Will, 22/12/2026). */
+export const TOURNAMENT_BEST_OF = 3;
+
+export function seriesWinsNeeded(bestOf: number | undefined): number {
+  return Math.floor((bestOf ?? 1) / 2) + 1;
+}
+
+/** Vitórias de cada lado numa série (p1, p2), contando só as partidas já decididas. */
+export function seriesScore(match: Pick<OnlineTournamentMatch, "p1UserId" | "p2UserId" | "games">): { p1: number; p2: number } {
+  const games = match.games ?? [];
+  return {
+    p1: games.filter(g => g.winnerId === match.p1UserId).length,
+    p2: games.filter(g => match.p2UserId !== null && g.winnerId === match.p2UserId).length,
+  };
+}
 
 export function validateOneVsOneCapacity(capacity: number): string | null {
   if (!Number.isInteger(capacity) || capacity < 2 || capacity > 64) {
@@ -156,7 +176,8 @@ export function findTournamentMatch(
   loserId: number,
 ): { roundIndex: number; match: OnlineTournamentMatch } | null {
   for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
-    const match = rounds[roundIndex].find(candidate => candidate.roomCode === roomCode);
+    const match = rounds[roundIndex].find(candidate => candidate.roomCode === roomCode
+      || (candidate.games ?? []).some(game => game.roomCode === roomCode));
     if (match) return { roundIndex, match };
   }
   for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
@@ -187,6 +208,15 @@ export type TournamentResultOutcome =
     /** A rodada fechou: vencedores em ordem, e os confrontos com folga avisados agora. */
     roundClosed: null | { winners: TournamentEntrant[]; byes: OnlineTournamentMatch[] };
   }
+  | {
+    /** Uma partida da série terminou, mas a série continua: o chamador cria a sala da próxima. */
+    kind: "series_continues";
+    bracket: TournamentBracket;
+    roundIndex: number;
+    match: OnlineTournamentMatch;
+    gameWinnerId: number;
+    score: { p1: number; p2: number };
+  }
   | { kind: "already_applied"; roundIndex: number }
   | { kind: "inconsistent"; reason: string };
 
@@ -210,6 +240,7 @@ export function applyTournamentResult(
   winnerId: number,
   winnerName: string,
   loserId: number,
+  options: { walkover?: boolean } = {},
 ): TournamentResultOutcome {
   const bracket = readBracket(rawBracket);
   if (!bracket) return { kind: "inconsistent", reason: "chave ilegível" };
@@ -220,12 +251,38 @@ export function applyTournamentResult(
   if (!players.includes(winnerId) || !players.includes(loserId)) {
     return { kind: "inconsistent", reason: `jogadores da sala ${roomCode} não conferem com o confronto` };
   }
+  // Partida já registrada de uma série (sala que não é a atual): nova tentativa legítima ou conflito.
+  const finishedGame = (match.games ?? []).find(game => game.roomCode === roomCode);
+  if (finishedGame && match.roomCode !== roomCode) {
+    return finishedGame.winnerId === winnerId
+      ? { kind: "already_applied", roundIndex }
+      : { kind: "inconsistent", reason: `partida ${roomCode} já tem outro vencedor (${finishedGame.winnerId})` };
+  }
   if (match.winnerId) {
+    if (finishedGame && finishedGame.winnerId !== winnerId) {
+      return { kind: "inconsistent", reason: `partida ${roomCode} já tem outro vencedor (${finishedGame.winnerId})` };
+    }
     if (match.winnerId === winnerId) return { kind: "already_applied", roundIndex };
     return { kind: "inconsistent", reason: `confronto da sala ${roomCode} já tem outro vencedor (${match.winnerId})` };
   }
   if (roundIndex !== bracket.currentRound) {
     return { kind: "inconsistent", reason: `sala ${roomCode} é da rodada ${roundIndex}, mas a chave está na ${bracket.currentRound}` };
+  }
+  // Melhor de N: o resultado de uma partida só decide o confronto quando alguém chega às vitórias necessárias.
+  // W.O. decide a série inteira (quem falta perde). Uma partida é registrada uma única vez, pela sala.
+  if ((match.bestOf ?? 1) > 1 && !options.walkover) {
+    if (match.roomCode !== roomCode) {
+      return { kind: "inconsistent", reason: `sala ${roomCode} não é a partida em andamento do confronto` };
+    }
+    match.games = [...(match.games ?? []), { roomCode, winnerId }];
+    const score = seriesScore(match);
+    const wins = winnerId === match.p1UserId ? score.p1 : score.p2;
+    if (wins < seriesWinsNeeded(match.bestOf)) {
+      match.roomCode = undefined; // a sala da próxima partida é criada por quem grava a chave
+      return { kind: "series_continues", bracket, roundIndex, match, gameWinnerId: winnerId, score };
+    }
+  } else if ((match.bestOf ?? 1) > 1 && options.walkover) {
+    match.games = [...(match.games ?? []), { roomCode, winnerId }];
   }
   match.winnerId = winnerId;
   match.winnerName = winnerName;

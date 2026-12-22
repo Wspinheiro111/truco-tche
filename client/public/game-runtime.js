@@ -9821,6 +9821,9 @@ function ensureSocket() {
   });
 
   sio.on('tournament_match_result', (data) => {
+    if (data && data.seriesContinues && data.seriesScore) {
+      toast('🏆 Partida decidida! Série ' + data.seriesScore.p1 + ' a ' + data.seriesScore.p2 + '. A próxima partida já está pronta.', 'info');
+    }
     // Refresh bracket if viewing this tournament
     if (_currentBracketTournamentId === data.tournamentId) {
       loadTournamentBracket(data.tournamentId);
@@ -10873,6 +10876,14 @@ function openFeaturedTournament() {
   });
 }
 
+// Placar da série (melhor de 3): vitórias de cada lado nas partidas já decididas; nulo em confronto de partida única.
+function tournamentSeriesWins(match) {
+  if (!match || !match.bestOf || match.bestOf < 2) return null;
+  const games = Array.isArray(match.games) ? match.games : [];
+  const wins = (id) => games.filter(g => g && g.winnerId === id).length;
+  return { p1: wins(match.p1UserId), p2: wins(match.p2UserId) };
+}
+
 function leaveOnlineTournament(tournamentId) {
   if (!sio || !sioConnected || !sioAuthenticated) {
     toast('Conectando...', 'info');
@@ -11576,6 +11587,10 @@ function renderTournamentBracket(data) {
         ? 'font-weight:800;color:var(--tg-gold,#c8a84b)'
         : (isDone && !p2Won) ? 'opacity:.45;text-decoration:line-through' : 'font-weight:600';
 
+      const seriesWins = tournamentSeriesWins(match);
+      const seriesBadge = (wins) => seriesWins
+        ? `<span style="font-size:.6rem;font-weight:800;color:var(--tg-gold,#c8a84b);margin-left:.35rem">${wins}</span>`
+        : '';
       const scoreStr = isDone && match.scoreP1 !== undefined
         ? `<span style="font-size:.55rem;color:var(--txt3);margin-left:.3rem">${match.scoreP1}×${match.scoreP2}</span>`
         : '';
@@ -11588,10 +11603,10 @@ function renderTournamentBracket(data) {
         ? `<div style="padding:.35rem .5rem;font-size:.7rem;${p1Style}">${escapeRoomText(match.p1Name)}</div>
            <div style="padding:.35rem .5rem;font-size:.7rem;opacity:.3;font-style:italic">BYE — avance automático</div>`
         : `<div style="padding:.35rem .5rem;font-size:.7rem;border-bottom:1px solid var(--bdr);${p1Style}">
-             ${p1Won ? '🏆 ' : ''}${escapeRoomText(match.p1Name)}${p1Won ? scoreStr : ''}
+             ${p1Won ? '🏆 ' : ''}${escapeRoomText(match.p1Name)}${p1Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p1)}
            </div>
            <div style="padding:.35rem .5rem;font-size:.7rem;${p2Style}">
-             ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}
+             ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p2)}
            </div>`;
 
       return `<div style="position:absolute;left:0;top:${top}px;width:160px;background:var(--surf);border:1.5px solid ${borderColor};border-radius:var(--r2);overflow:hidden;position:absolute;top:${top}px">

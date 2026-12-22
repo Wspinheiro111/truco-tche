@@ -114,6 +114,8 @@ export type BracketInput = {
   winnerName: string;
   loserId: number;
   obligation: OnlineResultObligation;
+  /** W.O. de confronto (ausência): decide a série inteira. Abandono dentro de uma partida decide só a partida. */
+  seriesWalkover?: boolean;
 };
 
 /**
