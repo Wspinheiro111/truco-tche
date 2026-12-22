@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments, muralNotices, InsertMuralNotice, MuralNotice } from "../drizzle/schema";
+import { InsertUser, users, matches, InsertMatch, passwordResetTokens, emailVerificationTokens, onlineMatches, onlineRooms, onlineTournaments, onlineTournamentPlayers, sponsors, InsertSponsor, sponsorEvents, pilasBalance, pilasTransactions, pilasPackages, pixPayments, InsertPilasTransaction, userPurchases, activeOnlineGames, InsertActiveOnlineGame, pushSubscriptions, tournamentPushDeliveries, scheduledJobs, userNotifications, inPersonTables, inPersonTablePlayers, activeOnlineGamePlayers, friendships, friendGameInvites, whatsappOffers, roomChatMessages, passwordResetJobs, rulesTestExecutions, tournaments, birthdayProfiles, muralNotices, InsertMuralNotice, MuralNotice } from "../drizzle/schema";
 import { ENV } from './_core/env';
 import { championCertificateLink } from './_core/storageProxy';
 import { brToday } from './sponsorRules';
@@ -2223,6 +2223,8 @@ export async function deleteUserById(userId: number, options: DeleteUserOptions 
     // Mensagens de chat e nomes em registros de outros jogadores valem nos dois caminhos: o chat
     // não tem chave estrangeira em cascata e os nomes ficam em tabelas que sobrevivem à conta.
     await tx.delete(roomChatMessages).where(eq(roomChatMessages.senderId, userId));
+    // A data de nascimento é dado pessoal: some nos dois caminhos (no de conta apagada a cascata também levaria).
+    await tx.delete(birthdayProfiles).where(eq(birthdayProfiles.userId, userId));
     await pseudonymizeUserRecords(tx, userId);
 
     if (!hasFinancialHistory) {
@@ -2465,6 +2467,64 @@ export async function deleteMuralNotice(id: number) {
   const db = await muralDb();
   const [result] = await db.delete(muralNotices).where(eq(muralNotices.id, id));
   return (result as { affectedRows?: number }).affectedRows ?? 0;
+}
+
+// ─── Aniversariantes ─────────────────────────────────────────────────────────
+
+/** Sem conexão com o banco é FALHA (lança), nunca "ninguém faz aniversário". */
+async function birthdayDb() {
+  const db = await getDb();
+  if (!db) throw new Error('Database not available');
+  return db;
+}
+
+export async function getBirthdayProfile(userId: number) {
+  const db = await birthdayDb();
+  const [row] = await db.select().from(birthdayProfiles).where(eq(birthdayProfiles.userId, userId)).limit(1);
+  return row ?? null;
+}
+
+/** Grava (ou troca) a data e a autorização do próprio jogador. A autorização só vale com a data; `consentAt` marca quando foi dada. */
+export async function saveBirthdayProfile(userId: number, birthDate: string, showOnMural: boolean) {
+  const db = await birthdayDb();
+  const consentAt = showOnMural ? new Date() : null;
+  await db.insert(birthdayProfiles).values({ userId, birthDate, showOnMural, consentAt })
+    .onDuplicateKeyUpdate({ set: { birthDate, showOnMural, consentAt, updatedAt: new Date() } });
+}
+
+export async function deleteBirthdayProfile(userId: number) {
+  const db = await birthdayDb();
+  const [result] = await db.delete(birthdayProfiles).where(eq(birthdayProfiles.userId, userId));
+  return (result as { affectedRows?: number }).affectedRows ?? 0;
+}
+
+/**
+ * Quem autorizou, é maior de idade em `adultCutoff` (data de nascimento no máximo igual a ela) e comemora em um dos
+ * `monthDays` (MM-DD). Devolve só o nome da conta e a data (o primeiro nome é tirado depois, em birthdayRules).
+ */
+export async function listWeekBirthdayRows(monthDays: string[], adultCutoff: string, limit: number) {
+  if (!monthDays.length) return [];
+  const db = await birthdayDb();
+  return db.select({ name: users.name, birthDate: birthdayProfiles.birthDate })
+    .from(birthdayProfiles)
+    .innerJoin(users, eq(users.id, birthdayProfiles.userId))
+    .where(and(
+      eq(birthdayProfiles.showOnMural, true),
+      lte(birthdayProfiles.birthDate, adultCutoff),
+      inArray(sql<string>`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`, monthDays),
+    ))
+    .orderBy(asc(sql`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`), asc(birthdayProfiles.userId))
+    .limit(limit);
+}
+
+/** Painel: quantas pessoas informaram a data e quantas autorizaram aparecer. Só números. */
+export async function countBirthdayProfiles() {
+  const db = await birthdayDb();
+  const [row] = await db.select({
+    registered: sql<number>`COUNT(*)`,
+    visible: sql<number>`COALESCE(SUM(${birthdayProfiles.showOnMural}), 0)`,
+  }).from(birthdayProfiles);
+  return { registered: Number(row?.registered ?? 0), visible: Number(row?.visible ?? 0) };
 }
 
 /**

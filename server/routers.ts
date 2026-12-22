@@ -14,6 +14,7 @@ import { localAuthRouter } from "./localAuth";
 import { tournamentRouter } from "./tournamentRouter";
 import { sponsorRouter } from "./sponsorRouter";
 import { muralRouter } from "./muralRouter";
+import { birthdayRouter } from "./birthdayRouter";
 import { adminRouter } from "./adminRouter";
 import { pilasRouter } from "./pilasRouter";
 import { friendsRouter } from "./friendsRouter";
@@ -191,6 +192,7 @@ export const appRouter = router({
   tournament: tournamentRouter,
   sponsor: sponsorRouter,
   mural: muralRouter,
+  birthday: birthdayRouter,
   admin: adminRouter,
   pilas: pilasRouter,
   friends: friendsRouter,

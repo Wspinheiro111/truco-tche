@@ -207,6 +207,14 @@
 #home.hm .hm-mural-list b{display:block;font-family:Georgia,'Times New Roman',serif;font-size:.95rem;overflow-wrap:anywhere}
 #home.hm .hm-mural-list p{margin:3px 0 0;font-size:.82rem;line-height:1.35;white-space:pre-line;overflow-wrap:anywhere;color:#d4ead9}
 
+/* ── Aniversariantes da semana ── */
+#home.hm .hm-birthdays{padding:14px}
+#home.hm .hm-birthdays[hidden]{display:none}
+#home.hm .hm-birthdays h2{font-size:1.05rem}
+#home.hm .hm-birthdays-list{list-style:none;margin:10px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:8px}
+#home.hm .hm-birthdays-list li{display:flex;flex-direction:column;padding:7px 11px;background:rgba(0,0,0,.3);border:1.5px solid rgba(160,118,64,.5);border-radius:14px;color:var(--hm-cream);min-width:0;max-width:100%}
+#home.hm .hm-birthdays-list b{font-family:Georgia,'Times New Roman',serif;font-size:.95rem;overflow-wrap:anywhere}
+#home.hm .hm-birthdays-list span{font-size:.78rem;color:#d4ead9}
 /* ── Mais do Pago ── */
 #home.hm .hm-more{padding:14px}
 #home.hm .hm-more h2{font-size:1.05rem}

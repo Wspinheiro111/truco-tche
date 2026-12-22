@@ -711,6 +711,27 @@ export type MuralNotice = typeof muralNotices.$inferSelect;
 export type InsertMuralNotice = typeof muralNotices.$inferInsert;
 
 /**
+ * Aniversariantes (PR 3 do painel): o jogador informa a data de nascimento e, se quiser, autoriza aparecer no mural
+ * da semana (só primeiro nome e dia). Só maiores de 18 anos guardam a data. Sem autorização (`showOnMural` falso) a
+ * data serve só para o próprio jogador. A linha some com a conta (cascata) e quando o jogador remove.
+ */
+export const birthdayProfiles = mysqlTable("birthdayProfiles", {
+  userId: int("userId").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  /** AAAA-MM-DD (sem hora, sem fuso) */
+  birthDate: date("birthDate", { mode: "string" }).notNull(),
+  /** Autorização explícita para aparecer no mural da Home */
+  showOnMural: boolean("showOnMural").default(false).notNull(),
+  /** Quando deu (ou renovou) a autorização; nulo se não autorizou */
+  consentAt: timestamp("consentAt"),
+  createdAt: timestamp("createdAt").defaultNow().notNull(),
+  updatedAt: timestamp("updatedAt").defaultNow().onUpdateNow().notNull(),
+}, (table) => ({
+  showIdx: index("birthday_show_idx").on(table.showOnMural),
+}));
+
+export type BirthdayProfile = typeof birthdayProfiles.$inferSelect;
+
+/**
  * Sponsor events table — tracks impressions and clicks per sponsor.
  * Aggregated daily for efficient reporting.
  */
