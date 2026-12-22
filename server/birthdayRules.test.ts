@@ -53,9 +53,9 @@ describe("aniversariantes: semana", () => {
 
   it("quem nasceu em 29/02 comemora em 28/02 nos anos sem dia 29", () => {
     // 2027 não é bissexto: a semana de domingo 28/02 inclui quem nasceu em 29/02. Em 2028 (bissexto) o dia 29 existe.
-    expect(weekMonthDays("2027-03-02")).toContain("02-29");
-    expect(weekMonthDays("2028-03-01")).toContain("02-29");
-    expect(weekMonthDays("2026-12-19")).not.toContain("02-29");
+    expect(weekMonthDays("2027-03-02").flat()).toContain("02-29");
+    expect(weekMonthDays("2028-03-01").flat()).toContain("02-29");
+    expect(weekMonthDays("2026-12-19").flat()).not.toContain("02-29");
     const row = { name: "Maria Silva", birthDate: "1996-02-29" };
     expect(publicBirthday(row, "2027-03-02")).toMatchObject({ day: 28, month: 2 });
     expect(publicBirthday(row, "2028-03-01")).toMatchObject({ day: 29, month: 2 });
@@ -64,10 +64,37 @@ describe("aniversariantes: semana", () => {
   });
 
   it("com mais gente do que vagas: hoje primeiro, depois quem ainda vai fazer, por último quem já fez", () => {
-    expect(weekMonthDays("2026-12-31")).toEqual(["12-31", "01-01", "01-02", "12-30", "12-29", "12-28", "12-27"]);
-    // Nos anos sem dia 29, quem nasceu em 29/02 fica com a vez do 28/02.
-    expect(weekMonthDays("2027-02-28")).toEqual(["02-28", "02-29", "03-01", "03-02", "03-03", "03-04", "03-05", "03-06"]);
-    expect(weekMonthDays("2028-02-29")).toEqual(["02-29", "03-01", "03-02", "03-03", "03-04", "02-28", "02-27"]);
+    expect(weekMonthDays("2026-12-31")).toEqual([["12-31"], ["01-01"], ["01-02"], ["12-30"], ["12-29"], ["12-28"], ["12-27"]]);
+    expect(weekMonthDays("2028-02-29")).toEqual([["02-29"], ["03-01"], ["03-02"], ["03-03"], ["03-04"], ["02-28"], ["02-27"]]);
+  });
+
+  it("28/02 e 29/02 têm a mesma vez nos anos sem dia 29 (hoje, por vir ou já passado); em ano bissexto são dois dias", () => {
+    expect(weekMonthDays("2027-02-28")).toEqual([["02-28", "02-29"], ["03-01"], ["03-02"], ["03-03"], ["03-04"], ["03-05"], ["03-06"]]);
+    // Em 2029, 28/02 cai numa quarta-feira: na segunda ainda vem, na sexta já passou.
+    expect(weekMonthDays("2029-02-26")).toEqual([["02-26"], ["02-27"], ["02-28", "02-29"], ["03-01"], ["03-02"], ["03-03"], ["02-25"]]);
+    expect(weekMonthDays("2029-03-02")).toEqual([["03-02"], ["03-03"], ["03-01"], ["02-28", "02-29"], ["02-27"], ["02-26"], ["02-25"]]);
+    expect(weekMonthDays("2028-02-28")).toEqual([["02-28"], ["02-29"], ["03-01"], ["03-02"], ["03-03"], ["03-04"], ["02-27"]]);
+  });
+
+  it("a vez de cada data de nascimento é a do dia em que a pessoa aparece no mural, em anos bissextos e comuns", () => {
+    const utc = (ano: number, mes: number, dia: number) => new Date(Date.UTC(ano, mes - 1, dia));
+    const nascimentos = Array.from({ length: 60 }, (_, k) => utc(1992, 2, 1 + k).toISOString().slice(0, 10)); // 01/02 a 31/03, com 29/02
+    // De 2023 a 2036, 28/02 cai em todos os dias da semana em anos sem dia 29; 2100 é múltiplo de 4 e não é bissexto.
+    for (const ano of [...Array.from({ length: 14 }, (_, k) => 2023 + k), 2100]) {
+      for (let dia = 19; dia <= 38; dia++) { // de 19/02 a 09 ou 10/03: antes, durante e depois da virada do mês
+        const data = utc(ano, 2, dia);
+        const hoje = data.toISOString().slice(0, 10);
+        const grupos = weekMonthDays(hoje);
+        const erradas = nascimentos.filter(birthDate => {
+          const visto = publicBirthday({ name: "Ana", birthDate }, hoje);
+          // Hoje é a vez 0, depois os próximos dias, depois os que já passaram, do mais recente para o mais antigo.
+          const vez = !visto ? -1 : visto.weekday >= data.getUTCDay() ? visto.weekday - data.getUTCDay() : 6 - visto.weekday;
+          return grupos.findIndex(g => g.includes(birthDate.slice(5))) !== vez;
+        });
+        expect(erradas, hoje).toEqual([]);
+        expect(new Set(grupos.flat()).size, `${hoje}: nenhuma data repetida`).toBe(grupos.flat().length);
+      }
+    }
   });
 
   it("só entra quem comemora na semana, e a virada de ano funciona", () => {

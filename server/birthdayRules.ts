@@ -73,19 +73,18 @@ function celebratesOn(birthDate: string, date: string): boolean {
 }
 
 /**
- * Os MM-DD que o banco deve procurar para a semana, na ordem de quem fica com a vaga quando há mais gente do que o
- * limite: hoje, os próximos dias da semana e, por último, os que já passaram (do mais recente para o mais antigo).
- * O 02-29 entra junto do 28/02 nos anos sem dia 29.
+ * Os MM-DD que o banco deve procurar para a semana, um grupo por dia, na ordem de quem fica com a vaga quando há mais
+ * gente do que o limite: hoje, os próximos dias da semana e, por último, os que já passaram (do mais recente para o
+ * mais antigo). Quem comemora no mesmo dia está no mesmo grupo e tem a mesma vez: nos anos sem dia 29, o 02-29 fica
+ * junto do 02-28; em ano bissexto são dois dias, cada um com a sua vez.
  */
-export function weekMonthDays(today: string): string[] {
+export function weekMonthDays(today: string): string[][] {
   const days = weekDates(today);
   const i = days.indexOf(today);
-  const keys = new Set<string>();
-  for (const d of [...days.slice(i), ...days.slice(0, i).reverse()]) {
-    keys.add(d.slice(5));
-    if (celebratesOn("2000-02-29", d)) keys.add("02-29");
-  }
-  return Array.from(keys);
+  return [...days.slice(i), ...days.slice(0, i).reverse()].map(d => {
+    const md = d.slice(5);
+    return md !== "02-29" && celebratesOn("2000-02-29", d) ? [md, "02-29"] : [md];
+  });
 }
 
 /**

@@ -13,7 +13,7 @@ describe("aniversariantes: sem conexão com o banco as funções lançam em vez 
     await expect(db.getBirthdayProfile(1)).rejects.toThrow(/Database not available/);
     await expect(db.saveBirthdayProfile(1, "1990-01-01", true)).rejects.toThrow(/Database not available/);
     await expect(db.deleteBirthdayProfile(1)).rejects.toThrow(/Database not available/);
-    await expect(db.listWeekBirthdayRows(["12-19"], "2008-12-19", 30)).rejects.toThrow(/Database not available/);
+    await expect(db.listWeekBirthdayRows([["12-19"]], "2008-12-19", 30)).rejects.toThrow(/Database not available/);
     await expect(db.countBirthdayProfiles()).rejects.toThrow(/Database not available/);
   });
 

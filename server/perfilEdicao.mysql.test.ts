@@ -165,15 +165,16 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
       const raw = localAuthRouter.createCaller(ctx);
       players.push({ id, ctx, api: editorFor(id, raw), raw });
     }
+    const foto = makeJpeg(500, 400); // uma imagem só para todos os envios: criar uma por envio dobrava o tempo do teste
     let ok = 0, blocked = 0;
     for (let round = 0; round < 5 && blocked === 0; round++) {
       for (const p of players) {
-        try { await upload(p.api); ok++; } catch (e) { if ((e as { code?: string }).code === "TOO_MANY_REQUESTS") blocked++; else throw e; }
+        try { await upload(p.api, foto); ok++; } catch (e) { if ((e as { code?: string }).code === "TOO_MANY_REQUESTS") blocked++; else throw e; }
       }
     }
     expect(ok).toBe(30); // limite por IP: 30 por 10 minutos
     expect(blocked).toBeGreaterThan(0);
-  });
+  }, 20_000); // 30 fotos processadas de verdade: numa máquina lenta passa dos 5 s padrão
 
   it("trocar apaga a foto anterior e o endereço antigo passa a dar 404", async () => {
     const a = await newPlayer();
@@ -196,6 +197,11 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     await expect(a.api.removeAvatar()).resolves.toMatchObject({ success: true });
   });
 
+  /** Deixa os arquivos da conta com idade para a varredura (ela poupa os gravados há menos de 15 minutos). */
+  const envelhece = async (id: number) => {
+    const old = new Date(Date.now() - 60 * 60 * 1000);
+    for (const f of (await files()).filter(name => name.startsWith(`${id}-`))) await fs.utimes(path.join(dir, "avatars", f), old, old);
+  };
   /** Com histórico financeiro, excluir a conta só a desativa (a linha fica, sem os dados pessoais). */
   const comHistorico = (id: number) => h.state.conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 5, 5, 0)", [id]);
 
@@ -206,8 +212,10 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
       const { avatarUrl } = await upload(a.api);
       const outra = await upload(b.api);
       if (mode === "anonymized") await comHistorico(a.id);
+      const antes = await fetch(base + avatarUrl);
+      expect([antes.status, antes.headers.get("cache-control")], mode).toEqual([200, "no-store"]); // quem já viu a foto não pode guardar cópia ...
       expect((await db.deleteUserById(a.id)).mode).toBe(mode);
-      expect((await fetch(base + avatarUrl)).status, mode).toBe(404);
+      expect((await fetch(base + avatarUrl)).status, mode).toBe(404); // ... e o próximo pedido já não a recebe
       expect(await db.listLinkedAvatarKeys()).not.toContain(avatarUrl.replace("/manus-storage/", ""));
       const name = avatarUrl.replace("/manus-storage/avatars/", "");
       const old = new Date(Date.now() - 60 * 60 * 1000);
@@ -231,6 +239,53 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     await expect(upload(a.api)).rejects.toThrow("Conta inexistente");
     expect(await avatarKey(a.id)).toBeNull();
     expect(await files()).not.toContain((put.mock.calls[0][0] as string).replace("avatars/", ""));
+  });
+
+  /** Quantas transações esperam, neste instante, a trava da linha desta conta. */
+  const naFila = async (id: number) => (await h.row<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = DATABASE() AND OBJECT_NAME = 'users' AND LOCK_STATUS = 'WAITING' AND LOCK_DATA = ?", [String(id)])).n;
+
+  it.each([
+    // pedido, quem trava a conta primeiro, resposta ao pedido e arquivos da conta no disco até a varredura
+    ["envio", "exclusão", "Conta inexistente", 1], // a foto nova é apagada na hora; fica a antiga, já sem vínculo
+    ["envio", "pedido", "concluído", 1], // a antiga é apagada na troca; a nova perde o vínculo na exclusão
+    ["remoção", "exclusão", "Conta inexistente", 1],
+    ["remoção", "pedido", "concluído", 0],
+  ] as const)("%s de foto e exclusão disputando a conta, %s na frente (resposta: %s): a conta fica sem foto, nada é servido e nenhum arquivo sobra", async (pedido, primeiro, resposta, noDisco) => {
+    const a = await newPlayer();
+    await comHistorico(a.id);
+    const { avatarUrl } = await upload(a.api);
+    const real = db.replaceUserAvatar;
+    const put = vi.spyOn(storage, "storagePut");
+    let exclusao!: ReturnType<typeof db.deleteUserById>;
+    const ordem = primeiro === "exclusão" ? (["exclusão", "pedido"] as const) : (["pedido", "exclusão"] as const);
+    vi.spyOn(db, "replaceUserAvatar").mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+      let troca!: ReturnType<typeof real>;
+      const partida = { exclusão: () => (exclusao = db.deleteUserById(a.id)), pedido: () => (troca = real(...args)) };
+      // O teste segura a linha da conta até as duas transações estarem na fila do banco, nesta ordem; aí solta.
+      await h.state.conn.beginTransaction();
+      try {
+        await h.state.conn.query("SELECT id FROM users WHERE id = ? FOR UPDATE", [a.id]);
+        for (const [i, quem] of ordem.entries()) {
+          partida[quem]().catch(() => undefined);
+          await vi.waitFor(async () => expect(Number(await naFila(a.id))).toBe(i + 1), { timeout: 3000, interval: 20 });
+        }
+      } finally { await h.state.conn.rollback(); }
+      return troca;
+    });
+    const resultado = await (pedido === "envio" ? upload(a.api) : a.api.removeAvatar()).then(() => "concluído", (e: Error) => e.message);
+    expect(resultado).toBe(resposta);
+    expect((await exclusao).mode).toBe("anonymized");
+    expect(await avatarKey(a.id)).toBeNull();
+    const enderecos = [avatarUrl, ...put.mock.calls.map(c => `/manus-storage/${c[0]}`)];
+    expect(enderecos).toHaveLength(pedido === "envio" ? 2 : 1);
+    for (const url of enderecos) expect((await fetch(base + url)).status).toBe(404);
+    const daConta = async () => (await files()).filter(f => f.startsWith(`${a.id}-`));
+    expect(await daConta()).toHaveLength(noDisco);
+    await envelhece(a.id);
+    await sweepOrphanAvatars();
+    await sweepOrphanAvatars();
+    expect(await daConta()).toEqual([]);
   });
 
   it("foto desvinculada que ainda existe no disco NÃO é servida (a rota confere o vínculo)", async () => {

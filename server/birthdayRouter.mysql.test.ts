@@ -8,10 +8,11 @@
  * A tabela `birthdayProfiles` precisa existir (drizzle/manual/0031_aniversariantes.sql). As contas criadas pela suíte
  * são apagadas no fim (a cascata leva as linhas de aniversário).
  *
- * O que depende do dia roda em datas fixas (DATAS), nunca no relógio da máquina.
+ * Nenhum teste lê o dia no relógio da máquina: todos começam parados num dia comum, e o que depende do dia roda em
+ * datas fixas (DATAS e FEVEREIRO).
  */
 import { randomBytes } from "node:crypto";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import mysql from "mysql2/promise";
 import type { TrpcContext } from "./_core/context";
 import { createAuthMysqlHarness, mysqlTestUrl } from "./authMysqlTestHarness";
@@ -21,6 +22,8 @@ import { BIRTHDAY_PUBLIC_LIMIT, brToday, latestAdultBirthDate, publicBirthday, w
 
 /** Véspera de ano novo (amanhã é outro ano), 29/02, 28/02 de ano sem dia 29 e um dia comum. */
 const DATAS = ["2026-12-31", "2028-02-29", "2027-02-28", "2026-06-17"];
+/** 28/02 hoje (domingo, quarta e sábado), por vir e já passado, em anos sem dia 29 (2026, 2027 e 2029) e em ano bissexto (2028). */
+const FEVEREIRO = ["2026-02-28", "2027-02-28", "2027-03-03", "2029-02-26", "2029-02-28", "2029-03-02", "2028-02-27", "2028-02-28", "2028-02-29", "2028-03-01"];
 
 describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada do aplicativo", () => {
   const tag = `an-${Date.now()}`;
@@ -40,6 +43,7 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
 
   /** Para o relógio ao meio-dia de `data` em Brasília e devolve o "hoje" que o servidor enxerga. */
   const congela = (data: string) => {
+    vi.useRealTimers(); // com o relógio já parado, uma segunda chamada não mudaria a data
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(`${data}T12:00:00-03:00`) });
     expect(brToday()).toBe(data);
     return data;
@@ -51,6 +55,8 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     "INSERT INTO birthdayProfiles (userId, birthDate, showOnMural, consentAt) VALUES ?", [linhas.map(([id, birthDate]) => [id, birthDate, 1, new Date()])]);
   const limpar = () => h.state.conn.query("DELETE FROM birthdayProfiles WHERE userId IN (?)", [[...Object.values(ids), ...multidao]]);
   const nomesNaSemana = async (quem: string) => (await como(quem).birthday.thisWeek()).map(x => x.firstName);
+  /** Nome completo de quem fica com as `vagas` na semana de `hoje`, na ordem em que o banco as dá. */
+  const comVaga = async (hoje: string, vagas = BIRTHDAY_PUBLIC_LIMIT) => (await db.listWeekBirthdayRows(weekMonthDays(hoje), latestAdultBirthDate(hoje), vagas)).map(l => l.name);
   // O cartão do perfil manda sempre a conta para a qual foi aberto (aqui, a própria).
   const salvar = (nome: string, dados: { birthDate: string; showOnMural: boolean }) => como(nome).birthday.saveMine({ ...dados, expectedUserId: ids[nome] });
   const meu = (nome: string) => como(nome).birthday.getMine({ expectedUserId: ids[nome] });
@@ -61,6 +67,9 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     const banco = new URL(mysqlTestUrl!).pathname.replace(/^\//, "");
     const [existe] = await h.state.conn.query("SHOW TABLES LIKE 'birthdayProfiles'");
     if (!(existe as unknown[]).length) throw new Error("Falta a tabela birthdayProfiles: rode drizzle/manual/0031_aniversariantes.sql no MySQL de teste.");
+    // A Home lê a tabela inteira: linhas de outra execução mudariam as listas que estes testes conferem.
+    const [[{ sobras }]] = (await h.state.conn.query("SELECT COUNT(*) AS sobras FROM birthdayProfiles")) as unknown as [[{ sobras: string | number }]];
+    if (Number(sobras)) throw new Error("O MySQL de teste já tem aniversários gravados: esvazie birthdayProfiles antes de rodar.");
     await h.state.conn.query(`CREATE USER '${conta}'@'%' IDENTIFIED BY '${senha}'`);
     await h.state.conn.query(`GRANT SELECT, INSERT, UPDATE, DELETE ON \`${banco}\`.* TO '${conta}'@'%'`);
     ids.admin = (await h.addUser("admin", { role: "admin" })).id;
@@ -77,6 +86,7 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     u.password = senha;
     process.env.DATABASE_URL = u.toString();
   });
+  beforeEach(() => { congela("2026-06-17"); });
   afterEach(() => { vi.useRealTimers(); });
   afterAll(async () => {
     await h.state.conn.query(`DROP USER IF EXISTS '${conta}'@'%'`);
@@ -156,15 +166,48 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     } finally { await limpar(); }
   });
 
-  it.each(DATAS)("[hoje = %s] o banco dá as vagas na ordem de preferência da semana, não na ordem do calendário", async (data) => {
-    const ordem = weekMonthDays(congela(data));
-    // Uma pessoa por dia, com os ids ao contrário, para a ordem não vir do id.
-    await gravar(ordem.map((md, i) => [multidao[ordem.length - 1 - i], `1992-${md}`]));
+  it("P3-90-01: em ano sem dia 29, a conta mais antiga nascida em 29/02 fica com vaga entre 30 pessoas de 28/02", async () => {
+    congela("2027-02-28");
+    // O Caio nasceu em 29/02 e a conta dele é mais antiga do que as 30 de 28/02: todos comemoram hoje.
+    expect(ids.caio).toBeLessThan(Math.min(...multidao));
+    await gravar([...multidao.map((id): [number, string] => [id, "1992-02-28"]), [ids.caio, "1992-02-29"]]);
     try {
-      for (const vagas of [1, 3, ordem.length]) {
-        const linhas = await db.listWeekBirthdayRows(ordem, latestAdultBirthDate(data), vagas);
-        expect(linhas.map(l => String(l.birthDate).slice(5))).toEqual(ordem.slice(0, vagas));
-      }
+      const semana = await como("beto").birthday.thisWeek();
+      expect(semana).toHaveLength(BIRTHDAY_PUBLIC_LIMIT);
+      expect(semana.every(x => x.isToday && x.day === 28 && x.month === 2)).toBe(true);
+      expect(semana.map(x => x.firstName)).toContain("Caio");
+    } finally { await limpar(); }
+  });
+
+  it("P3-90-01, o espelho: a conta mais nova nascida em 28/02 não passa na frente das de 29/02; em ano bissexto, 28/02 é só dela", async () => {
+    // O Caio e 29 contas nasceram em 29/02; a mais nova de todas, em 28/02.
+    await gravar([[ids.caio, "1992-02-29"], ...multidao.map((id, i): [number, string] => [id, i < 29 ? "1992-02-29" : "1992-02-28"])]);
+    const nomes = (n: number) => Array.from({ length: n }, (_, i) => `Teste m${i}`);
+    try {
+      // 2027: todos comemoram hoje, e quem fica de fora é a conta mais nova.
+      expect(await comVaga(congela("2027-02-28"))).toEqual(["Caio Mendes", ...nomes(29)]);
+      // 2028: hoje é só da conta nascida em 28/02; 29/02 é amanhã, e a vaga que falta é a da mais nova dessas.
+      expect(await comVaga(congela("2028-02-28"))).toEqual(["Teste m29", "Caio Mendes", ...nomes(28)]);
+      expect((await como("beto").birthday.thisWeek()).filter(x => x.isToday)).toHaveLength(1);
+    } finally { await limpar(); }
+  });
+
+  it.each(Array.from(new Set([...DATAS, ...FEVEREIRO])))("[hoje = %s] a vaga é do dia em que a pessoa aparece no mural; no mesmo dia, só a conta mais antiga desempata", async (data) => {
+    const t = congela(data);
+    const hoje = new Date(`${t}T00:00:00Z`).getUTCDay();
+    // Os dias da semana, com 28/02 e 29/02 sempre, espalhados pelas contas da mais antiga para a mais nova.
+    const datas = Array.from(new Set(["02-29", "02-28", ...weekDates(t).map(d => d.slice(5))]));
+    const pessoas = multidao.map((id, i) => ({ id, nome: `Teste m${i}`, birthDate: `1992-${datas[(i * 5) % datas.length]}` }));
+    // O esperado sai da regra que decide o que a Home mostra (publicBirthday), sem usar weekMonthDays: hoje é a vez 0, depois os
+    // próximos dias, depois os que já passaram (o mais recente primeiro). Quem não comemora na semana não entra.
+    const vez = (birthDate: string) => {
+      const visto = publicBirthday({ name: "Ana", birthDate }, t);
+      return !visto ? -1 : visto.weekday >= hoje ? visto.weekday - hoje : 6 - visto.weekday;
+    };
+    const esperado = pessoas.filter(p => vez(p.birthDate) >= 0).sort((a, b) => vez(a.birthDate) - vez(b.birthDate) || a.id - b.id).map(p => p.nome);
+    await gravar(pessoas.map((p): [number, string] => [p.id, p.birthDate]));
+    try {
+      for (const vagas of [1, 4, 9, 17, BIRTHDAY_PUBLIC_LIMIT]) expect(await comVaga(t, vagas), `${vagas} vagas`).toEqual(esperado.slice(0, vagas));
     } finally { await limpar(); }
   });
 
@@ -226,8 +269,11 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     expect(publicBirthday({ name: "Dani Rocha", birthDate: menor }, t)).toBeNull();
   });
 
-  it("o painel mostra números e a mesma lista da Home", async () => {
-    await salvar("dani", { birthDate: "1991-06-15", showOnMural: false }); // informou, mas não autorizou
+  it.each(DATAS)("[hoje = %s] o painel mostra números e a mesma lista da Home, com gente nela", async (data) => {
+    const t = congela(data);
+    await salvar("ana", { birthDate: nasceuNoDiaDe(t), showOnMural: true });
+    await salvar("caio", { birthDate: nasceuNoDiaDe(weekDates(t)[3]), showOnMural: true });
+    await salvar("dani", { birthDate: nasceuNoDiaDe(t), showOnMural: false }); // informou, mas não autorizou
     const painel = await como("admin", "admin").birthday.adminOverview();
     const [[contagem]] = (await h.state.conn.query(
       "SELECT COUNT(*) AS registered, SUM(showOnMural = 1) AS visible, SUM(showOnMural = 0) AS ocultos FROM birthdayProfiles",
@@ -236,8 +282,11 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     expect(painel.registered).toBe(Number(contagem.registered));
     expect(painel.visible).toBe(Number(contagem.visible));
     expect(painel.visible).toBeLessThan(painel.registered);
-    expect(painel.week.map(x => x.firstName)).toEqual((await como("beto").birthday.thisWeek()).map(x => x.firstName));
-    expect(JSON.stringify(painel)).not.toMatch(/@|Souza/);
+    const nomes = painel.week.map(x => x.firstName);
+    expect(nomes).toEqual(expect.arrayContaining(["Ana", "Caio"])); // duas listas vazias também seriam iguais
+    expect(nomes).not.toContain("Dani");
+    expect(painel.week).toEqual(await como("beto").birthday.thisWeek());
+    expect(JSON.stringify(painel)).not.toMatch(/@|Souza|Mendes|1992/);
   });
 
   it("remover apaga a linha; apagar a conta apaga o aniversário (sem e com histórico financeiro)", async () => {
