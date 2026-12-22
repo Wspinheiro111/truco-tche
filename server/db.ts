@@ -719,8 +719,9 @@ export async function replaceUserAvatar(
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   return db.transaction(async tx => {
-    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, userId)).limit(1).for('update');
-    if (!row) throw new Error('Conta inexistente');
+    const [row] = await tx.select({ avatarKey: users.avatarKey, loginMethod: users.loginMethod }).from(users).where(eq(users.id, userId)).limit(1).for('update');
+    // Conta desativada durante o envio vale como conta apagada: um pedido que já estava em curso não recoloca foto nela.
+    if (!row || row.loginMethod === REMOVED_ACCOUNT_LOGIN_METHOD) throw new Error('Conta inexistente');
     if (newKey && options.fileExists && !(await options.fileExists(newKey))) throw new AvatarFileMissingError();
     await tx.update(users).set({ avatarKey: newKey }).where(eq(users.id, userId));
     return row.avatarKey ?? null;
@@ -2244,6 +2245,8 @@ export async function deleteUserById(userId: number, options: DeleteUserOptions 
       phone: null,
       state: null,
       city: null,
+      // Desvinculada, a foto deixa de ser servida na hora e a varredura de órfãs apaga o arquivo (avatarStorage.ts).
+      avatarKey: null,
       passwordHash: null,
       openId: `removida-${userId}`,
       loginMethod: REMOVED_ACCOUNT_LOGIN_METHOD,

@@ -196,6 +196,43 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     await expect(a.api.removeAvatar()).resolves.toMatchObject({ success: true });
   });
 
+  /** Com histórico financeiro, excluir a conta só a desativa (a linha fica, sem os dados pessoais). */
+  const comHistorico = (id: number) => h.state.conn.execute("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 5, 5, 0)", [id]);
+
+  it("excluir a conta tira a foto, apagada ou só desativada: 404 na hora e a varredura apaga o arquivo", async () => {
+    for (const mode of ["deleted", "anonymized"]) {
+      const a = await newPlayer();
+      const b = await newPlayer();
+      const { avatarUrl } = await upload(a.api);
+      const outra = await upload(b.api);
+      if (mode === "anonymized") await comHistorico(a.id);
+      expect((await db.deleteUserById(a.id)).mode).toBe(mode);
+      expect((await fetch(base + avatarUrl)).status, mode).toBe(404);
+      expect(await db.listLinkedAvatarKeys()).not.toContain(avatarUrl.replace("/manus-storage/", ""));
+      const name = avatarUrl.replace("/manus-storage/avatars/", "");
+      const old = new Date(Date.now() - 60 * 60 * 1000);
+      await fs.utimes(path.join(dir, "avatars", name), old, old);
+      await sweepOrphanAvatars(); // pode devolver a varredura já em andamento (disparada pelo envio) ...
+      await sweepOrphanAvatars(); // ... então a segunda garante uma que começou depois
+      expect(await files(), mode).not.toContain(name);
+      expect((await fetch(base + outra.avatarUrl)).status, "a foto dos outros continua").toBe(200);
+    }
+  });
+
+  it("conta desativada no meio de um envio: a foto nova não entra na conta e o arquivo não fica", async () => {
+    const a = await newPlayer();
+    await comHistorico(a.id);
+    const put = vi.spyOn(storage, "storagePut");
+    const real = db.replaceUserAvatar;
+    vi.spyOn(db, "replaceUserAvatar").mockImplementationOnce(async (...args: Parameters<typeof real>) => {
+      expect((await db.deleteUserById(a.id)).mode).toBe("anonymized"); // o arquivo já está no disco, falta vincular
+      return real(...args);
+    });
+    await expect(upload(a.api)).rejects.toThrow("Conta inexistente");
+    expect(await avatarKey(a.id)).toBeNull();
+    expect(await files()).not.toContain((put.mock.calls[0][0] as string).replace("avatars/", ""));
+  });
+
   it("foto desvinculada que ainda existe no disco NÃO é servida (a rota confere o vínculo)", async () => {
     const a = await newPlayer();
     const { avatarUrl } = await upload(a.api);
