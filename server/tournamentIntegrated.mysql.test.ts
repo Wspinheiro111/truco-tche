@@ -196,11 +196,40 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     expect((await row(recente)).status).toBe("registering");
     expect((await row(marcadoFuturo)).status).toBe("registering");
     expect((await row(ativo)).status).toBe("active");
-    // Repetir é inofensivo (idempotente) e duas varreduras ao mesmo tempo cancelam uma só vez.
+    // Repetir é inofensivo: nada mais vence, nada é cancelado de novo.
+    expect(await serverA.sweepExpiredRegistrations(io)).toBe(0);
+  });
+
+  it("duas varreduras ao mesmo tempo sobre um torneio vencido e ainda aberto: cancela exatamente uma vez", async () => {
+    const [a, b] = [await newPlayer("Cc1"), await newPlayer("Cc2")];
+    await serverA.sweepExpiredRegistrations(io); // limpa sobras de execuções anteriores: só o nosso fica vencido
+    const alvo = await newTournament([a, b], { maxPlayers: 4 });
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 40 MINUTE) WHERE id = ?", [alvo]);
+    expect((await row(alvo)).status).toBe("registering"); // ainda aberto quando as duas começam
+    let avisos = 0;
+    a.client.on("tournament_cancelled", (data: { tournamentId: number }) => { if (data.tournamentId === alvo) avisos += 1; });
     const [x, y] = await Promise.all([serverA.sweepExpiredRegistrations(io), serverA.sweepExpiredRegistrations(io)]);
-    expect(x + y).toBeGreaterThanOrEqual(0);
-    expect((await row(vencido)).status).toBe("cancelled");
-    expect((await row(recente)).status).toBe("registering");
+    await sleep(400);
+    expect(x + y).toBe(1);
+    expect(avisos).toBe(1);
+    expect((await row(alvo)).status).toBe("cancelled");
+  });
+
+  it("subida do servidor: a varredura inicial cancela, sozinha, o torneio vencido que nenhum temporizador conhece", async () => {
+    const [a, b] = [await newPlayer("Up1"), await newPlayer("Up2")];
+    const alvo = await newTournament([a, b], { maxPlayers: 4 });
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 40 MINUTE) WHERE id = ?", [alvo]);
+    // Um segundo servidor sobe do zero (initSocketServer dispara a varredura na subida, sem ninguém chamá-la).
+    const http2 = createServer();
+    const io2 = serverA.initSocketServer(http2);
+    try {
+      const limite = Date.now() + 10_000;
+      while (Date.now() < limite && (await row(alvo)).status === "registering") await sleep(200);
+      expect((await row(alvo)).status).toBe("cancelled");
+    } finally {
+      io2.close();
+      await new Promise(resolve => http2.close(resolve));
+    }
   });
 
   it("edição de horário de torneio automático: passado e menos de 1 min são recusados; horário futuro vale", async () => {
