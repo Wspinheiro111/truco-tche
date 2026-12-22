@@ -2176,8 +2176,9 @@ export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string
  *
  * Inventário dos dados pessoais no caso com histórico financeiro:
  *   apagados: partidas do titular, tokens de e-mail e de senha, pedidos de recuperação de senha
- *   (pelo e-mail), inscrições push, notificações, consentimento de WhatsApp, amizades, convites
- *   e mensagens de chat que ele enviou;
+ *   (pelo e-mail), inscrições push, notificações, consentimento de WhatsApp, data de nascimento,
+ *   foto de perfil (aqui, o vínculo; o arquivo, pela varredura de avatarStorage.ts), amizades,
+ *   convites e mensagens de chat que ele enviou;
  *   pseudonimizados (nome → "Conta removida", o resultado continua para os outros jogadores):
  *   salas online, partidas online, jogadores de partidas e torneios online, mesas presenciais,
  *   chaves de torneio (`bracketData`) e o nome de quem rodou a autoverificação de regras;
