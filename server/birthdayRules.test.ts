@@ -63,6 +63,13 @@ describe("aniversariantes: semana", () => {
     expect(publicBirthday(row, "2027-03-09")).toBeNull();
   });
 
+  it("com mais gente do que vagas: hoje primeiro, depois quem ainda vai fazer, por último quem já fez", () => {
+    expect(weekMonthDays("2026-12-31")).toEqual(["12-31", "01-01", "01-02", "12-30", "12-29", "12-28", "12-27"]);
+    // Nos anos sem dia 29, quem nasceu em 29/02 fica com a vez do 28/02.
+    expect(weekMonthDays("2027-02-28")).toEqual(["02-28", "02-29", "03-01", "03-02", "03-03", "03-04", "03-05", "03-06"]);
+    expect(weekMonthDays("2028-02-29")).toEqual(["02-29", "03-01", "03-02", "03-03", "03-04", "02-28", "02-27"]);
+  });
+
   it("só entra quem comemora na semana, e a virada de ano funciona", () => {
     expect(publicBirthday({ name: "Ana Souza", birthDate: "1990-12-19" }, "2026-12-19")).toEqual({
       firstName: "Ana", day: 19, month: 12, weekday: 6, isToday: true,

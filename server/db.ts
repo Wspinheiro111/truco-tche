@@ -2500,20 +2500,22 @@ export async function deleteBirthdayProfile(userId: number) {
 
 /**
  * Quem autorizou, é maior de idade em `adultCutoff` (data de nascimento no máximo igual a ela) e comemora em um dos
- * `monthDays` (MM-DD). Devolve só o nome da conta e a data (o primeiro nome é tirado depois, em birthdayRules).
+ * `monthDays` (MM-DD). A ordem de `monthDays` é a preferência: se houver mais gente do que `limit`, ficam os primeiros.
+ * Devolve só o nome da conta e a data (o primeiro nome é tirado depois, em birthdayRules).
  */
 export async function listWeekBirthdayRows(monthDays: string[], adultCutoff: string, limit: number) {
   if (!monthDays.length) return [];
   const db = await birthdayDb();
+  const monthDay = sql<string>`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`;
   return db.select({ name: users.name, birthDate: birthdayProfiles.birthDate })
     .from(birthdayProfiles)
     .innerJoin(users, eq(users.id, birthdayProfiles.userId))
     .where(and(
       eq(birthdayProfiles.showOnMural, true),
       lte(birthdayProfiles.birthDate, adultCutoff),
-      inArray(sql<string>`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`, monthDays),
+      inArray(monthDay, monthDays),
     ))
-    .orderBy(asc(sql`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`), asc(birthdayProfiles.userId))
+    .orderBy(sql`FIELD(${monthDay}, ${sql.join(monthDays.map(d => sql`${d}`), sql`, `)})`, asc(birthdayProfiles.userId))
     .limit(limit);
 }
 

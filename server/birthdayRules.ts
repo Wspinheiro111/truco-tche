@@ -72,11 +72,19 @@ function celebratesOn(birthDate: string, date: string): boolean {
   return birthMd === "02-29" && md === "02-28" && !isLeapYear(Number(date.slice(0, 4)));
 }
 
-/** Os MM-DD que o banco deve procurar para a semana (inclui 02-29 quando a semana tem 28/02 de ano sem dia 29). */
+/**
+ * Os MM-DD que o banco deve procurar para a semana, na ordem de quem fica com a vaga quando há mais gente do que o
+ * limite: hoje, os próximos dias da semana e, por último, os que já passaram (do mais recente para o mais antigo).
+ * O 02-29 entra junto do 28/02 nos anos sem dia 29.
+ */
 export function weekMonthDays(today: string): string[] {
   const days = weekDates(today);
-  const keys = new Set(days.map(d => d.slice(5)));
-  for (const d of days) if (celebratesOn("2000-02-29", d)) keys.add("02-29");
+  const i = days.indexOf(today);
+  const keys = new Set<string>();
+  for (const d of [...days.slice(i), ...days.slice(0, i).reverse()]) {
+    keys.add(d.slice(5));
+    if (celebratesOn("2000-02-29", d)) keys.add("02-29");
+  }
   return Array.from(keys);
 }
 
