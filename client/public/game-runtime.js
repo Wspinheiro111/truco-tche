@@ -9643,16 +9643,8 @@ function ensureSocket() {
     }
   });
 
-  sio.on('tournament_player_joined', (data) => {
-    // Update local cache and re-render without full reload
-    if (_tournamentsData.length > 0) {
-      const t = _tournamentsData.find(x => x.id === data.tournamentId);
-      if (t) {
-        t.currentPlayers = data.currentPlayers;
-        renderTournamentsList(_tournamentsData);
-        return;
-      }
-    }
+  sio.on('tournament_player_joined', () => {
+    // Sinal para reconsultar o servidor; não grava o contador do aviso (pode chegar fora de ordem).
     loadOnlineTournaments();
   });
 
@@ -9865,15 +9857,9 @@ function ensureSocket() {
   });
 
   // Player left tournament (pre-start desistance)
-  sio.on('tournament_player_left', (data) => {
-    if (_tournamentsData.length > 0) {
-      const t = _tournamentsData.find(x => x.id === data.tournamentId);
-      if (t) {
-        t.currentPlayers = data.currentPlayers;
-        renderTournamentsList(_tournamentsData);
-        return;
-      }
-    }
+  sio.on('tournament_player_left', () => {
+    // O aviso é só um sinal: o número e o estado vêm do servidor (um aviso atrasado não pode
+    // reabrir o botão de início nem trazer contador velho).
     loadOnlineTournaments();
   });
 
@@ -10844,7 +10830,11 @@ function joinOnlineTournament(tournamentId) {
 // aberto, só mostra a lista. Quem não tem conta é levado a criar uma antes.
 function pickFeaturedTournament(tournaments) {
   // Só torneio oficial (criado por conta administradora): o de um jogador qualquer nunca vira o "da casa".
-  const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true);
+  // Elegível = oficial, em inscrição, com vaga e (se o sorteio é automático) antes do horário.
+  const now = Date.now();
+  const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true
+    && t.currentPlayers < t.maxPlayers
+    && !(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= now));
   if (!open.length) return null;
   const when = t => (t.scheduledStartAt ? new Date(t.scheduledStartAt).getTime() : Number.MAX_SAFE_INTEGER);
   return open.slice().sort((a, b) => when(a) - when(b) || Number(a.id) - Number(b.id))[0];
@@ -10862,8 +10852,11 @@ function openFeaturedTournament() {
   waitForAuth(function() {
     sio.emit('list_tournaments', {}, (res) => {
       const featured = pickFeaturedTournament(res?.tournaments);
-      if (!featured) { toast('As inscrições do torneio ainda não abriram. Volte em breve!', 'info'); return; }
-      if (featured.currentPlayers >= featured.maxPlayers) { toast('Torneio lotado, tchê. Veja os outros campeonatos abertos na lista.', 'warn'); return; }
+      if (!featured) {
+        const anyOfficial = (res?.tournaments || []).some(t => t && t.status === 'registering' && t.official === true);
+        toast(anyOfficial ? 'As inscrições do torneio oficial estão lotadas ou encerradas. Veja a lista de campeonatos.' : 'As inscrições do torneio ainda não abriram. Volte em breve!', 'info');
+        return;
+      }
       const when = featured.scheduledStartAt ? new Date(featured.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'horário a combinar';
       const ok = window.confirm(featured.name + '\n' + when + ' · ' + featured.currentPlayers + '/' + featured.maxPlayers + ' vagas' + (featured.prize ? '\nPrêmio: ' + featured.prize : '') + '\n\nConfirmar inscrição?');
       if (!ok) return;
@@ -10888,9 +10881,11 @@ function leaveOnlineTournament(tournamentId) {
 function loadOnlineTournaments() {
   if (!sio || !sioConnected) return;
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
-  if (el) el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1.5rem"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1.5rem"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
+  const loadSeq = window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
   sio.emit('list_tournaments', {}, (res) => {
-    if (res.error) return;
+    if (res.error || loadSeq !== window._tournamentsLoadSeq) return;
     _tournamentsData = res.tournaments || [];
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();

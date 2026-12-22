@@ -594,27 +594,49 @@ export async function closeStaleWaitingRooms(now: Date): Promise<number> {
 // Map of tournamentId -> registration timeout timer
 const tournamentRegisterTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
-/** (Re)arma o fim do prazo de inscrição: 30 min depois de criar, ou 30 min depois do horário marcado. */
+/**
+ * Prazo de inscrição = (horário marcado, ou a criação, se não há horário) + 30 min. A decisão de cancelar
+ * é sempre do banco: o UPDATE só casa se o prazo PERSISTIDO já venceu. Assim um temporizador antigo (de outra
+ * instância, ou já em execução quando o horário foi editado) não cancela um torneio reagendado.
+ */
+export async function cancelExpiredRegistration(io: Server, tournamentId: number, nowMs = Date.now()): Promise<"cancelled" | "not_due" | "gone"> {
+  const database = await db();
+  const cutoff = new Date(nowMs - TOURNAMENT_REGISTER_TIMEOUT_MS);
+  const [cancelled] = await database.update(onlineTournaments).set({ status: "cancelled" })
+    .where(and(
+      eq(onlineTournaments.id, tournamentId),
+      eq(onlineTournaments.status, "registering"),
+      sql`COALESCE(${onlineTournaments.scheduledStartAt}, ${onlineTournaments.createdAt}) <= ${cutoff}`,
+    ));
+  if (cancelled.affectedRows > 0) {
+    io.to(`tournament_${tournamentId}`).emit("tournament_cancelled", { tournamentId, reason: "Tempo de inscrição esgotado" });
+    console.log(`[Tournament] Tournament ${tournamentId} cancelled due to registration timeout`);
+    return "cancelled";
+  }
+  const [still] = await database.select({ status: onlineTournaments.status, scheduledStartAt: onlineTournaments.scheduledStartAt })
+    .from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
+  if (still?.status === "registering") {
+    // Ainda em inscrição e o prazo persistido não venceu (horário editado): rearma pelo prazo atual.
+    armTournamentRegistrationTimer(io, tournamentId, still.scheduledStartAt ?? null);
+    return "not_due";
+  }
+  return "gone";
+}
+
+/** (Re)arma o aviso do fim do prazo de inscrição; quem decide cancelar é cancelExpiredRegistration. */
 function armTournamentRegistrationTimer(io: Server, tournamentId: number, scheduledStartAt: Date | null) {
   const previous = tournamentRegisterTimers.get(tournamentId);
   if (previous) clearTimeout(previous);
   const delay = tournamentRegistrationDelayMs(scheduledStartAt, Date.now(), TOURNAMENT_REGISTER_TIMEOUT_MS);
   const timer = setTimeout(async () => {
+    if (tournamentRegisterTimers.get(tournamentId) === timer) tournamentRegisterTimers.delete(tournamentId);
     try {
-      const database = await db();
-      // Cancela só se ainda está em inscrição, no próprio UPDATE (não corre com o sorteio).
-      const [cancelled] = await database.update(onlineTournaments).set({ status: "cancelled" })
-        .where(and(eq(onlineTournaments.id, tournamentId), eq(onlineTournaments.status, "registering")));
-      if (cancelled.affectedRows > 0) {
-        io.to(`tournament_${tournamentId}`).emit("tournament_cancelled", { tournamentId, reason: "Tempo de inscrição esgotado" });
-        console.log(`[Tournament] Tournament ${tournamentId} cancelled due to registration timeout`);
-      }
+      await cancelExpiredRegistration(io, tournamentId);
     } catch (err) {
       console.error(`[Tournament] Error cancelling timed-out tournament ${tournamentId}:`, err);
-    } finally {
-      if (tournamentRegisterTimers.get(tournamentId) === timer) tournamentRegisterTimers.delete(tournamentId);
     }
   }, delay);
+  timer.unref?.();
   tournamentRegisterTimers.set(tournamentId, timer);
 }
 
@@ -2463,8 +2485,13 @@ export function initSocketServer(httpServer: HttpServer): Server {
             : data.scheduledStartAt ? new Date(data.scheduledStartAt) : null;
           const scheduleError = validateTournamentSchedule(scheduledStartAt, Date.now());
           if (scheduleError) { refused = scheduleError; return; }
-          // Sorteio automático sem horário não teria quando disparar: a marca cai junto.
-          if (readAutoStart(tournament.bracketData) && !scheduledStartAt) { refused = "O sorteio automático precisa de um horário; cancele e crie de novo sem ele."; return; }
+          // Torneio com sorteio automático: a edição RECUSA tirar o horário (a marca autoStart não é removida)
+          // e recusa mover o horário para o passado ou para menos de 1 min à frente, como na criação.
+          if (readAutoStart(tournament.bracketData)) {
+            if (!scheduledStartAt) { refused = "O sorteio automático precisa de um horário; cancele e crie de novo sem ele."; return; }
+            const changed = scheduledStartAt.getTime() !== (tournament.scheduledStartAt?.getTime() ?? null);
+            if (changed && scheduledStartAt.getTime() < Date.now() + 60_000) { refused = "O sorteio automático precisa de um horário no futuro"; return; }
+          }
           const name = data.name === undefined ? tournament.name : data.name.trim();
           if (!name) { refused = "Informe o nome do torneio"; return; }
           const prize = data.prize === undefined ? tournament.prize : data.prize?.trim() || null;
