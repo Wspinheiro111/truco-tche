@@ -31,15 +31,20 @@ export function validateOneVsOneCapacity(capacity: number): string | null {
 export const MAX_REGISTRATION_DELAY_MS = 14 * 24 * 60 * 60 * 1000;
 
 /**
- * Quanto tempo a inscrição fica aberta. Sem horário marcado (ou já passado): a janela padrão
- * a partir de agora. Com horário marcado no futuro: até a hora marcada mais a janela padrão,
- * para dar para abrir a inscrição dias antes.
+ * Quanto falta para o fim do prazo de inscrição. A referência é a MESMA do banco:
+ * prazo = (horário marcado, ou a criação se não há horário) + janela. Editar nome ou prêmio
+ * não reinicia a janela. Nunca negativo e limitado a MAX_REGISTRATION_DELAY_MS.
  */
-export function tournamentRegistrationDelayMs(scheduledStartAt: Date | null, nowMs: number, windowMs: number): number {
-  if (!scheduledStartAt) return windowMs;
-  const startMs = scheduledStartAt.getTime();
-  if (!Number.isFinite(startMs) || startMs <= nowMs) return windowMs;
-  return Math.min(startMs - nowMs + windowMs, MAX_REGISTRATION_DELAY_MS);
+export function tournamentRegistrationDelayMs(
+  scheduledStartAt: Date | null,
+  createdAt: Date,
+  nowMs: number,
+  windowMs: number,
+): number {
+  const refMs = (scheduledStartAt ?? createdAt).getTime();
+  if (!Number.isFinite(refMs)) return windowMs;
+  const deadline = refMs + windowMs;
+  return Math.max(0, Math.min(deadline - nowMs, MAX_REGISTRATION_DELAY_MS));
 }
 
 /**

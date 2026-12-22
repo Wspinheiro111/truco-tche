@@ -138,3 +138,83 @@ describe("troféus do campeão e do vice", () => {
     expect(clientSource).toContain("tb-vice-name");
   });
 });
+
+
+/** Extrai o texto de uma função de topo do código do jogo (casamento de chaves). */
+function extractFunction(source: string, name: string): string {
+  const start = source.indexOf(`function ${name}(`);
+  expect(start, `função ${name} não encontrada`).toBeGreaterThanOrEqual(0);
+  let depth = 0;
+  let seen = false;
+  for (let i = source.indexOf("{", start); i < source.length; i += 1) {
+    const ch = source[i];
+    if (ch === "{") { depth += 1; seen = true; }
+    else if (ch === "}") { depth -= 1; }
+    if (seen && depth === 0) return source.slice(start, i + 1);
+  }
+  throw new Error(`função ${name} sem fechamento`);
+}
+const runtimeSource = readFileSync(resolve(process.cwd(), "client/public/game-runtime.js"), "utf8");
+
+describe("listagem de campeonatos: respostas fora de ordem (comportamento, não texto)", () => {
+  function harness() {
+    const callbacks: Array<(res: any) => void> = [];
+    const rendered: any[][] = [];
+    const body = `${extractFunction(runtimeSource, "loadOnlineTournaments")}
+      return {
+        run: loadOnlineTournaments,
+        get data() { return _tournamentsData; },
+      };`;
+    const factory = new Function("sio", "sioConnected", "document", "window", "renderTournamentsList", "refreshTournamentReminderControl", "_tournamentsData", body);
+    const api = factory(
+      { emit: (_ev: string, _payload: unknown, cb: (res: any) => void) => callbacks.push(cb) },
+      true,
+      { getElementById: () => ({ innerHTML: "" }) },
+      {},
+      (list: any[]) => rendered.push(list),
+      () => {},
+      [],
+    );
+    return { api, callbacks, rendered };
+  }
+
+  it("a resposta mais nova vale mesmo que a antiga chegue depois", () => {
+    const { api, callbacks, rendered } = harness();
+    api.run(); // consulta 1
+    api.run(); // consulta 2 (mais nova)
+    expect(callbacks).toHaveLength(2);
+    callbacks[1]({ tournaments: [{ id: 2, name: "nova" }] }); // a nova chega primeiro
+    callbacks[0]({ tournaments: [{ id: 1, name: "antiga" }] }); // a antiga chega depois e é descartada
+    expect(api.data).toEqual([{ id: 2, name: "nova" }]);
+    expect(rendered).toEqual([[{ id: 2, name: "nova" }]]);
+  });
+
+  it("na ordem normal, a última resposta continua valendo", () => {
+    const { api, callbacks, rendered } = harness();
+    api.run();
+    callbacks[0]({ tournaments: [{ id: 1 }] });
+    api.run();
+    callbacks[1]({ tournaments: [{ id: 2 }] });
+    expect(api.data).toEqual([{ id: 2 }]);
+    expect(rendered).toHaveLength(2);
+  });
+
+  it("resposta com erro não apaga a lista já carregada", () => {
+    const { api, callbacks } = harness();
+    api.run();
+    callbacks[0]({ tournaments: [{ id: 1 }] });
+    api.run();
+    callbacks[1]({ error: "falhou" });
+    expect(api.data).toEqual([{ id: 1 }]);
+  });
+});
+
+describe("botão da Home: mensagem quando não há torneio aberto", () => {
+  it("distingue torneio já iniciado, terminado, lotado e ainda não aberto", () => {
+    const body = extractFunction(runtimeSource, "openFeaturedTournament");
+    expect(body).toContain("já começou");
+    expect(body).toContain("já terminou");
+    expect(body).toContain("lotadas ou encerradas");
+    expect(body).toContain("ainda não abriram");
+  });
+});

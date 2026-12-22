@@ -137,21 +137,36 @@ import { tournamentRegistrationDelayMs, MAX_REGISTRATION_DELAY_MS } from "./onli
 describe("prazo de inscrição do torneio marcado", () => {
   const WINDOW = 30 * 60 * 1000;
   const NOW = Date.parse("2026-12-22T03:00:00Z");
-  it("sem horário marcado, vale a janela padrão", () => {
-    expect(tournamentRegistrationDelayMs(null, NOW, WINDOW)).toBe(WINDOW);
+  const MIN = 60 * 1000;
+  it("sem horário, o prazo é a criação + 30 min", () => {
+    expect(tournamentRegistrationDelayMs(null, new Date(NOW), NOW, WINDOW)).toBe(WINDOW);
   });
-  it("horário já passado, vale a janela padrão", () => {
-    expect(tournamentRegistrationDelayMs(new Date(NOW - 1000), NOW, WINDOW)).toBe(WINDOW);
+  it("sem horário, editar aos 25 min não reinicia a janela: faltam 5 min", () => {
+    const createdAt = new Date(NOW - 25 * MIN);
+    expect(tournamentRegistrationDelayMs(null, createdAt, NOW, WINDOW)).toBe(5 * MIN);
+  });
+  it("sem horário e já vencido, o atraso é 0 (nunca negativo)", () => {
+    expect(tournamentRegistrationDelayMs(null, new Date(NOW - 31 * MIN), NOW, WINDOW)).toBe(0);
+  });
+  it("horário já passado há mais de 30 min, atraso 0", () => {
+    expect(tournamentRegistrationDelayMs(new Date(NOW - 40 * MIN), new Date(NOW - 99 * MIN), NOW, WINDOW)).toBe(0);
+  });
+  it("horário passado há pouco: o que sobra da janela a partir do horário", () => {
+    expect(tournamentRegistrationDelayMs(new Date(NOW - 10 * MIN), new Date(NOW - 99 * MIN), NOW, WINDOW)).toBe(20 * MIN);
   });
   it("torneio de 25/12 às 18h (21:00Z) aberto dias antes não se cancela em 30 minutos", () => {
     const start = new Date("2026-12-25T21:00:00Z");
-    expect(tournamentRegistrationDelayMs(start, NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
+    expect(tournamentRegistrationDelayMs(start, new Date(NOW), NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
+  });
+  it("com horário, a criação não conta", () => {
+    const start = new Date("2026-12-25T21:00:00Z");
+    expect(tournamentRegistrationDelayMs(start, new Date(NOW - 20 * MIN), NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
   });
   it("nunca passa do máximo aceito por setTimeout", () => {
-    expect(tournamentRegistrationDelayMs(new Date("2027-12-25T21:00:00Z"), NOW, WINDOW)).toBe(MAX_REGISTRATION_DELAY_MS);
+    expect(tournamentRegistrationDelayMs(new Date("2027-12-25T21:00:00Z"), new Date(NOW), NOW, WINDOW)).toBe(MAX_REGISTRATION_DELAY_MS);
   });
   it("data inválida cai na janela padrão", () => {
-    expect(tournamentRegistrationDelayMs(new Date("x"), NOW, WINDOW)).toBe(WINDOW);
+    expect(tournamentRegistrationDelayMs(new Date("x"), new Date(NOW), NOW, WINDOW)).toBe(WINDOW);
   });
 });
 

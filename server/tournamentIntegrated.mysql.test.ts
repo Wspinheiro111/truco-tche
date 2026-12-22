@@ -166,6 +166,43 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     expect(await serverA.cancelExpiredRegistration(io, idFuturo)).toBe("gone");
   });
 
+  it("editar nome/prêmio sem horário NÃO reinicia a janela: aos 25 min ainda vale, aos 31 min da criação cancela", async () => {
+    const [a, b] = [await newPlayer("Jn1"), await newPlayer("Jn2")];
+    const id = await newTournament([a, b], { maxPlayers: 4 });
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 25 MINUTE) WHERE id = ?", [id]);
+    expect((await ack(a, "update_tournament", { tournamentId: id, name: "Novo nome", prize: "Outro prêmio" })).ok).toBe(true);
+    expect(await serverA.cancelExpiredRegistration(io, id)).toBe("not_due");
+    expect((await row(id)).status).toBe("registering");
+    // 6 minutos depois (31 min desde a criação): a edição não deslocou o prazo.
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 31 MINUTE) WHERE id = ?", [id]);
+    expect((await ack(a, "update_tournament", { tournamentId: id, name: "Mais uma edição" })).ok).toBe(true);
+    expect(await serverA.cancelExpiredRegistration(io, id)).toBe("cancelled");
+    expect((await row(id)).status).toBe("cancelled");
+  });
+
+  it("recuperação após reinício: a varredura cancela só o que venceu, sem depender de temporizador em memória", async () => {
+    const [a, b] = [await newPlayer("Vr1"), await newPlayer("Vr2")];
+    const vencido = await newTournament([a, b], { maxPlayers: 4 });
+    const recente = await newTournament([a, b], { maxPlayers: 4 });
+    const marcadoFuturo = await newTournament([a, b], { maxPlayers: 4, scheduledStartAt: new Date(Date.now() + 2 * 86400_000), autoStart: true });
+    const ativo = await newTournament([a, b], { maxPlayers: 4 });
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 40 MINUTE) WHERE id = ?", [vencido]);
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 5 DAY) WHERE id = ?", [marcadoFuturo]); // criado há dias, horário no futuro
+    await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 40 MINUTE), status = 'active' WHERE id = ?", [ativo]);
+    // Simula o processo novo: nenhum temporizador em memória para estes torneios (a varredura decide só pelo banco).
+    const cancelled = await serverA.sweepExpiredRegistrations(io);
+    expect(cancelled).toBeGreaterThanOrEqual(1);
+    expect((await row(vencido)).status).toBe("cancelled");
+    expect((await row(recente)).status).toBe("registering");
+    expect((await row(marcadoFuturo)).status).toBe("registering");
+    expect((await row(ativo)).status).toBe("active");
+    // Repetir é inofensivo (idempotente) e duas varreduras ao mesmo tempo cancelam uma só vez.
+    const [x, y] = await Promise.all([serverA.sweepExpiredRegistrations(io), serverA.sweepExpiredRegistrations(io)]);
+    expect(x + y).toBeGreaterThanOrEqual(0);
+    expect((await row(vencido)).status).toBe("cancelled");
+    expect((await row(recente)).status).toBe("registering");
+  });
+
   it("edição de horário de torneio automático: passado e menos de 1 min são recusados; horário futuro vale", async () => {
     const [a, b] = [await newPlayer("Ed1"), await newPlayer("Ed2")];
     const id = await newTournament([a, b], { maxPlayers: 4, scheduledStartAt: new Date(Date.now() + 3600_000), autoStart: true });

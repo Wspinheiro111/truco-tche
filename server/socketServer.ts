@@ -613,21 +613,21 @@ export async function cancelExpiredRegistration(io: Server, tournamentId: number
     console.log(`[Tournament] Tournament ${tournamentId} cancelled due to registration timeout`);
     return "cancelled";
   }
-  const [still] = await database.select({ status: onlineTournaments.status, scheduledStartAt: onlineTournaments.scheduledStartAt })
+  const [still] = await database.select({ status: onlineTournaments.status, scheduledStartAt: onlineTournaments.scheduledStartAt, createdAt: onlineTournaments.createdAt })
     .from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
   if (still?.status === "registering") {
     // Ainda em inscrição e o prazo persistido não venceu (horário editado): rearma pelo prazo atual.
-    armTournamentRegistrationTimer(io, tournamentId, still.scheduledStartAt ?? null);
+    armTournamentRegistrationTimer(io, tournamentId, still.scheduledStartAt ?? null, still.createdAt);
     return "not_due";
   }
   return "gone";
 }
 
 /** (Re)arma o aviso do fim do prazo de inscrição; quem decide cancelar é cancelExpiredRegistration. */
-function armTournamentRegistrationTimer(io: Server, tournamentId: number, scheduledStartAt: Date | null) {
+function armTournamentRegistrationTimer(io: Server, tournamentId: number, scheduledStartAt: Date | null, createdAt: Date) {
   const previous = tournamentRegisterTimers.get(tournamentId);
   if (previous) clearTimeout(previous);
-  const delay = tournamentRegistrationDelayMs(scheduledStartAt, Date.now(), TOURNAMENT_REGISTER_TIMEOUT_MS);
+  const delay = tournamentRegistrationDelayMs(scheduledStartAt, createdAt, Date.now(), TOURNAMENT_REGISTER_TIMEOUT_MS);
   const timer = setTimeout(async () => {
     if (tournamentRegisterTimers.get(tournamentId) === timer) tournamentRegisterTimers.delete(tournamentId);
     try {
@@ -1085,6 +1085,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
     sweepingTournaments = true;
     try {
       await sweepScheduledTournaments(io);
+      await sweepExpiredRegistrations(io);
       await sweepTournamentWalkovers(io);
     } catch (error) {
       console.error("[Tournament] varredura falhou:", error);
@@ -2407,7 +2408,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
 
         // Registration timeout: cancel tournament if it never fills up
-        armTournamentRegistrationTimer(io, result.id, scheduledStartAt);
+        armTournamentRegistrationTimer(io, result.id, scheduledStartAt, new Date());
 
       } catch (e) { throw asSocketError(e); }
     });
@@ -2467,10 +2468,12 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const d = await db();
         let refused: string | null = null;
         let payload: { tournamentId: number; name: string; prize: string | null; maxPlayers: number; scheduledStartAt: Date | null } | null = null;
+        let createdAtSeen: Date | null = null;
         await d.transaction(async tx => {
           const [tournament] = await tx.select().from(onlineTournaments)
             .where(eq(onlineTournaments.id, data.tournamentId)).for("update");
           if (!tournament) { refused = "Torneio não encontrado"; return; }
+          createdAtSeen = tournament.createdAt;
           if (tournament.creatorId !== user.userId) { refused = "Somente o organizador pode editar o torneio"; return; }
           if (tournament.status !== "registering") { refused = "A chave já foi sorteada e não pode mais ser alterada"; return; }
 
@@ -2507,7 +2510,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
         if (refused || !payload) return cb?.({ error: refused ?? "Torneio não encontrado" });
         const saved = payload as { tournamentId: number; name: string; prize: string | null; maxPlayers: number; scheduledStartAt: Date | null };
-        armTournamentRegistrationTimer(io, data.tournamentId, saved.scheduledStartAt);
+        armTournamentRegistrationTimer(io, data.tournamentId, saved.scheduledStartAt, createdAtSeen ?? new Date());
         io.emit("tournament_updated", saved);
         cb?.({ ok: true, ...saved });
       } catch (error) {
@@ -2603,7 +2606,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           seed: 1,
         });
         socket.join(`tournament_${result.id}`);
-        armTournamentRegistrationTimer(io, result.id, nextSchedule);
+        armTournamentRegistrationTimer(io, result.id, nextSchedule, new Date());
         const payload = { id: result.id, name, maxPlayers, format: "1v1", creatorName: user.userName, currentPlayers: 1, prize, scheduledStartAt: nextSchedule };
         io.emit("tournament_created", payload);
         cb?.({ ok: true, tournamentId: result.id });
@@ -4739,6 +4742,30 @@ export async function startScheduledTournament(io: Server, tournamentId: number)
     for (const match of bracket) notifyTournamentMatchReady(io, tournamentId, match);
   }
   return result;
+}
+
+/**
+ * Recuperação após reinício e rede de segurança do temporizador: cancela os torneios em inscrição cujo prazo
+ * persistido ((horário ou criação) + 30 min) já venceu. Quem decide é o UPDATE atômico de cancelExpiredRegistration,
+ * então rodar junto com o temporizador (ou em duas instâncias) é seguro. Falha em um torneio não impede os demais.
+ */
+export async function sweepExpiredRegistrations(io: Server, nowMs = Date.now()): Promise<number> {
+  const d = await db();
+  const cutoff = new Date(nowMs - TOURNAMENT_REGISTER_TIMEOUT_MS);
+  const due = await d.select({ id: onlineTournaments.id }).from(onlineTournaments)
+    .where(and(
+      eq(onlineTournaments.status, "registering"),
+      sql`COALESCE(${onlineTournaments.scheduledStartAt}, ${onlineTournaments.createdAt}) <= ${cutoff}`,
+    ));
+  let cancelled = 0;
+  for (const row of due) {
+    try {
+      if ((await cancelExpiredRegistration(io, row.id, nowMs)) === "cancelled") cancelled++;
+    } catch (error) {
+      console.error(`[Tournament] Cancelamento por prazo ${row.id} falhou:`, error);
+    }
+  }
+  return cancelled;
 }
 
 /** Procura torneios com sorteio automático vencido e os inicia. */

@@ -10853,8 +10853,16 @@ function openFeaturedTournament() {
     sio.emit('list_tournaments', {}, (res) => {
       const featured = pickFeaturedTournament(res?.tournaments);
       if (!featured) {
-        const anyOfficial = (res?.tournaments || []).some(t => t && t.status === 'registering' && t.official === true);
-        toast(anyOfficial ? 'As inscrições do torneio oficial estão lotadas ou encerradas. Veja a lista de campeonatos.' : 'As inscrições do torneio ainda não abriram. Volte em breve!', 'info');
+        const official = (res?.tournaments || []).filter(t => t && t.official === true);
+        const registering = official.some(t => t.status === 'registering');
+        const running = official.some(t => t.status === 'active');
+        const finished = official.some(t => t.status === 'completed' || t.status === 'finished');
+        let msg;
+        if (registering) msg = 'As inscrições do torneio oficial estão lotadas ou encerradas. Veja a lista de campeonatos.';
+        else if (running) msg = 'O torneio oficial já começou e as inscrições estão encerradas. Veja a aba Em andamento.';
+        else if (finished) msg = 'O torneio oficial já terminou. Fique de olho no próximo!';
+        else msg = 'As inscrições do torneio ainda não abriram. Volte em breve!';
+        toast(msg, 'info');
         return;
       }
       const when = featured.scheduledStartAt ? new Date(featured.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'horário a combinar';
