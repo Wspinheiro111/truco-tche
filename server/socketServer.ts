@@ -4607,6 +4607,12 @@ export async function applyTournamentWalkover(
   io: Server,
   tournamentId: number,
   winnerId: number,
+  /**
+   * `expectedRoomCode`: a sala que quem decidiu viu (a varredura, ou o organizador na tela). O W.O. só vale sobre
+   * ela: se o jogador já está em outra sala (rodada seguinte), nada é alterado.
+   * `minAgeMs`/`now`: W.O. automático; a idade da sala é conferida de novo dentro da transação, com a sala travada.
+   */
+  options: { expectedRoomCode?: string; minAgeMs?: number; now?: number } = {},
 ): Promise<{ winnerId: number; roomCode: string } | { error: string }> {
   const d = await db();
   const [tournament] = await d.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
@@ -4617,6 +4623,9 @@ export async function applyTournamentWalkover(
   const round = bracket?.rounds?.[bracket.currentRound ?? -1];
   const match = round?.find(m => m.p2UserId !== null && !m.winnerId && (m.p1UserId === winnerId || m.p2UserId === winnerId));
   if (!match || !match.roomCode) return { error: "Esse jogador não tem confronto em aberto nesta rodada" };
+  if (options.expectedRoomCode && match.roomCode !== options.expectedRoomCode) {
+    return { error: "O confronto já mudou de sala ou de rodada; o W.O. foi descartado." };
+  }
   const winnerIsP1 = match.p1UserId === winnerId;
   const loserId = winnerIsP1 ? match.p2UserId! : match.p1UserId;
   const winnerName = (winnerIsP1 ? match.p1Name : match.p2Name) ?? "";
@@ -4633,6 +4642,14 @@ export async function applyTournamentWalkover(
     const [game] = await tx.select({ id: activeOnlineGames.id }).from(activeOnlineGames)
       .where(eq(activeOnlineGames.roomCode, roomCode)).limit(1);
     if (game) { refused = "A partida desse confronto já começou ou terminou."; return; }
+    // A sala observada é travada: nada muda nela enquanto conferimos a idade e a encerramos.
+    const [observed] = await tx.select({ status: onlineRooms.status, createdAt: onlineRooms.createdAt })
+      .from(onlineRooms).where(eq(onlineRooms.code, roomCode)).limit(1).for("update");
+    if (!observed) { refused = "A sala desse confronto não existe mais."; return; }
+    if (options.minAgeMs !== undefined
+      && (options.now ?? Date.now()) - new Date(observed.createdAt).getTime() < options.minAgeMs) {
+      refused = "A sala desse confronto ainda está dentro do prazo."; return;
+    }
     // A sala só é encerrada se ninguém começou a partida: a condição e o UPDATE são um só passo.
     const closed = await tx.update(onlineRooms).set({ status: "abandoned" })
       .where(and(eq(onlineRooms.code, roomCode), sql`${onlineRooms.status} IN ('waiting', 'abandoned')`));
@@ -4749,7 +4766,12 @@ export async function startScheduledTournament(io: Server, tournamentId: number)
  * persistido ((horário ou criação) + 30 min) já venceu. Quem decide é o UPDATE atômico de cancelExpiredRegistration,
  * então rodar junto com o temporizador (ou em duas instâncias) é seguro. Falha em um torneio não impede os demais.
  */
-export async function sweepExpiredRegistrations(io: Server, nowMs = Date.now()): Promise<number> {
+export async function sweepExpiredRegistrations(
+  io: Server,
+  nowMs = Date.now(),
+  /** Só para teste: roda depois de a varredura listar os vencidos e antes de cancelar o primeiro. */
+  hooks: { afterSelect?: () => Promise<void> } = {},
+): Promise<number> {
   const d = await db();
   const cutoff = new Date(nowMs - TOURNAMENT_REGISTER_TIMEOUT_MS);
   const due = await d.select({ id: onlineTournaments.id }).from(onlineTournaments)
@@ -4758,6 +4780,7 @@ export async function sweepExpiredRegistrations(io: Server, nowMs = Date.now()):
       sql`COALESCE(${onlineTournaments.scheduledStartAt}, ${onlineTournaments.createdAt}) <= ${cutoff}`,
     ));
   let cancelled = 0;
+  await hooks.afterSelect?.();
   for (const row of due) {
     try {
       if ((await cancelExpiredRegistration(io, row.id, nowMs)) === "cancelled") cancelled++;
@@ -4787,7 +4810,12 @@ export const TOURNAMENT_WALKOVER_AFTER_MS = 10 * 60 * 1000;
  * Varredura do W.O. automático: confronto da rodada atual, sem vencedor, cuja sala não virou
  * partida e tem mais de 10 minutos. Avança o primeiro sorteado do confronto (o anfitrião da sala).
  */
-export async function sweepTournamentWalkovers(io: Server, now = Date.now()) {
+export async function sweepTournamentWalkovers(
+  io: Server,
+  now = Date.now(),
+  /** Só para teste: roda depois de a varredura escolher o confronto e antes de ela decidir o W.O. */
+  hooks: { afterObserve?: (observed: { tournamentId: number; roomCode: string; winnerId: number }) => Promise<void> } = {},
+) {
   const d = await db();
   const active = await d.select().from(onlineTournaments).where(eq(onlineTournaments.status, "active"));
   for (const tournament of active) {
@@ -4804,7 +4832,10 @@ export async function sweepTournamentWalkovers(io: Server, now = Date.now()) {
       // partida (e então a sala está "playing"), por isso uma sala que nunca virou partida só pode
       // ter, no máximo, o anfitrião esperando: ele avança, e se ninguém veio, o primeiro sorteado também.
       const winnerId = match.p1UserId;
-      const outcome = await applyTournamentWalkover(io, tournament.id, winnerId);
+      await hooks.afterObserve?.({ tournamentId: tournament.id, roomCode: match.roomCode, winnerId });
+      const outcome = await applyTournamentWalkover(io, tournament.id, winnerId, {
+        expectedRoomCode: match.roomCode, minAgeMs: TOURNAMENT_WALKOVER_AFTER_MS, now,
+      });
       if ("error" in outcome) console.log(`[Tournament] W.O. automático ${tournament.id}/${match.roomCode} não aplicado: ${outcome.error}`);
       else console.log(`[Tournament] W.O. automático ${tournament.id}/${match.roomCode}: venceu ${winnerId}`);
     }
