@@ -131,3 +131,26 @@ describe("applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada
   });
 });
 
+
+import { tournamentRegistrationDelayMs, MAX_REGISTRATION_DELAY_MS } from "./onlineTournamentRules";
+
+describe("prazo de inscrição do torneio marcado", () => {
+  const WINDOW = 30 * 60 * 1000;
+  const NOW = Date.parse("2026-12-22T03:00:00Z");
+  it("sem horário marcado, vale a janela padrão", () => {
+    expect(tournamentRegistrationDelayMs(null, NOW, WINDOW)).toBe(WINDOW);
+  });
+  it("horário já passado, vale a janela padrão", () => {
+    expect(tournamentRegistrationDelayMs(new Date(NOW - 1000), NOW, WINDOW)).toBe(WINDOW);
+  });
+  it("torneio de 25/12 às 18h (21:00Z) aberto dias antes não se cancela em 30 minutos", () => {
+    const start = new Date("2026-12-25T21:00:00Z");
+    expect(tournamentRegistrationDelayMs(start, NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
+  });
+  it("nunca passa do máximo aceito por setTimeout", () => {
+    expect(tournamentRegistrationDelayMs(new Date("2027-12-25T21:00:00Z"), NOW, WINDOW)).toBe(MAX_REGISTRATION_DELAY_MS);
+  });
+  it("data inválida cai na janela padrão", () => {
+    expect(tournamentRegistrationDelayMs(new Date("x"), NOW, WINDOW)).toBe(WINDOW);
+  });
+});

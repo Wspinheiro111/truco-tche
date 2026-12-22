@@ -27,6 +27,21 @@ export function validateOneVsOneCapacity(capacity: number): string | null {
   return null;
 }
 
+/** Maior espera aceita para o prazo de inscrição (setTimeout não passa de ~24 dias). */
+export const MAX_REGISTRATION_DELAY_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Quanto tempo a inscrição fica aberta. Sem horário marcado (ou já passado): a janela padrão
+ * a partir de agora. Com horário marcado no futuro: até a hora marcada mais a janela padrão,
+ * para dar para abrir a inscrição dias antes.
+ */
+export function tournamentRegistrationDelayMs(scheduledStartAt: Date | null, nowMs: number, windowMs: number): number {
+  if (!scheduledStartAt) return windowMs;
+  const startMs = scheduledStartAt.getTime();
+  if (!Number.isFinite(startMs) || startMs <= nowMs) return windowMs;
+  return Math.min(startMs - nowMs + windowMs, MAX_REGISTRATION_DELAY_MS);
+}
+
 export function roundCountForCapacity(capacity: number): number {
   return Math.ceil(Math.log2(capacity));
 }

@@ -10835,6 +10835,34 @@ function joinOnlineTournament(tournamentId) {
   });
 }
 
+// Botão da Home "Se inscreva no Torneio de Mano": abre a aba de campeonatos online e inscreve
+// no torneio aberto de início mais próximo (o do Natal, depois o de Ano Novo). Sem torneio
+// aberto, só mostra a lista. Quem não tem conta é levado a criar uma antes.
+function pickFeaturedTournament(tournaments) {
+  const open = (tournaments || []).filter(t => t && t.status === 'registering');
+  if (!open.length) return null;
+  const when = t => (t.scheduledStartAt ? new Date(t.scheduledStartAt).getTime() : Number.MAX_SAFE_INTEGER);
+  return open.slice().sort((a, b) => when(a) - when(b) || Number(a.id) - Number(b.id))[0];
+}
+function openFeaturedTournament() {
+  const lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
+  if (!lu) {
+    openModal('m-auth');
+    laShowScreen('la-register');
+    toast('Crie sua conta para se inscrever no torneio.', 'info');
+    return;
+  }
+  show('tournament-scr');
+  switchTourneyTab('online');
+  waitForAuth(function() {
+    sio.emit('list_tournaments', {}, (res) => {
+      const featured = pickFeaturedTournament(res?.tournaments);
+      if (!featured) { toast('As inscrições do torneio ainda não abriram. Volte em breve!', 'info'); return; }
+      joinOnlineTournament(featured.id);
+    });
+  });
+}
+
 function leaveOnlineTournament(tournamentId) {
   if (!sio || !sioConnected || !sioAuthenticated) {
     toast('Conectando...', 'info');

@@ -103,3 +103,16 @@ describe("online tournament 1×1 client contract", () => {
     expect(clientSource).toContain("in_person_players_updated");
   });
 });
+
+describe("botão da Home para o torneio de mano", () => {
+  it("a Home tem o botão e ele chama a inscrição direta", () => {
+    expect(legacyMarkup).toContain('id="hm-torneio-mano"');
+    expect(legacyMarkup).toContain("openFeaturedTournament()");
+    expect(legacyMarkup).toContain("Torneio de Mano Natalino");
+  });
+  it("escolhe o torneio aberto de início mais próximo e exige conta", () => {
+    expect(clientSource).toContain("function pickFeaturedTournament");
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,500}la-register/);
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1100}joinOnlineTournament\(featured\.id\)/);
+  });
+});

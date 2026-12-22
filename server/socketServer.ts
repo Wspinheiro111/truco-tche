@@ -22,7 +22,7 @@ import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMes
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
-import { applyTournamentResult, buildOneVsOneOpeningRound, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, buildOneVsOneOpeningRound, tournamentRegistrationDelayMs, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
@@ -570,6 +570,29 @@ export function getWaitingRoomSummaries(
 
 // Map of tournamentId -> registration timeout timer
 const tournamentRegisterTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+/** (Re)arma o fim do prazo de inscrição: 30 min depois de criar, ou 30 min depois do horário marcado. */
+function armTournamentRegistrationTimer(io: Server, tournamentId: number, scheduledStartAt: Date | null) {
+  const previous = tournamentRegisterTimers.get(tournamentId);
+  if (previous) clearTimeout(previous);
+  const delay = tournamentRegistrationDelayMs(scheduledStartAt, Date.now(), TOURNAMENT_REGISTER_TIMEOUT_MS);
+  const timer = setTimeout(async () => {
+    try {
+      const database = await db();
+      const [tournament] = await database.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
+      if (tournament?.status === "registering") {
+        await database.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, tournamentId));
+        io.to(`tournament_${tournamentId}`).emit("tournament_cancelled", { tournamentId, reason: "Tempo de inscrição esgotado" });
+        console.log(`[Tournament] Tournament ${tournamentId} cancelled due to registration timeout`);
+      }
+    } catch (err) {
+      console.error(`[Tournament] Error cancelling timed-out tournament ${tournamentId}:`, err);
+    } finally {
+      if (tournamentRegisterTimers.get(tournamentId) === timer) tournamentRegisterTimers.delete(tournamentId);
+    }
+  }, delay);
+  tournamentRegisterTimers.set(tournamentId, timer);
+}
 
 // ── Room code generator ──
 function genCode(): string {
@@ -2334,27 +2357,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
 
         // Registration timeout: cancel tournament if it never fills up
-        const regTimer = setTimeout(async () => {
-          try {
-            const d3 = await db();
-            const [t] = await d3.select().from(onlineTournaments).where(eq(onlineTournaments.id, result.id));
-            if (t && t.status === "registering") {
-              await d3.update(onlineTournaments)
-                .set({ status: "cancelled" })
-                .where(eq(onlineTournaments.id, result.id));
-              io.to(`tournament_${result.id}`).emit("tournament_cancelled", {
-                tournamentId: result.id,
-                reason: "Tempo de inscrição esgotado (30 minutos)",
-              });
-              console.log(`[Tournament] Tournament ${result.id} cancelled due to registration timeout`);
-            }
-          } catch (err) {
-            console.error(`[Tournament] Error cancelling timed-out tournament ${result.id}:`, err);
-          } finally {
-            tournamentRegisterTimers.delete(result.id);
-          }
-        }, TOURNAMENT_REGISTER_TIMEOUT_MS);
-        tournamentRegisterTimers.set(result.id, regTimer);
+        armTournamentRegistrationTimer(io, result.id, scheduledStartAt);
 
       } catch (e) { throw asSocketError(e); }
     });
@@ -2467,6 +2470,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           totalRounds: roundCountForCapacity(maxPlayers),
           scheduledStartAt,
         }).where(eq(onlineTournaments.id, data.tournamentId));
+        armTournamentRegistrationTimer(io, data.tournamentId, scheduledStartAt);
 
         const payload = { tournamentId: data.tournamentId, name, prize: data.prize === undefined ? tournament.prize : data.prize?.trim() || null, maxPlayers, scheduledStartAt };
         io.emit("tournament_updated", payload);
@@ -2536,19 +2540,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           seed: 1,
         });
         socket.join(`tournament_${result.id}`);
-        const regTimer = setTimeout(async () => {
-          try {
-            const database = await db();
-            const [tournament] = await database.select().from(onlineTournaments).where(eq(onlineTournaments.id, result.id));
-            if (tournament?.status === "registering") {
-              await database.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, result.id));
-              io.to(`tournament_${result.id}`).emit("tournament_cancelled", { tournamentId: result.id, reason: "Tempo de inscrição esgotado (30 minutos)" });
-            }
-          } finally {
-            tournamentRegisterTimers.delete(result.id);
-          }
-        }, TOURNAMENT_REGISTER_TIMEOUT_MS);
-        tournamentRegisterTimers.set(result.id, regTimer);
+        armTournamentRegistrationTimer(io, result.id, nextSchedule);
         const payload = { id: result.id, name, maxPlayers, format: "1v1", creatorName: user.userName, currentPlayers: 1, prize, scheduledStartAt: nextSchedule };
         io.emit("tournament_created", payload);
         cb?.({ ok: true, tournamentId: result.id });
