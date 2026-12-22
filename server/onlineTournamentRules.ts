@@ -19,6 +19,8 @@ export type OnlineTournamentMatch = {
   bestOf?: number;
   /** Partidas já decididas da série, na ordem. A sala da partida em andamento fica em `roomCode`. */
   games?: Array<{ roomCode: string; winnerId: number }>;
+  /** Como o confronto foi decidido: vitórias em partidas jogadas, ou ausência (W.O.). Só vale quando há `winnerId`. */
+  decisionReason?: "played" | "walkover";
 };
 
 /** Torneios novos são melhor de 3 em todas as rodadas (regra do Will, 22/12/2026). */
@@ -183,6 +185,8 @@ export function findTournamentMatch(
   for (let roundIndex = 0; roundIndex < rounds.length; roundIndex++) {
     const match = rounds[roundIndex].find(candidate =>
       !candidate.roomCode &&
+      // Só confrontos de chaves antigas (sem série): um confronto moderno sem sala está entre duas partidas.
+      candidate.bestOf === undefined &&
       candidate.p2UserId !== null &&
       ((candidate.p1UserId === winnerId && candidate.p2UserId === loserId) ||
         (candidate.p1UserId === loserId && candidate.p2UserId === winnerId)));
@@ -251,6 +255,10 @@ export function applyTournamentResult(
   if (!players.includes(winnerId) || !players.includes(loserId)) {
     return { kind: "inconsistent", reason: `jogadores da sala ${roomCode} não conferem com o confronto` };
   }
+  // W.O. só vale sobre a sala que o confronto tem agora: uma decisão tomada sobre sala antiga não atinge a seguinte.
+  if (options.walkover && match.roomCode !== roomCode && !match.winnerId) {
+    return { kind: "inconsistent", reason: `sala ${roomCode} não é mais a sala atual do confronto` };
+  }
   // Partida já registrada de uma série (sala que não é a atual): nova tentativa legítima ou conflito.
   const finishedGame = (match.games ?? []).find(game => game.roomCode === roomCode);
   if (finishedGame && match.roomCode !== roomCode) {
@@ -281,9 +289,9 @@ export function applyTournamentResult(
       match.roomCode = undefined; // a sala da próxima partida é criada por quem grava a chave
       return { kind: "series_continues", bracket, roundIndex, match, gameWinnerId: winnerId, score };
     }
-  } else if ((match.bestOf ?? 1) > 1 && options.walkover) {
-    match.games = [...(match.games ?? []), { roomCode, winnerId }];
   }
+  // W.O. não é vitória em partida: o histórico `games` guarda só as partidas disputadas.
+  match.decisionReason = options.walkover ? "walkover" : "played";
   match.winnerId = winnerId;
   match.winnerName = winnerName;
   const current = bracket.rounds[roundIndex];

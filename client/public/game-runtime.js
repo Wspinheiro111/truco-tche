@@ -9822,7 +9822,9 @@ function ensureSocket() {
 
   sio.on('tournament_match_result', (data) => {
     if (data && data.seriesContinues && data.seriesScore) {
+      // Um aviso só; a chave nova já chegou em tournament_bracket_updated logo antes, sem nova consulta.
       toast('🏆 Partida decidida! Série ' + data.seriesScore.p1 + ' a ' + data.seriesScore.p2 + '. A próxima partida já está pronta.', 'info');
+      return;
     }
     // Refresh bracket if viewing this tournament
     if (_currentBracketTournamentId === data.tournamentId) {
@@ -11613,9 +11615,14 @@ function renderTournamentBracket(data) {
              ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p2)}
            </div>`;
 
+      const walkoverNote = (isDone && match.decisionReason === 'walkover')
+        ? `<div style="padding:.15rem .5rem;font-size:.55rem;font-weight:700;color:var(--txt3);border-top:1px solid var(--bdr)">Classificado por W.O. (ausência)</div>`
+        : '';
+
       return `<div style="position:absolute;left:0;top:${top}px;width:160px;background:var(--surf);border:1.5px solid ${borderColor};border-radius:var(--r2);overflow:hidden;position:absolute;top:${top}px">
         ${playingBadge}
         ${byeContent}
+        ${walkoverNote}
       </div>`;
     }).join('');
 

@@ -199,6 +199,123 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
     expect((await tournament(id)).bracket.rounds[0][0].winnerId).toBe(m.p1UserId);
   });
 
+  it("W.O. atrasado (rodada 2 do GPT): varredura observa a 1ª partida, ela termina e a 2ª sala nasce; a série fica intacta", async () => {
+    const { id, t } = await startFour();
+    const m = t.bracket.rounds[0][0];
+    await ageRooms(id, 11);
+    let observada: string | null = null;
+    await mod.sweepTournamentWalkovers(fakeIo, Date.now(), {
+      afterObserve: async obs => {
+        if (observada || obs.tournamentId !== id) return;
+        observada = obs.roomCode;
+        await settle(id, m.roomCode, m.p1UserId, m.p2UserId); // a 1ª partida termina e a 2ª sala nasce
+        await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE tournamentId = ? AND status = 'waiting'", [id]);
+      },
+    });
+    expect(observada).toBe(m.roomCode);
+    const nm = (await tournament(id)).bracket.rounds[0][0];
+    expect(nm.winnerId).toBeUndefined();
+    expect(nm.games).toEqual([{ roomCode: m.roomCode, winnerId: m.p1UserId }]);
+    expect(nm.roomCode).toBeTruthy();
+    expect(nm.roomCode).not.toBe(m.roomCode);
+    expect((await rooms(id)).find(r => r.code === nm.roomCode)?.status).toBe("waiting");
+    const direto = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId, { expectedRoomCode: m.roomCode, minAgeMs: 600_000 });
+    expect(direto).toMatchObject({ error: expect.stringContaining("mudou") });
+    expect((await tournament(id)).bracket.rounds[0][0].winnerId).toBeUndefined();
+  });
+
+  it("W.O. atrasado após avanço de rodada: as duas séries terminam e a final nasce; a final fica intacta", async () => {
+    const { id, t } = await startFour();
+    const [m0, m1] = t.bracket.rounds[0];
+    await ageRooms(id, 11);
+    let observada: string | null = null;
+    await mod.sweepTournamentWalkovers(fakeIo, Date.now(), {
+      afterObserve: async obs => {
+        if (observada || obs.tournamentId !== id) return;
+        observada = obs.roomCode;
+        for (const m of [m0, m1]) {
+          await settle(id, m.roomCode, m.p1UserId, m.p2UserId);
+          const cur = (await tournament(id)).bracket.rounds[0][m.matchIndex];
+          await settle(id, cur.roomCode, m.p1UserId, m.p2UserId); // 2 a 0
+        }
+        await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE tournamentId = ? AND status = 'waiting'", [id]);
+      },
+    });
+    expect([m0.roomCode, m1.roomCode]).toContain(observada);
+    const after = await tournament(id);
+    expect(after.bracket.currentRound).toBe(1);
+    const final = after.bracket.rounds[1][0];
+    expect(final.winnerId).toBeUndefined();
+    expect(final.games).toEqual([]);
+    expect((await rooms(id)).find(r => r.code === final.roomCode)?.status).toBe("waiting");
+    expect(after.status).toBe("active");
+  });
+
+  it("W.O. de confronto não vira vitória em partida: games guarda só o que foi jogado e o motivo fica gravado", async () => {
+    const { id, t } = await startFour();
+    const m = t.bracket.rounds[0][0];
+    await settle(id, m.roomCode, m.p2UserId, m.p1UserId); // p2 vence a 1ª partida
+    await ageRooms(id, 11);
+    const wo = await mod.applyTournamentWalkover(fakeIo, id, m.p1UserId);
+    expect("error" in wo, JSON.stringify(wo)).toBe(false);
+    const after = (await tournament(id)).bracket.rounds[0][0];
+    expect(after.winnerId).toBe(m.p1UserId);
+    expect(after.decisionReason).toBe("walkover");
+    expect(after.games).toEqual([{ roomCode: m.roomCode, winnerId: m.p2UserId }]); // só a partida jogada
+    // Série jogada normalmente: motivo "played".
+    const other = t.bracket.rounds[0][1];
+    await settle(id, other.roomCode, other.p1UserId, other.p2UserId);
+    const cur = (await tournament(id)).bracket.rounds[0][1];
+    await settle(id, cur.roomCode, other.p1UserId, other.p2UserId);
+    expect((await tournament(id)).bracket.rounds[0][1].decisionReason).toBe("played");
+  });
+
+  it("torneio novo grava o formato no sorteio e as rodadas seguintes herdam; torneio antigo em andamento termina em partida única", async () => {
+    // Novo: formato congelado no sorteio.
+    const novo = await startFour();
+    expect(novo.t.bracket.bestOf).toBe(3);
+    // Antigo: sem bestOf (nem no torneio nem nos confrontos), como gravado antes deste PR.
+    const { id, t } = await startFour();
+    const legado = JSON.parse(JSON.stringify(t.bracket));
+    delete legado.bestOf;
+    for (const m of legado.rounds[0]) { delete m.bestOf; delete m.games; }
+    await conn.execute("UPDATE onlineTournaments SET bracketData = ? WHERE id = ?", [JSON.stringify(legado), id]);
+    const [m0, m1] = legado.rounds[0];
+    await settle(id, m0.roomCode, m0.p1UserId, m0.p2UserId); // partida única decide
+    expect((await tournament(id)).bracket.rounds[0][0].winnerId).toBe(m0.p1UserId);
+    await settle(id, m1.roomCode, m1.p2UserId, m1.p1UserId);
+    const apos = await tournament(id);
+    expect(apos.bracket.rounds).toHaveLength(2);
+    const final = apos.bracket.rounds[1][0];
+    expect(final.bestOf).toBeUndefined(); // a final NÃO vira melhor de 3 no meio do torneio
+    expect(final.roomCode).toBeTruthy();
+    await settle(id, final.roomCode, final.p1UserId, final.p2UserId);
+    expect((await tournament(id)).status).toBe("completed");
+  });
+
+  it("falha ao criar a sala da próxima partida: o resultado inteiro volta atrás e a repetição funciona", async () => {
+    const { id, t } = await startFour();
+    const m = t.bracket.rounds[0][0];
+    const antes = await rooms(id);
+    await conn.query("DROP TRIGGER IF EXISTS ts_falha_sala");
+    await conn.query(`CREATE TRIGGER ts_falha_sala BEFORE INSERT ON onlineRooms FOR EACH ROW
+      BEGIN IF NEW.tournamentId = ${id} THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'falha simulada'; END IF; END`);
+    try {
+      await expect(settle(id, m.roomCode, m.p1UserId, m.p2UserId)).rejects.toThrow();
+    } finally {
+      await conn.query("DROP TRIGGER IF EXISTS ts_falha_sala");
+    }
+    const depois = await tournament(id);
+    const nm = depois.bracket.rounds[0][0];
+    expect(nm.roomCode).toBe(m.roomCode); // a chave não mudou: nem partida contada, nem sala perdida
+    expect(nm.games).toEqual([]);
+    expect(await rooms(id)).toHaveLength(antes.length);
+    // Sem a falha, o mesmo resultado entra normalmente.
+    const ok = await settle(id, m.roomCode, m.p1UserId, m.p2UserId);
+    expect(ok.kind).toBe("applied");
+    expect((await tournament(id)).bracket.rounds[0][0].games).toHaveLength(1);
+  });
+
   it("os avisos: partida decidida com placar da série e a próxima sala pronta", async () => {
     const { id, t } = await startFour();
     const m = t.bracket.rounds[0][0];

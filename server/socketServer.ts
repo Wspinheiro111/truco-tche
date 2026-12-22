@@ -4439,11 +4439,11 @@ export async function startOnlineTournament(io: Server, tournamentId: number, re
         .set({ seed: index + 1 })
         .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
     }
-    await prepareTournamentRound(tx, tournamentId, bracket);
+    await prepareTournamentRound(tx, tournamentId, bracket, TOURNAMENT_BEST_OF);
     await tx.update(onlineTournaments)
       .set({
         status: "active",
-        bracketData: JSON.stringify({ format: "1v1", autoStart: readAutoStart(tournament.bracketData), drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+        bracketData: JSON.stringify({ format: "1v1", bestOf: TOURNAMENT_BEST_OF, autoStart: readAutoStart(tournament.bracketData), drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
       })
       .where(eq(onlineTournaments.id, tournamentId));
   });
@@ -4470,11 +4470,13 @@ async function prepareTournamentRound(
   database: Pick<Awaited<ReturnType<typeof db>>, "insert">,
   tournamentId: number,
   matches: OnlineTournamentMatch[],
+  /** Formato do torneio, congelado no sorteio (`bracketData.bestOf`); ausente em chaves antigas = partida única. */
+  bestOf: number,
 ) {
   for (const match of matches) {
     if (match.p2UserId === null || match.roomCode) continue;
-    // Partida decisiva de cada confronto: melhor de N (a primeira sala já marca o formato; as seguintes mantêm).
-    if (match.bestOf === undefined) { match.bestOf = TOURNAMENT_BEST_OF; match.games = []; }
+    // Melhor de N: o formato é do torneio, não da versão do servidor. A primeira sala marca o confronto; as seguintes mantêm.
+    if (match.bestOf === undefined && bestOf > 1) { match.bestOf = bestOf; match.games = []; }
     const roomCode = genCode();
     await database.insert(onlineRooms).values({
       code: roomCode,
@@ -4744,11 +4746,11 @@ export async function startScheduledTournament(io: Server, tournamentId: number)
       await tx.update(onlineTournamentPlayers).set({ seed: index + 1 })
         .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
     }
-    await prepareTournamentRound(tx, tournamentId, bracket);
+    await prepareTournamentRound(tx, tournamentId, bracket, TOURNAMENT_BEST_OF);
     await tx.update(onlineTournaments).set({
       status: "active",
       totalRounds: roundCountForCapacity(Math.max(2, players.length)),
-      bracketData: JSON.stringify({ format: "1v1", autoStart: true, drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+      bracketData: JSON.stringify({ format: "1v1", bestOf: TOURNAMENT_BEST_OF, autoStart: true, drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
     }).where(eq(onlineTournaments.id, tournamentId));
     result = "started";
   });
@@ -4855,7 +4857,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
     if (outcome.kind === "series_continues") {
       // Melhor de N: a partida terminou, a série não. Cria a sala da próxima partida (mesmo anfitrião, mesmo
       // convidado) na mesma transação, grava a chave e avisa os dois jogadores depois do commit.
-      await prepareTournamentRound(tx, tournamentId, [outcome.match]);
+      await prepareTournamentRound(tx, tournamentId, [outcome.match], outcome.match.bestOf ?? 1);
       const seriesJson = await redactRemovedPlayersInBracket(tx, JSON.stringify(outcome.bracket));
       const seriesSaved = JSON.parse(seriesJson);
       await tx.update(onlineTournaments).set({ bracketData: seriesJson }).where(eq(onlineTournaments.id, tournamentId));
@@ -4939,7 +4941,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       }
       bracketData.rounds.push(nextRound);
       bracketData.currentRound = nextRoundIndex;
-      await prepareTournamentRound(tx, tournamentId, nextRound);
+      await prepareTournamentRound(tx, tournamentId, nextRound, (bracketData as { bestOf?: number }).bestOf ?? 1);
       await tx.update(onlineTournaments)
         .set({ bracketData: await saveBracket(), currentRound: nextRoundIndex })
         .where(eq(onlineTournaments.id, tournamentId));

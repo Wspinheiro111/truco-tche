@@ -298,6 +298,37 @@ describe("melhor de 3 por confronto", () => {
     expect(out.bracket.rounds[0][0].winnerId).toBe(1);
   });
 
+  it("W.O. não vira vitória em partida: games guarda só o que foi jogado e o motivo fica gravado", () => {
+    const antes = applyTournamentResult(bracketWith(), "R1", 2, "B", 1);
+    if (antes.kind !== "series_continues") throw new Error(antes.kind);
+    const raw = JSON.stringify({ ...antes.bracket, rounds: [[{ ...antes.match, roomCode: "R2" }]] });
+    const wo = applyTournamentResult(raw, "R2", 1, "A", 2, { walkover: true });
+    if (wo.kind !== "applied") throw new Error(wo.kind);
+    const m = wo.bracket.rounds[0][0];
+    expect(m.winnerId).toBe(1);
+    expect(m.decisionReason).toBe("walkover");
+    expect(m.games).toEqual([{ roomCode: "R1", winnerId: 2 }]);
+  });
+
+  it("W.O. sobre sala que não é mais a atual do confronto é recusado", () => {
+    const out = applyTournamentResult(bracketWith({ roomCode: "R2", games: [{ roomCode: "R1", winnerId: 2 }] }), "R1", 1, "A", 2, { walkover: true });
+    expect(out.kind).toBe("inconsistent");
+  });
+
+  it("a busca pelo par de jogadores só vale para confrontos de chaves antigas", () => {
+    const moderno = applyTournamentResult(bracketWith({ roomCode: undefined }), "RX", 1, "A", 2);
+    expect(moderno.kind).toBe("inconsistent");
+    const raw = JSON.stringify({ currentRound: 0, rounds: [[{ round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B" }]] });
+    expect(applyTournamentResult(raw, "RX", 1, "A", 2).kind).toBe("applied"); // legado, sem sala nem bestOf
+  });
+
+  it("partida jogada normal grava o motivo played", () => {
+    const raw = JSON.stringify({ currentRound: 0, rounds: [[{ round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B", roomCode: "R1" }]] });
+    const out = applyTournamentResult(raw, "R1", 2, "B", 1);
+    if (out.kind !== "applied") throw new Error(out.kind);
+    expect(out.bracket.rounds[0][0].decisionReason).toBe("played");
+  });
+
   it("repetir o W.O. é inofensivo", () => {
     const first = applyTournamentResult(bracketWith(), "R1", 1, "A", 2, { walkover: true });
     if (first.kind !== "applied") throw new Error(first.kind);
