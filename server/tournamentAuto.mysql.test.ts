@@ -144,7 +144,8 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     await ageRooms(id, 30);
     await mod.sweepTournamentWalkovers(fakeIo);
     expect((await tournament(id)).status).toBe("active");
-    const out = await mod.applyTournamentWalkover(fakeIo, id, ids[0]);
+    const [sala] = await conn.query("SELECT code FROM onlineRooms WHERE tournamentId = ?", [id]) as any;
+    const out = await mod.applyTournamentWalkover(fakeIo, id, ids[0], { expectedRoomCode: sala[0].code });
     expect(out).toMatchObject({ error: expect.stringContaining("já começou") });
   });
 
@@ -152,7 +153,7 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     const ids = await makeUsers(2);
     const id = await makeTournament({ players: ids, auto: true, scheduledAt: new Date(Date.now() - 60_000) });
     await mod.startScheduledTournament(fakeIo, id);
-    const out = await mod.applyTournamentWalkover(fakeIo, id, 999999999);
+    const out = await mod.applyTournamentWalkover(fakeIo, id, 999999999, { expectedRoomCode: "XXXX" });
     expect(out).toMatchObject({ error: expect.stringContaining("não tem confronto") });
   });
   it("início manual e sorteio automático ao mesmo tempo: uma só chave, salas da chave gravada", async () => {
@@ -217,6 +218,19 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     await conn.execute("DELETE FROM onlineRooms WHERE code IN (?, ?, ?)", [`A${c}1`, `A${c}2`, `A${c}3`]);
   });
 
+  it("retryOnDeadlock: repete só ER_LOCK_DEADLOCK, no máximo 3 vezes, e devolve o resultado", async () => {
+    const dead = () => Object.assign(new Error("Deadlock"), { cause: { errno: 1213 } });
+    let n = 0;
+    expect(await mod.retryOnDeadlock(async () => { n += 1; if (n < 3) throw dead(); return "ok"; })).toBe("ok");
+    expect(n).toBe(3);
+    let m = 0;
+    await expect(mod.retryOnDeadlock(async () => { m += 1; throw dead(); })).rejects.toThrow("Deadlock");
+    expect(m).toBe(3);
+    let o = 0;
+    await expect(mod.retryOnDeadlock(async () => { o += 1; throw Object.assign(new Error("outro"), { errno: 1062 }); })).rejects.toThrow("outro");
+    expect(o).toBe(1);
+  });
+
   it("convidado entrando enquanto a limpeza roda: nunca fica 'abandoned' com convidado", async () => {
     const [u1, u2] = await makeUsers(2);
     for (let i = 0; i < 8; i += 1) {
@@ -226,7 +240,8 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
         [code, u1]);
       const [, reservation] = await Promise.all([
         closeStale(),
-        conn.execute("UPDATE onlineRooms SET guestId = ?, guestName = 'g', status = 'playing' WHERE code = ? AND status = 'waiting' AND guestId IS NULL", [u2, code]),
+        // A mesma instrução da entrada real, com a mesma repetição em caso de deadlock (ordem de travas cruzada com a limpeza).
+        mod.retryOnDeadlock(() => conn.execute("UPDATE onlineRooms SET guestId = ?, guestName = 'g', status = 'playing' WHERE code = ? AND status = 'waiting' AND guestId IS NULL", [u2, code])),
       ]);
       const [[row]] = (await conn.query("SELECT status, guestId FROM onlineRooms WHERE code = ?", [code])) as any;
       if ((reservation as any)[0].affectedRows === 1) expect(row.status).toBe("playing");

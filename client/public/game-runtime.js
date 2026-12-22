@@ -11659,17 +11659,18 @@ function renderTournamentWalkoverControls(data, bracketEl) {
   const round = (data.rounds || [])[data.currentRoundIndex] || [];
   const open = round.filter(m => m.p2UserId && !m.winnerId);
   if (!isOrganizer || data.status !== 'active' || !open.length) { box.innerHTML = ''; return; }
-  const btn = (m, userId, name) => `<button type="button" data-name="${escapeRoomText(name)}" onclick="declareTournamentWalkover(${Number(data.id)},${Number(userId)},this.dataset.name)" style="background:transparent;border:1px solid rgba(255,190,80,.6);color:#ffbe50;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:700;cursor:pointer">Vitória de ${escapeRoomText(name)}</button>`;
+  const btn = (m, userId, name) => `<button type="button" data-name="${escapeRoomText(name)}" data-room="${escapeRoomText(m.roomCode || '')}" onclick="declareTournamentWalkover(${Number(data.id)},${Number(userId)},this.dataset.name,this.dataset.room)" style="background:transparent;border:1px solid rgba(255,190,80,.6);color:#ffbe50;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:700;cursor:pointer">Vitória de ${escapeRoomText(name)}</button>`;
   box.innerHTML = `<div style="font-size:.72rem;font-weight:800;margin-bottom:.3rem">Organizador: vitória por ausência (W.O.)</div>
     <div style="font-size:.62rem;color:var(--txt3);margin-bottom:.4rem">Use só se o adversário não apareceu. Não funciona com a partida já começada.</div>
     ${open.map(m => `<div style="display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.35rem">${btn(m, m.p1UserId, m.p1Name)}${btn(m, m.p2UserId, m.p2Name)}</div>`).join('')}`;
 }
 
-function declareTournamentWalkover(tournamentId, winnerUserId, winnerName) {
+function declareTournamentWalkover(tournamentId, winnerUserId, winnerName, expectedRoomCode) {
+  if (!expectedRoomCode) { toast('Atualize a chave: não sei de qual sala é esse confronto.', 'warn'); loadTournamentBracket(tournamentId); return; }
   if (!confirm('Dar a vitória por ausência (W.O.) a ' + winnerName + '? Isso não pode ser desfeito.')) return;
   waitForAuth(function() {
-    sio.emit('declare_tournament_walkover', { tournamentId, winnerUserId }, (res) => {
-      if (res?.error) { toast(res.error, 'warn'); return; }
+    sio.emit('declare_tournament_walkover', { tournamentId, winnerUserId, expectedRoomCode }, (res) => {
+      if (res?.error) { toast(res.error, 'warn'); loadTournamentBracket(tournamentId); return; }
       toast('W.O. registrado. A chave foi atualizada.', 'info');
       loadTournamentBracket(tournamentId);
     });

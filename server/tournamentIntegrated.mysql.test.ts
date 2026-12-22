@@ -216,12 +216,14 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     let chegaram = 0;
     let liberar!: () => void;
     const aberta = new Promise<void>(resolve => { liberar = resolve; });
-    const barreira = async () => { chegaram += 1; if (chegaram === 2) liberar(); await aberta; };
+    const selecionados: number[][] = [];
+    const barreira = async (ids: number[]) => { selecionados.push(ids); chegaram += 1; if (chegaram === 2) liberar(); await aberta; };
     const [x, y] = await Promise.all([
       serverA.sweepExpiredRegistrations(io, Date.now(), { afterSelect: barreira }),
       serverA.sweepExpiredRegistrations(io, Date.now(), { afterSelect: barreira }),
     ]);
     expect(chegaram).toBe(2);
+    expect(selecionados.map(ids => ids.includes(alvo))).toEqual([true, true]); // as DUAS listaram o torneio alvo
     await sleep(400);
     expect(x + y).toBe(1);
     expect(avisos).toBe(1);
@@ -430,7 +432,7 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
       await ageRooms(id, 11);
       const [join, wo] = await Promise.all([
         ack(guest, "join_room", { code }),
-        serverA.applyTournamentWalkover(io, id, host.userId),
+        serverA.applyTournamentWalkover(io, id, host.userId, { expectedRoomCode: code }),
       ]);
       const joined = Boolean(join?.success);
       const walkover = !("error" in wo);
@@ -442,7 +444,7 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
         await sleep(1500); // a partida é criada e gravada (activeOnlineGames)
         await serverA.sweepTournamentWalkovers(io); // com a sala em jogo, nunca há W.O.
         expect((await row(id)).status).toBe("active");
-        expect(await serverA.applyTournamentWalkover(io, id, host.userId)).toMatchObject({ error: expect.any(String) });
+        expect(await serverA.applyTournamentWalkover(io, id, host.userId, { expectedRoomCode: code })).toMatchObject({ error: expect.any(String) });
       } else {
         expect(t.status).toBe("completed");
         expect(t.rooms[0].status).toBe("abandoned");
@@ -506,6 +508,82 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     }
   });
 
+  describe("W.O. manual pelo handler Socket.IO real (rodada 7)", () => {
+    async function startedFour(prefix: string) {
+      const ps = [] as Player[];
+      for (let k = 0; k < 4; k += 1) ps.push(await newPlayer(`${prefix}${k}`));
+      const id = await newTournament(ps, { maxPlayers: 4 });
+      expect((await ack(ps[0], "start_tournament", { tournamentId: id })).ok).toBe(true);
+      return { ps, id, organizer: ps[0], t0: await row(id) };
+    }
+    const salaDe = async (id: number, userId: number) => {
+      const t = await row(id);
+      return t.bracket.rounds[t.bracket.currentRound].find((m: any) => !m.winnerId && (m.p1UserId === userId || m.p2UserId === userId));
+    };
+
+    it("pedido atrasado sobre a semifinal não decide a final; o pedido novo sobre a sala atual funciona", async () => {
+      const { id, organizer, t0 } = await startedFour("Mw");
+      const [s0, s1] = t0.bracket.rounds[0];
+      // O organizador viu a semifinal 0 (sala antiga) e o pedido atrasou.
+      const pedidoAntigo = { tournamentId: id, winnerUserId: s0.p1UserId, expectedRoomCode: s0.roomCode };
+      // Entre isso, as duas semifinais terminam (W.O. do mesmo organizador, sala certa) e nasce a final.
+      expect((await ack(organizer, "declare_tournament_walkover", pedidoAntigo)).ok).toBe(true);
+      expect((await ack(organizer, "declare_tournament_walkover", { tournamentId: id, winnerUserId: s1.p1UserId, expectedRoomCode: s1.roomCode })).ok).toBe(true);
+      const final = (await row(id)).bracket.rounds[1][0];
+      expect(final.winnerId).toBeUndefined();
+      // O pedido antigo chega de novo (duplicado / tela velha): recusado, a final fica intacta.
+      const velho = await ack(organizer, "declare_tournament_walkover", pedidoAntigo);
+      expect(velho.error).toContain("mudou");
+      const dup = await ack(organizer, "declare_tournament_walkover", pedidoAntigo);
+      expect(dup.error).toContain("mudou");
+      const depois = await row(id);
+      expect(depois.status).toBe("active");
+      expect(depois.bracket.rounds[1][0].winnerId).toBeUndefined();
+      expect(depois.rooms.filter((r: any) => r.code === final.roomCode)[0].status).toBe("waiting");
+      // O pedido sobre a sala atual (a final) continua funcionando, sem prazo mínimo.
+      const certo = await ack(organizer, "declare_tournament_walkover", { tournamentId: id, winnerUserId: final.p1UserId, expectedRoomCode: final.roomCode });
+      expect(certo.ok).toBe(true);
+      expect((await row(id)).status).toBe("completed");
+    });
+
+    it("sem a sala (ausente, vazia ou de outro tipo) é recusado e nada muda", async () => {
+      const { id, organizer, t0 } = await startedFour("Ms");
+      const m = t0.bracket.rounds[0][0];
+      for (const extra of [{}, { expectedRoomCode: "" }, { expectedRoomCode: "   " }, { expectedRoomCode: 123 }, { expectedRoomCode: null }]) {
+        const r = await ack(organizer, "declare_tournament_walkover", { tournamentId: id, winnerUserId: m.p1UserId, ...extra });
+        expect(r.error, JSON.stringify(extra)).toContain("sala");
+      }
+      expect((await salaDe(id, m.p1UserId))?.roomCode).toBe(m.roomCode);
+      expect((await row(id)).bracket.rounds[0][0].winnerId).toBeUndefined();
+    });
+
+    it("sala de outro confronto da mesma rodada não decide este confronto", async () => {
+      const { id, organizer, t0 } = await startedFour("Mx");
+      const [s0, s1] = t0.bracket.rounds[0];
+      const r = await ack(organizer, "declare_tournament_walkover", { tournamentId: id, winnerUserId: s0.p1UserId, expectedRoomCode: s1.roomCode });
+      expect(r.error).toContain("mudou");
+      expect((await row(id)).bracket.rounds[0][0].winnerId).toBeUndefined();
+    });
+
+    it("quem não é o organizador não declara W.O., mesmo com a sala certa", async () => {
+      const { id, ps, t0 } = await startedFour("Mn");
+      const m = t0.bracket.rounds[0][0];
+      const r = await ack(ps[3], "declare_tournament_walkover", { tournamentId: id, winnerUserId: m.p1UserId, expectedRoomCode: m.roomCode });
+      expect(r.error).toContain("organizador");
+      expect((await row(id)).bracket.rounds[0][0].winnerId).toBeUndefined();
+    });
+
+    it("o aplicador recusa chamada sem a sala (contrato obrigatório)", async () => {
+      const { id, t0 } = await startedFour("Mc");
+      const m = t0.bracket.rounds[0][0];
+      const r = await (serverA.applyTournamentWalkover as any)(io, id, m.p1UserId, {});
+      expect(r).toMatchObject({ error: expect.stringContaining("sala") });
+      const r2 = await (serverA.applyTournamentWalkover as any)(io, id, m.p1UserId);
+      expect(r2).toMatchObject({ error: expect.stringContaining("sala") });
+      expect((await row(id)).bracket.rounds[0][0].winnerId).toBeUndefined();
+    });
+  });
+
   it("W.O. manual × W.O. automático e dupla tentativa: o confronto avança uma única vez", async () => {
     const ps = [] as Player[];
     for (let k = 0; k < 4; k += 1) ps.push(await newPlayer(`Ww${k}`));
@@ -515,8 +593,8 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     const t0 = await row(id);
     const first = t0.bracket.rounds[0][0];
     const [manual1, manual2, auto] = await Promise.all([
-      serverA.applyTournamentWalkover(io, id, first.p1UserId),
-      serverA.applyTournamentWalkover(io, id, first.p1UserId),
+      serverA.applyTournamentWalkover(io, id, first.p1UserId, { expectedRoomCode: first.roomCode }),
+      serverA.applyTournamentWalkover(io, id, first.p1UserId, { expectedRoomCode: first.roomCode }),
       serverA.sweepTournamentWalkovers(io),
     ]);
     expect([manual1, manual2].filter(r => !("error" in r)).length).toBeLessThanOrEqual(1);
