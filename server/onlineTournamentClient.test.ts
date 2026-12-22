@@ -128,3 +128,11 @@ describe("sorteio automático para os próximos campeonatos", () => {
     expect(clientSource).toContain("declare_tournament_walkover");
   });
 });
+
+describe("troféus do campeão e do vice", () => {
+  it("o quadro final mostra o troféu de ouro e o de prata com os arquivos publicados", () => {
+    expect(legacyMarkup).toContain("/arte/torneio/trofeu-natalino-ouro.webp");
+    expect(legacyMarkup).toContain("/arte/torneio/trofeu-natalino-prata.webp");
+    expect(clientSource).toContain("tb-vice-name");
+  });
+});

@@ -11488,6 +11488,12 @@ function renderTournamentBracket(data) {
     if (finalMatch && finalMatch.winnerName) {
       if (champEl) champEl.style.display = 'block';
       if (champNameEl) champNameEl.textContent = finalMatch.winnerName;
+      // Vice-campeão: o outro finalista (na final não há folga, mas protege o caso sem adversário).
+      const viceEl = document.getElementById('tb-vice');
+      const viceNameEl = document.getElementById('tb-vice-name');
+      const viceName = finalMatch.winnerId && finalMatch.winnerId === finalMatch.p1UserId ? finalMatch.p2Name : finalMatch.p1Name;
+      if (viceEl) viceEl.style.display = viceName ? 'block' : 'none';
+      if (viceNameEl) viceNameEl.textContent = viceName || '';
     }
   } else {
     if (champEl) champEl.style.display = 'none';
