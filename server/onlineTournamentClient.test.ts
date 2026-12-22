@@ -113,9 +113,9 @@ describe("botão da Home para o torneio de mano", () => {
   it("escolhe o torneio aberto de início mais próximo e exige conta", () => {
     expect(clientSource).toContain("function pickFeaturedTournament");
     expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,500}la-register/);
-    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1800}joinOnlineTournament\(featured\.id\)/);
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,2600}joinOnlineTournament\(featured\.id\)/);
     expect(clientSource).toContain("t.official === true");
-    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1500}window\.confirm/);
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,2300}window\.confirm/);
   });
 });
 
@@ -209,12 +209,83 @@ describe("listagem de campeonatos: respostas fora de ordem (comportamento, não 
   });
 });
 
-describe("botão da Home: mensagem quando não há torneio aberto", () => {
-  it("distingue torneio já iniciado, terminado, lotado e ainda não aberto", () => {
-    const body = extractFunction(runtimeSource, "openFeaturedTournament");
-    expect(body).toContain("já começou");
-    expect(body).toContain("já terminou");
-    expect(body).toContain("lotadas ou encerradas");
-    expect(body).toContain("ainda não abriram");
+describe("botão da Home: o que aparece em cada situação (executa a função real)", () => {
+  type Reply = any;
+  function run(reply: Reply, opts: { confirm?: boolean; loggedIn?: boolean } = {}) {
+    const toasts: Array<[string, string]> = [];
+    const joined: number[] = [];
+    const calls: string[] = [];
+    const body = `${extractFunction(runtimeSource, "pickFeaturedTournament")}
+      ${extractFunction(runtimeSource, "openFeaturedTournament")}
+      return openFeaturedTournament;`;
+    const factory = new Function("localStorage", "openModal", "laShowScreen", "toast", "show", "switchTourneyTab", "waitForAuth", "sio", "window", "joinOnlineTournament", body);
+    const open = factory(
+      { getItem: () => (opts.loggedIn === false ? null : JSON.stringify({ id: 1 })) },
+      (m: string) => calls.push(`modal:${m}`),
+      (s: string) => calls.push(`tela:${s}`),
+      (msg: string, kind: string) => toasts.push([msg, kind]),
+      (s: string) => calls.push(`show:${s}`),
+      (t: string) => calls.push(`aba:${t}`),
+      (fn: () => void) => fn(),
+      { emit: (_ev: string, _p: unknown, cb: (r: Reply) => void) => cb(reply) },
+      { confirm: () => (opts.confirm ?? true) },
+      (id: number) => joined.push(id),
+    );
+    open();
+    return { toasts, joined, calls };
+  }
+  const t = (over: Record<string, unknown>) => ({ id: 1, name: "Natal", status: "registering", official: true, currentPlayers: 3, maxPlayers: 16, scheduledStartAt: null, ...over });
+
+  it("sem conta: abre o cadastro e não consulta nada", () => {
+    const out = run({ tournaments: [t({})] }, { loggedIn: false });
+    expect(out.calls).toEqual(["modal:m-auth", "tela:la-register"]);
+    expect(out.joined).toEqual([]);
+  });
+  it("torneio oficial aberto: pede confirmação e inscreve no certo; recusar não inscreve", () => {
+    expect(run({ tournaments: [t({ id: 7 })] }).joined).toEqual([7]);
+    expect(run({ tournaments: [t({ id: 7 })] }, { confirm: false }).joined).toEqual([]);
+  });
+  it("nenhum torneio oficial: 'ainda não abriram'", () => {
+    const out = run({ tournaments: [t({ official: false })] });
+    expect(out.toasts).toEqual([["As inscrições do torneio ainda não abriram. Volte em breve!", "info"]]);
+    expect(run({ tournaments: [] }).toasts[0][0]).toContain("ainda não abriram");
+  });
+  it("oficial lotado: 'lotadas ou encerradas'", () => {
+    const out = run({ tournaments: [t({ currentPlayers: 16 })] });
+    expect(out.toasts[0][0]).toContain("lotadas ou encerradas");
+    expect(out.joined).toEqual([]);
+  });
+  it("oficial com sorteio automático e horário já passado: 'lotadas ou encerradas'", () => {
+    const out = run({ tournaments: [t({ autoStart: true, scheduledStartAt: new Date(Date.now() - 60_000).toISOString() })] });
+    expect(out.toasts[0][0]).toContain("lotadas ou encerradas");
+  });
+  it("oficial já iniciado: 'já começou'", () => {
+    const out = run({ tournaments: [t({ status: "active" })] });
+    expect(out.toasts[0][0]).toContain("já começou");
+    expect(out.joined).toEqual([]);
+  });
+  it("oficial concluído: 'já terminou'", () => {
+    const out = run({ tournaments: [t({ status: "completed" })] });
+    expect(out.toasts[0][0]).toContain("já terminou");
+  });
+  it("prioridade: lotado vence iniciado, e iniciado vence terminado", () => {
+    expect(run({ tournaments: [t({ status: "completed" }), t({ status: "active", id: 2 }), t({ id: 3, currentPlayers: 16 })] }).toasts[0][0]).toContain("lotadas ou encerradas");
+    expect(run({ tournaments: [t({ status: "completed" }), t({ status: "active", id: 2 })] }).toasts[0][0]).toContain("já começou");
+  });
+  it("torneio não oficial iniciado não muda a mensagem de quem não tem oficial", () => {
+    expect(run({ tournaments: [t({ status: "active", official: false })] }).toasts[0][0]).toContain("ainda não abriram");
+  });
+  it("com elegível e outros estados juntos, inscreve no elegível mais próximo", () => {
+    const out = run({ tournaments: [t({ id: 5, status: "active" }), t({ id: 9, scheduledStartAt: "2027-01-01T21:00:00Z" }), t({ id: 4, scheduledStartAt: "2026-12-25T21:00:00Z" })] });
+    expect(out.joined).toEqual([4]);
+    expect(out.toasts).toEqual([]);
+  });
+  it("erro na consulta: mostra o erro (ou um aviso genérico) e não inscreve nem diz que não abriu", () => {
+    const comErro = run({ error: "Falha de rede" });
+    expect(comErro.toasts).toEqual([["Falha de rede", "warn"]]);
+    const semResposta = run(undefined);
+    expect(semResposta.toasts[0][0]).toContain("Não foi possível consultar");
+    expect(semResposta.toasts[0][1]).toBe("warn");
+    expect(comErro.joined).toEqual([]);
   });
 });

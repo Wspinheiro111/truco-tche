@@ -10854,6 +10854,10 @@ function openFeaturedTournament() {
   switchTourneyTab('online');
   waitForAuth(function() {
     sio.emit('list_tournaments', {}, (res) => {
+      if (!res || res.error) {
+        toast((res && res.error) || 'Não foi possível consultar os torneios agora. Tente de novo.', 'warn');
+        return;
+      }
       const featured = pickFeaturedTournament(res?.tournaments);
       if (!featured) {
         const official = (res?.tournaments || []).filter(t => t && t.official === true);
