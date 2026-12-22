@@ -36,6 +36,7 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
   const clients: ClientSocket[] = [];
   const saved = { VITEST: process.env.VITEST, NODE_ENV: process.env.NODE_ENV, DATABASE_URL: process.env.DATABASE_URL };
   let seq = 0;
+  let serverAStartedAt = 0;
 
   beforeAll(async () => {
     delete process.env.VITEST;
@@ -45,6 +46,7 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     locker = await mysql.createConnection(mysqlTestUrl!);
     http = createServer();
     io = serverA.initSocketServer(http);
+    serverAStartedAt = Date.now();
     await new Promise<void>(resolve => http.listen(0, "127.0.0.1", resolve));
     url = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
   });
@@ -210,7 +212,16 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     expect((await row(alvo)).status).toBe("registering"); // ainda aberto quando as duas começam
     let avisos = 0;
     a.client.on("tournament_cancelled", (data: { tournamentId: number }) => { if (data.tournamentId === alvo) avisos += 1; });
-    const [x, y] = await Promise.all([serverA.sweepExpiredRegistrations(io), serverA.sweepExpiredRegistrations(io)]);
+    // Barreira: nenhuma das duas cancela antes de as DUAS terem listado o torneio como vencido e ainda aberto.
+    let chegaram = 0;
+    let liberar!: () => void;
+    const aberta = new Promise<void>(resolve => { liberar = resolve; });
+    const barreira = async () => { chegaram += 1; if (chegaram === 2) liberar(); await aberta; };
+    const [x, y] = await Promise.all([
+      serverA.sweepExpiredRegistrations(io, Date.now(), { afterSelect: barreira }),
+      serverA.sweepExpiredRegistrations(io, Date.now(), { afterSelect: barreira }),
+    ]);
+    expect(chegaram).toBe(2);
     await sleep(400);
     expect(x + y).toBe(1);
     expect(avisos).toBe(1);
@@ -221,17 +232,107 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     const [a, b] = [await newPlayer("Up1"), await newPlayer("Up2")];
     const alvo = await newTournament([a, b], { maxPlayers: 4 });
     await conn.execute("UPDATE onlineTournaments SET createdAt = DATE_SUB(NOW(), INTERVAL 40 MINUTE) WHERE id = ?", [alvo]);
+    // O servidor 1 também varre a cada 30 s: espera passar o próximo disparo dele, para só o servidor 2 poder cancelar.
+    const paraProximoDisparo = 30_000 - ((Date.now() - serverAStartedAt) % 30_000);
+    if (paraProximoDisparo < 4_000) await sleep(paraProximoDisparo + 500);
+    const quemAvisou = (servidor: Server, rotulo: string) => {
+      const original = servidor.to.bind(servidor);
+      vi.spyOn(servidor, "to").mockImplementation(((sala: string) => {
+        const alvoSala = original(sala);
+        const emitOriginal = alvoSala.emit.bind(alvoSala);
+        (alvoSala as any).emit = (evento: string, ...args: any[]) => {
+          if (evento === "tournament_cancelled" && args[0]?.tournamentId === alvo) avisosDe.push(rotulo);
+          return emitOriginal(evento, ...args);
+        };
+        return alvoSala;
+      }) as any);
+    };
+    const avisosDe: string[] = [];
+    quemAvisou(io, "servidor 1");
     // Um segundo servidor sobe do zero (initSocketServer dispara a varredura na subida, sem ninguém chamá-la).
     const http2 = createServer();
     const io2 = serverA.initSocketServer(http2);
+    quemAvisou(io2, "servidor 2");
     try {
       const limite = Date.now() + 10_000;
       while (Date.now() < limite && (await row(alvo)).status === "registering") await sleep(200);
       expect((await row(alvo)).status).toBe("cancelled");
+      // Quem cancelou foi a varredura da subida do servidor 2, e só ela.
+      expect(avisosDe).toEqual(["servidor 2"]);
     } finally {
+      vi.restoreAllMocks();
       io2.close();
       await new Promise(resolve => http2.close(resolve));
     }
+  });
+
+  it("W.O. atrasado: a varredura observa a semifinal, ela termina e a final nasce; a final fica intacta", async () => {
+    const ps = [await newPlayer("Wo1"), await newPlayer("Wo2"), await newPlayer("Wo3"), await newPlayer("Wo4")];
+    const id = await newTournament(ps, { maxPlayers: 4 });
+    expect((await ack(ps[0], "start_tournament", { tournamentId: id })).ok).toBe(true);
+    const inicio = await row(id);
+    const semis = inicio.bracket.rounds[0] as any[];
+    expect(semis).toHaveLength(2);
+    await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE tournamentId = ?", [id]);
+    const { getDb } = await import("./db");
+    const { newOnlineResultObligation } = await import("./onlineResults");
+    const applier = (serverA as any).tournamentBracketApplier(io);
+    const liquidar = async (m: any, vencedor: number, perdedor: number) => {
+      const d = (await getDb())!;
+      let depois: any;
+      await d.transaction(async (tx: any) => {
+        const out = await applier(tx, {
+          tournamentId: id, roomCode: m.roomCode, winnerId: vencedor, winnerName: `Jogador ${vencedor}`, loserId: perdedor,
+          obligation: newOnlineResultObligation({ kind: "1v1", winner: "p1", isWalkover: false, startTime: Date.now(), mode: "1v1", tournamentId: id, score: { p1: 18, p2: 7 } }),
+        });
+        expect(out.kind).toBe("applied");
+        depois = out.after;
+      });
+      await depois?.();
+    };
+    let observado: { roomCode: string; winnerId: number } | null = null;
+    await serverA.sweepTournamentWalkovers(io, Date.now(), {
+      // A varredura já escolheu o confronto (sala velha, esperando) e fica suspensa aqui: as duas semifinais terminam
+      // e a final nasce, com sala também velha (para provar que não é só o prazo que protege).
+      afterObserve: async obs => {
+        if (observado) return;
+        observado = obs;
+        await liquidar(semis[0], semis[0].p1UserId, semis[0].p2UserId);
+        await liquidar(semis[1], semis[1].p1UserId, semis[1].p2UserId);
+        await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE tournamentId = ? AND status = 'waiting'", [id]);
+      },
+    });
+    expect(observado).not.toBeNull();
+    expect(observado!.roomCode).toBe(semis[0].roomCode);
+    const depois = await row(id);
+    expect(depois.status).toBe("active");
+    expect(depois.bracket.currentRound).toBe(1);
+    const final = depois.bracket.rounds[1][0];
+    expect(final.winnerId).toBeUndefined();
+    expect(final.roomCode).toBeTruthy();
+    expect(depois.rooms.find((r: any) => r.code === final.roomCode)?.status).toBe("waiting");
+    // Chamada direta com a sala antiga: recusada, nada muda.
+    const direto = await serverA.applyTournamentWalkover(io, id, semis[0].p1UserId, { expectedRoomCode: semis[0].roomCode, minAgeMs: 600_000 });
+    expect(direto).toMatchObject({ error: expect.stringContaining("mudou") });
+    expect((await row(id)).bracket.rounds[1][0].winnerId).toBeUndefined();
+    // E a decisão certa, sobre a sala atual (final, velha, esperando), continua funcionando.
+    const certo = await serverA.applyTournamentWalkover(io, id, final.p1UserId, { expectedRoomCode: final.roomCode, minAgeMs: 600_000 });
+    expect("error" in certo, JSON.stringify(certo)).toBe(false);
+    expect((await row(id)).status).toBe("completed");
+  });
+
+  it("W.O. automático revalida o prazo dentro da transação: sala nova (menos de 10 min) não é decidida", async () => {
+    const ps = [await newPlayer("Wp1"), await newPlayer("Wp2")];
+    const id = await newTournament(ps, { maxPlayers: 2 });
+    expect((await ack(ps[0], "start_tournament", { tournamentId: id })).ok).toBe(true);
+    const m = (await row(id)).bracket.rounds[0][0];
+    await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 5 MINUTE) WHERE tournamentId = ?", [id]);
+    const cedo = await serverA.applyTournamentWalkover(io, id, m.p1UserId, { expectedRoomCode: m.roomCode, minAgeMs: 600_000 });
+    expect(cedo).toMatchObject({ error: expect.stringContaining("prazo") });
+    expect((await row(id)).status).toBe("active");
+    await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE tournamentId = ?", [id]);
+    const tarde = await serverA.applyTournamentWalkover(io, id, m.p1UserId, { expectedRoomCode: m.roomCode, minAgeMs: 600_000 });
+    expect("error" in tarde, JSON.stringify(tarde)).toBe(false);
   });
 
   it("edição de horário de torneio automático: passado e menos de 1 min são recusados; horário futuro vale", async () => {
