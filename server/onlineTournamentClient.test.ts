@@ -129,6 +129,12 @@ describe("sorteio automático para os próximos campeonatos", () => {
     expect(clientSource).toContain("Sorteio automático'");
     expect(clientSource).toContain("declare_tournament_walkover");
   });
+  it("o W.O. manual leva a sala do confronto que o organizador viu, e sem ela o cliente nem envia", () => {
+    expect(clientSource).toContain("data-room=");
+    expect(clientSource).toMatch(/declareTournamentWalkover\(\$\{Number\(data\.id\)\},\$\{Number\(userId\)\},this\.dataset\.name,this\.dataset\.room\)/);
+    expect(clientSource).toContain("sio.emit('declare_tournament_walkover', { tournamentId, winnerUserId, expectedRoomCode }");
+    expect(clientSource).toMatch(/function declareTournamentWalkover\(tournamentId, winnerUserId, winnerName, expectedRoomCode\) \{\s*if \(!expectedRoomCode\)/);
+  });
 });
 
 describe("troféus do campeão e do vice", () => {

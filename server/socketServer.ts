@@ -14,7 +14,7 @@ import {
 import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callTeamEnvido, callTeamFlor, callTeamTruco, createTeamGameState, dealTeamHand, getTeamPlayerView, playTeamCard, raiseTeamTruco, refuseTeamEnvido, refuseTeamFlor, refuseTeamTruco, teamFlorResponders, teamFold, teamFoldReveal, type Team, type TeamGameState, type TeamMode, type TeamPlayer } from "../shared/teamGameEngine";
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
-import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, redactRemovedPlayersInBracket, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
+import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, isRetryableTransactionError, listActiveOnlineGamePlayers, listInPersonTablePlayers, redactRemovedPlayersInBracket, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { activeOnlineGames, onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
 import { eq, and, or, desc, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { isSessionCurrent, sdk } from "./_core/sdk";
@@ -568,6 +568,21 @@ export function getWaitingRoomSummaries(
     }));
 }
 
+/**
+ * Comandos únicos e condicionais sobre a mesma sala (a entrada do convidado e a limpeza de salas vencidas) podem
+ * se cruzar na ordem das travas do InnoDB: a limpeza percorre o índice de status e depois a chave primária, a
+ * entrada faz o contrário. O banco desfaz uma das duas por inteiro (ER_LOCK_DEADLOCK); como a condição está no
+ * próprio UPDATE, refazer é seguro e o resultado é o mesmo que o da ordem inversa.
+ */
+export async function retryOnDeadlock<T>(run: () => Promise<T>, attempts = 3): Promise<T> {
+  for (let attempt = 1; ; attempt += 1) {
+    try { return await run(); }
+    catch (error) {
+      if (attempt >= attempts || !isRetryableTransactionError(error)) throw error;
+    }
+  }
+}
+
 const STALE_WAITING_MS = 10 * 60 * 1000; // 10 min without a guest
 
 /**
@@ -579,13 +594,13 @@ const STALE_WAITING_MS = 10 * 60 * 1000; // 10 min without a guest
 export async function closeStaleWaitingRooms(now: Date): Promise<number> {
   const d = await db();
   const cutoff = new Date(now.getTime() - STALE_WAITING_MS);
-  const closed = await d.update(onlineRooms)
+  const closed = await retryOnDeadlock(() => d.update(onlineRooms)
     .set({ status: 'abandoned' })
     .where(and(
       eq(onlineRooms.status, 'waiting'),
       sql`${onlineRooms.guestId} IS NULL`,
       lt(onlineRooms.updatedAt, cutoff),
-    ));
+    )));
   const count = Number(closed[0].affectedRows ?? 0);
   if (count > 0) console.log(`[Cleanup] Closed ${count} stale waiting room(s)`);
   return count;
@@ -1666,13 +1681,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
         return cb?.({ error: inPersonInvite?.reason || "Esta sala privada não foi convidada para você" });
       }
 
-      const reservation = await (await db()).update(onlineRooms)
+      const reservationDb = await db();
+      const reservation = await retryOnDeadlock(() => reservationDb.update(onlineRooms)
         .set({ guestId: user.userId, guestName: user.userName, status: "playing" })
         .where(and(
           eq(onlineRooms.code, code),
           eq(onlineRooms.status, "waiting"),
           sql`${onlineRooms.guestId} IS NULL`,
-        ));
+        )));
       if (reservation[0].affectedRows !== 1) return cb?.({ error: "Sala cheia ou indisponível" });
       if (room.isPrivate) await claimFriendGameInvite(user.userId, code);
       if (hasInPersonInvite) await confirmInPersonTableGuest(code, user.userId);
@@ -2522,7 +2538,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
     // Só vale para o confronto da rodada atual cuja sala ainda está esperando (a partida não
     // começou). Num só commit: sala encerrada, vencedor gravado na chave e rodada seguinte
     // preparada, pelo mesmo caminho do resultado normal.
-    socket.on("declare_tournament_walkover", async (data: { tournamentId: number; winnerUserId: number }, cb) => {
+    socket.on("declare_tournament_walkover", async (data: { tournamentId: number; winnerUserId: number; expectedRoomCode: string }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
       try {
@@ -2531,7 +2547,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
           .where(eq(onlineTournaments.id, Number(data?.tournamentId)));
         if (!tournament) return cb?.({ error: "Torneio não encontrado" });
         if (tournament.creatorId !== user.userId) return cb?.({ error: "Somente o organizador pode dar a vitória por ausência" });
-        const result = await applyTournamentWalkover(io, tournament.id, Number(data?.winnerUserId));
+        // O W.O. é sobre o confronto que o organizador via (a sala dele): sem a sala, não há como saber qual é.
+        const expectedRoomCode = typeof data?.expectedRoomCode === "string" ? data.expectedRoomCode.trim() : "";
+        if (!expectedRoomCode) return cb?.({ error: "Informe a sala do confronto; atualize a chave e tente de novo." });
+        const result = await applyTournamentWalkover(io, tournament.id, Number(data?.winnerUserId), { expectedRoomCode });
         if ("error" in result) return cb?.({ error: result.error });
         cb?.({ ok: true, winnerId: result.winnerId, roomCode: result.roomCode });
       } catch (error) {
@@ -4612,8 +4631,10 @@ export async function applyTournamentWalkover(
    * ela: se o jogador já está em outra sala (rodada seguinte), nada é alterado.
    * `minAgeMs`/`now`: W.O. automático; a idade da sala é conferida de novo dentro da transação, com a sala travada.
    */
-  options: { expectedRoomCode?: string; minAgeMs?: number; now?: number } = {},
+  options: { expectedRoomCode: string; minAgeMs?: number; now?: number },
 ): Promise<{ winnerId: number; roomCode: string } | { error: string }> {
+  // A sala é obrigatória (manual e automático): sem ela o W.O. seguiria o jogador até o confronto seguinte.
+  if (typeof options?.expectedRoomCode !== "string" || !options.expectedRoomCode) return { error: "Informe a sala do confronto." };
   const d = await db();
   const [tournament] = await d.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
   if (!tournament) return { error: "Torneio não encontrado" };
@@ -4623,7 +4644,7 @@ export async function applyTournamentWalkover(
   const round = bracket?.rounds?.[bracket.currentRound ?? -1];
   const match = round?.find(m => m.p2UserId !== null && !m.winnerId && (m.p1UserId === winnerId || m.p2UserId === winnerId));
   if (!match || !match.roomCode) return { error: "Esse jogador não tem confronto em aberto nesta rodada" };
-  if (options.expectedRoomCode && match.roomCode !== options.expectedRoomCode) {
+  if (match.roomCode !== options.expectedRoomCode) {
     return { error: "O confronto já mudou de sala ou de rodada; o W.O. foi descartado." };
   }
   const winnerIsP1 = match.p1UserId === winnerId;
@@ -4769,8 +4790,8 @@ export async function startScheduledTournament(io: Server, tournamentId: number)
 export async function sweepExpiredRegistrations(
   io: Server,
   nowMs = Date.now(),
-  /** Só para teste: roda depois de a varredura listar os vencidos e antes de cancelar o primeiro. */
-  hooks: { afterSelect?: () => Promise<void> } = {},
+  /** Só para teste: roda depois de a varredura listar os vencidos (recebe os ids) e antes de cancelar o primeiro. */
+  hooks: { afterSelect?: (selectedIds: number[]) => Promise<void> } = {},
 ): Promise<number> {
   const d = await db();
   const cutoff = new Date(nowMs - TOURNAMENT_REGISTER_TIMEOUT_MS);
@@ -4780,7 +4801,7 @@ export async function sweepExpiredRegistrations(
       sql`COALESCE(${onlineTournaments.scheduledStartAt}, ${onlineTournaments.createdAt}) <= ${cutoff}`,
     ));
   let cancelled = 0;
-  await hooks.afterSelect?.();
+  await hooks.afterSelect?.(due.map(r => r.id));
   for (const row of due) {
     try {
       if ((await cancelExpiredRegistration(io, row.id, nowMs)) === "cancelled") cancelled++;
