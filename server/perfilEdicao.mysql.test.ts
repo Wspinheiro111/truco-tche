@@ -37,6 +37,7 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
   beforeAll(async () => {
     await h.setup();
     dir = await fs.mkdtemp(path.join(os.tmpdir(), "avatars-"));
+    await fs.mkdir(path.join(dir, "avatars")); // já existe antes do primeiro envio: nenhum teste depende de outro ter criado a pasta
     ENV.storageDir = dir;
     const app = express();
     registerStorageProxy(app);
@@ -245,15 +246,19 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
   const naFila = async (id: number) => (await h.row<{ n: number }>(
     "SELECT COUNT(*) AS n FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = DATABASE() AND OBJECT_NAME = 'users' AND LOCK_STATUS = 'WAITING' AND LOCK_DATA = ?", [String(id)])).n;
 
-  it.each([
+  const DISPUTAS = [
     // pedido, quem trava a conta primeiro, resposta ao pedido e arquivos da conta no disco até a varredura
     ["envio", "exclusão", "Conta inexistente", 1], // a foto nova é apagada na hora; fica a antiga, já sem vínculo
     ["envio", "pedido", "concluído", 1], // a antiga é apagada na troca; a nova perde o vínculo na exclusão
     ["remoção", "exclusão", "Conta inexistente", 1],
     ["remoção", "pedido", "concluído", 0],
-  ] as const)("%s de foto e exclusão disputando a conta, %s na frente (resposta: %s): a conta fica sem foto, nada é servido e nenhum arquivo sobra", async (pedido, primeiro, resposta, noDisco) => {
+  ] as const;
+  it.each([
+    ...DISPUTAS.map(caso => ["apagada", ...caso] as const),
+    ...DISPUTAS.map(caso => ["só desativada", ...caso] as const),
+  ])("conta %s: %s de foto e exclusão ao mesmo tempo, %s na frente (resposta: %s): nenhuma foto fica ligada à conta, nada é servido e nenhum arquivo sobra", async (fim, pedido, primeiro, resposta, noDisco) => {
     const a = await newPlayer();
-    await comHistorico(a.id);
+    if (fim === "só desativada") await comHistorico(a.id);
     const { avatarUrl } = await upload(a.api);
     const real = db.replaceUserAvatar;
     const put = vi.spyOn(storage, "storagePut");
@@ -275,8 +280,9 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     });
     const resultado = await (pedido === "envio" ? upload(a.api) : a.api.removeAvatar()).then(() => "concluído", (e: Error) => e.message);
     expect(resultado).toBe(resposta);
-    expect((await exclusao).mode).toBe("anonymized");
-    expect(await avatarKey(a.id)).toBeNull();
+    expect((await exclusao).mode).toBe(fim === "apagada" ? "deleted" : "anonymized");
+    const [linhas] = await h.state.conn.query("SELECT avatarKey FROM users WHERE id = ?", [a.id]);
+    expect(linhas).toEqual(fim === "apagada" ? [] : [{ avatarKey: null }]);
     const enderecos = [avatarUrl, ...put.mock.calls.map(c => `/manus-storage/${c[0]}`)];
     expect(enderecos).toHaveLength(pedido === "envio" ? 2 : 1);
     for (const url of enderecos) expect((await fetch(base + url)).status).toBe(404);
