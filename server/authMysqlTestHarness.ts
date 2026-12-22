@@ -145,6 +145,25 @@ export function createAuthMysqlHarness(tag: string) {
     };
   }
 
+  /**
+   * Segura a linha da conta e dá a partida em uma operação de cada vez, só quando a anterior já espera a trava no banco.
+   * Com todas na fila, solta: elas entram na ordem da lista, sem depender do relógio da máquina.
+   */
+  async function queueOnUserRow(userId: number, operations: Array<() => Promise<unknown>>) {
+    await state.conn.beginTransaction();
+    try {
+      await state.conn.query("SELECT id FROM users WHERE id = ? FOR UPDATE", [userId]);
+      for (const [i, start] of Array.from(operations.entries())) {
+        start().catch(() => undefined); // quem chama confere o resultado depois
+        await vi.waitFor(async () => {
+          const { n } = await row<{ n: number }>(
+            "SELECT COUNT(*) AS n FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = DATABASE() AND OBJECT_NAME = 'users' AND LOCK_STATUS = 'WAITING' AND LOCK_DATA = ?", [String(userId)]);
+          if (Number(n) !== i + 1) throw new Error(`${n} na fila da conta, esperado ${i + 1}`);
+        }, { timeout: 3000, interval: 20 });
+      }
+    } finally { await state.conn.rollback(); }
+  }
+
   function trackEmail(email: string) {
     state.rateLimitIds.add(email.toLowerCase());
   }
@@ -153,5 +172,5 @@ export function createAuthMysqlHarness(tag: string) {
     state.rawKeys.add(key);
   }
 
-  return { state, setup, teardown, addUser, row, context, trackEmail, trackRawKey, restoreMocks };
+  return { state, setup, teardown, addUser, row, context, queueOnUserRow, trackEmail, trackRawKey, restoreMocks };
 }

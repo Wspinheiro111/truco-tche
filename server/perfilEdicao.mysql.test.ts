@@ -242,10 +242,6 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     expect(await files()).not.toContain((put.mock.calls[0][0] as string).replace("avatars/", ""));
   });
 
-  /** Quantas transações esperam, neste instante, a trava da linha desta conta. */
-  const naFila = async (id: number) => (await h.row<{ n: number }>(
-    "SELECT COUNT(*) AS n FROM performance_schema.data_locks WHERE OBJECT_SCHEMA = DATABASE() AND OBJECT_NAME = 'users' AND LOCK_STATUS = 'WAITING' AND LOCK_DATA = ?", [String(id)])).n;
-
   const DISPUTAS = [
     // pedido, quem trava a conta primeiro, resposta ao pedido e arquivos da conta no disco até a varredura
     ["envio", "exclusão", "Conta inexistente", 1], // a foto nova é apagada na hora; fica a antiga, já sem vínculo
@@ -267,15 +263,7 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     vi.spyOn(db, "replaceUserAvatar").mockImplementationOnce(async (...args: Parameters<typeof real>) => {
       let troca!: ReturnType<typeof real>;
       const partida = { exclusão: () => (exclusao = db.deleteUserById(a.id)), pedido: () => (troca = real(...args)) };
-      // O teste segura a linha da conta até as duas transações estarem na fila do banco, nesta ordem; aí solta.
-      await h.state.conn.beginTransaction();
-      try {
-        await h.state.conn.query("SELECT id FROM users WHERE id = ? FOR UPDATE", [a.id]);
-        for (const [i, quem] of ordem.entries()) {
-          partida[quem]().catch(() => undefined);
-          await vi.waitFor(async () => expect(Number(await naFila(a.id))).toBe(i + 1), { timeout: 3000, interval: 20 });
-        }
-      } finally { await h.state.conn.rollback(); }
+      await h.queueOnUserRow(a.id, ordem.map(quem => partida[quem]));
       return troca;
     });
     const resultado = await (pedido === "envio" ? upload(a.api) : a.api.removeAvatar()).then(() => "concluído", (e: Error) => e.message);
@@ -292,6 +280,65 @@ describe.skipIf(!mysqlTestUrl)("PR 89: editar perfil e foto (MySQL e disco reais
     await sweepOrphanAvatars();
     await sweepOrphanAvatars();
     expect(await daConta()).toEqual([]);
+  });
+
+  const EDICAO = { name: "Nome Que Volta", phone: "(53) 99999-1234", state: "RS", city: "Pelotas" } as const;
+  const SESSAO_ENCERRADA = { code: "UNAUTHORIZED", message: "Sessão encerrada. Entre de novo para continuar." };
+  const conta = async (id: number, colunas = "name, phone, state, city, email, loginMethod") => (await h.state.conn.query(`SELECT ${colunas} FROM users WHERE id = ?`, [id]))[0];
+  /** O que resta do titular: nenhuma linha, ou a linha da conta desativada sem nenhum dado dele. */
+  const SEM_TITULAR = { apagada: [], "só desativada": [{ name: "Conta removida", phone: null, state: null, city: null, email: null, loginMethod: "removida" }] };
+
+  it.each(["apagada", "só desativada"] as const)("conta %s com a edição do perfil a caminho: a edição é recusada e a conta fica como a exclusão deixou", async fim => {
+    const a = await newPlayer(); // o pedido já passou pelo login: a conta dele é a de antes da exclusão
+    if (fim === "só desativada") await comHistorico(a.id);
+    await db.deleteUserById(a.id);
+    const excluida = await conta(a.id, "*");
+    await expect(a.api.updateProfile(EDICAO)).rejects.toMatchObject(SESSAO_ENCERRADA);
+    expect(await conta(a.id, "*")).toEqual(excluida);
+    expect(await conta(a.id)).toEqual(SEM_TITULAR[fim]);
+  });
+
+  it.each([
+    ["apagada", "exclusão", "recusada"],
+    ["apagada", "edição", "concluída"],
+    ["só desativada", "exclusão", "recusada"],
+    ["só desativada", "edição", "concluída"],
+  ] as const)("conta %s: edição do perfil e exclusão ao mesmo tempo, %s na frente (edição %s): nenhum dado do titular fica", async (fim, primeiro, resposta) => {
+    const a = await newPlayer();
+    if (fim === "só desativada") await comHistorico(a.id);
+    let exclusao!: ReturnType<typeof db.deleteUserById>;
+    let edicao!: Promise<unknown>;
+    const excluir = () => (exclusao = db.deleteUserById(a.id));
+    const editar = () => (edicao = a.api.updateProfile(EDICAO));
+    await h.queueOnUserRow(a.id, primeiro === "exclusão" ? [excluir, editar] : [editar, excluir]);
+    if (resposta === "recusada") await expect(edicao).rejects.toMatchObject(SESSAO_ENCERRADA);
+    else await expect(edicao).resolves.toMatchObject({ success: true });
+    expect((await exclusao).mode).toBe(fim === "apagada" ? "deleted" : "anonymized");
+    expect(await conta(a.id)).toEqual(SEM_TITULAR[fim]);
+  });
+
+  it("edições simultâneas da mesma conta ativa entram uma de cada vez: todas são gravadas, sem impasse, e fica uma delas inteira", async () => {
+    const a = await newPlayer();
+    const edicoes = [
+      { ...EDICAO, name: "Ana Um" },
+      { name: "Ana Dois", phone: "(11) 98888-0002", state: "SP", city: "Santos" },
+      { name: "Ana Três", phone: "(48) 97777-0003", state: "SC", city: "Lages" },
+    ] as const;
+    const pedidos: Promise<unknown>[] = [];
+    await h.queueOnUserRow(a.id, edicoes.map(dados => () => {
+      const pedido = a.api.updateProfile(dados);
+      pedidos.push(pedido);
+      return pedido;
+    }));
+    for (const pedido of pedidos) await expect(pedido).resolves.toMatchObject({ success: true });
+    const [gravada] = await conta(a.id, "name, phone, state, city") as unknown[];
+    expect(edicoes).toContainEqual(gravada);
+  });
+
+  it("outra falha do banco na edição do perfil continua sendo falha: só a conta excluída recebe 'sessão encerrada'", async () => {
+    const a = await newPlayer();
+    vi.spyOn(db, "updateUserProfile").mockRejectedValueOnce(new Error("banco caiu"));
+    await expect(a.api.updateProfile(EDICAO)).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR", message: "banco caiu" });
   });
 
   it("foto desvinculada que ainda existe no disco NÃO é servida (a rota confere o vínculo)", async () => {

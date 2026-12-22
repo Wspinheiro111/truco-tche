@@ -673,7 +673,10 @@ export async function createLocalUser(data: {
   });
 }
 
-/** Atualiza dados de perfil editáveis pelo jogador (nunca e-mail, senha ou papel). */
+/**
+ * Atualiza dados de perfil editáveis pelo jogador (nunca e-mail, senha ou papel). Confere e grava com a linha da conta
+ * travada: a edição que já estava em curso quando a conta foi excluída não grava nada (`AccountInactiveError`).
+ */
 export async function updateUserProfile(userId: number, data: {
   name?: string;
   phone?: string | null;
@@ -688,7 +691,11 @@ export async function updateUserProfile(userId: number, data: {
   if (data.state !== undefined) set.state = data.state;
   if (data.city !== undefined) set.city = data.city ? normalizeCityName(data.city) : null;
   if (Object.keys(set).length === 0) return;
-  await db.update(users).set(set).where(eq(users.id, userId));
+  await db.transaction(async tx => {
+    const user = await lockUserRow(tx, userId);
+    if (!user || user.loginMethod === REMOVED_ACCOUNT_LOGIN_METHOD) throw new AccountInactiveError();
+    await tx.update(users).set(set).where(eq(users.id, userId));
+  });
 }
 
 /** O arquivo da foto nova sumiu antes de ser vinculado (a varredura de órfãs o recolheu): nada foi gravado. */
@@ -2189,8 +2196,9 @@ export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string
  *
  * A linha da conta fica travada (`FOR UPDATE`) durante a decisão: um crédito Pix que
  * chegue ao mesmo tempo espera o fim da transação e, se a conta foi apagada, falha na
- * chave estrangeira em vez de deixar um registro financeiro órfão. Operações financeiras novas
- * conferem a conta com trava compartilhada na própria transação (`assertAccountActiveInTx`).
+ * chave estrangeira em vez de deixar um registro financeiro órfão. Operações financeiras novas e a
+ * data de nascimento conferem a conta com trava compartilhada na própria transação
+ * (`assertAccountActiveInTx`); a edição do perfil e a troca de foto, com a linha travada.
  */
 export async function deleteUserById(userId: number, options: DeleteUserOptions = {}): Promise<DeleteUserResult> {
   const db = await getDb();
@@ -2488,12 +2496,19 @@ export async function getBirthdayProfile(userId: number) {
   return row ?? null;
 }
 
-/** Grava (ou troca) a data e a autorização do próprio jogador. A autorização só vale com a data; `consentAt` marca quando foi dada. */
+/**
+ * Grava (ou troca) a data e a autorização do próprio jogador. A autorização só vale com a data; `consentAt` marca quando foi dada.
+ * Conta excluída com o pedido já em curso: nada é gravado (`AccountInactiveError`).
+ */
 export async function saveBirthdayProfile(userId: number, birthDate: string, showOnMural: boolean) {
   const db = await birthdayDb();
   const consentAt = showOnMural ? new Date() : null;
-  await db.insert(birthdayProfiles).values({ userId, birthDate, showOnMural, consentAt })
-    .onDuplicateKeyUpdate({ set: { birthDate, showOnMural, consentAt, updatedAt: new Date() } });
+  await db.transaction(async tx => {
+    // A conta primeiro, a data depois: a mesma ordem de travas da exclusão.
+    await assertAccountActiveInTx(tx, userId);
+    await tx.insert(birthdayProfiles).values({ userId, birthDate, showOnMural, consentAt })
+      .onDuplicateKeyUpdate({ set: { birthDate, showOnMural, consentAt, updatedAt: new Date() } });
+  });
 }
 
 export async function deleteBirthdayProfile(userId: number) {
@@ -2892,7 +2907,7 @@ function isDuplicateKeyError(error: unknown): boolean {
   return e?.code === 'ER_DUP_ENTRY' || e?.errno === 1062 || e?.cause?.code === 'ER_DUP_ENTRY' || e?.cause?.errno === 1062;
 }
 
-/** A conta foi desativada (ou a sessão que fez o pedido deixou de valer) antes da operação financeira. */
+/** A conta foi excluída (apagada ou só desativada), ou a sessão que fez o pedido deixou de valer, antes da gravação. */
 export class AccountInactiveError extends Error {
   constructor() {
     super('Conta removida ou sessão encerrada');
@@ -2904,8 +2919,8 @@ export class AccountInactiveError extends Error {
 export const REMOVED_ACCOUNT_LOGIN_METHOD = 'removida';
 
 /**
- * Confere, DENTRO da transação que vai registrar uma operação financeira nova, que a conta
- * existe, não foi desativada e (quando informado) ainda está na mesma versão de sessão do pedido
+ * Confere, DENTRO da transação que vai registrar uma operação financeira nova (ou a data de nascimento), que a
+ * conta existe, não foi desativada e (quando informado) ainda está na mesma versão de sessão do pedido
  * autenticado. A linha da conta é lida com trava compartilhada: a desativação (`FOR UPDATE`)
  * espera esta transação terminar, e um pedido que já vinha em andamento depois dela vê a conta
  * removida (ou a versão da sessão mudada) e é recusado.

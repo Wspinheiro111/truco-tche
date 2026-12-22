@@ -250,6 +250,17 @@ export function assertExpectedUser(ctxUserId: number, expectedUserId: number): v
   }
 }
 
+/**
+ * A conta foi excluída (ou só desativada) com este pedido, já autenticado, em curso: nada foi gravado. A resposta é a de
+ * quem não tem mais sessão, a mesma das compras (pilasRouter). Qualquer outro erro segue como veio.
+ */
+export function rethrowAccountInactive(error: unknown): never {
+  if (error instanceof db.AccountInactiveError) {
+    throw new TRPCError({ code: 'UNAUTHORIZED', message: 'Sessão encerrada. Entre de novo para continuar.' });
+  }
+  throw error;
+}
+
 /** Endereço público da foto de perfil (rota do armazenamento), ou null sem foto. */
 export function avatarUrlOf(user: Pick<User, 'avatarKey'>): string | null {
   return user.avatarKey ? `/manus-storage/${user.avatarKey}` : null;
@@ -665,7 +676,7 @@ export const localAuthRouter = router({
         phone,
         state: input.state === undefined ? undefined : (input.state || null),
         city: input.city === undefined ? undefined : (input.city || null),
-      });
+      }).catch(rethrowAccountInactive);
       const fresh = await db.getUserById(ctx.user.id);
       return { success: true, user: publicUser(fresh ?? ctx.user) };
     }),
