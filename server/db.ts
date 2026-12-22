@@ -719,8 +719,9 @@ export async function replaceUserAvatar(
   const db = await getDb();
   if (!db) throw new Error('Database not available');
   return db.transaction(async tx => {
-    const [row] = await tx.select({ avatarKey: users.avatarKey }).from(users).where(eq(users.id, userId)).limit(1).for('update');
-    if (!row) throw new Error('Conta inexistente');
+    const [row] = await tx.select({ avatarKey: users.avatarKey, loginMethod: users.loginMethod }).from(users).where(eq(users.id, userId)).limit(1).for('update');
+    // Conta desativada durante o envio vale como conta apagada: um pedido que já estava em curso não recoloca foto nela.
+    if (!row || row.loginMethod === REMOVED_ACCOUNT_LOGIN_METHOD) throw new Error('Conta inexistente');
     if (newKey && options.fileExists && !(await options.fileExists(newKey))) throw new AvatarFileMissingError();
     await tx.update(users).set({ avatarKey: newKey }).where(eq(users.id, userId));
     return row.avatarKey ?? null;
@@ -2175,8 +2176,9 @@ export async function redactRemovedPlayersInBracket(tx: any, bracketJson: string
  *
  * Inventário dos dados pessoais no caso com histórico financeiro:
  *   apagados: partidas do titular, tokens de e-mail e de senha, pedidos de recuperação de senha
- *   (pelo e-mail), inscrições push, notificações, consentimento de WhatsApp, amizades, convites
- *   e mensagens de chat que ele enviou;
+ *   (pelo e-mail), inscrições push, notificações, consentimento de WhatsApp, data de nascimento,
+ *   foto de perfil (aqui, o vínculo; o arquivo, no disco da VPS, pela varredura de avatarStorage.ts),
+ *   amizades, convites e mensagens de chat que ele enviou;
  *   pseudonimizados (nome → "Conta removida", o resultado continua para os outros jogadores):
  *   salas online, partidas online, jogadores de partidas e torneios online, mesas presenciais,
  *   chaves de torneio (`bracketData`) e o nome de quem rodou a autoverificação de regras;
@@ -2244,6 +2246,8 @@ export async function deleteUserById(userId: number, options: DeleteUserOptions 
       phone: null,
       state: null,
       city: null,
+      // Desvinculada, a foto deixa de ser servida na hora; no disco da VPS, a varredura de órfãs apaga o arquivo (avatarStorage.ts).
+      avatarKey: null,
       passwordHash: null,
       openId: `removida-${userId}`,
       loginMethod: REMOVED_ACCOUNT_LOGIN_METHOD,
@@ -2500,20 +2504,25 @@ export async function deleteBirthdayProfile(userId: number) {
 
 /**
  * Quem autorizou, é maior de idade em `adultCutoff` (data de nascimento no máximo igual a ela) e comemora em um dos
- * `monthDays` (MM-DD). Devolve só o nome da conta e a data (o primeiro nome é tirado depois, em birthdayRules).
+ * `days`. Cada dia é a lista dos MM-DD de quem comemora nele (nos anos sem dia 29, 02-28 e 02-29 juntos). A ordem de
+ * `days` é a preferência quando há mais gente do que `limit`; no mesmo dia todos têm a mesma vez, e o desempate é só a
+ * conta mais antiga. Devolve só o nome da conta e a data (o primeiro nome é tirado depois, em birthdayRules).
  */
-export async function listWeekBirthdayRows(monthDays: string[], adultCutoff: string, limit: number) {
+export async function listWeekBirthdayRows(days: string[][], adultCutoff: string, limit: number) {
+  const monthDays = days.flat();
   if (!monthDays.length) return [];
   const db = await birthdayDb();
+  const monthDay = sql<string>`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`;
+  const turns = days.flatMap((group, turn) => group.map(md => sql`WHEN ${md} THEN ${turn}`));
   return db.select({ name: users.name, birthDate: birthdayProfiles.birthDate })
     .from(birthdayProfiles)
     .innerJoin(users, eq(users.id, birthdayProfiles.userId))
     .where(and(
       eq(birthdayProfiles.showOnMural, true),
       lte(birthdayProfiles.birthDate, adultCutoff),
-      inArray(sql<string>`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`, monthDays),
+      inArray(monthDay, monthDays),
     ))
-    .orderBy(asc(sql`DATE_FORMAT(${birthdayProfiles.birthDate}, '%m-%d')`), asc(birthdayProfiles.userId))
+    .orderBy(sql`CASE ${monthDay} ${sql.join(turns, sql` `)} END`, asc(birthdayProfiles.userId))
     .limit(limit);
 }
 
