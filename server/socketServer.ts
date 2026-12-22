@@ -22,7 +22,7 @@ import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMes
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
-import { applyTournamentResult, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, validateTournamentSchedule, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, TOURNAMENT_BEST_OF, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, validateTournamentSchedule, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
@@ -4458,11 +4458,11 @@ export async function startOnlineTournament(io: Server, tournamentId: number, re
         .set({ seed: index + 1 })
         .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
     }
-    await prepareTournamentRound(tx, tournamentId, bracket);
+    await prepareTournamentRound(tx, tournamentId, bracket, TOURNAMENT_BEST_OF);
     await tx.update(onlineTournaments)
       .set({
         status: "active",
-        bracketData: JSON.stringify({ format: "1v1", autoStart: readAutoStart(tournament.bracketData), drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+        bracketData: JSON.stringify({ format: "1v1", bestOf: TOURNAMENT_BEST_OF, autoStart: readAutoStart(tournament.bracketData), drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
       })
       .where(eq(onlineTournaments.id, tournamentId));
   });
@@ -4489,9 +4489,13 @@ async function prepareTournamentRound(
   database: Pick<Awaited<ReturnType<typeof db>>, "insert">,
   tournamentId: number,
   matches: OnlineTournamentMatch[],
+  /** Formato do torneio, congelado no sorteio (`bracketData.bestOf`); ausente em chaves antigas = partida única. */
+  bestOf: number,
 ) {
   for (const match of matches) {
     if (match.p2UserId === null || match.roomCode) continue;
+    // Melhor de N: o formato é do torneio, não da versão do servidor. A primeira sala marca o confronto; as seguintes mantêm.
+    if (match.bestOf === undefined && bestOf > 1) { match.bestOf = bestOf; match.games = []; }
     const roomCode = genCode();
     await database.insert(onlineRooms).values({
       code: roomCode,
@@ -4675,7 +4679,7 @@ export async function applyTournamentWalkover(
     const closed = await tx.update(onlineRooms).set({ status: "abandoned" })
       .where(and(eq(onlineRooms.code, roomCode), sql`${onlineRooms.status} IN ('waiting', 'abandoned')`));
     if (closed[0].affectedRows < 1) { refused = "A partida desse confronto já começou ou terminou."; return; }
-    const outcome = await applier(tx, { tournamentId: tournament.id, roomCode, winnerId, winnerName, loserId, obligation });
+    const outcome = await applier(tx, { tournamentId: tournament.id, roomCode, winnerId, winnerName, loserId, obligation, seriesWalkover: true });
     if (outcome.kind !== "applied") {
       refused = outcome.kind === "inconsistent" ? `Não foi possível aplicar: ${outcome.reason}` : "Esse confronto já tem vencedor.";
       throw new Error(refused);
@@ -4763,11 +4767,11 @@ export async function startScheduledTournament(io: Server, tournamentId: number)
       await tx.update(onlineTournamentPlayers).set({ seed: index + 1 })
         .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
     }
-    await prepareTournamentRound(tx, tournamentId, bracket);
+    await prepareTournamentRound(tx, tournamentId, bracket, TOURNAMENT_BEST_OF);
     await tx.update(onlineTournaments).set({
       status: "active",
       totalRounds: roundCountForCapacity(Math.max(2, players.length)),
-      bracketData: JSON.stringify({ format: "1v1", autoStart: true, drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+      bracketData: JSON.stringify({ format: "1v1", bestOf: TOURNAMENT_BEST_OF, autoStart: true, drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
     }).where(eq(onlineTournaments.id, tournamentId));
     result = "started";
   });
@@ -4870,7 +4874,36 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       .where(eq(onlineTournaments.id, tournamentId))
       .for("update");
     if (!tournament) return { kind: "inconsistent", reason: `torneio ${tournamentId} não existe` };
-    const outcome = applyTournamentResult(tournament.bracketData, roomCode, winnerId, winnerName, loserId);
+    const outcome = applyTournamentResult(tournament.bracketData, roomCode, winnerId, winnerName, loserId, { walkover: input.seriesWalkover === true });
+    if (outcome.kind === "series_continues") {
+      // Melhor de N: a partida terminou, a série não. Cria a sala da próxima partida (mesmo anfitrião, mesmo
+      // convidado) na mesma transação, grava a chave e avisa os dois jogadores depois do commit.
+      await prepareTournamentRound(tx, tournamentId, [outcome.match], outcome.match.bestOf ?? 1);
+      const seriesJson = await redactRemovedPlayersInBracket(tx, JSON.stringify(outcome.bracket));
+      const seriesSaved = JSON.parse(seriesJson);
+      await tx.update(onlineTournaments).set({ bracketData: seriesJson }).where(eq(onlineTournaments.id, tournamentId));
+      const nextMatch = (seriesSaved.rounds?.[outcome.roundIndex] ?? []).find((m: OnlineTournamentMatch) => m.roomCode === outcome.match.roomCode) ?? outcome.match;
+      return {
+        kind: "applied",
+        after: () => {
+          io.to(`tournament_${tournamentId}`).emit("tournament_bracket_updated", { tournamentId, bracketData: seriesSaved });
+          io.to(`tournament_${tournamentId}`).emit("tournament_match_result", {
+            tournamentId,
+            winnerId,
+            winnerName,
+            scoreP1: obligation.scoreP1,
+            scoreP2: obligation.scoreP2,
+            roomCode,
+            seriesContinues: true,
+            seriesScore: outcome.score,
+            nextRoomCode: nextMatch.roomCode ?? null,
+            round: nextMatch.round,
+            matchIndex: nextMatch.matchIndex,
+          });
+          notifyTournamentMatchReady(io, tournamentId, nextMatch);
+        },
+      };
+    }
     if (outcome.kind !== "applied") return outcome;
 
     const bracketData = outcome.bracket;
@@ -4929,7 +4962,7 @@ function tournamentBracketApplier(io: Server): BracketApplier {
       }
       bracketData.rounds.push(nextRound);
       bracketData.currentRound = nextRoundIndex;
-      await prepareTournamentRound(tx, tournamentId, nextRound);
+      await prepareTournamentRound(tx, tournamentId, nextRound, (bracketData as { bestOf?: number }).bestOf ?? 1);
       await tx.update(onlineTournaments)
         .set({ bracketData: await saveBracket(), currentRound: nextRoundIndex })
         .where(eq(onlineTournaments.id, tournamentId));

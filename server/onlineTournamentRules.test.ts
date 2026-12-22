@@ -217,3 +217,139 @@ describe("horário previsto do torneio", () => {
     expect(validateTournamentSchedule(new Date(NOW + 20 * 24 * 3600 * 1000), NOW)).toContain("13 dias");
   });
 });
+
+import { applyTournamentResult, seriesScore, seriesWinsNeeded, TOURNAMENT_BEST_OF } from "./onlineTournamentRules";
+
+describe("melhor de 3 por confronto", () => {
+  const bracketWith = (extra: Record<string, unknown> = {}) => JSON.stringify({
+    currentRound: 0,
+    rounds: [[
+      { round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B", roomCode: "R1", bestOf: 3, games: [], ...extra },
+      { round: 0, matchIndex: 1, p1UserId: 3, p1Name: "C", p2UserId: 4, p2Name: "D", roomCode: "S1", bestOf: 3, games: [] },
+    ]],
+  });
+  const decideOther = (raw: string) => {
+    const o = applyTournamentResult(raw, "S1", 3, "C", 4, {});
+    expect(o.kind).toBe("series_continues");
+    return o;
+  };
+
+  it("a constante é 3 e a série precisa de 2 vitórias", () => {
+    expect(TOURNAMENT_BEST_OF).toBe(3);
+    expect(seriesWinsNeeded(3)).toBe(2);
+    expect(seriesWinsNeeded(undefined)).toBe(1);
+  });
+
+  it("1ª partida vencida: a série continua, sem vencedor, e a sala atual é zerada para a próxima", () => {
+    const out = applyTournamentResult(bracketWith(), "R1", 1, "A", 2);
+    if (out.kind !== "series_continues") throw new Error(out.kind);
+    expect(out.score).toEqual({ p1: 1, p2: 0 });
+    expect(out.match.winnerId).toBeUndefined();
+    expect(out.match.roomCode).toBeUndefined();
+    expect(out.match.games).toEqual([{ roomCode: "R1", winnerId: 1 }]);
+  });
+
+  it("2 a 0 decide a série; a sala da última partida fica no confronto", () => {
+    const first = applyTournamentResult(bracketWith(), "R1", 1, "A", 2);
+    if (first.kind !== "series_continues") throw new Error(first.kind);
+    first.match.roomCode = "R2";
+    const second = applyTournamentResult(JSON.stringify(first.bracket), "R2", 1, "A", 2);
+    if (second.kind !== "applied") throw new Error(second.kind);
+    const m = second.bracket.rounds[0][0];
+    expect(m.winnerId).toBe(1);
+    expect(m.roomCode).toBe("R2");
+    expect(seriesScore(m)).toEqual({ p1: 2, p2: 0 });
+    // O outro confronto ainda não decidiu: a rodada não fecha.
+    expect(second.roundClosed).toBeNull();
+  });
+
+  it("1 a 1 vai para a 3ª partida e quem vence a 3ª decide", () => {
+    let raw = bracketWith();
+    const g1 = applyTournamentResult(raw, "R1", 1, "A", 2);
+    if (g1.kind !== "series_continues") throw new Error(g1.kind);
+    g1.match.roomCode = "R2"; raw = JSON.stringify(g1.bracket);
+    const g2 = applyTournamentResult(raw, "R2", 2, "B", 1);
+    if (g2.kind !== "series_continues") throw new Error(g2.kind);
+    expect(g2.score).toEqual({ p1: 1, p2: 1 });
+    g2.match.roomCode = "R3"; raw = JSON.stringify(g2.bracket);
+    const g3 = applyTournamentResult(raw, "R3", 2, "B", 1);
+    if (g3.kind !== "applied") throw new Error(g3.kind);
+    expect(g3.bracket.rounds[0][0].winnerId).toBe(2);
+    expect(seriesScore(g3.bracket.rounds[0][0])).toEqual({ p1: 1, p2: 2 });
+  });
+
+  it("repetir o resultado de uma partida já registrada é inofensivo; vencedor diferente é inconsistente", () => {
+    const g1 = applyTournamentResult(bracketWith(), "R1", 1, "A", 2);
+    if (g1.kind !== "series_continues") throw new Error(g1.kind);
+    g1.match.roomCode = "R2";
+    const raw = JSON.stringify(g1.bracket);
+    expect(applyTournamentResult(raw, "R1", 1, "A", 2).kind).toBe("already_applied");
+    expect(applyTournamentResult(raw, "R1", 2, "B", 1).kind).toBe("inconsistent");
+  });
+
+  it("resultado de sala que não é a partida atual da série é recusado", () => {
+    const out = applyTournamentResult(bracketWith({ roomCode: "R2" }), "R1", 1, "A", 2);
+    expect(out.kind).toBe("inconsistent");
+  });
+
+  it("W.O. decide a série inteira, mesmo sem partidas jogadas", () => {
+    const out = applyTournamentResult(bracketWith(), "R1", 1, "A", 2, { walkover: true });
+    if (out.kind !== "applied") throw new Error(out.kind);
+    expect(out.bracket.rounds[0][0].winnerId).toBe(1);
+  });
+
+  it("W.O. não vira vitória em partida: games guarda só o que foi jogado e o motivo fica gravado", () => {
+    const antes = applyTournamentResult(bracketWith(), "R1", 2, "B", 1);
+    if (antes.kind !== "series_continues") throw new Error(antes.kind);
+    const raw = JSON.stringify({ ...antes.bracket, rounds: [[{ ...antes.match, roomCode: "R2" }]] });
+    const wo = applyTournamentResult(raw, "R2", 1, "A", 2, { walkover: true });
+    if (wo.kind !== "applied") throw new Error(wo.kind);
+    const m = wo.bracket.rounds[0][0];
+    expect(m.winnerId).toBe(1);
+    expect(m.decisionReason).toBe("walkover");
+    expect(m.games).toEqual([{ roomCode: "R1", winnerId: 2 }]);
+  });
+
+  it("W.O. sobre sala que não é mais a atual do confronto é recusado", () => {
+    const out = applyTournamentResult(bracketWith({ roomCode: "R2", games: [{ roomCode: "R1", winnerId: 2 }] }), "R1", 1, "A", 2, { walkover: true });
+    expect(out.kind).toBe("inconsistent");
+  });
+
+  it("a busca pelo par de jogadores só vale para confrontos de chaves antigas", () => {
+    const moderno = applyTournamentResult(bracketWith({ roomCode: undefined }), "RX", 1, "A", 2);
+    expect(moderno.kind).toBe("inconsistent");
+    const raw = JSON.stringify({ currentRound: 0, rounds: [[{ round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B" }]] });
+    expect(applyTournamentResult(raw, "RX", 1, "A", 2).kind).toBe("applied"); // legado, sem sala nem bestOf
+  });
+
+  it("partida jogada normal grava o motivo played", () => {
+    const raw = JSON.stringify({ currentRound: 0, rounds: [[{ round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B", roomCode: "R1" }]] });
+    const out = applyTournamentResult(raw, "R1", 2, "B", 1);
+    if (out.kind !== "applied") throw new Error(out.kind);
+    expect(out.bracket.rounds[0][0].decisionReason).toBe("played");
+  });
+
+  it("repetir o W.O. é inofensivo", () => {
+    const first = applyTournamentResult(bracketWith(), "R1", 1, "A", 2, { walkover: true });
+    if (first.kind !== "applied") throw new Error(first.kind);
+    expect(applyTournamentResult(JSON.stringify(first.bracket), "R1", 1, "A", 2, { walkover: true }).kind).toBe("already_applied");
+  });
+
+  it("confronto de partida única (chave antiga, sem bestOf) continua decidindo na hora", () => {
+    const raw = JSON.stringify({ currentRound: 0, rounds: [[{ round: 0, matchIndex: 0, p1UserId: 1, p1Name: "A", p2UserId: 2, p2Name: "B", roomCode: "R1" }]] });
+    const out = applyTournamentResult(raw, "R1", 2, "B", 1);
+    expect(out.kind).toBe("applied");
+  });
+
+  it("os dois confrontos da rodada: a rodada só fecha quando as duas séries terminam", () => {
+    const raw = bracketWith();
+    const a = applyTournamentResult(raw, "R1", 1, "A", 2); if (a.kind !== "series_continues") throw new Error(a.kind);
+    a.match.roomCode = "R2";
+    const a2 = applyTournamentResult(JSON.stringify(a.bracket), "R2", 1, "A", 2); if (a2.kind !== "applied") throw new Error(a2.kind);
+    expect(a2.roundClosed).toBeNull();
+    const b = decideOther(JSON.stringify(a2.bracket)); if (b.kind !== "series_continues") throw new Error();
+    b.match.roomCode = "S2";
+    const b2 = applyTournamentResult(JSON.stringify(b.bracket), "S2", 3, "C", 4); if (b2.kind !== "applied") throw new Error(b2.kind);
+    expect(b2.roundClosed?.winners.map(w => w.userId)).toEqual([1, 3]);
+  });
+});

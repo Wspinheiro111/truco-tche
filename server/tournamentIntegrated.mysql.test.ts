@@ -279,12 +279,18 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
     const { getDb } = await import("./db");
     const { newOnlineResultObligation } = await import("./onlineResults");
     const applier = (serverA as any).tournamentBracketApplier(io);
+    // Melhor de 3: a série só termina com 2 vitórias; a 2ª partida nasce em sala nova, lida da chave.
     const liquidar = async (m: any, vencedor: number, perdedor: number) => {
+      await liquidarPartida(m.roomCode, vencedor, perdedor);
+      const atual = (await row(id)).bracket.rounds[0].find((x: any) => x.matchIndex === m.matchIndex);
+      await liquidarPartida(atual.roomCode, vencedor, perdedor);
+    };
+    const liquidarPartida = async (roomCode: string, vencedor: number, perdedor: number) => {
       const d = (await getDb())!;
       let depois: any;
       await d.transaction(async (tx: any) => {
         const out = await applier(tx, {
-          tournamentId: id, roomCode: m.roomCode, winnerId: vencedor, winnerName: `Jogador ${vencedor}`, loserId: perdedor,
+          tournamentId: id, roomCode, winnerId: vencedor, winnerName: `Jogador ${vencedor}`, loserId: perdedor,
           obligation: newOnlineResultObligation({ kind: "1v1", winner: "p1", isWalkover: false, startTime: Date.now(), mode: "1v1", tournamentId: id, score: { p1: 18, p2: 7 } }),
         });
         expect(out.kind).toBe("applied");
@@ -452,6 +458,40 @@ describe.skipIf(!mysqlTestUrl)("torneio: concorrência integrada (Socket.IO + My
       }
     }
   });
+
+  it("W.O. automático, três casos: só o 1º na sala, só o 2º na sala, ninguém", async () => {
+    // (a) só o primeiro presente (o 2º nunca entra): passados 10 min, o 1º avança e o torneio fecha.
+    {
+      const { id, host } = await startedPair("Wc1");
+      await ageRooms(id, 11);
+      await serverA.sweepTournamentWalkovers(io);
+      const t = await row(id);
+      expect(t.status).toBe("completed");
+      expect(t.bracket.rounds[0][0].winnerId).toBe(host.userId);
+    }
+    // (b) só o segundo presente (o 1º falta): o 2º entra pelo join_room real, a sala vira 'playing' e
+    // NÃO há W.O.; o ausente fica sujeito ao tempo de jogada do jogo (desiste a mão a cada 30 s), então
+    // quem avança é o presente, jogando. O 1º NUNCA avança por W.O. nesse caso.
+    {
+      const { id, code, guest, host } = await startedPair("Wc2");
+      await ageRooms(id, 11);
+      expect((await ack(guest, "join_room", { code }))?.success).toBe(true);
+      await sleep(1500);
+      await serverA.sweepTournamentWalkovers(io);
+      const t = await row(id);
+      expect(t.status).toBe("active");
+      expect(t.rooms[0].status).toBe("playing");
+      expect(t.bracket.rounds[0][0].winnerId ?? null).toBeNull();
+      expect(await serverA.applyTournamentWalkover(io, id, host.userId, { expectedRoomCode: code })).toMatchObject({ error: expect.any(String) });
+    }
+    // (c) ninguém na sala: a regra é fixa, o 1º sorteado avança (não há quem presente premiar).
+    {
+      const { id, host } = await startedPair("Wc3");
+      await ageRooms(id, 11);
+      await serverA.sweepTournamentWalkovers(io);
+      expect((await row(id)).bracket.rounds[0][0].winnerId).toBe(host.userId);
+    }
+  }, 30_000);
 
   it("limpeza de salas × join_room real: convidado que entrou nunca fica 'abandoned'", async () => {
     for (let i = 0; i < 5; i += 1) {
