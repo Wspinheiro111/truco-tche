@@ -116,3 +116,15 @@ describe("botão da Home para o torneio de mano", () => {
     expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1100}joinOnlineTournament\(featured\.id\)/);
   });
 });
+
+describe("sorteio automático para os próximos campeonatos", () => {
+  it("o painel de criação tem a opção e envia autoStart", () => {
+    expect(legacyMarkup).toContain('id="ot-auto-start"');
+    expect(clientSource).toMatch(/ot-auto-start[\s\S]{0,400}autoStart/);
+    expect(clientSource).toContain("create_tournament', { name, maxPlayers, prize, scheduledStartAt, autoStart }");
+  });
+  it("a lista marca o torneio com sorteio automático e o organizador tem o W.O. manual", () => {
+    expect(clientSource).toContain("Sorteio automático'");
+    expect(clientSource).toContain("declare_tournament_walkover");
+  });
+});

@@ -86,6 +86,44 @@ export function buildOneVsOneOpeningRound(
 }
 
 /**
+ * Primeira rodada de um sorteio automático, com qualquer número de inscritos (2 ou mais).
+ * As folgas existem só aqui: o número de jogadores que sobra é o que falta para a próxima
+ * potência de 2, e essas pessoas avançam direto. Dali em diante a conta fecha sozinha
+ * (13 inscritos: 3 folgas, 5 confrontos, depois 8, 4 e 2). As folgas ficam intercaladas
+ * com os confrontos para não se enfrentarem na rodada seguinte quando houver como evitar.
+ */
+export function buildAutoOpeningRound(
+  entrants: TournamentEntrant[],
+  random: () => number = Math.random,
+): OnlineTournamentMatch[] {
+  if (!Number.isInteger(entrants.length) || entrants.length < 2) throw new GameRuleError("São precisos ao menos 2 jogadores.");
+  let target = 1;
+  while (target < entrants.length) target *= 2;
+  const byeCount = target - entrants.length;
+  const shuffled = seededShuffle(entrants, random);
+  const byePlayers = shuffled.slice(0, byeCount);
+  const rest = shuffled.slice(byeCount);
+  const byes: OnlineTournamentMatch[] = byePlayers.map(p => ({
+    round: 0, matchIndex: 0, p1UserId: p.userId, p1Name: p.userName, p2UserId: null, p2Name: null,
+    winnerId: p.userId, winnerName: p.userName, isBye: true,
+  }));
+  const fights: OnlineTournamentMatch[] = [];
+  for (let index = 0; index < rest.length; index += 2) {
+    fights.push({
+      round: 0, matchIndex: 0, p1UserId: rest[index].userId, p1Name: rest[index].userName,
+      p2UserId: rest[index + 1].userId, p2Name: rest[index + 1].userName,
+    });
+  }
+  const ordered: OnlineTournamentMatch[] = [];
+  const total = byes.length + fights.length;
+  for (let i = 0, b = 0, f = 0; i < total; i += 1) {
+    const takeBye = b < byes.length && (f >= fights.length || i % 2 === 0);
+    ordered.push(takeBye ? byes[b++] : fights[f++]);
+  }
+  return ordered.map((match, matchIndex) => ({ ...match, matchIndex }));
+}
+
+/**
  * O confronto de uma partida já jogada: pela sala. Só para chaves antigas, gravadas
  * antes de os confrontos guardarem a sala, procura pelo par de jogadores, e só entre os
  * confrontos sem sala (numa eliminatória simples, dois jogadores só se enfrentam uma

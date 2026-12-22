@@ -10630,9 +10630,13 @@ function createOnlineOneVsOneTournament() {
     toast('No mano a mano, informe um número par de 2 a 64 vagas.', 'warn');
     return;
   }
-  sio.emit('create_tournament', { name, maxPlayers, prize, scheduledStartAt }, (res) => {
+  const autoStart = !!document.getElementById('ot-auto-start')?.checked;
+  if (autoStart && !scheduledStartAt) { toast('Para o sorteio automático, informe o horário previsto.', 'warn'); return; }
+  sio.emit('create_tournament', { name, maxPlayers, prize, scheduledStartAt, autoStart }, (res) => {
     if (res.error) { toast(res.error, 'warn'); return; }
     toast(`🏆 ${name} criado! Você é o primeiro inscrito.`, 'win');
+    const autoInput = document.getElementById('ot-auto-start');
+    if (autoInput) autoInput.checked = false;
     const nameInput = document.getElementById('ot-name');
     const prizeInput = document.getElementById('ot-prize');
     const startAtInput = document.getElementById('ot-start-at');
@@ -10924,7 +10928,7 @@ function renderTournamentsList(tournaments) {
               &nbsp;·&nbsp;até ${Math.ceil(Math.log2(t.maxPlayers))} rodadas
             </div>
             ${t.prize ? `<div style="font-size:.62rem;color:var(--tg-gold,#c8a84b);margin-top:.2rem">🏆 ${escapeRoomText(t.prize)}</div>` : ''}
-            ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}</div>` : ''}
+            ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}${t.autoStart ? ' · ⏱ Sorteio automático' : ''}</div>` : ''}
             ${playerNames ? `<div style="font-size:.58rem;color:var(--txt3);margin-top:.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${escapeRoomText(playerNames)}</div>` : ''}
           </div>
           <div style="flex-shrink:0">
@@ -11598,6 +11602,38 @@ function renderTournamentBracket(data) {
       </div>
     `;
   }).join('');
+  renderTournamentWalkoverControls(data, bracketEl);
+}
+
+// W.O. por ausência: só o organizador, só na rodada atual, só para confronto sem vencedor.
+// O servidor confere de novo e recusa se a partida já começou.
+function renderTournamentWalkoverControls(data, bracketEl) {
+  let box = document.getElementById('tb-walkover');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'tb-walkover';
+    box.style.cssText = 'margin-top:.8rem';
+    bracketEl.insertAdjacentElement('afterend', box);
+  }
+  const isOrganizer = Number(window.localUser?.id) === Number(data.creatorId);
+  const round = (data.rounds || [])[data.currentRoundIndex] || [];
+  const open = round.filter(m => m.p2UserId && !m.winnerId);
+  if (!isOrganizer || data.status !== 'active' || !open.length) { box.innerHTML = ''; return; }
+  const btn = (m, userId, name) => `<button type="button" data-name="${escapeRoomText(name)}" onclick="declareTournamentWalkover(${Number(data.id)},${Number(userId)},this.dataset.name)" style="background:transparent;border:1px solid rgba(255,190,80,.6);color:#ffbe50;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:700;cursor:pointer">Vitória de ${escapeRoomText(name)}</button>`;
+  box.innerHTML = `<div style="font-size:.72rem;font-weight:800;margin-bottom:.3rem">Organizador: vitória por ausência (W.O.)</div>
+    <div style="font-size:.62rem;color:var(--txt3);margin-bottom:.4rem">Use só se o adversário não apareceu. Não funciona com a partida já começada.</div>
+    ${open.map(m => `<div style="display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.35rem">${btn(m, m.p1UserId, m.p1Name)}${btn(m, m.p2UserId, m.p2Name)}</div>`).join('')}`;
+}
+
+function declareTournamentWalkover(tournamentId, winnerUserId, winnerName) {
+  if (!confirm('Dar a vitória por ausência (W.O.) a ' + winnerName + '? Isso não pode ser desfeito.')) return;
+  waitForAuth(function() {
+    sio.emit('declare_tournament_walkover', { tournamentId, winnerUserId }, (res) => {
+      if (res?.error) { toast(res.error, 'warn'); return; }
+      toast('W.O. registrado. A chave foi atualizada.', 'info');
+      loadTournamentBracket(tournamentId);
+    });
+  });
 }
 
 // ══════════════════════════════════════════════════════

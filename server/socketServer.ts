@@ -15,14 +15,14 @@ import { acceptTeamEnvido, acceptTeamFlor, bestTeamPoint, acceptTeamTruco, callT
 import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, redactRemovedPlayersInBracket, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
-import { onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
-import { eq, and, or, desc, gte, inArray, sql } from "drizzle-orm";
+import { activeOnlineGames, onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
+import { eq, and, or, desc, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
 import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
-import { applyTournamentResult, buildOneVsOneOpeningRound, tournamentRegistrationDelayMs, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
@@ -1032,6 +1032,24 @@ export function initSocketServer(httpServer: HttpServer): Server {
     }
   };
   void sweepResults();
+  // Sorteio automático no horário marcado e W.O. de quem não apareceu em 10 minutos.
+  let sweepingTournaments = false;
+  const sweepTournaments = async () => {
+    if (sweepingTournaments) return;
+    sweepingTournaments = true;
+    try {
+      await sweepScheduledTournaments(io);
+      await sweepTournamentWalkovers(io);
+    } catch (error) {
+      console.error("[Tournament] varredura falhou:", error);
+    } finally {
+      sweepingTournaments = false;
+    }
+  };
+  void sweepTournaments();
+  const tournamentSweepTimer = setInterval(() => void sweepTournaments(), 30_000);
+  tournamentSweepTimer.unref?.();
+  httpServer.once("close", () => clearInterval(tournamentSweepTimer));
   const resultSweepTimer = setInterval(() => void sweepResults(), ONLINE_RESULT_SWEEP_MS);
   resultSweepTimer.unref();
   httpServer.once("close", () => clearInterval(resultSweepTimer));
@@ -2317,7 +2335,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
     });
 
     // ── Online Tournament: create ──
-    socket.on("create_tournament", async (data: { name: string; maxPlayers: number; prize?: string; scheduledStartAt?: string }, cb) => {
+    socket.on("create_tournament", async (data: { name: string; maxPlayers: number; prize?: string; scheduledStartAt?: string; autoStart?: boolean }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
 
@@ -2329,6 +2347,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (scheduledStartAt && Number.isNaN(scheduledStartAt.getTime())) {
         return cb?.({ error: "Horário de referência inválido" });
       }
+      const autoStart = data.autoStart === true;
+      if (autoStart && (!scheduledStartAt || scheduledStartAt.getTime() < Date.now() + 60_000)) {
+        return cb?.({ error: "O sorteio automático precisa de um horário no futuro" });
+      }
 
       try {
         const [result] = await (await db()).insert(onlineTournaments).values({
@@ -2338,6 +2360,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           totalRounds,
           prize: data.prize || null,
           scheduledStartAt,
+          bracketData: autoStart ? AUTO_START_MARK : null,
           status: "registering",
         }).$returningId();
 
@@ -2350,7 +2373,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
         });
 
         socket.join(`tournament_${result.id}`);
-        cb?.({ tournamentId: result.id, maxPlayers: maxP, format: "1v1", scheduledStartAt });
+        cb?.({ tournamentId: result.id, maxPlayers: maxP, format: "1v1", scheduledStartAt, autoStart });
         io.emit("tournament_created", {
           id: result.id, name: data.name, maxPlayers: maxP, format: "1v1",
           creatorName: user.userName, currentPlayers: 1, prize: data.prize || null, scheduledStartAt,
@@ -2480,6 +2503,27 @@ export function initSocketServer(httpServer: HttpServer): Server {
       }
     });
 
+    // ── Online Tournament: o organizador dá a vitória por ausência (W.O.) a quem compareceu ──
+    // Só vale para o confronto da rodada atual cuja sala ainda está esperando (a partida não
+    // começou). Num só commit: sala encerrada, vencedor gravado na chave e rodada seguinte
+    // preparada, pelo mesmo caminho do resultado normal.
+    socket.on("declare_tournament_walkover", async (data: { tournamentId: number; winnerUserId: number }, cb) => {
+      const user = socketToUser.get(socket.id);
+      if (!user) return cb?.({ error: "Not authenticated" });
+      try {
+        const d = await db();
+        const [tournament] = await d.select().from(onlineTournaments)
+          .where(eq(onlineTournaments.id, Number(data?.tournamentId)));
+        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
+        if (tournament.creatorId !== user.userId) return cb?.({ error: "Somente o organizador pode dar a vitória por ausência" });
+        const result = await applyTournamentWalkover(io, tournament.id, Number(data?.winnerUserId));
+        if ("error" in result) return cb?.({ error: result.error });
+        cb?.({ ok: true, winnerId: result.winnerId, roomCode: result.roomCode });
+      } catch (error) {
+        throw asSocketError(error);
+      }
+    });
+
     socket.on("cancel_tournament", async (data: { tournamentId: number }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
@@ -2504,7 +2548,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
       }
     });
 
-    socket.on("duplicate_tournament", async (data: { tournamentId: number; name?: string; prize?: string | null; maxPlayers?: number; scheduledStartAt?: string | null }, cb) => {
+    socket.on("duplicate_tournament", async (data: { tournamentId: number; name?: string; prize?: string | null; maxPlayers?: number; scheduledStartAt?: string | null; autoStart?: boolean }, cb) => {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
       try {
@@ -2524,7 +2568,9 @@ export function initSocketServer(httpServer: HttpServer): Server {
           : data.scheduledStartAt ? new Date(data.scheduledStartAt) : null;
         if (nextSchedule && Number.isNaN(nextSchedule.getTime())) return cb?.({ error: "Horário de referência inválido" });
         const prize = data.prize === undefined ? source.prize : data.prize?.trim() || null;
+        const autoStart = Boolean(nextSchedule && nextSchedule.getTime() > Date.now() + 60_000 && (data.autoStart ?? readAutoStart(source.bracketData)));
         const [result] = await d.insert(onlineTournaments).values({
+          bracketData: autoStart ? AUTO_START_MARK : null,
           creatorId: user.userId,
           name,
           maxPlayers,
@@ -2626,6 +2672,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           currentRound: onlineTournaments.currentRound,
           createdAt: onlineTournaments.createdAt,
           completedAt: onlineTournaments.completedAt,
+          bracketData: onlineTournaments.bracketData,
         }).from(onlineTournaments)
           .where(requester
             ? sql`(${onlineTournaments.status} IN ('registering', 'active') OR (${onlineTournaments.creatorId} = ${requester.userId} AND ${onlineTournaments.status} = 'completed'))`
@@ -2636,8 +2683,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
         for (const t of tournaments) {
           const players = await d2.select().from(onlineTournamentPlayers)
             .where(eq(onlineTournamentPlayers.tournamentId, t.id));
+          const { bracketData: storedBracket, ...publicFields } = t;
           result.push({
-            ...t,
+            ...publicFields,
+            autoStart: readAutoStart(storedBracket),
             currentPlayers: players.length,
             players: players.map((p: { userName: string; seed: number; eliminated: boolean }) => ({ userName: p.userName, seed: p.seed, eliminated: p.eliminated })),
           });
@@ -4504,6 +4553,162 @@ function notifyTournamentMatchReady(io: Server, tournamentId: number, match: Onl
  *   motivo; quem chama não conclui a obrigação nem avisa sucesso.
  * Os avisos e o certificado (opcional, como antes) ficam para depois do commit.
  */
+
+/**
+ * Vitória por ausência (W.O.) de um confronto da rodada atual cuja partida não começou.
+ * Serve ao organizador (manual) e à varredura (automática). Num só commit: a sala é
+ * encerrada (só se ainda não há partida), o vencedor entra na chave e a rodada seguinte
+ * é preparada, pelo mesmo caminho do resultado normal.
+ */
+export async function applyTournamentWalkover(
+  io: Server,
+  tournamentId: number,
+  winnerId: number,
+): Promise<{ winnerId: number; roomCode: string } | { error: string }> {
+  const d = await db();
+  const [tournament] = await d.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
+  if (!tournament) return { error: "Torneio não encontrado" };
+  if (tournament.status !== "active") return { error: "O torneio não está em andamento" };
+  let bracket: { rounds?: OnlineTournamentMatch[][]; currentRound?: number } | null = null;
+  try { bracket = JSON.parse(tournament.bracketData ?? "null"); } catch { bracket = null; }
+  const round = bracket?.rounds?.[bracket.currentRound ?? -1];
+  const match = round?.find(m => m.p2UserId !== null && !m.winnerId && (m.p1UserId === winnerId || m.p2UserId === winnerId));
+  if (!match || !match.roomCode) return { error: "Esse jogador não tem confronto em aberto nesta rodada" };
+  const winnerIsP1 = match.p1UserId === winnerId;
+  const loserId = winnerIsP1 ? match.p2UserId! : match.p1UserId;
+  const winnerName = (winnerIsP1 ? match.p1Name : match.p2Name) ?? "";
+  const roomCode = match.roomCode;
+  const obligation = newOnlineResultObligation({
+    kind: "1v1", winner: winnerIsP1 ? "p1" : "p2", isWalkover: true, startTime: Date.now(),
+    mode: "1v1", tournamentId: tournament.id, score: { p1: 0, p2: 0 },
+  });
+  const applier = tournamentBracketApplier(io);
+  let after: (() => Promise<void> | void) | undefined;
+  let refused: string | null = null;
+  await d.transaction(async tx => {
+    // Partida que já existe (mesmo terminada, com resultado ainda por gravar) não perde para um W.O.
+    const [game] = await tx.select({ id: activeOnlineGames.id }).from(activeOnlineGames)
+      .where(eq(activeOnlineGames.roomCode, roomCode)).limit(1);
+    if (game) { refused = "A partida desse confronto já começou ou terminou."; return; }
+    // A sala só é encerrada se ninguém começou a partida: a condição e o UPDATE são um só passo.
+    const closed = await tx.update(onlineRooms).set({ status: "abandoned" })
+      .where(and(eq(onlineRooms.code, roomCode), sql`${onlineRooms.status} IN ('waiting', 'abandoned')`));
+    if (closed[0].affectedRows < 1) { refused = "A partida desse confronto já começou ou terminou."; return; }
+    const outcome = await applier(tx, { tournamentId: tournament.id, roomCode, winnerId, winnerName, loserId, obligation });
+    if (outcome.kind !== "applied") {
+      refused = outcome.kind === "inconsistent" ? `Não foi possível aplicar: ${outcome.reason}` : "Esse confronto já tem vencedor.";
+      throw new Error(refused);
+    }
+    after = outcome.after;
+  }).catch(error => { if (!refused) throw error; });
+  if (refused) return { error: refused };
+  // Sala em memória (anfitrião esperando): fecha e avisa.
+  const live = rooms.get(roomCode);
+  if (live && !live.state) {
+    if (live.waitingTimer) { clearTimeout(live.waitingTimer); live.waitingTimer = null; }
+    io.to(live.hostSocket).emit("room_timeout", { code: roomCode });
+    rooms.delete(roomCode);
+    socketToRoom.delete(live.hostSocket);
+    if (userToRoom.get(live.hostUserId) === roomCode) userToRoom.delete(live.hostUserId);
+  }
+  await after?.();
+  return { winnerId, roomCode };
+}
+
+/** Marca, no `bracketData` de um torneio ainda em inscrição, que o sorteio é automático no horário marcado. */
+const AUTO_START_MARK = JSON.stringify({ autoStart: true });
+function readAutoStart(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  try { return (JSON.parse(raw) as { autoStart?: unknown })?.autoStart === true; } catch { return false; }
+}
+
+/**
+ * Sorteio automático: no horário marcado, o servidor monta a chave com quem se inscreveu
+ * (folgas só na primeira rodada), abre as salas e anuncia. Tudo numa transação que trava o
+ * torneio; se já não está em inscrição (início manual, cancelamento, outra instância), não faz nada.
+ */
+export async function startScheduledTournament(io: Server, tournamentId: number): Promise<"started" | "cancelled" | "skipped"> {
+  const d = await db();
+  let result = "skipped" as "started" | "cancelled" | "skipped";
+  let bracket: OnlineTournamentMatch[] = [];
+  await d.transaction(async tx => {
+    const [tournament] = await tx.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId)).for("update");
+    if (!tournament || tournament.status !== "registering" || !readAutoStart(tournament.bracketData)) return;
+    if (!tournament.scheduledStartAt || tournament.scheduledStartAt.getTime() > Date.now()) return;
+    const players = await tx.select().from(onlineTournamentPlayers).where(eq(onlineTournamentPlayers.tournamentId, tournamentId));
+    if (players.length < 2) {
+      await tx.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, tournamentId));
+      result = "cancelled";
+      return;
+    }
+    bracket = buildAutoOpeningRound(players.map(player => ({ userId: player.userId, userName: player.userName })));
+    const drawnOrder = bracket.flatMap(match => [match.p1UserId, match.p2UserId].filter((id): id is number => id !== null));
+    for (let index = 0; index < drawnOrder.length; index += 1) {
+      await tx.update(onlineTournamentPlayers).set({ seed: index + 1 })
+        .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
+    }
+    await prepareTournamentRound(tx, tournamentId, bracket);
+    await tx.update(onlineTournaments).set({
+      status: "active",
+      totalRounds: roundCountForCapacity(Math.max(2, players.length)),
+      bracketData: JSON.stringify({ format: "1v1", autoStart: true, drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+    }).where(eq(onlineTournaments.id, tournamentId));
+    result = "started";
+  });
+  const timer = tournamentRegisterTimers.get(tournamentId);
+  if (timer) { clearTimeout(timer); tournamentRegisterTimers.delete(tournamentId); }
+  if (result === "cancelled") {
+    io.to(`tournament_${tournamentId}`).emit("tournament_cancelled", { tournamentId, reason: "Menos de 2 inscritos no horário do sorteio" });
+  } else if (result === "started") {
+    io.to(`tournament_${tournamentId}`).emit("tournament_started", { tournamentId, bracket, round: 0 });
+    for (const match of bracket) notifyTournamentMatchReady(io, tournamentId, match);
+  }
+  return result;
+}
+
+/** Procura torneios com sorteio automático vencido e os inicia. */
+export async function sweepScheduledTournaments(io: Server, now = new Date()) {
+  const d = await db();
+  const due = await d.select({ id: onlineTournaments.id, bracketData: onlineTournaments.bracketData }).from(onlineTournaments)
+    .where(and(eq(onlineTournaments.status, "registering"), isNotNull(onlineTournaments.scheduledStartAt), lte(onlineTournaments.scheduledStartAt, now)));
+  for (const row of due) {
+    if (!readAutoStart(row.bracketData)) continue;
+    try { await startScheduledTournament(io, row.id); }
+    catch (error) { console.error(`[Tournament] Sorteio automático ${row.id} falhou:`, error); }
+  }
+}
+
+/** Quanto o confronto espera por alguém antes do W.O. automático. */
+export const TOURNAMENT_WALKOVER_AFTER_MS = 10 * 60 * 1000;
+
+/**
+ * Varredura do W.O. automático: confronto da rodada atual, sem vencedor, cuja sala não virou
+ * partida e tem mais de 10 minutos. Avança o primeiro sorteado do confronto (o anfitrião da sala).
+ */
+export async function sweepTournamentWalkovers(io: Server, now = Date.now()) {
+  const d = await db();
+  const active = await d.select().from(onlineTournaments).where(eq(onlineTournaments.status, "active"));
+  for (const tournament of active) {
+    let bracket: { rounds?: OnlineTournamentMatch[][]; currentRound?: number } | null = null;
+    try { bracket = JSON.parse(tournament.bracketData ?? "null"); } catch { continue; }
+    const round = bracket?.rounds?.[bracket.currentRound ?? -1] ?? [];
+    for (const match of round) {
+      if (match.p2UserId === null || match.winnerId || !match.roomCode) continue;
+      const [room] = await d.select({ status: onlineRooms.status, createdAt: onlineRooms.createdAt })
+        .from(onlineRooms).where(eq(onlineRooms.code, match.roomCode)).limit(1);
+      if (!room || room.status === "playing" || room.status === "finished") continue;
+      if (now - new Date(room.createdAt).getTime() < TOURNAMENT_WALKOVER_AFTER_MS) continue;
+      // O anfitrião da sala é sempre o primeiro sorteado. Quem chega como convidado já começa a
+      // partida (e então a sala está "playing"), por isso uma sala que nunca virou partida só pode
+      // ter, no máximo, o anfitrião esperando: ele avança, e se ninguém veio, o primeiro sorteado também.
+      const winnerId = match.p1UserId;
+      const outcome = await applyTournamentWalkover(io, tournament.id, winnerId);
+      if ("error" in outcome) console.log(`[Tournament] W.O. automático ${tournament.id}/${match.roomCode} não aplicado: ${outcome.error}`);
+      else console.log(`[Tournament] W.O. automático ${tournament.id}/${match.roomCode}: venceu ${winnerId}`);
+    }
+  }
+}
+
 function tournamentBracketApplier(io: Server): BracketApplier {
   return async (tx: ResultTx, input) => {
     const { tournamentId, roomCode, winnerId, winnerName, loserId, obligation } = input;

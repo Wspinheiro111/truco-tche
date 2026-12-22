@@ -154,3 +154,36 @@ describe("prazo de inscrição do torneio marcado", () => {
     expect(tournamentRegistrationDelayMs(new Date("x"), NOW, WINDOW)).toBe(WINDOW);
   });
 });
+
+import { buildAutoOpeningRound } from "./onlineTournamentRules";
+
+describe("sorteio automático: folgas só na primeira rodada", () => {
+  const players = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: i + 1, userName: `J${i + 1}` }));
+  const counts = (n: number) => {
+    const round = buildAutoOpeningRound(players(n), () => 0.5);
+    const byes = round.filter(m => m.p2UserId === null);
+    const fights = round.filter(m => m.p2UserId !== null);
+    const ids = round.flatMap(m => [m.p1UserId, m.p2UserId]).filter((x): x is number => x !== null);
+    return { round, byes, fights, ids };
+  };
+  it.each([[2, 0, 1], [3, 1, 1], [4, 0, 2], [5, 3, 1], [6, 2, 2], [7, 1, 3], [8, 0, 4], [9, 7, 1], [13, 3, 5], [16, 0, 8]])(
+    "%i inscritos: %i folgas e %i confrontos, e o total que avança é potência de 2", (n, byes, fights) => {
+      const r = counts(n);
+      expect(r.byes).toHaveLength(byes);
+      expect(r.fights).toHaveLength(fights);
+      const advancing = byes + fights;
+      expect(Math.log2(advancing) % 1).toBe(0);
+      expect(new Set(r.ids).size).toBe(n);
+      expect(r.round.map(m => m.matchIndex)).toEqual(r.round.map((_, i) => i));
+      for (const bye of r.byes) expect(bye.winnerId).toBe(bye.p1UserId);
+      for (const fight of r.fights) expect(fight.winnerId).toBeUndefined();
+    });
+  it("recusa menos de 2 jogadores", () => {
+    expect(() => buildAutoOpeningRound(players(1))).toThrow();
+  });
+  it("com 13 inscritos as folgas não ficam todas juntas", () => {
+    const r = counts(13).round;
+    expect(r[0].p2UserId).toBeNull();
+    expect(r[1].p2UserId).not.toBeNull();
+  });
+});
