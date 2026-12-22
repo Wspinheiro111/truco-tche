@@ -32,8 +32,8 @@ const DIRECT_URL = "https://bucket.example/public/certificates/certificado-diret
 
 /** Os campos que a tela de campeonatos lê (client/public/game-runtime.js, renderTournamentsList e afins). */
 const LIST_KEYS = [
-  "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "maxPlayers",
-  "name", "players", "prize", "scheduledStartAt", "status", "totalRounds",
+  "autoStart", "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "maxPlayers",
+  "name", "official", "players", "prize", "scheduledStartAt", "status", "totalRounds",
 ].sort();
 
 describe.skipIf(!mysqlTestUrl)("P1-036-04: a listagem de campeonatos não entrega chave nem URL direta do certificado", () => {

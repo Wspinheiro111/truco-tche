@@ -131,3 +131,89 @@ describe("applyTournamentResult: aplicado, já aplicado ou inconsistente (rodada
   });
 });
 
+
+import { tournamentRegistrationDelayMs, MAX_REGISTRATION_DELAY_MS } from "./onlineTournamentRules";
+
+describe("prazo de inscrição do torneio marcado", () => {
+  const WINDOW = 30 * 60 * 1000;
+  const NOW = Date.parse("2026-12-22T03:00:00Z");
+  const MIN = 60 * 1000;
+  it("sem horário, o prazo é a criação + 30 min", () => {
+    expect(tournamentRegistrationDelayMs(null, new Date(NOW), NOW, WINDOW)).toBe(WINDOW);
+  });
+  it("sem horário, editar aos 25 min não reinicia a janela: faltam 5 min", () => {
+    const createdAt = new Date(NOW - 25 * MIN);
+    expect(tournamentRegistrationDelayMs(null, createdAt, NOW, WINDOW)).toBe(5 * MIN);
+  });
+  it("sem horário e já vencido, o atraso é 0 (nunca negativo)", () => {
+    expect(tournamentRegistrationDelayMs(null, new Date(NOW - 31 * MIN), NOW, WINDOW)).toBe(0);
+  });
+  it("horário já passado há mais de 30 min, atraso 0", () => {
+    expect(tournamentRegistrationDelayMs(new Date(NOW - 40 * MIN), new Date(NOW - 99 * MIN), NOW, WINDOW)).toBe(0);
+  });
+  it("horário passado há pouco: o que sobra da janela a partir do horário", () => {
+    expect(tournamentRegistrationDelayMs(new Date(NOW - 10 * MIN), new Date(NOW - 99 * MIN), NOW, WINDOW)).toBe(20 * MIN);
+  });
+  it("torneio de 25/12 às 18h (21:00Z) aberto dias antes não se cancela em 30 minutos", () => {
+    const start = new Date("2026-12-25T21:00:00Z");
+    expect(tournamentRegistrationDelayMs(start, new Date(NOW), NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
+  });
+  it("com horário, a criação não conta", () => {
+    const start = new Date("2026-12-25T21:00:00Z");
+    expect(tournamentRegistrationDelayMs(start, new Date(NOW - 20 * MIN), NOW, WINDOW)).toBe(start.getTime() - NOW + WINDOW);
+  });
+  it("nunca passa do máximo aceito por setTimeout", () => {
+    expect(tournamentRegistrationDelayMs(new Date("2027-12-25T21:00:00Z"), new Date(NOW), NOW, WINDOW)).toBe(MAX_REGISTRATION_DELAY_MS);
+  });
+  it("data inválida cai na janela padrão", () => {
+    expect(tournamentRegistrationDelayMs(new Date("x"), new Date(NOW), NOW, WINDOW)).toBe(WINDOW);
+  });
+});
+
+import { buildAutoOpeningRound } from "./onlineTournamentRules";
+
+describe("sorteio automático: folgas só na primeira rodada", () => {
+  const players = (n: number) => Array.from({ length: n }, (_, i) => ({ userId: i + 1, userName: `J${i + 1}` }));
+  const counts = (n: number) => {
+    const round = buildAutoOpeningRound(players(n), () => 0.5);
+    const byes = round.filter(m => m.p2UserId === null);
+    const fights = round.filter(m => m.p2UserId !== null);
+    const ids = round.flatMap(m => [m.p1UserId, m.p2UserId]).filter((x): x is number => x !== null);
+    return { round, byes, fights, ids };
+  };
+  it.each([[2, 0, 1], [3, 1, 1], [4, 0, 2], [5, 3, 1], [6, 2, 2], [7, 1, 3], [8, 0, 4], [9, 7, 1], [13, 3, 5], [16, 0, 8]])(
+    "%i inscritos: %i folgas e %i confrontos, e o total que avança é potência de 2", (n, byes, fights) => {
+      const r = counts(n);
+      expect(r.byes).toHaveLength(byes);
+      expect(r.fights).toHaveLength(fights);
+      const advancing = byes + fights;
+      expect(Math.log2(advancing) % 1).toBe(0);
+      expect(new Set(r.ids).size).toBe(n);
+      expect(r.round.map(m => m.matchIndex)).toEqual(r.round.map((_, i) => i));
+      for (const bye of r.byes) expect(bye.winnerId).toBe(bye.p1UserId);
+      for (const fight of r.fights) expect(fight.winnerId).toBeUndefined();
+    });
+  it("recusa menos de 2 jogadores", () => {
+    expect(() => buildAutoOpeningRound(players(1))).toThrow();
+  });
+  it("com 13 inscritos as folgas não ficam todas juntas", () => {
+    const r = counts(13).round;
+    expect(r[0].p2UserId).toBeNull();
+    expect(r[1].p2UserId).not.toBeNull();
+  });
+});
+
+import { validateTournamentSchedule, MAX_SCHEDULE_AHEAD_MS } from "./onlineTournamentRules";
+describe("horário previsto do torneio", () => {
+  const NOW = Date.parse("2026-12-22T00:00:00Z");
+  it("aceita sem horário, passado e até 13 dias", () => {
+    expect(validateTournamentSchedule(null, NOW)).toBeNull();
+    expect(validateTournamentSchedule(new Date(NOW - 1000), NOW)).toBeNull();
+    expect(validateTournamentSchedule(new Date(NOW + MAX_SCHEDULE_AHEAD_MS), NOW)).toBeNull();
+  });
+  it("recusa data inválida e além de 13 dias (o prazo de inscrição precisa caber nos 14 do temporizador)", () => {
+    expect(validateTournamentSchedule(new Date("x"), NOW)).toContain("inválido");
+    expect(validateTournamentSchedule(new Date(NOW + MAX_SCHEDULE_AHEAD_MS + 1), NOW)).toContain("13 dias");
+    expect(validateTournamentSchedule(new Date(NOW + 20 * 24 * 3600 * 1000), NOW)).toContain("13 dias");
+  });
+});

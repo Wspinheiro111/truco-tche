@@ -27,6 +27,41 @@ export function validateOneVsOneCapacity(capacity: number): string | null {
   return null;
 }
 
+/** Maior espera aceita para o prazo de inscrição (setTimeout não passa de ~24 dias). */
+export const MAX_REGISTRATION_DELAY_MS = 14 * 24 * 60 * 60 * 1000;
+
+/**
+ * Quanto falta para o fim do prazo de inscrição. A referência é a MESMA do banco:
+ * prazo = (horário marcado, ou a criação se não há horário) + janela. Editar nome ou prêmio
+ * não reinicia a janela. Nunca negativo e limitado a MAX_REGISTRATION_DELAY_MS.
+ */
+export function tournamentRegistrationDelayMs(
+  scheduledStartAt: Date | null,
+  createdAt: Date,
+  nowMs: number,
+  windowMs: number,
+): number {
+  const refMs = (scheduledStartAt ?? createdAt).getTime();
+  if (!Number.isFinite(refMs)) return windowMs;
+  const deadline = refMs + windowMs;
+  return Math.max(0, Math.min(deadline - nowMs, MAX_REGISTRATION_DELAY_MS));
+}
+
+/**
+ * O horário previsto não pode passar de 13 dias à frente: o prazo de inscrição (horário + 30 min)
+ * precisa caber nos 14 dias do temporizador, senão o torneio seria cancelado antes da hora anunciada.
+ */
+export const MAX_SCHEDULE_AHEAD_MS = 13 * 24 * 60 * 60 * 1000;
+
+export function validateTournamentSchedule(scheduledStartAt: Date | null, nowMs: number): string | null {
+  if (!scheduledStartAt) return null;
+  if (Number.isNaN(scheduledStartAt.getTime())) return "Horário de referência inválido";
+  if (scheduledStartAt.getTime() - nowMs > MAX_SCHEDULE_AHEAD_MS) {
+    return "O horário previsto pode ser, no máximo, 13 dias à frente.";
+  }
+  return null;
+}
+
 export function roundCountForCapacity(capacity: number): number {
   return Math.ceil(Math.log2(capacity));
 }
@@ -68,6 +103,44 @@ export function buildOneVsOneOpeningRound(
     });
   }
   return matches;
+}
+
+/**
+ * Primeira rodada de um sorteio automático, com qualquer número de inscritos (2 ou mais).
+ * As folgas existem só aqui: o número de jogadores que sobra é o que falta para a próxima
+ * potência de 2, e essas pessoas avançam direto. Dali em diante a conta fecha sozinha
+ * (13 inscritos: 3 folgas, 5 confrontos, depois 8, 4 e 2). As folgas ficam intercaladas
+ * com os confrontos para não se enfrentarem na rodada seguinte quando houver como evitar.
+ */
+export function buildAutoOpeningRound(
+  entrants: TournamentEntrant[],
+  random: () => number = Math.random,
+): OnlineTournamentMatch[] {
+  if (!Number.isInteger(entrants.length) || entrants.length < 2) throw new GameRuleError("São precisos ao menos 2 jogadores.");
+  let target = 1;
+  while (target < entrants.length) target *= 2;
+  const byeCount = target - entrants.length;
+  const shuffled = seededShuffle(entrants, random);
+  const byePlayers = shuffled.slice(0, byeCount);
+  const rest = shuffled.slice(byeCount);
+  const byes: OnlineTournamentMatch[] = byePlayers.map(p => ({
+    round: 0, matchIndex: 0, p1UserId: p.userId, p1Name: p.userName, p2UserId: null, p2Name: null,
+    winnerId: p.userId, winnerName: p.userName, isBye: true,
+  }));
+  const fights: OnlineTournamentMatch[] = [];
+  for (let index = 0; index < rest.length; index += 2) {
+    fights.push({
+      round: 0, matchIndex: 0, p1UserId: rest[index].userId, p1Name: rest[index].userName,
+      p2UserId: rest[index + 1].userId, p2Name: rest[index + 1].userName,
+    });
+  }
+  const ordered: OnlineTournamentMatch[] = [];
+  const total = byes.length + fights.length;
+  for (let i = 0, b = 0, f = 0; i < total; i += 1) {
+    const takeBye = b < byes.length && (f >= fights.length || i % 2 === 0);
+    ordered.push(takeBye ? byes[b++] : fights[f++]);
+  }
+  return ordered.map((match, matchIndex) => ({ ...match, matchIndex }));
 }
 
 /**

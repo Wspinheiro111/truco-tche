@@ -9643,16 +9643,8 @@ function ensureSocket() {
     }
   });
 
-  sio.on('tournament_player_joined', (data) => {
-    // Update local cache and re-render without full reload
-    if (_tournamentsData.length > 0) {
-      const t = _tournamentsData.find(x => x.id === data.tournamentId);
-      if (t) {
-        t.currentPlayers = data.currentPlayers;
-        renderTournamentsList(_tournamentsData);
-        return;
-      }
-    }
+  sio.on('tournament_player_joined', () => {
+    // Sinal para reconsultar o servidor; não grava o contador do aviso (pode chegar fora de ordem).
     loadOnlineTournaments();
   });
 
@@ -9865,15 +9857,9 @@ function ensureSocket() {
   });
 
   // Player left tournament (pre-start desistance)
-  sio.on('tournament_player_left', (data) => {
-    if (_tournamentsData.length > 0) {
-      const t = _tournamentsData.find(x => x.id === data.tournamentId);
-      if (t) {
-        t.currentPlayers = data.currentPlayers;
-        renderTournamentsList(_tournamentsData);
-        return;
-      }
-    }
+  sio.on('tournament_player_left', () => {
+    // O aviso é só um sinal: o número e o estado vêm do servidor (um aviso atrasado não pode
+    // reabrir o botão de início nem trazer contador velho).
     loadOnlineTournaments();
   });
 
@@ -10630,9 +10616,13 @@ function createOnlineOneVsOneTournament() {
     toast('No mano a mano, informe um número par de 2 a 64 vagas.', 'warn');
     return;
   }
-  sio.emit('create_tournament', { name, maxPlayers, prize, scheduledStartAt }, (res) => {
+  const autoStart = !!document.getElementById('ot-auto-start')?.checked;
+  if (autoStart && !scheduledStartAt) { toast('Para o sorteio automático, informe o horário previsto.', 'warn'); return; }
+  sio.emit('create_tournament', { name, maxPlayers, prize, scheduledStartAt, autoStart }, (res) => {
     if (res.error) { toast(res.error, 'warn'); return; }
     toast(`🏆 ${name} criado! Você é o primeiro inscrito.`, 'win');
+    const autoInput = document.getElementById('ot-auto-start');
+    if (autoInput) autoInput.checked = false;
     const nameInput = document.getElementById('ot-name');
     const prizeInput = document.getElementById('ot-prize');
     const startAtInput = document.getElementById('ot-start-at');
@@ -10835,6 +10825,58 @@ function joinOnlineTournament(tournamentId) {
   });
 }
 
+// Botão da Home "Se inscreva no Torneio de Mano": abre a aba de campeonatos online e inscreve
+// no torneio aberto de início mais próximo (o do Natal, depois o de Ano Novo). Sem torneio
+// aberto, só mostra a lista. Quem não tem conta é levado a criar uma antes.
+function pickFeaturedTournament(tournaments) {
+  // Só torneio oficial (criado por conta administradora): o de um jogador qualquer nunca vira o "da casa".
+  // Elegível = oficial, em inscrição, com vaga e (se o sorteio é automático) antes do horário.
+  const now = Date.now();
+  const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true
+    && t.currentPlayers < t.maxPlayers
+    && !(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= now));
+  if (!open.length) return null;
+  const when = t => (t.scheduledStartAt ? new Date(t.scheduledStartAt).getTime() : Number.MAX_SAFE_INTEGER);
+  return open.slice().sort((a, b) => when(a) - when(b) || Number(a.id) - Number(b.id))[0];
+}
+function openFeaturedTournament() {
+  const lu = JSON.parse(localStorage.getItem('truco_local_user') || 'null');
+  if (!lu) {
+    openModal('m-auth');
+    laShowScreen('la-register');
+    toast('Crie sua conta para se inscrever no torneio.', 'info');
+    return;
+  }
+  show('tournament-scr');
+  switchTourneyTab('online');
+  waitForAuth(function() {
+    sio.emit('list_tournaments', {}, (res) => {
+      if (!res || res.error) {
+        toast((res && res.error) || 'Não foi possível consultar os torneios agora. Tente de novo.', 'warn');
+        return;
+      }
+      const featured = pickFeaturedTournament(res?.tournaments);
+      if (!featured) {
+        const official = (res?.tournaments || []).filter(t => t && t.official === true);
+        const registering = official.some(t => t.status === 'registering');
+        const running = official.some(t => t.status === 'active');
+        const finished = official.some(t => t.status === 'completed' || t.status === 'finished');
+        let msg;
+        if (registering) msg = 'As inscrições do torneio oficial estão lotadas ou encerradas. Veja a lista de campeonatos.';
+        else if (running) msg = 'O torneio oficial já começou e as inscrições estão encerradas. Veja a aba Em andamento.';
+        else if (finished) msg = 'O torneio oficial já terminou. Fique de olho no próximo!';
+        else msg = 'As inscrições do torneio ainda não abriram. Volte em breve!';
+        toast(msg, 'info');
+        return;
+      }
+      const when = featured.scheduledStartAt ? new Date(featured.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'horário a combinar';
+      const ok = window.confirm(featured.name + '\n' + when + ' · ' + featured.currentPlayers + '/' + featured.maxPlayers + ' vagas' + (featured.prize ? '\nPrêmio: ' + featured.prize : '') + '\n\nConfirmar inscrição?');
+      if (!ok) return;
+      joinOnlineTournament(featured.id);
+    });
+  });
+}
+
 function leaveOnlineTournament(tournamentId) {
   if (!sio || !sioConnected || !sioAuthenticated) {
     toast('Conectando...', 'info');
@@ -10851,9 +10893,11 @@ function leaveOnlineTournament(tournamentId) {
 function loadOnlineTournaments() {
   if (!sio || !sioConnected) return;
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
-  if (el) el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1.5rem"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1.5rem"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
+  const loadSeq = window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
   sio.emit('list_tournaments', {}, (res) => {
-    if (res.error) return;
+    if (res.error || loadSeq !== window._tournamentsLoadSeq) return;
     _tournamentsData = res.tournaments || [];
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();
@@ -10896,7 +10940,7 @@ function renderTournamentsList(tournaments) {
               &nbsp;·&nbsp;até ${Math.ceil(Math.log2(t.maxPlayers))} rodadas
             </div>
             ${t.prize ? `<div style="font-size:.62rem;color:var(--tg-gold,#c8a84b);margin-top:.2rem">🏆 ${escapeRoomText(t.prize)}</div>` : ''}
-            ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}</div>` : ''}
+            ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}${t.autoStart ? ' · ⏱ Sorteio automático' : ''}</div>` : ''}
             ${playerNames ? `<div style="font-size:.58rem;color:var(--txt3);margin-top:.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${escapeRoomText(playerNames)}</div>` : ''}
           </div>
           <div style="flex-shrink:0">
@@ -11456,6 +11500,12 @@ function renderTournamentBracket(data) {
     if (finalMatch && finalMatch.winnerName) {
       if (champEl) champEl.style.display = 'block';
       if (champNameEl) champNameEl.textContent = finalMatch.winnerName;
+      // Vice-campeão: o outro finalista (na final não há folga, mas protege o caso sem adversário).
+      const viceEl = document.getElementById('tb-vice');
+      const viceNameEl = document.getElementById('tb-vice-name');
+      const viceName = finalMatch.winnerId && finalMatch.winnerId === finalMatch.p1UserId ? finalMatch.p2Name : finalMatch.p1Name;
+      if (viceEl) viceEl.style.display = viceName ? 'block' : 'none';
+      if (viceNameEl) viceNameEl.textContent = viceName || '';
     }
   } else {
     if (champEl) champEl.style.display = 'none';
@@ -11570,6 +11620,39 @@ function renderTournamentBracket(data) {
       </div>
     `;
   }).join('');
+  renderTournamentWalkoverControls(data, bracketEl);
+}
+
+// W.O. por ausência: só o organizador, só na rodada atual, só para confronto sem vencedor.
+// O servidor confere de novo e recusa se a partida já começou.
+function renderTournamentWalkoverControls(data, bracketEl) {
+  let box = document.getElementById('tb-walkover');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'tb-walkover';
+    box.style.cssText = 'margin-top:.8rem';
+    bracketEl.insertAdjacentElement('afterend', box);
+  }
+  const isOrganizer = Number(window.localUser?.id) === Number(data.creatorId);
+  const round = (data.rounds || [])[data.currentRoundIndex] || [];
+  const open = round.filter(m => m.p2UserId && !m.winnerId);
+  if (!isOrganizer || data.status !== 'active' || !open.length) { box.innerHTML = ''; return; }
+  const btn = (m, userId, name) => `<button type="button" data-name="${escapeRoomText(name)}" data-room="${escapeRoomText(m.roomCode || '')}" onclick="declareTournamentWalkover(${Number(data.id)},${Number(userId)},this.dataset.name,this.dataset.room)" style="background:transparent;border:1px solid rgba(255,190,80,.6);color:#ffbe50;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:700;cursor:pointer">Vitória de ${escapeRoomText(name)}</button>`;
+  box.innerHTML = `<div style="font-size:.72rem;font-weight:800;margin-bottom:.3rem">Organizador: vitória por ausência (W.O.)</div>
+    <div style="font-size:.62rem;color:var(--txt3);margin-bottom:.4rem">Use só se o adversário não apareceu. Não funciona com a partida já começada.</div>
+    ${open.map(m => `<div style="display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.35rem">${btn(m, m.p1UserId, m.p1Name)}${btn(m, m.p2UserId, m.p2Name)}</div>`).join('')}`;
+}
+
+function declareTournamentWalkover(tournamentId, winnerUserId, winnerName, expectedRoomCode) {
+  if (!expectedRoomCode) { toast('Atualize a chave: não sei de qual sala é esse confronto.', 'warn'); loadTournamentBracket(tournamentId); return; }
+  if (!confirm('Dar a vitória por ausência (W.O.) a ' + winnerName + '? Isso não pode ser desfeito.')) return;
+  waitForAuth(function() {
+    sio.emit('declare_tournament_walkover', { tournamentId, winnerUserId, expectedRoomCode }, (res) => {
+      if (res?.error) { toast(res.error, 'warn'); loadTournamentBracket(tournamentId); return; }
+      toast('W.O. registrado. A chave foi atualizada.', 'info');
+      loadTournamentBracket(tournamentId);
+    });
+  });
 }
 
 // ══════════════════════════════════════════════════════
