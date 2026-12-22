@@ -2,7 +2,7 @@ import { z } from "zod";
 import { TRPCError } from "@trpc/server";
 import { adminProcedure, protectedProcedure, router } from "./_core/trpc";
 import { countBirthdayProfiles, deleteBirthdayProfile, getBirthdayProfile, listWeekBirthdayRows, saveBirthdayProfile } from "./db";
-import { assertExpectedUser, expectedUserIdSchema } from "./localAuth";
+import { assertExpectedUser, expectedUserIdSchema, rethrowAccountInactive } from "./localAuth";
 import {
   BIRTHDAY_MIN_AGE,
   BIRTHDAY_PUBLIC_LIMIT,
@@ -58,7 +58,7 @@ export const birthdayRouter = router({
       if (!isAdultOn(input.birthDate, today)) {
         throw new TRPCError({ code: "BAD_REQUEST", message: `O mural de aniversariantes é só para maiores de ${BIRTHDAY_MIN_AGE} anos. Nada foi guardado.` });
       }
-      await saveBirthdayProfile(ctx.user.id, input.birthDate, input.showOnMural);
+      await saveBirthdayProfile(ctx.user.id, input.birthDate, input.showOnMural).catch(rethrowAccountInactive);
       return { success: true };
     }),
 

@@ -306,4 +306,56 @@ describe.skipIf(!mysqlTestUrl)("aniversariantes: endpoints com a conta limitada 
     expect((await db.deleteUserById(ids.fabi)).mode).toBe("anonymized");
     expect(await gravadas("fabi")).toBe(0);
   });
+
+  const SESSAO_ENCERRADA = { code: "UNAUTHORIZED", message: "Sessão encerrada. Entre de novo para continuar." };
+  const aniversarioDe = async (nome: string) => (await h.state.conn.query("SELECT birthDate, showOnMural FROM birthdayProfiles WHERE userId = ?", [ids[nome]]))[0];
+  let disputas = 0;
+  /** Conta só deste teste. Com histórico financeiro, a exclusão só a desativa (a linha fica, sem os dados pessoais). */
+  const contaParaExcluir = async (fim: "apagada" | "só desativada") => {
+    const nome = `disputa${++disputas}`;
+    ids[nome] = (await h.addUser(nome)).id;
+    if (fim === "só desativada") await h.state.conn.query("INSERT INTO pilasBalance (userId, balance, totalPurchased, totalSpent) VALUES (?, 5, 5, 0)", [ids[nome]]);
+    return nome;
+  };
+  const HOJE_NO_MURAL = { birthDate: nasceuNoDiaDe("2026-06-17"), showOnMural: true };
+
+  it.each(["apagada", "só desativada"] as const)("conta %s com o salvamento a caminho: a data é recusada, nada é gravado e ninguém volta ao mural", async (fim) => {
+    const nome = await contaParaExcluir(fim);
+    await db.deleteUserById(ids[nome]);
+    // `salvar` manda o pedido como já autenticado, com a conta de antes da exclusão.
+    await expect(salvar(nome, HOJE_NO_MURAL)).rejects.toMatchObject(SESSAO_ENCERRADA);
+    expect(await aniversarioDe(nome)).toEqual([]);
+    expect(await nomesNaSemana("beto")).toEqual([]);
+  });
+
+  it.each([
+    ["apagada", "exclusão", "recusado"],
+    ["apagada", "salvamento", "concluído"],
+    ["só desativada", "exclusão", "recusado"],
+    ["só desativada", "salvamento", "concluído"],
+  ] as const)("conta %s: salvamento e exclusão ao mesmo tempo, %s na frente (salvamento %s): nada fica gravado e ninguém volta ao mural", async (fim, primeiro, resposta) => {
+    const nome = await contaParaExcluir(fim);
+    let exclusao!: ReturnType<typeof db.deleteUserById>;
+    let salvamento!: Promise<unknown>;
+    const excluir = () => (exclusao = db.deleteUserById(ids[nome]));
+    const gravarData = () => (salvamento = salvar(nome, HOJE_NO_MURAL));
+    await h.queueOnUserRow(ids[nome], primeiro === "exclusão" ? [excluir, gravarData] : [gravarData, excluir]);
+    if (resposta === "recusado") await expect(salvamento).rejects.toMatchObject(SESSAO_ENCERRADA);
+    else await expect(salvamento).resolves.toEqual({ success: true });
+    expect((await exclusao).mode).toBe(fim === "apagada" ? "deleted" : "anonymized");
+    expect(await aniversarioDe(nome)).toEqual([]);
+    expect(await nomesNaSemana("beto")).toEqual([]);
+  });
+
+  it("salvamentos simultâneos da mesma conta ativa: todos são aceitos, sem impasse, e fica um deles inteiro", async () => {
+    const pedidos = [HOJE_NO_MURAL, { birthDate: "1985-01-02", showOnMural: false }, { birthDate: "1979-12-30", showOnMural: true }];
+    const salvamentos: Promise<unknown>[] = [];
+    await h.queueOnUserRow(ids.ana, pedidos.map(dados => () => {
+      const salvamento = salvar("ana", dados);
+      salvamentos.push(salvamento);
+      return salvamento;
+    }));
+    for (const salvamento of salvamentos) await expect(salvamento).resolves.toEqual({ success: true });
+    expect(pedidos).toContainEqual(await meu("ana"));
+  });
 });

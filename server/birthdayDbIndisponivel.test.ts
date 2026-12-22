@@ -38,4 +38,13 @@ describe("aniversariantes: sem conexão com o banco as funções lançam em vez 
     await expect(appRouter.createCaller(ctx("admin")).birthday.adminOverview()).rejects.toThrow(/Database not available/);
     await expect(appRouter.createCaller(ctx("user")).birthday.getMine({ expectedUserId: 1 })).rejects.toThrow(/Database not available/);
   });
+
+  it("salvar sem banco continua sendo falha: só a conta excluída recebe 'sessão encerrada'", async () => {
+    const eu = appRouter.createCaller({
+      user: { id: 1, openId: "x", email: "a@example.test", name: "A", loginMethod: "email", role: "user", createdAt: new Date(), updatedAt: new Date(), lastSignedIn: new Date() },
+      req: { protocol: "https", headers: {} },
+      res: { clearCookie: () => {} },
+    } as never).birthday;
+    await expect(eu.saveMine({ birthDate: "1990-01-01", showOnMural: true, expectedUserId: 1 })).rejects.toMatchObject({ code: "INTERNAL_SERVER_ERROR", message: "Database not available" });
+  });
 });
