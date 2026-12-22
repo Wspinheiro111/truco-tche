@@ -187,3 +187,18 @@ describe("sorteio automático: folgas só na primeira rodada", () => {
     expect(r[1].p2UserId).not.toBeNull();
   });
 });
+
+import { validateTournamentSchedule, MAX_SCHEDULE_AHEAD_MS } from "./onlineTournamentRules";
+describe("horário previsto do torneio", () => {
+  const NOW = Date.parse("2026-12-22T00:00:00Z");
+  it("aceita sem horário, passado e até 13 dias", () => {
+    expect(validateTournamentSchedule(null, NOW)).toBeNull();
+    expect(validateTournamentSchedule(new Date(NOW - 1000), NOW)).toBeNull();
+    expect(validateTournamentSchedule(new Date(NOW + MAX_SCHEDULE_AHEAD_MS), NOW)).toBeNull();
+  });
+  it("recusa data inválida e além de 13 dias (o prazo de inscrição precisa caber nos 14 do temporizador)", () => {
+    expect(validateTournamentSchedule(new Date("x"), NOW)).toContain("inválido");
+    expect(validateTournamentSchedule(new Date(NOW + MAX_SCHEDULE_AHEAD_MS + 1), NOW)).toContain("13 dias");
+    expect(validateTournamentSchedule(new Date(NOW + 20 * 24 * 3600 * 1000), NOW)).toContain("13 dias");
+  });
+});

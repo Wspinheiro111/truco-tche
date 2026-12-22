@@ -16,13 +16,13 @@ import { storedStateProblem, type StoredKind } from "./snapshotValidation";
 import { PRESENCE_KEY, returnCancelsWalkover, returnGenerationOf, returnSupersededBy, withReturnGeneration } from "./returnMark";
 import { areFriends, claimFriendGameInvite, claimInPersonTableSeat, confirmInPersonTableGuest, createActiveOnlineGame, createFriendGameInvite, createInPersonInviteToken, createInPersonTable, createUserNotification, getActiveOnlineGameByRoom, getActiveOnlineGameForUser, getDb, getSessionVersions, listActiveOnlineGamePlayers, listInPersonTablePlayers, redactRemovedPlayersInBracket, saveActiveOnlineGamePlayers, updateActiveOnlineGame, validateInPersonTableInvite } from "./db";
 import { activeOnlineGames, onlineRooms, onlineMatches, onlineTournaments, onlineTournamentPlayers, users } from "../drizzle/schema";
-import { eq, and, or, desc, gte, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { eq, and, or, desc, gte, inArray, isNotNull, lt, lte, sql } from "drizzle-orm";
 import { isSessionCurrent, sdk } from "./_core/sdk";
 import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMessages, moderateChat } from "./roomChat";
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
-import { applyTournamentResult, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, validateTournamentSchedule, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
@@ -568,6 +568,29 @@ export function getWaitingRoomSummaries(
     }));
 }
 
+const STALE_WAITING_MS = 10 * 60 * 1000; // 10 min without a guest
+
+/**
+ * Fecha salas 'waiting' vencidas. Em Autoscale, uma sala pode ter sido criada por outra instância; o Map
+ * local não é critério de abandono. Somente a idade persistida decide, e a decisão é do próprio UPDATE:
+ * só fecha quem AINDA está 'waiting' e sem convidado, e vencida. Se o convidado entrou no meio (a sala
+ * virou 'playing'), a condição falha e nada é sobrescrito.
+ */
+export async function closeStaleWaitingRooms(now: Date): Promise<number> {
+  const d = await db();
+  const cutoff = new Date(now.getTime() - STALE_WAITING_MS);
+  const closed = await d.update(onlineRooms)
+    .set({ status: 'abandoned' })
+    .where(and(
+      eq(onlineRooms.status, 'waiting'),
+      sql`${onlineRooms.guestId} IS NULL`,
+      lt(onlineRooms.updatedAt, cutoff),
+    ));
+  const count = Number(closed[0].affectedRows ?? 0);
+  if (count > 0) console.log(`[Cleanup] Closed ${count} stale waiting room(s)`);
+  return count;
+}
+
 // Map of tournamentId -> registration timeout timer
 const tournamentRegisterTimers = new Map<number, ReturnType<typeof setTimeout>>();
 
@@ -579,9 +602,10 @@ function armTournamentRegistrationTimer(io: Server, tournamentId: number, schedu
   const timer = setTimeout(async () => {
     try {
       const database = await db();
-      const [tournament] = await database.select().from(onlineTournaments).where(eq(onlineTournaments.id, tournamentId));
-      if (tournament?.status === "registering") {
-        await database.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, tournamentId));
+      // Cancela só se ainda está em inscrição, no próprio UPDATE (não corre com o sorteio).
+      const [cancelled] = await database.update(onlineTournaments).set({ status: "cancelled" })
+        .where(and(eq(onlineTournaments.id, tournamentId), eq(onlineTournaments.status, "registering")));
+      if (cancelled.affectedRows > 0) {
         io.to(`tournament_${tournamentId}`).emit("tournament_cancelled", { tournamentId, reason: "Tempo de inscrição esgotado" });
         console.log(`[Tournament] Tournament ${tournamentId} cancelled due to registration timeout`);
       }
@@ -1060,31 +1084,10 @@ export function initSocketServer(httpServer: HttpServer): Server {
   // ── Startup cleanup: closes only abandoned waiting rooms ──
   // Partidas em andamento são recuperadas do snapshot persistido; nunca devem
   // ser invalidadas só porque esta instância não possui a sala no Map local.
-  const STALE_WAITING_MS   = 10 * 60 * 1000; // 10 min without a guest
 
   async function cleanupStaleRooms() {
     try {
-      const d = await db();
-      const now = new Date();
-
-      // 1. Close 'waiting' rooms with no active in-memory room that are older than STALE_WAITING_MS
-      const staleWaiting = await d.select({ code: onlineRooms.code, updatedAt: onlineRooms.updatedAt })
-        .from(onlineRooms)
-        .where(eq(onlineRooms.status, 'waiting'));
-
-      for (const row of staleWaiting) {
-        const updatedMs = new Date(row.updatedAt).getTime();
-        const ageMs = now.getTime() - updatedMs;
-        // Em Autoscale, uma sala pode ter sido criada por outra instância; o Map
-        // local não é critério de abandono. Somente a idade persistida decide.
-        if (ageMs > STALE_WAITING_MS) {
-          await d.update(onlineRooms)
-            .set({ status: 'abandoned' })
-            .where(eq(onlineRooms.code, row.code));
-          console.log(`[Cleanup] Closed stale waiting room: ${row.code} (age: ${Math.round(ageMs / 60000)}min)`);
-        }
-      }
-
+      await closeStaleWaitingRooms(new Date());
     } catch (e) {
       console.error('[Cleanup] Error during stale room cleanup:', e);
     }
@@ -2347,6 +2350,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (scheduledStartAt && Number.isNaN(scheduledStartAt.getTime())) {
         return cb?.({ error: "Horário de referência inválido" });
       }
+      const scheduleError = validateTournamentSchedule(scheduledStartAt, Date.now());
+      if (scheduleError) return cb?.({ error: scheduleError });
       const autoStart = data.autoStart === true;
       if (autoStart && (!scheduledStartAt || scheduledStartAt.getTime() < Date.now() + 60_000)) {
         return cb?.({ error: "O sorteio automático precisa de um horário no futuro" });
@@ -2394,44 +2399,30 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
       try {
         const d = await db();
-        const [tournament] = await d.select().from(onlineTournaments)
-          .where(eq(onlineTournaments.id, data.tournamentId));
-        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
-        if (tournament.status !== "registering") return cb?.({ error: "Torneio já iniciado" });
-
-        const players = await d.select().from(onlineTournamentPlayers)
-          .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
-
-        if (players.length >= tournament.maxPlayers) return cb?.({ error: "Torneio lotado" });
-        if (players.some(p => p.userId === user.userId)) return cb?.({ error: "Já inscrito" });
-
-        await d.insert(onlineTournamentPlayers).values({
-          tournamentId: data.tournamentId,
-          userId: user.userId,
-          userName: user.userName,
-          seed: players.length + 1,
-        });
+        // Inscrição, saída, cancelamento, edição e início passam pela mesma trava do torneio:
+        // quem recebe "ok" está na chave que o sorteio vai ler.
+        const result = await registerTournamentPlayer(data.tournamentId, user);
+        if ("error" in result) return cb?.({ error: result.error });
+        const { count, maxPlayers, creatorId } = result;
 
         socket.join(`tournament_${data.tournamentId}`);
-        const updatedPlayers = [...players.map((p: { userId: number; userName: string; seed: number }) => p), { userId: user.userId, userName: user.userName, seed: players.length + 1 }];
-
         io.to(`tournament_${data.tournamentId}`).emit("tournament_player_joined", {
           tournamentId: data.tournamentId,
           playerName: user.userName,
-          currentPlayers: updatedPlayers.length,
-          maxPlayers: tournament.maxPlayers,
+          currentPlayers: count,
+          maxPlayers,
         });
 
         // Quando a chave completa, o organizador confirma manualmente o sorteio.
-        if (updatedPlayers.length >= tournament.maxPlayers) {
+        if (count >= maxPlayers) {
           io.to(`tournament_${data.tournamentId}`).emit("tournament_ready_to_start", {
             tournamentId: data.tournamentId,
-            creatorId: tournament.creatorId,
-            currentPlayers: updatedPlayers.length,
+            creatorId,
+            currentPlayers: count,
           });
         }
 
-        cb?.({ ok: true, currentPlayers: updatedPlayers.length });
+        cb?.({ ok: true, currentPlayers: count });
       } catch (e) { throw asSocketError(e); }
     });
 
@@ -2439,23 +2430,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
       const user = socketToUser.get(socket.id);
       if (!user) return cb?.({ error: "Not authenticated" });
       try {
-        const d = await db();
-        const [tournament] = await d.select().from(onlineTournaments)
-          .where(eq(onlineTournaments.id, data.tournamentId));
-        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
-        if (tournament.creatorId !== user.userId) return cb?.({ error: "Somente o organizador pode iniciar a chave" });
-        if (tournament.status !== "registering") return cb?.({ error: "Torneio já foi iniciado" });
-        const players = await d.select({ id: onlineTournamentPlayers.id }).from(onlineTournamentPlayers)
-          .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
-        if (players.length !== tournament.maxPlayers) {
-          return cb?.({ error: `Aguardando ${tournament.maxPlayers - players.length} inscrição(ões) para completar a chave` });
-        }
-        const regTimer = tournamentRegisterTimers.get(data.tournamentId);
-        if (regTimer) {
-          clearTimeout(regTimer);
-          tournamentRegisterTimers.delete(data.tournamentId);
-        }
-        await startOnlineTournament(io, data.tournamentId);
+        const outcome = await startOnlineTournament(io, data.tournamentId, user.userId);
+        if (outcome.error) return cb?.({ error: outcome.error });
         cb?.({ ok: true });
       } catch (error) {
         throw asSocketError(error);
@@ -2467,37 +2443,46 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!user) return cb?.({ error: "Not authenticated" });
       try {
         const d = await db();
-        const [tournament] = await d.select().from(onlineTournaments)
-          .where(eq(onlineTournaments.id, data.tournamentId));
-        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
-        if (tournament.creatorId !== user.userId) return cb?.({ error: "Somente o organizador pode editar o torneio" });
-        if (tournament.status !== "registering") return cb?.({ error: "A chave já foi sorteada e não pode mais ser alterada" });
+        let refused: string | null = null;
+        let payload: { tournamentId: number; name: string; prize: string | null; maxPlayers: number; scheduledStartAt: Date | null } | null = null;
+        await d.transaction(async tx => {
+          const [tournament] = await tx.select().from(onlineTournaments)
+            .where(eq(onlineTournaments.id, data.tournamentId)).for("update");
+          if (!tournament) { refused = "Torneio não encontrado"; return; }
+          if (tournament.creatorId !== user.userId) { refused = "Somente o organizador pode editar o torneio"; return; }
+          if (tournament.status !== "registering") { refused = "A chave já foi sorteada e não pode mais ser alterada"; return; }
 
-        const players = await d.select({ id: onlineTournamentPlayers.id }).from(onlineTournamentPlayers)
-          .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
-        const maxPlayers = data.maxPlayers === undefined ? tournament.maxPlayers : Number(data.maxPlayers);
-        const capacityError = validateOneVsOneCapacity(maxPlayers);
-        if (capacityError) return cb?.({ error: capacityError });
-        if (maxPlayers < players.length) return cb?.({ error: `Existem ${players.length} inscritos; aumente ou mantenha as vagas` });
-        const scheduledStartAt = data.scheduledStartAt === undefined
-          ? tournament.scheduledStartAt
-          : data.scheduledStartAt ? new Date(data.scheduledStartAt) : null;
-        if (scheduledStartAt && Number.isNaN(scheduledStartAt.getTime())) return cb?.({ error: "Horário de referência inválido" });
-        const name = data.name === undefined ? tournament.name : data.name.trim();
-        if (!name) return cb?.({ error: "Informe o nome do torneio" });
+          const players = await tx.select({ id: onlineTournamentPlayers.id }).from(onlineTournamentPlayers)
+            .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
+          const maxPlayers = data.maxPlayers === undefined ? tournament.maxPlayers : Number(data.maxPlayers);
+          const capacityError = validateOneVsOneCapacity(maxPlayers);
+          if (capacityError) { refused = capacityError; return; }
+          if (maxPlayers < players.length) { refused = `Existem ${players.length} inscritos; aumente ou mantenha as vagas`; return; }
+          const scheduledStartAt = data.scheduledStartAt === undefined
+            ? tournament.scheduledStartAt
+            : data.scheduledStartAt ? new Date(data.scheduledStartAt) : null;
+          const scheduleError = validateTournamentSchedule(scheduledStartAt, Date.now());
+          if (scheduleError) { refused = scheduleError; return; }
+          // Sorteio automático sem horário não teria quando disparar: a marca cai junto.
+          if (readAutoStart(tournament.bracketData) && !scheduledStartAt) { refused = "O sorteio automático precisa de um horário; cancele e crie de novo sem ele."; return; }
+          const name = data.name === undefined ? tournament.name : data.name.trim();
+          if (!name) { refused = "Informe o nome do torneio"; return; }
+          const prize = data.prize === undefined ? tournament.prize : data.prize?.trim() || null;
 
-        await d.update(onlineTournaments).set({
-          name,
-          prize: data.prize === undefined ? tournament.prize : data.prize?.trim() || null,
-          maxPlayers,
-          totalRounds: roundCountForCapacity(maxPlayers),
-          scheduledStartAt,
-        }).where(eq(onlineTournaments.id, data.tournamentId));
-        armTournamentRegistrationTimer(io, data.tournamentId, scheduledStartAt);
-
-        const payload = { tournamentId: data.tournamentId, name, prize: data.prize === undefined ? tournament.prize : data.prize?.trim() || null, maxPlayers, scheduledStartAt };
-        io.emit("tournament_updated", payload);
-        cb?.({ ok: true, ...payload });
+          await tx.update(onlineTournaments).set({
+            name,
+            prize,
+            maxPlayers,
+            totalRounds: roundCountForCapacity(maxPlayers),
+            scheduledStartAt,
+          }).where(eq(onlineTournaments.id, data.tournamentId));
+          payload = { tournamentId: data.tournamentId, name, prize, maxPlayers, scheduledStartAt };
+        });
+        if (refused || !payload) return cb?.({ error: refused ?? "Torneio não encontrado" });
+        const saved = payload as { tournamentId: number; name: string; prize: string | null; maxPlayers: number; scheduledStartAt: Date | null };
+        armTournamentRegistrationTimer(io, data.tournamentId, saved.scheduledStartAt);
+        io.emit("tournament_updated", saved);
+        cb?.({ ok: true, ...saved });
       } catch (error) {
         throw asSocketError(error);
       }
@@ -2529,12 +2514,16 @@ export function initSocketServer(httpServer: HttpServer): Server {
       if (!user) return cb?.({ error: "Not authenticated" });
       try {
         const d = await db();
-        const [tournament] = await d.select().from(onlineTournaments)
-          .where(eq(onlineTournaments.id, data.tournamentId));
-        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
-        if (tournament.creatorId !== user.userId) return cb?.({ error: "Somente o organizador pode cancelar o torneio" });
-        if (tournament.status !== "registering") return cb?.({ error: "A chave já foi sorteada e não pode mais ser cancelada" });
-        await d.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, data.tournamentId));
+        let refused: string | null = null;
+        await d.transaction(async tx => {
+          const [tournament] = await tx.select().from(onlineTournaments)
+            .where(eq(onlineTournaments.id, data.tournamentId)).for("update");
+          if (!tournament) { refused = "Torneio não encontrado"; return; }
+          if (tournament.creatorId !== user.userId) { refused = "Somente o organizador pode cancelar o torneio"; return; }
+          if (tournament.status !== "registering") { refused = "A chave já foi sorteada e não pode mais ser cancelada"; return; }
+          await tx.update(onlineTournaments).set({ status: "cancelled" }).where(eq(onlineTournaments.id, data.tournamentId));
+        });
+        if (refused) return cb?.({ error: refused });
         const regTimer = tournamentRegisterTimers.get(data.tournamentId);
         if (regTimer) {
           clearTimeout(regTimer);
@@ -2566,7 +2555,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
         const nextSchedule = data.scheduledStartAt === undefined
           ? (source.scheduledStartAt && source.scheduledStartAt.getTime() > Date.now() ? source.scheduledStartAt : null)
           : data.scheduledStartAt ? new Date(data.scheduledStartAt) : null;
-        if (nextSchedule && Number.isNaN(nextSchedule.getTime())) return cb?.({ error: "Horário de referência inválido" });
+        const nextScheduleError = validateTournamentSchedule(nextSchedule, Date.now());
+        if (nextScheduleError) return cb?.({ error: nextScheduleError });
         const prize = data.prize === undefined ? source.prize : data.prize?.trim() || null;
         const autoStart = Boolean(nextSchedule && nextSchedule.getTime() > Date.now() + 60_000 && (data.autoStart ?? readAutoStart(source.bracketData)));
         const [result] = await d.insert(onlineTournaments).values({
@@ -2679,6 +2669,14 @@ export function initSocketServer(httpServer: HttpServer): Server {
             : sql`${onlineTournaments.status} IN ('registering', 'active')`)
           .orderBy(onlineTournaments.createdAt);
 
+        // "Oficial" = criado por conta administradora. É o que o botão da Home pode oferecer: um
+        // torneio de qualquer jogador não pode ser anunciado como o da casa.
+        const creatorIds = Array.from(new Set(tournaments.map(t => t.creatorId)));
+        const adminRows = creatorIds.length
+          ? await d2.select({ id: users.id }).from(users).where(and(inArray(users.id, creatorIds), eq(users.role, "admin")))
+          : [];
+        const adminIds = new Set(adminRows.map((row: { id: number }) => row.id));
+
         const result = [];
         for (const t of tournaments) {
           const players = await d2.select().from(onlineTournamentPlayers)
@@ -2686,6 +2684,7 @@ export function initSocketServer(httpServer: HttpServer): Server {
           const { bracketData: storedBracket, ...publicFields } = t;
           result.push({
             ...publicFields,
+            official: adminIds.has(t.creatorId),
             autoStart: readAutoStart(storedBracket),
             currentPlayers: players.length,
             players: players.map((p: { userName: string; seed: number; eliminated: boolean }) => ({ userName: p.userName, seed: p.seed, eliminated: p.eliminated })),
@@ -2702,33 +2701,35 @@ export function initSocketServer(httpServer: HttpServer): Server {
 
       try {
         const d4 = await db();
-        const [tournament] = await d4.select().from(onlineTournaments)
-          .where(eq(onlineTournaments.id, data.tournamentId));
-        if (!tournament) return cb?.({ error: "Torneio não encontrado" });
-        if (tournament.status !== "registering") return cb?.({ error: "Torneio já iniciado, não é possível sair" });
-
-        // Remove player from tournament
-        await d4.delete(onlineTournamentPlayers)
-          .where(and(
-            eq(onlineTournamentPlayers.tournamentId, data.tournamentId),
-            eq(onlineTournamentPlayers.userId, user.userId)
-          ));
+        let refused: string | null = null;
+        let info: { remaining: number; maxPlayers: number } | null = null;
+        await d4.transaction(async tx => {
+          const [tournament] = await tx.select().from(onlineTournaments)
+            .where(eq(onlineTournaments.id, data.tournamentId)).for("update");
+          if (!tournament) { refused = "Torneio não encontrado"; return; }
+          if (tournament.status !== "registering") { refused = "Torneio já iniciado, não é possível sair"; return; }
+          await tx.delete(onlineTournamentPlayers)
+            .where(and(
+              eq(onlineTournamentPlayers.tournamentId, data.tournamentId),
+              eq(onlineTournamentPlayers.userId, user.userId)
+            ));
+          const remaining = await tx.select({ id: onlineTournamentPlayers.id }).from(onlineTournamentPlayers)
+            .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
+          info = { remaining: remaining.length, maxPlayers: tournament.maxPlayers };
+        });
+        if (refused || !info) return cb?.({ error: refused ?? "Torneio não encontrado" });
+        const { remaining, maxPlayers } = info as { remaining: number; maxPlayers: number };
 
         socket.leave(`tournament_${data.tournamentId}`);
-
-        // Get updated player list
-        const remaining = await d4.select().from(onlineTournamentPlayers)
-          .where(eq(onlineTournamentPlayers.tournamentId, data.tournamentId));
-
         io.to(`tournament_${data.tournamentId}`).emit("tournament_player_left", {
           tournamentId: data.tournamentId,
           playerName: user.userName,
-          currentPlayers: remaining.length,
-          maxPlayers: tournament.maxPlayers,
+          currentPlayers: remaining,
+          maxPlayers,
         });
 
         cb?.({ ok: true });
-        console.log(`[Tournament] ${user.userName} left tournament ${data.tournamentId} (${remaining.length}/${tournament.maxPlayers})`);
+        console.log(`[Tournament] ${user.userName} left tournament ${data.tournamentId} (${remaining}/${maxPlayers})`);
       } catch (e) { throw asSocketError(e); }
     });
 
@@ -4381,34 +4382,45 @@ function getPlayerRole(room: RoomData, socketId: string): Player | null {
 }
 
 // ── Online Tournament: start bracket ──
-async function startOnlineTournament(io: Server, tournamentId: number) {
+export async function startOnlineTournament(io: Server, tournamentId: number, requesterId: number): Promise<{ error?: string }> {
   const d3 = await db();
-  const [tournament] = await d3.select().from(onlineTournaments)
-    .where(eq(onlineTournaments.id, tournamentId));
-  if (!tournament) return;
+  let refused: string | null = null;
+  let bracket: OnlineTournamentMatch[] = [];
+  // Mesma trava do sorteio automático, da inscrição e do cancelamento: ou este início vence
+  // (e os outros veem "active"), ou perde e não grava nada.
+  await d3.transaction(async tx => {
+    const [tournament] = await tx.select().from(onlineTournaments)
+      .where(eq(onlineTournaments.id, tournamentId)).for("update");
+    if (!tournament) { refused = "Torneio não encontrado"; return; }
+    if (tournament.creatorId !== requesterId) { refused = "Somente o organizador pode iniciar a chave"; return; }
+    if (tournament.status !== "registering") { refused = "Torneio já foi iniciado"; return; }
+    const players = await tx.select().from(onlineTournamentPlayers)
+      .where(eq(onlineTournamentPlayers.tournamentId, tournamentId));
+    if (players.length !== tournament.maxPlayers) {
+      refused = `Aguardando ${tournament.maxPlayers - players.length} inscrição(ões) para completar a chave`; return;
+    }
+    bracket = buildOneVsOneOpeningRound(players.map((player) => ({
+      userId: player.userId,
+      userName: player.userName,
+    })));
+    const drawnOrder = bracket.flatMap((match) => [match.p1UserId, match.p2UserId].filter((id): id is number => id !== null));
+    for (let index = 0; index < drawnOrder.length; index += 1) {
+      await tx.update(onlineTournamentPlayers)
+        .set({ seed: index + 1 })
+        .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, drawnOrder[index])));
+    }
+    await prepareTournamentRound(tx, tournamentId, bracket);
+    await tx.update(onlineTournaments)
+      .set({
+        status: "active",
+        bracketData: JSON.stringify({ format: "1v1", autoStart: readAutoStart(tournament.bracketData), drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
+      })
+      .where(eq(onlineTournaments.id, tournamentId));
+  });
+  if (refused) return { error: refused };
 
-  const players = await d3.select().from(onlineTournamentPlayers)
-    .where(eq(onlineTournamentPlayers.tournamentId, tournamentId));
-
-  const bracket = buildOneVsOneOpeningRound(players.map((player) => ({
-    userId: player.userId,
-    userName: player.userName,
-  })));
-  const drawnOrder = bracket.flatMap((match) => [match.p1UserId, match.p2UserId].filter((id): id is number => id !== null));
-  await Promise.all(drawnOrder.map((userId, index) =>
-    d3.update(onlineTournamentPlayers)
-      .set({ seed: index + 1 })
-      .where(and(eq(onlineTournamentPlayers.tournamentId, tournamentId), eq(onlineTournamentPlayers.userId, userId))),
-  ));
-
-  await prepareTournamentRound(d3, tournamentId, bracket);
-
-  await d3.update(onlineTournaments)
-    .set({
-      status: "active",
-      bracketData: JSON.stringify({ format: "1v1", drawCompletedAt: new Date().toISOString(), rounds: [bracket], currentRound: 0 }),
-    })
-    .where(eq(onlineTournaments.id, tournamentId));
+  const regTimer = tournamentRegisterTimers.get(tournamentId);
+  if (regTimer) { clearTimeout(regTimer); tournamentRegisterTimers.delete(tournamentId); }
 
   io.to(`tournament_${tournamentId}`).emit("tournament_started", {
     tournamentId,
@@ -4420,6 +4432,7 @@ async function startOnlineTournament(io: Server, tournamentId: number) {
   for (const match of bracket) {
     notifyTournamentMatchReady(io, tournamentId, match);
   }
+  return {};
 }
 
 /** Creates the private 1×1 room that belongs to each playable bracket match. */
@@ -4617,6 +4630,41 @@ export async function applyTournamentWalkover(
 
 /** Marca, no `bracketData` de um torneio ainda em inscrição, que o sorteio é automático no horário marcado. */
 const AUTO_START_MARK = JSON.stringify({ autoStart: true });
+
+/**
+ * Inscrição: trava o torneio (a mesma trava do sorteio, do cancelamento e da edição), confere status e
+ * prazo dentro da transação e só então insere. Quem recebe sucesso está na chave que o sorteio vai ler.
+ */
+export async function registerTournamentPlayer(
+  tournamentId: number,
+  user: { userId: number; userName: string },
+): Promise<{ error: string } | { count: number; maxPlayers: number; creatorId: number }> {
+  const d = await db();
+  let refused: string | null = null;
+  let joined: { count: number; maxPlayers: number; creatorId: number } | null = null;
+  await d.transaction(async tx => {
+    const [tournament] = await tx.select().from(onlineTournaments)
+      .where(eq(onlineTournaments.id, tournamentId)).for("update");
+    if (!tournament) { refused = "Torneio não encontrado"; return; }
+    if (tournament.status !== "registering") { refused = "Torneio já iniciado"; return; }
+    if (readAutoStart(tournament.bracketData) && tournament.scheduledStartAt && tournament.scheduledStartAt.getTime() <= Date.now()) {
+      refused = "Inscrições encerradas: o sorteio é no horário marcado"; return;
+    }
+    const players = await tx.select().from(onlineTournamentPlayers)
+      .where(eq(onlineTournamentPlayers.tournamentId, tournamentId));
+    if (players.length >= tournament.maxPlayers) { refused = "Torneio lotado"; return; }
+    if (players.some(p => p.userId === user.userId)) { refused = "Já inscrito"; return; }
+    await tx.insert(onlineTournamentPlayers).values({
+      tournamentId,
+      userId: user.userId,
+      userName: user.userName,
+      seed: players.length + 1,
+    });
+    joined = { count: players.length + 1, maxPlayers: tournament.maxPlayers, creatorId: tournament.creatorId };
+  });
+  if (refused || !joined) return { error: refused ?? "Torneio não encontrado" };
+  return joined;
+}
 function readAutoStart(raw: string | null | undefined): boolean {
   if (!raw) return false;
   try { return (JSON.parse(raw) as { autoStart?: unknown })?.autoStart === true; } catch { return false; }

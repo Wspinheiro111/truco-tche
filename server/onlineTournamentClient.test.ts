@@ -113,7 +113,9 @@ describe("botão da Home para o torneio de mano", () => {
   it("escolhe o torneio aberto de início mais próximo e exige conta", () => {
     expect(clientSource).toContain("function pickFeaturedTournament");
     expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,500}la-register/);
-    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1100}joinOnlineTournament\(featured\.id\)/);
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1800}joinOnlineTournament\(featured\.id\)/);
+    expect(clientSource).toContain("t.official === true");
+    expect(clientSource).toMatch(/function openFeaturedTournament[\s\S]{0,1500}window\.confirm/);
   });
 });
 

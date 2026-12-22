@@ -42,6 +42,21 @@ export function tournamentRegistrationDelayMs(scheduledStartAt: Date | null, now
   return Math.min(startMs - nowMs + windowMs, MAX_REGISTRATION_DELAY_MS);
 }
 
+/**
+ * O horário previsto não pode passar de 13 dias à frente: o prazo de inscrição (horário + 30 min)
+ * precisa caber nos 14 dias do temporizador, senão o torneio seria cancelado antes da hora anunciada.
+ */
+export const MAX_SCHEDULE_AHEAD_MS = 13 * 24 * 60 * 60 * 1000;
+
+export function validateTournamentSchedule(scheduledStartAt: Date | null, nowMs: number): string | null {
+  if (!scheduledStartAt) return null;
+  if (Number.isNaN(scheduledStartAt.getTime())) return "Horário de referência inválido";
+  if (scheduledStartAt.getTime() - nowMs > MAX_SCHEDULE_AHEAD_MS) {
+    return "O horário previsto pode ser, no máximo, 13 dias à frente.";
+  }
+  return null;
+}
+
 export function roundCountForCapacity(capacity: number): number {
   return Math.ceil(Math.log2(capacity));
 }

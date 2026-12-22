@@ -34,11 +34,11 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     }
     return ids;
   }
-  async function makeTournament(opts: { players: number[]; auto: boolean; scheduledAt: Date | null; creator?: number }) {
+  async function makeTournament(opts: { players: number[]; auto: boolean; scheduledAt: Date | null; creator?: number; maxPlayers?: number }) {
     const creator = opts.creator ?? opts.players[0];
     const [res] = await conn.execute(
-      "INSERT INTO onlineTournaments (creatorId, name, maxPlayers, status, totalRounds, scheduledStartAt, bracketData) VALUES (?, ?, 16, 'registering', 4, ?, ?)",
-      [creator, `Torneio ${TAG}`, opts.scheduledAt, opts.auto ? JSON.stringify({ autoStart: true }) : null],
+      "INSERT INTO onlineTournaments (creatorId, name, maxPlayers, status, totalRounds, scheduledStartAt, bracketData) VALUES (?, ?, ?, 'registering', 4, ?, ?)",
+      [creator, `Torneio ${TAG}`, opts.maxPlayers ?? 16, opts.scheduledAt, opts.auto ? JSON.stringify({ autoStart: true }) : null],
     );
     const id = (res as mysql.ResultSetHeader).insertId;
     tournamentIds.push(id);
@@ -51,6 +51,7 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     const [[row]] = (await conn.query("SELECT status, currentRound, bracketData FROM onlineTournaments WHERE id = ?", [id])) as any;
     return { ...row, bracket: row.bracketData ? JSON.parse(row.bracketData) : null };
   }
+  const closeStale = () => mod.closeStaleWaitingRooms(new Date());
   async function ageRooms(id: number, minutes: number) {
     await conn.execute("UPDATE onlineRooms SET createdAt = DATE_SUB(NOW(), INTERVAL ? MINUTE) WHERE tournamentId = ?", [minutes, id]);
   }
@@ -154,4 +155,83 @@ describe.skipIf(!url)("torneio automático (MySQL real)", () => {
     const out = await mod.applyTournamentWalkover(fakeIo, id, 999999999);
     expect(out).toMatchObject({ error: expect.stringContaining("não tem confronto") });
   });
+  it("início manual e sorteio automático ao mesmo tempo: uma só chave, salas da chave gravada", async () => {
+    const ids = await makeUsers(4);
+    const id = await makeTournament({ players: ids, auto: true, scheduledAt: new Date(Date.now() - 60_000), maxPlayers: 4 });
+    const [auto, manual] = await Promise.all([
+      mod.startScheduledTournament(fakeIo, id),
+      mod.startOnlineTournament(fakeIo, id, ids[0]),
+    ]);
+    const manualOk = !manual.error;
+    expect([auto === "started", manualOk].filter(Boolean)).toHaveLength(1);
+    const t = await tournament(id);
+    expect(t.status).toBe("active");
+    const codes = t.bracket.rounds[0].map((m: any) => m.roomCode).filter(Boolean).sort();
+    const [rooms] = (await conn.query("SELECT code FROM onlineRooms WHERE tournamentId = ?", [id])) as any;
+    expect(rooms.map((r: any) => r.code).sort()).toEqual(codes);
+  });
+
+  it("início manual por quem não é o organizador é recusado", async () => {
+    const ids = await makeUsers(2);
+    const id = await makeTournament({ players: ids, auto: false, scheduledAt: null, maxPlayers: 2 });
+    const out = await mod.startOnlineTournament(fakeIo, id, ids[1]);
+    expect(out.error).toContain("organizador");
+    expect((await tournament(id)).status).toBe("registering");
+  });
+
+  it("três inscrições disputando a última vaga: só uma entra", async () => {
+    const ids = await makeUsers(6);
+    const id = await makeTournament({ players: ids.slice(0, 3), auto: false, scheduledAt: null, maxPlayers: 4 });
+    const results = await Promise.all(ids.slice(3).map((userId, i) =>
+      mod.registerTournamentPlayer(id, { userId, userName: `Disputa ${i}` })));
+    expect(results.filter(r => !("error" in r))).toHaveLength(1);
+    expect(results.filter(r => "error" in r).every(r => (r as any).error === "Torneio lotado")).toBe(true);
+    const [[{ n }]] = (await conn.query("SELECT COUNT(*) n FROM onlineTournamentPlayers WHERE tournamentId = ?", [id])) as any;
+    expect(Number(n)).toBe(4);
+  });
+
+  it("inscrição depois do horário do sorteio automático é recusada, e depois do início também", async () => {
+    const ids = await makeUsers(3);
+    const id = await makeTournament({ players: ids.slice(0, 2), auto: true, scheduledAt: new Date(Date.now() - 1000) });
+    expect(await mod.registerTournamentPlayer(id, { userId: ids[2], userName: "Tarde" })).toMatchObject({ error: expect.stringContaining("encerradas") });
+    await mod.startScheduledTournament(fakeIo, id);
+    expect(await mod.registerTournamentPlayer(id, { userId: ids[2], userName: "Tarde" })).toMatchObject({ error: "Torneio já iniciado" });
+  });
+
+  it("limpeza de salas: só fecha 'waiting' vencida e sem convidado; sala que virou 'playing' fica", async () => {
+    const [u1, u2] = await makeUsers(2);
+    const mk = async (code: string, status: string, guestId: number | null, minutesOld: number) => {
+      await conn.execute(
+        "INSERT INTO onlineRooms (code, hostId, hostName, guestId, mode, stakeTier, region, isPrivate, status, updatedAt) VALUES (?, ?, 'h', ?, '1v1', 'amistoso', 'BR', 1, ?, DATE_SUB(NOW(), INTERVAL ? MINUTE))",
+        [code, u1, guestId, status, minutesOld]);
+    };
+    const c = `${TAG}`.slice(-4).toUpperCase();
+    await mk(`A${c}1`, "waiting", null, 30);   // vencida sem convidado
+    await mk(`A${c}2`, "playing", u2, 30);     // convidado entrou
+    await mk(`A${c}3`, "waiting", null, 1);    // recente
+    await closeStale();
+    const status = async (code: string) => ((await conn.query("SELECT status FROM onlineRooms WHERE code = ?", [code])) as any)[0][0].status;
+    expect(await status(`A${c}1`)).toBe("abandoned");
+    expect(await status(`A${c}2`)).toBe("playing");
+    expect(await status(`A${c}3`)).toBe("waiting");
+    await conn.execute("DELETE FROM onlineRooms WHERE code IN (?, ?, ?)", [`A${c}1`, `A${c}2`, `A${c}3`]);
+  });
+
+  it("convidado entrando enquanto a limpeza roda: nunca fica 'abandoned' com convidado", async () => {
+    const [u1, u2] = await makeUsers(2);
+    for (let i = 0; i < 8; i += 1) {
+      const code = `R${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      await conn.execute(
+        "INSERT INTO onlineRooms (code, hostId, hostName, mode, stakeTier, region, isPrivate, status, updatedAt) VALUES (?, ?, 'h', '1v1', 'amistoso', 'BR', 1, 'waiting', DATE_SUB(NOW(), INTERVAL 30 MINUTE))",
+        [code, u1]);
+      const [, reservation] = await Promise.all([
+        closeStale(),
+        conn.execute("UPDATE onlineRooms SET guestId = ?, guestName = 'g', status = 'playing' WHERE code = ? AND status = 'waiting' AND guestId IS NULL", [u2, code]),
+      ]);
+      const [[row]] = (await conn.query("SELECT status, guestId FROM onlineRooms WHERE code = ?", [code])) as any;
+      if ((reservation as any)[0].affectedRows === 1) expect(row.status).toBe("playing");
+      else { expect(row.status).toBe("abandoned"); expect(row.guestId).toBeNull(); }
+      await conn.execute("DELETE FROM onlineRooms WHERE code = ?", [code]);
+    }
+  }, 30_000);
 });

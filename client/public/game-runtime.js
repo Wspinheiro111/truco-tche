@@ -10843,7 +10843,8 @@ function joinOnlineTournament(tournamentId) {
 // no torneio aberto de início mais próximo (o do Natal, depois o de Ano Novo). Sem torneio
 // aberto, só mostra a lista. Quem não tem conta é levado a criar uma antes.
 function pickFeaturedTournament(tournaments) {
-  const open = (tournaments || []).filter(t => t && t.status === 'registering');
+  // Só torneio oficial (criado por conta administradora): o de um jogador qualquer nunca vira o "da casa".
+  const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true);
   if (!open.length) return null;
   const when = t => (t.scheduledStartAt ? new Date(t.scheduledStartAt).getTime() : Number.MAX_SAFE_INTEGER);
   return open.slice().sort((a, b) => when(a) - when(b) || Number(a.id) - Number(b.id))[0];
@@ -10862,6 +10863,10 @@ function openFeaturedTournament() {
     sio.emit('list_tournaments', {}, (res) => {
       const featured = pickFeaturedTournament(res?.tournaments);
       if (!featured) { toast('As inscrições do torneio ainda não abriram. Volte em breve!', 'info'); return; }
+      if (featured.currentPlayers >= featured.maxPlayers) { toast('Torneio lotado, tchê. Veja os outros campeonatos abertos na lista.', 'warn'); return; }
+      const when = featured.scheduledStartAt ? new Date(featured.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'horário a combinar';
+      const ok = window.confirm(featured.name + '\n' + when + ' · ' + featured.currentPlayers + '/' + featured.maxPlayers + ' vagas' + (featured.prize ? '\nPrêmio: ' + featured.prize : '') + '\n\nConfirmar inscrição?');
+      if (!ok) return;
       joinOnlineTournament(featured.id);
     });
   });
