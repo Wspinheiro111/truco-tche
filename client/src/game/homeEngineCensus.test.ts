@@ -1161,7 +1161,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       "TT_G.isOnline?dealOnline:deal", "aiRespondEnvido", "aiRespondFlor", "aiRespondTruco", "aiTurn", "analyzeAndCoach",
       "bird", "checkAchievements", "checkAdminAccess", "checkOnce", "deal", "done", "ensureSocket", "loadAdminMonitoring",
       "monitorTournamentMatch", "openPublicTournamentFromUrl", "pollRulesTestFailures", "proceed", "r", "refreshActiveRooms",
-      "refreshHomeActiveRooms", "renderSideBtns", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
+      "refreshHomeActiveRooms", "renderSideBtns", "retryOnlineTournaments", "showOnlineLayoutPreview", "startOnboarding", "startTimer", "sync", "tick",
     ]); // PR #62: "saveGameState" saiu desta lista (a gravação agendada passa por cpuSaveSchedule, uma função com a trava da geração)
     // Os únicos textos do jogo que citam o fim da partida, o histórico ou o jogo salvo: mensagens de erro e as chaves do
     // armazenamento. Um botão com `onclick="endGame('ai')"` dentro de um texto de modelo apareceria aqui.
