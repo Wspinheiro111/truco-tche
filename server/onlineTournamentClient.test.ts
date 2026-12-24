@@ -460,6 +460,21 @@ describe("aba 1×1 Online: o que cada pessoa vê (executa as funções reais)", 
       expect(dentro).toContain('class="ot-hero"');
       expect(dentro.indexOf("Natalino")).toBeLessThan(dentro.indexOf("Torneio de Mano de Ano Novo"));
     });
+    it("conta ainda não conferida: a capa aparece, sem oferecer inscrição nem saída; na demora, tentar de novo", () => {
+      const pendente = (waitOver: boolean) => {
+        const el = { innerHTML: "" };
+        new Function("document", "window", "escapeRoomText", "_tournamentFilter", "currentSocketUserId", "list",
+          `${listSource()} _tournamentsAs = null; _tournamentsWaitOver = ${waitOver}; renderTournamentsList(list); clearTimeout(_tournamentsClockTimer);`)(
+          { getElementById: () => el }, { localUser: { id: 50 } }, escape, "all", () => 50, [natal({ joined: false })]);
+        return el.innerHTML;
+      };
+      for (const waitOver of [false, true]) {
+        expect(pendente(waitOver)).toContain('class="ot-hero"');
+        expect(pendente(waitOver)).not.toMatch(/joinOnlineTournament|leaveOnlineTournament/);
+      }
+      expect(pendente(false)).toContain("Conferindo sua inscrição...");
+      expect(pendente(true)).toContain("retryOnlineTournaments()");
+    });
     it("na hora do sorteio a capa sai e fica o cartão com as inscrições encerradas", () => {
       vi.setSystemTime(new Date("2026-12-25T20:59:59.999Z"));
       expect(render([natal()])).toContain('class="ot-hero"');
