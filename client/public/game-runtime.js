@@ -9079,6 +9079,7 @@ function resetSocketSession() {
   fxVoiceCtxKey = null;
   fxVoiceStop();
   fxFlorDropNarration();
+  if (typeof forgetTournamentsOfAccount === 'function') forgetTournamentsOfAccount();
 }
 
 function ensureSocket() {
@@ -10567,6 +10568,12 @@ function toggleMatchmaking() {
 let _tournamentSizeSelected = 4;
 let _tournamentsData = [];
 let _tournamentFilter = 'all';
+// Conta para a qual a lista guardada foi montada (null = consulta feita sem conta). O "joined" só vale para ela.
+let _tournamentsAs = null;
+// A espera pela lista (ou pela confirmação da inscrição) passou do limite.
+let _tournamentsWaitOver = false;
+let _tournamentsWaitTimer = null;
+let _tournamentsClockTimer = null;
 
 function socketCreateTournament() {
   if (!sio || !sioConnected || !sioAuthenticated) {
@@ -10920,23 +10927,88 @@ function leaveOnlineTournament(tournamentId) {
   });
 }
 
+// A lista guardada diz se EU estou inscrito? Só quando foi consultada já dentro da minha conta (ou sem conta nenhuma).
+function tournamentsKnowMe() {
+  const me = currentSocketUserId();
+  return me === null || _tournamentsAs === me;
+}
+function onlineTourneyTabOpen() {
+  return _currentTourneyTab === 'online' && !!document.getElementById('tournament-scr')?.classList.contains('on');
+}
+// Entrada, saída ou troca de conta: a lista da conta anterior não serve mais. Com a aba aberta, busca de novo.
+function forgetTournamentsOfAccount() {
+  _tournamentsData = [];
+  _tournamentsAs = null;
+  window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
+  clearTimeout(_tournamentsWaitTimer);
+  clearTimeout(_tournamentsClockTimer);
+  // No próximo passo, porque quem troca de conta ainda está gravando a conta nova.
+  if (onlineTourneyTabOpen()) setTimeout(retryOnlineTournaments, 0);
+}
+function retryOnlineTournaments() {
+  if (!sio || !sioConnected) ensureSocket();
+  else if (!sioAuthenticated && currentSocketUserId() !== null) _sioDoAuth(loadOnlineTournaments);
+  loadOnlineTournaments();
+}
+function showTournamentsUnavailable() {
+  const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
+  if (el) el.innerHTML = '<div class="ot-empty">Não foi possível buscar os campeonatos agora. Confira a internet.<div class="ot-main"><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div></div>';
+}
 function loadOnlineTournaments() {
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
-  if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div class="ot-empty"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  const hasList = () => !!(_tournamentsData && _tournamentsData.length);
+  if (el && !hasList()) el.innerHTML = '<div class="ot-empty"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  // Um limite só para tudo que pode não chegar: a conexão, a resposta e a entrada na conta.
+  _tournamentsWaitOver = false;
+  clearTimeout(_tournamentsWaitTimer);
+  _tournamentsWaitTimer = setTimeout(() => {
+    _tournamentsWaitOver = true;
+    if (!hasList()) showTournamentsUnavailable();
+    else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
+  }, 10000);
   if (!sio || !sioConnected) return;
   // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
   const loadSeq = window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
+  const askedAs = sioAuthenticated ? sioAuthUserId : null;
   sio.emit('list_tournaments', {}, (res) => {
     if (loadSeq !== window._tournamentsLoadSeq) return;
-    if (res.error) {
+    if (!res || res.error) {
+      clearTimeout(_tournamentsWaitTimer);
+      _tournamentsWaitOver = true;
       // Lista já carregada continua na tela; sem nenhuma, o "Buscando..." não pode ficar para sempre.
-      if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div class="ot-empty">Não foi possível buscar os campeonatos agora.<div class="ot-main"><button type="button" class="ot-btn" onclick="loadOnlineTournaments()">Tentar de novo</button></div></div>';
+      if (!hasList()) showTournamentsUnavailable();
+      else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
       return;
     }
+    // Resposta de antes da entrada na conta (volta de uma queda): não apaga o que já se sabe da minha inscrição.
+    if (askedAs === null && _tournamentsAs !== null && hasList() && tournamentsKnowMe()) return;
     _tournamentsData = res.tournaments || [];
+    _tournamentsAs = askedAs;
+    if (tournamentsKnowMe() || !hasList()) clearTimeout(_tournamentsWaitTimer);
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();
   });
+}
+// Sorteio automático com o horário já passado: o servidor não aceita mais inscrição (a chave sai em instantes).
+function tournamentIsClosed(t) {
+  return !!(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= Date.now());
+}
+// Com a tela parada, "Me inscrever" vira "Inscrições encerradas" na hora marcada e a chave aparece quando sair.
+function watchTournamentsClock(tournaments) {
+  clearTimeout(_tournamentsClockTimer);
+  const waiting = tournaments.filter(t => t.status === 'registering' && t.autoStart && t.scheduledStartAt);
+  if (!waiting.length) return;
+  const now = Date.now();
+  const times = waiting.map(t => new Date(t.scheduledStartAt).getTime());
+  // Hora recém-passada: consulta de 15 em 15 s, por no máximo 10 min, até o sorteio aparecer.
+  const waits = times.filter(at => at > now).map(at => at - now + 200);
+  if (times.some(at => at <= now && now - at < 600000)) waits.push(15000);
+  if (!waits.length) return;
+  _tournamentsClockTimer = setTimeout(() => {
+    if (!onlineTourneyTabOpen()) return;
+    renderTournamentsList(_tournamentsData);
+    if (_tournamentsData.some(t => t.status === 'registering' && tournamentIsClosed(t))) loadOnlineTournaments();
+  }, Math.min(3600000, ...waits));
 }
 
 function renderTournamentsList(tournaments) {
@@ -10952,15 +11024,18 @@ function renderTournamentsList(tournaments) {
     </div>`;
     return;
   }
-  // O oficial de Natal aberto vira a capa da aba (arte da árvore); depois os outros oficiais com inscrição aberta.
-  // Os demais ficam na ordem em que o servidor mandou. A capa some sozinha quando a chave é sorteada.
+  const knowsMe = tournamentsKnowMe();
   const isOfficialOpen = t => t.official === true && t.status === 'registering';
-  // Campanha única: o de 25/12/2026 (dia em Brasília), antes do sorteio. Outra edição só ganha capa se entrar aqui.
+  // Capa com a arte da árvore. Campanha única: o de 25/12/2026 (dia em Brasília), até a hora do sorteio.
+  // Outra edição só ganha capa se entrar aqui.
   const brasilia = (date, options) => date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', ...options });
-  const isDrawTime = t => !!(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= Date.now());
-  const isChristmas = t => isOfficialOpen(t) && !isDrawTime(t) && /natal/i.test(String(t.name || '')) && !!t.scheduledStartAt
+  const isChristmas = t => isOfficialOpen(t) && !tournamentIsClosed(t) && /natal/i.test(String(t.name || '')) && !!t.scheduledStartAt
     && brasilia(new Date(t.scheduledStartAt), { day: '2-digit', month: '2-digit', year: 'numeric' }) === '25/12/2026';
-  const officialFirst = t => (isChristmas(t) ? 0 : isOfficialOpen(t) ? 1 : 2);
+  // O torneio oficial em que dá para entrar, ou em que já estou, vem primeiro (o de Natal antes dos outros);
+  // os demais ficam na ordem em que o servidor mandou.
+  const officialFirst = t => (isOfficialOpen(t)
+    && ((knowsMe && t.joined) || (!tournamentIsClosed(t) && t.currentPlayers < t.maxPlayers)) ? (isChristmas(t) ? 0 : 1) : 2);
+  watchTournamentsClock(tournaments);
   el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
@@ -10970,14 +11045,17 @@ function renderTournamentsList(tournaments) {
     const playerNames = (t.players || []).map(p => p.userName).join(', ');
     const isCreator = Number(window.localUser?.id) === Number(t.creatorId);
     const scheduledLabel = t.scheduledStartAt ? new Date(t.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
-    // Sorteio automático com o horário já passado: o servidor não aceita mais inscrição (a chave sai em instantes).
-    const isClosed = !!(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= Date.now());
+    const isClosed = tournamentIsClosed(t);
     const status = isRegistering && !isClosed ? '<span class="ot-open">Inscrições abertas</span>'
       : isRegistering ? '<span>Hora do sorteio</span>'
       : isActive ? `<span class="ot-running">Em andamento, rodada ${Number(t.currentRound) + 1}</span>`
       : '<span>Encerrado</span>';
     // Uma ação por vez: quem já está inscrito não vê "Me inscrever", e quem não está não vê "Sair".
+    // Com conta, mas com a lista consultada antes da entrada nela, ainda não dá para oferecer nenhuma das duas.
     const main = !isRegistering ? ''
+      : !knowsMe ? (_tournamentsWaitOver
+        ? '<button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Não deu para conferir sua inscrição. Tentar de novo</button>'
+        : '<div class="ot-full">Conferindo sua inscrição...</div>')
       : isClosed ? `<div class="ot-full">${t.joined ? 'Você está inscrito. Sorteando a chave...' : 'Inscrições encerradas'}</div>`
       : t.joined ? `<div class="ot-in"><span>✅ Você está inscrito</span><button type="button" class="ot-btn danger" onclick="leaveOnlineTournament(${id})">Sair</button></div>`
       : isFull ? '<div class="ot-full">Vagas esgotadas</div>'

@@ -22,6 +22,7 @@ import { mysqlTestUrl } from "./authMysqlTestHarness";
 import * as db from "./db";
 import { sdk } from "./_core/sdk";
 import { ENV } from "./_core/env";
+import { TOURNAMENT_BEST_OF } from "./onlineTournamentRules";
 import { registerStorageProxy } from "./_core/storageProxy";
 import * as socketServer from "./socketServer";
 
@@ -161,6 +162,9 @@ describe.skipIf(!mysqlTestUrl)("P1-036-04: a listagem de campeonatos não entreg
       };
       expect(await joinedOf(await connectAs(ids.champion)), "inscrito").toBe(true);
       expect(await joinedOf(await connectAs(ids.organizer)), "organizador que não se inscreveu").toBe(false);
+      // Formato que o sorteio vai aplicar, já na inscrição.
+      const { tournaments } = await (await connectAs(ids.organizer)).timeout(6000).emitWithAck("list_tournaments", {});
+      expect(tournaments.find((t: { id: number }) => t.id === open.insertId)?.bestOf).toBe(TOURNAMENT_BEST_OF);
       const guest = connectClient(socketUrl, { path: "/api/socketio", transports: ["websocket"], forceNew: true, reconnection: false });
       clients.push(guest);
       await new Promise<void>(resolve => guest.on("connect", () => resolve()));
