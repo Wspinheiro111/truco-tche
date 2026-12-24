@@ -10851,7 +10851,7 @@ function joinOnlineTournament(tournamentId) {
 // aberto, só mostra a lista. Quem não tem conta é levado a criar uma antes.
 function pickFeaturedTournament(tournaments) {
   // Só torneio oficial (criado por conta administradora): o de um jogador qualquer nunca vira o "da casa".
-  // Elegível = oficial, em inscrição, com vaga e (se o sorteio é automático) antes do horário.
+  // Elegível = oficial, em inscrição, com vaga (ou eu já inscrito) e, se o sorteio é automático, antes do horário.
   const now = Date.now();
   const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true
     && (t.joined || t.currentPlayers < t.maxPlayers)
