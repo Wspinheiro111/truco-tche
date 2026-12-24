@@ -2985,3 +2985,70 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 .ot-field .auth-input{display:block;width:100%;min-width:0;max-width:100%;min-height:46px;margin-top:.25rem;font-size:1rem}
 .ot-field input[type="datetime-local"]{-webkit-appearance:none;appearance:none}
 .ot-field input[type="datetime-local"]::-webkit-date-and-time-value{text-align:left}
+
+/* ── Capa do torneio de Natal na aba 1×1 Online ──
+   renderTournamentsList desenha a capa (.ot-hero) só para o oficial de Natal com inscrição aberta. Enquanto ela existe e a
+   aba está aberta, o cabeçalho e as abas acompanham o visual; nas outras abas, e depois do sorteio, nada muda.
+   A árvore usa as cartas do Baralho 2 (cartas2) dentro da própria imagem. */
+@font-face{font-family:'Alfa Slab One';font-weight:400;font-display:swap;src:url('/arte/torneio/alfa-slab-one.woff2') format('woff2')}
+.ot-bell{display:none}
+#tournament-scr:has(#tab-online.active):has(.ot-hero){height:100vh;height:100dvh;background:linear-gradient(#0a0502c0,#0a050280) top/100% 100% no-repeat,url('/arte/torneio/natal-galpao.webp') top center/max(100%,480px) auto no-repeat,#140a05}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .page-hdr{background:none;border:0;justify-content:space-between;padding:max(.6rem,env(safe-area-inset-top)) 1rem .3rem}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .page-ttl{flex:1;height:50px;margin:0;overflow:hidden;font-size:0;color:transparent;background:url('/arte/home/logo-truco-meu-galo.webp') center/contain no-repeat}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) :is(.back-btn,.ot-bell){display:block;position:relative;flex-shrink:0;width:44px;height:44px;padding:0;border:0;border-radius:50%;font-size:0;color:#ffd977;background:linear-gradient(#4a2c17,#22120a);box-shadow:inset 0 0 0 1.5px #b9822f,0 4px 9px #000a;cursor:pointer}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) :is(.back-btn,.ot-bell)::before{content:"";position:absolute;inset:0;margin:auto;width:22px;height:22px;background:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat}
+#tournament-scr .back-btn{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 5l-7 7 7 7'/%3E%3C/svg%3E")}
+#tournament-scr .ot-bell{--ico:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 21h4'/%3E%3C/svg%3E")}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .tourney-tabs{gap:0;margin:.2rem auto .1rem;padding:3px;width:calc(100% - 2rem);max-width:608px;border:0;border-radius:22px;background:#160b06d9;box-shadow:inset 0 0 0 1px #8a5f2c99,0 4px 12px #0007}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .tab-btn{flex:1 0 auto;min-height:38px;padding:0 .45rem;border:0;border-radius:19px;background:none;color:#ecdcbc;font-size:.86rem;font-weight:600}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .tab-btn.active{color:#2a1608;font-weight:800;background:linear-gradient(#ffe08a,#e9a62a);box-shadow:inset 0 1px 0 #fff3c4,0 2px 6px #0008}
+#tournament-scr:has(#tab-online.active):has(.ot-hero) .tab-ico{display:none}
+#tourney-panel-online:has(.ot-hero){container-type:size;background:#140a05}
+#tourney-panel-online:has(.ot-hero)>.ot-title{display:none}
+.ot-hero{container-type:inline-size;display:flex;flex-direction:column;max-width:520px;min-height:540px;min-height:max(500px,calc(100cqh - .75rem));margin:-.75rem auto .9rem;padding-bottom:max(.2rem,env(safe-area-inset-bottom));text-align:center;color:#fbf1dc}
+/* Árvore por cima do galpão: a mesa fica sempre no pé da árvore, seja qual for a altura que sobra para a arte. */
+.ot-hero-art{flex:1 1 0;min-height:170px;margin:0 -.75rem;background:url('/arte/torneio/natal-arvore.webp') center bottom/contain no-repeat,linear-gradient(#0a050280,#0a050200 45%),url('/arte/torneio/natal-galpao.webp') center bottom -14px/max(100%,480px) auto no-repeat}
+@media (max-height:600px){.ot-hero{min-height:440px}.ot-hero-art{min-height:112px}}
+.ot-hero-body{position:relative;margin:0 -.75rem;padding:.1rem .75rem 0;background:#140a05}
+.ot-hero-body::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:26px;background:linear-gradient(#140a0500,#140a05)}
+.ot-hero-ttl{position:relative;margin:0 -.4rem;font:400 2rem/1 'Alfa Slab One',Georgia,serif;letter-spacing:.3px;text-transform:uppercase;text-shadow:none;animation:none}
+.ot-hero-ttl span{display:block;position:relative;width:fit-content;margin:0 auto;font-size:2rem;font-size:max(18px,min(13.4cqi,calc(119cqi / var(--n))));overflow-wrap:anywhere}
+.ot-hero-ttl span+span{margin-top:.1em}
+.ot-hero-ttl :is(i,em){display:block;padding:0 .1em;font-style:normal}
+.ot-hero-ttl i{position:absolute;inset:0;color:#35170a;-webkit-text-stroke:8px #35170a;text-shadow:0 3px 0 #1d0c04,0 9px 14px #000c}
+.ot-hero-ttl em{position:relative;color:#ffc93f}
+@supports ((-webkit-background-clip:text) or (background-clip:text)){.ot-hero-ttl em{color:transparent;background:linear-gradient(#fff6cd 14%,#ffd964 44%,#f2a526 56%,#cf780f 88%);-webkit-background-clip:text;background-clip:text}}
+.ot-hero-prize{margin:.5rem 0 .55rem;font-size:1rem;font-weight:600;line-height:1.25;overflow-wrap:anywhere;text-shadow:0 2px 5px #000}
+.ot-hero-prize b,.ot-hero-count b{color:#ffd977}
+.ot-hero-board{padding:.75rem .9rem .85rem;border-radius:18px;background:linear-gradient(#2f190dee,#1a0d06f5);box-shadow:inset 0 0 0 1.5px #b9822f,inset 0 0 0 4px #1b0d06,inset 0 0 0 5px #7a5222,0 10px 24px #0009}
+.ot-hero-facts{display:grid;grid-template-columns:1fr 1.1fr .9fr}
+.ot-hero-facts>div+div{border-left:1px solid #8a5f2c88}
+.ot-hero-facts small{display:block;font-size:.82rem;color:#e6d3b0}
+.ot-hero-facts b{display:block;font-family:Georgia,'Times New Roman',serif;font-size:1.08rem;line-height:1.35;font-variant-numeric:lining-nums}
+.ot-hero-facts small.ot-hero-tz{font-size:.68rem}
+.ot-hero-facts>div{display:flex;flex-direction:column;justify-content:center}
+.ot-hero-count{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 .6rem;margin-top:.6rem;font-size:.92rem;font-weight:700}
+.ot-hero-slots{height:11px;margin-top:.4rem;border-radius:6px;overflow:hidden;background:#120804;box-shadow:inset 0 1px 3px #000,0 1px 0 #6e4a2266}
+.ot-hero-slots.seg{box-shadow:none;border-radius:0;-webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--n) - 4px),#0000 0 calc(100%/var(--n)));mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--n) - 4px),#0000 0 calc(100%/var(--n)))}
+.ot-hero-slots.seg,.ot-hero-slots.seg i{border-radius:3px}
+.ot-hero-slots i{display:block;height:100%;border-radius:6px;background:linear-gradient(#ffe48f,#e59d22)}
+.ot-hero .ot-main{margin-top:.75rem}
+.ot-hero .ot-join{min-height:60px;border-radius:19px;font-size:1.35rem;color:#33190a;background:radial-gradient(120% 70% at 50% 0,#fff2b8 0,#fff2b800 60%),linear-gradient(#ffdc74,#f3b031 55%,#dd8e1a);box-shadow:inset 0 0 0 2px #ffe9a6,inset 0 -5px 8px #b0640f99,0 5px 0 #8a4d0e,0 14px 28px #ffa82e40}
+.ot-hero .ot-join:active{transform:translateY(3px)}
+.ot-hero :is(.ot-in,.ot-full){min-height:60px;border-radius:19px;background-color:#1c2a18}
+.ot-hero .ot-full{background-color:#2a1a10}
+.ot-hero-links{display:flex;justify-content:space-between;gap:.3rem;margin-top:.6rem}
+.ot-hero-links button{min-height:44px;padding:0 .5rem;border:0;background:none;color:#f3e3c4;font:inherit;font-size:.92rem;font-weight:600;text-decoration:underline;text-decoration-color:#f2b938;text-underline-offset:5px;cursor:pointer}
+.ot-hero-links button:focus-visible,.ot-bell:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.ot-hero-links button{white-space:nowrap}
+@media (max-width:350px){.ot-hero-links button{padding:0;font-size:.82rem}}
+/* Tela baixa (celular com a barra do navegador): letra e botão menores para sobrar altura para a árvore. */
+@media (max-height:720px){
+  .ot-hero-ttl span{font-size:1.6rem;font-size:max(18px,min(11cqi,calc(104cqi / var(--n))))}
+  .ot-hero-prize{margin:.3rem 0 .4rem}
+  .ot-hero-board{padding:.55rem .9rem .65rem}
+  .ot-hero-count{margin-top:.35rem}
+  .ot-hero .ot-main{margin-top:.6rem}
+  .ot-hero :is(.ot-join,.ot-in,.ot-full){min-height:54px}
+  .ot-hero-links{margin-top:.4rem}
+}

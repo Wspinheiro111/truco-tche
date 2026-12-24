@@ -22,7 +22,7 @@ import { addChatMessage, CHAT_RULE_NOTICE, cleanExpiredChatMessages, listChatMes
 import { onlineVoiceText } from "./onlineVoice";
 import { getSessionCookieFromHeader } from "./_core/cookies";
 import { isAllowedSocketOrigin, warnIfSocketOriginsUnset } from "./socketOrigin";
-import { applyTournamentResult, TOURNAMENT_BEST_OF, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, validateTournamentSchedule, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
+import { applyTournamentResult, TOURNAMENT_BEST_OF, readBestOf, buildOneVsOneOpeningRound, buildAutoOpeningRound, tournamentRegistrationDelayMs, validateTournamentSchedule, OnlineTournamentMatch, roundCountForCapacity, validateOneVsOneCapacity } from "./onlineTournamentRules";
 import { createChampionCertificate } from "./tournamentCertificate";
 import { championCertificateLink } from "./_core/storageProxy";
 import { emptyRelaySeen, planTournamentRelay, TOURNAMENT_RELAY_COMPLETED_WINDOW_MS, TOURNAMENT_RELAY_INTERVAL_MS, type RelaySeen } from "./tournamentRelay";
@@ -2735,6 +2735,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
             ...publicFields,
             official: adminIds.has(t.creatorId),
             autoStart: readAutoStart(storedBracket),
+            // Formato que vale: antes do sorteio, o que o sorteio vai gravar; depois, o congelado na chave.
+            bestOf: readBestOf(t.status, storedBracket),
             currentPlayers: players.length,
             // Só diz a quem pergunta se ELE está inscrito (a tela mostra "Me inscrever" ou "Sair"); os ids dos outros não saem.
             joined: !!requester && players.some((p: { userId: number }) => p.userId === requester.userId),

@@ -26,6 +26,16 @@ export type OnlineTournamentMatch = {
 /** Torneios novos são melhor de 3 em todas as rodadas (regra do Will, 22/12/2026). */
 export const TOURNAMENT_BEST_OF = 3;
 
+/** Formato anunciado na lista: em inscrição, o que o sorteio aplica; já sorteado, o gravado na chave (chave antiga = partida única). */
+export function readBestOf(status: string, bracketData: unknown): number {
+  if (status === "registering") return TOURNAMENT_BEST_OF;
+  try {
+    const parsed = typeof bracketData === "string" ? JSON.parse(bracketData) : bracketData;
+    const bestOf = Number((parsed as { bestOf?: unknown } | null)?.bestOf);
+    return Number.isInteger(bestOf) && bestOf > 0 ? bestOf : 1;
+  } catch { return 1; }
+}
+
 export function seriesWinsNeeded(bestOf: number | undefined): number {
   return Math.floor((bestOf ?? 1) / 2) + 1;
 }

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { readBestOf, TOURNAMENT_BEST_OF as ANNOUNCED_BEST_OF } from "./onlineTournamentRules";
 import {
   buildOneVsOneOpeningRound,
   applyTournamentResult,
@@ -351,5 +352,15 @@ describe("melhor de 3 por confronto", () => {
     b.match.roomCode = "S2";
     const b2 = applyTournamentResult(JSON.stringify(b.bracket), "S2", 3, "C", 4); if (b2.kind !== "applied") throw new Error(b2.kind);
     expect(b2.roundClosed?.winners.map(w => w.userId)).toEqual([1, 3]);
+  });
+});
+
+describe("formato anunciado na lista de torneios", () => {
+  it("em inscrição é o que o sorteio vai aplicar; já sorteado, o gravado na chave; chave antiga ou estragada, partida única", () => {
+    expect(readBestOf("registering", JSON.stringify({ autoStart: true }))).toBe(ANNOUNCED_BEST_OF);
+    expect(readBestOf("registering", null)).toBe(ANNOUNCED_BEST_OF);
+    expect(readBestOf("active", JSON.stringify({ bestOf: 5 }))).toBe(5);
+    for (const raw of [null, "", "{", "null", JSON.stringify({ rounds: [] }), JSON.stringify({ bestOf: "x" }), JSON.stringify({ bestOf: -1 })])
+      expect(readBestOf("active", raw), String(raw)).toBe(1);
   });
 });
