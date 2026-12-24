@@ -11047,7 +11047,7 @@ function renderTournamentsList(tournaments) {
     && ((knowsMe && t.joined) || (!tournamentIsClosed(t) && t.currentPlayers < t.maxPlayers)) ? (isChristmas(t) ? 0 : 1) : 2);
   // Lista antiga na tela e a consulta nova não veio: quem decide a inscrição é o servidor, mas a pessoa fica sabendo.
   const stale = knowsMe && _tournamentsWaitOver
-    ? '<div class="ot-stale" role="status"><span>Sem atualização agora. As vagas podem ter mudado.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>' : '';
+    ? '<div class="ot-stale" role="status"><span>Não deu para atualizar as vagas.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>' : '';
   el.innerHTML = stale + filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
