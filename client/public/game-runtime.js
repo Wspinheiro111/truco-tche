@@ -10955,7 +10955,11 @@ function renderTournamentsList(tournaments) {
   // O oficial de Natal aberto vira a capa da aba (arte da árvore); depois os outros oficiais com inscrição aberta.
   // Os demais ficam na ordem em que o servidor mandou. A capa some sozinha quando a chave é sorteada.
   const isOfficialOpen = t => t.official === true && t.status === 'registering';
-  const isChristmas = t => isOfficialOpen(t) && /natal/i.test(String(t.name || ''));
+  // Campanha única: o de 25/12/2026 (dia em Brasília), antes do sorteio. Outra edição só ganha capa se entrar aqui.
+  const brasilia = (date, options) => date.toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', ...options });
+  const isDrawTime = t => !!(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= Date.now());
+  const isChristmas = t => isOfficialOpen(t) && !isDrawTime(t) && /natal/i.test(String(t.name || '')) && !!t.scheduledStartAt
+    && brasilia(new Date(t.scheduledStartAt), { day: '2-digit', month: '2-digit', year: 'numeric' }) === '25/12/2026';
   const officialFirst = t => (isChristmas(t) ? 0 : isOfficialOpen(t) ? 1 : 2);
   el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
@@ -10982,10 +10986,13 @@ function renderTournamentsList(tournaments) {
       const words = String(t.name).trim().split(/\s+/);
       const last = words.length > 1 ? words.pop() : '';
       const line = text => `<span aria-hidden="true" style="--n:${Math.max(text.length, 1)}"><i>${escapeRoomText(text)}</i><em>${escapeRoomText(text)}</em></span>`;
-      const start = t.scheduledStartAt ? new Date(t.scheduledStartAt) : null;
-      const weekday = start ? start.toLocaleDateString('pt-BR', { weekday: 'long' }).split('-')[0] : '';
-      const day = start ? `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${start.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}` : 'Horário';
-      const hour = start ? `às ${start.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'a combinar';
+      const start = new Date(t.scheduledStartAt);
+      const weekday = brasilia(start, { weekday: 'long' }).split('-')[0];
+      const day = `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${brasilia(start, { day: '2-digit', month: '2-digit' })}`;
+      const hour = `às ${brasilia(start, { hour: '2-digit', minute: '2-digit' })}`;
+      // Formato que o servidor aplica (list_tournaments.bestOf). Sem essa informação, a capa não promete nenhum.
+      const bestOf = Number(t.bestOf) || 0;
+      const format = bestOf > 1 ? `<small>Mano a mano</small><b>Melhor de ${bestOf}</b>` : bestOf === 1 ? '<small>Mano a mano</small><b>Partida única</b>' : '<small>Formato</small><b>Mano a mano</b>';
       const left = Math.max(0, Number(t.maxPlayers) - Number(t.currentPlayers));
       const prize = String(t.prize || '').trim();
       return `
@@ -10996,8 +11003,8 @@ function renderTournamentsList(tournaments) {
         ${prize ? `<p class="ot-hero-prize">${/^trof[eé]u/i.test(prize) ? 'O campeão leva o' : 'Prêmio:'} <b>${escapeRoomText(prize)}</b></p>` : ''}
         <div class="ot-hero-board">
           <div class="ot-hero-facts">
-            <div><small>${day}</small><b>${hour}</b></div>
-            <div><small>Mano a mano</small><b>Melhor de 3</b></div>
+            <div><small>${day}</small><b>${hour}</b><small class="ot-hero-tz">horário de Brasília</small></div>
+            <div>${format}</div>
             <div><small>Inscrição</small><b>Grátis</b></div>
           </div>
           <div class="ot-hero-count"><span>${Number(t.currentPlayers)} de ${Number(t.maxPlayers)} inscritos</span><b>${left === 0 ? 'Vagas esgotadas' : left === 1 ? 'Resta 1 vaga' : `Restam ${left} vagas`}</b></div>
@@ -11049,15 +11056,17 @@ function renderTournamentsList(tournaments) {
 function shareOnlineTournament(tournamentId) {
   const t = (_tournamentsData || []).find(x => Number(x.id) === Number(tournamentId));
   if (!t) return;
-  const when = t.scheduledStartAt ? ', ' + new Date(t.scheduledStartAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const at = options => new Date(t.scheduledStartAt).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo', ...options });
+  const when = t.scheduledStartAt ? ', ' + at({ day: '2-digit', month: '2-digit' }) + ' às ' + at({ hour: '2-digit', minute: '2-digit' }) + ' (horário de Brasília)' : '';
   const text = '🏆 ' + t.name + when + '. Mano a mano, inscrição grátis no Truco Meu Galo!';
-  if (navigator.share) {
-    navigator.share({ title: t.name, text, url: SHARE_PUBLIC_URL }).catch(() => {});
-  } else if (navigator.clipboard) {
-    navigator.clipboard.writeText(text + ' ' + SHARE_PUBLIC_URL).then(() => toast('Convite copiado! 🔗', 'info'), () => prompt('Copie e compartilhe:', text + ' ' + SHARE_PUBLIC_URL));
-  } else {
-    prompt('Copie e compartilhe:', text + ' ' + SHARE_PUBLIC_URL);
-  }
+  const full = text + ' ' + SHARE_PUBLIC_URL;
+  const copy = () => {
+    if (!navigator.clipboard) { prompt('Copie e compartilhe:', full); return; }
+    return navigator.clipboard.writeText(full).then(() => toast('Convite copiado! 🔗', 'info'), () => { prompt('Copie e compartilhe:', full); });
+  };
+  if (!navigator.share) return copy();
+  // Desistir na folha de compartilhamento (AbortError) não é falha; qualquer outro erro cai na cópia.
+  return navigator.share({ title: t.name, text, url: SHARE_PUBLIC_URL }).catch(e => (e && e.name === 'AbortError' ? undefined : copy()));
 }
 function openCreateTournament() {
   const box = document.getElementById('ot-create');

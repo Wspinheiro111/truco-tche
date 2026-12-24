@@ -32,7 +32,7 @@ const DIRECT_URL = "https://bucket.example/public/certificates/certificado-diret
 
 /** Os campos que a tela de campeonatos lê (client/public/game-runtime.js, renderTournamentsList e afins). */
 const LIST_KEYS = [
-  "autoStart", "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "joined", "maxPlayers",
+  "autoStart", "bestOf", "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "joined", "maxPlayers",
   "name", "official", "players", "prize", "scheduledStartAt", "status", "totalRounds",
 ].sort();
 

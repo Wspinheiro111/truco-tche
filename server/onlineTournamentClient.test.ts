@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const legacyMarkupModule = readFileSync(resolve(process.cwd(), "client/src/game/legacyMarkup.ts"), "utf8");
 const legacyMarkup = JSON.parse(legacyMarkupModule.replace(/^export const legacyMarkup = /, "").trim().replace(/;$/, "")) as string;
@@ -376,46 +376,125 @@ describe("aba 1×1 Online: o que cada pessoa vê (executa as funções reais)", 
   });
 
   describe("capa do torneio de Natal", () => {
-    const natal = (over: Record<string, unknown> = {}) => t({ prize: "Troféu Galo Natalino", scheduledStartAt: "2099-12-25T21:00:00.000Z", ...over });
-    it("só o oficial de Natal com inscrição aberta vira capa, uma vez, e vem antes do Ano Novo", () => {
-      const html = render([t({ id: 8, name: "Torneio de Mano de Ano Novo" }), natal()]);
+    // Relógio fixo na véspera: a campanha tem dia certo (25/12/2026) e os testes não podem vencer com o calendário.
+    beforeEach(() => { vi.useFakeTimers({ now: new Date("2026-12-24T12:00:00Z"), toFake: ["Date"] }); });
+    afterEach(() => { vi.useRealTimers(); });
+    const natal = (over: Record<string, unknown> = {}) => t({ prize: "Troféu Galo Natalino", bestOf: 3, scheduledStartAt: "2026-12-25T21:00:00.000Z", ...over });
+    const anoNovo = (over: Record<string, unknown> = {}) => t({ id: 8, name: "Torneio de Mano de Ano Novo", scheduledStartAt: "2027-01-01T21:00:00.000Z", ...over });
+
+    it("só o oficial de 25/12/2026 com inscrição aberta vira capa, uma vez, e vem antes do Ano Novo", () => {
+      const html = render([anoNovo(), natal()]);
       expect(html.match(/class="ot-hero"/g)).toHaveLength(1);
       expect(html.indexOf("Natalino")).toBeLessThan(html.indexOf("Torneio de Mano de Ano Novo"));
       expect(html).toContain("Outros campeonatos");
       expect(html).toContain("joinOnlineTournament(8)");
-      for (const fora of [{ official: false }, { status: "active" }, { status: "completed" }, { name: "Torneio de Mano de Ano Novo" }])
-        expect(render([natal(fora)])).not.toContain("ot-hero");
+      for (const fora of [{ official: false }, { status: "active" }, { status: "completed" }, { name: "Torneio de Mano de Ano Novo" },
+        { scheduledStartAt: null }, { scheduledStartAt: "2027-12-25T21:00:00.000Z" }, { name: "Copa de Natal", scheduledStartAt: "2026-12-26T21:00:00.000Z" }])
+        expect(render([natal(fora)]), JSON.stringify(fora)).not.toContain("ot-hero");
     });
-    it("mostra os dados do torneio: nome, prêmio, vagas e formato", () => {
+    it("mostra nome, prêmio e vagas do torneio", () => {
       const html = render([natal({ currentPlayers: 3 })]);
       expect(html).toContain('aria-label="Torneio de Mano Natalino"');
       expect(html).toContain("O campeão leva o <b>Troféu Galo Natalino</b>");
       expect(html).toContain("3 de 16 inscritos");
       expect(html).toContain("Restam 13 vagas");
-      expect(html).toContain("Melhor de 3");
-      expect(html).toContain("25/12");
       expect(render([natal({ currentPlayers: 15 })])).toContain("Resta 1 vaga<");
       expect(render([natal({ prize: "Caneca" })])).toContain("Prêmio: <b>Caneca</b>");
       expect(render([natal({ prize: null })])).not.toContain("ot-hero-prize");
-      expect(render([natal({ scheduledStartAt: null })])).toContain("a combinar");
     });
-    it("nome e prêmio entram como texto e quem criou mantém editar, cancelar e sortear", () => {
+    it("o formato é o que o servidor informa; sem a informação, não promete nenhum", () => {
+      expect(render([natal()])).toContain("Melhor de 3");
+      expect(render([natal({ bestOf: 5 })])).toContain("Melhor de 5");
+      const unica = render([natal({ bestOf: 1 })]);
+      expect(unica).toContain("Partida única");
+      expect(unica).not.toContain("Melhor de");
+      expect(render([natal({ bestOf: undefined })])).not.toMatch(/Melhor de|Partida única/);
+    });
+    it("o horário é o de Brasília, dito na capa e no convite, seja qual for o fuso do aparelho", async () => {
+      const before = process.env.TZ;
+      try {
+        for (const [tz, local] of [["America/Manaus", 17], ["Asia/Tokyo", 6], ["America/Sao_Paulo", 18]] as const) {
+          process.env.TZ = tz;
+          expect(new Date("2026-12-25T21:00:00.000Z").getHours(), tz).toBe(local); // o fuso do aparelho mudou mesmo
+          const html = render([natal()]);
+          expect(html, tz).toContain("Sexta, 25/12");
+          expect(html, tz).toContain("às 18:00");
+          expect(html, tz).toContain("horário de Brasília");
+          const out = await share({ share: async () => {} });
+          expect(out.shared[0].text, tz).toContain("25/12 às 18:00 (horário de Brasília)");
+        }
+      } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; }
+    });
+    it("dentro da capa, cada situação tem uma ação só", () => {
+      const fora = render([natal()]);
+      expect(fora).toContain('class="ot-hero"');
+      expect(fora).toContain("joinOnlineTournament(7)");
+      expect(fora).not.toContain("leaveOnlineTournament");
+      for (const currentPlayers of [3, 16]) {
+        const dentro = render([natal({ joined: true, currentPlayers })]);
+        expect(dentro).toContain('class="ot-hero"');
+        expect(dentro).toContain("leaveOnlineTournament(7)");
+        expect(dentro).not.toContain("joinOnlineTournament");
+      }
+      const lotado = render([natal({ currentPlayers: 16 })]);
+      expect(lotado).toContain('class="ot-hero"');
+      expect(lotado).toContain('<div class="ot-full">Vagas esgotadas</div>');
+      expect(lotado).not.toMatch(/joinOnlineTournament|leaveOnlineTournament/);
+    });
+    it("na hora do sorteio a capa sai e fica o cartão com as inscrições encerradas", () => {
+      vi.setSystemTime(new Date("2026-12-25T20:59:59.999Z"));
+      expect(render([natal()])).toContain('class="ot-hero"');
+      vi.setSystemTime(new Date("2026-12-25T21:00:00.000Z"));
+      const fora = render([natal()]);
+      expect(fora).not.toContain("ot-hero");
+      expect(fora).toContain("Inscrições encerradas");
+      expect(fora).not.toContain("joinOnlineTournament");
+      expect(render([natal({ joined: true })])).toContain("Você está inscrito. Sorteando a chave...");
+    });
+    it("editar, cancelar e sortear na capa são só de quem criou; nome e prêmio entram como texto", () => {
+      const acoes = ["editOnlineTournament(7)", "cancelOnlineTournament(7)", "startOnlineTournamentManually(7)"];
+      const [dono, outro, semConta] = [1, 50, null].map(me => render([natal({ currentPlayers: 16 })], me));
+      for (const f of acoes) {
+        expect(dono).toContain(f);
+        expect(outro).not.toContain(f);
+        expect(semConta).not.toContain(f);
+      }
+      expect(render([natal()], 1)).not.toContain("startOnlineTournamentManually");
+      expect(outro).toContain("openPublicTournamentBracket(7)");
       expect(render([natal({ name: "Natal <img src=x>", prize: "<b>p</b>" })])).not.toMatch(/<img|<b>p/);
-      const dono = render([natal({ currentPlayers: 16 })], 1);
-      for (const f of ["editOnlineTournament(7)", "cancelOnlineTournament(7)", "startOnlineTournamentManually(7)"]) expect(dono).toContain(f);
-      expect(render([natal()])).toContain("openPublicTournamentBracket(7)");
     });
-    it("Criar o meu abre a criação; Compartilhar aponta para o domínio oficial e desistir não dá erro", () => {
+    it("Criar o meu abre a criação", () => {
       const box = { open: false, scrollIntoView: () => {} };
       new Function("document", `${extractFunction(runtimeSource, "openCreateTournament")} openCreateTournament();`)(
         { getElementById: (id: string) => (id === "ot-create" ? box : null) });
       expect(box.open).toBe(true);
-      const shared: any[] = [];
-      new Function("navigator", "SHARE_PUBLIC_URL", "_tournamentsData", `${extractFunction(runtimeSource, "shareOnlineTournament")} shareOnlineTournament(7); shareOnlineTournament(99);`)(
-        { share: (d: unknown) => { shared.push(d); return Promise.reject(new Error("AbortError")); } }, "https://oficial", [natal()]);
-      expect(shared).toHaveLength(1);
-      expect(shared[0].url).toBe("https://oficial");
-      expect(shared[0].text).toContain("Torneio de Mano Natalino");
+    });
+
+    const SHARE_URL = /var SHARE_PUBLIC_URL = '([^']+)'/.exec(runtimeSource)![1];
+    async function share(nav: Record<string, unknown>, id = 7) {
+      const out = { shared: [] as any[], copied: [] as string[], prompts: [] as string[], toasts: [] as string[] };
+      const real = nav.share as ((d: unknown) => Promise<void>) | undefined;
+      const navigator = { ...nav, ...(real ? { share: (d: unknown) => { out.shared.push(d); return real(d); } } : {}),
+        ...(nav.clipboard ? { clipboard: { writeText: async (s: string) => { if (nav.clipboard === "nega") throw new Error("negado"); out.copied.push(s); } } } : {}) };
+      await new Function("navigator", "SHARE_PUBLIC_URL", "_tournamentsData", "toast", "prompt", `${extractFunction(runtimeSource, "shareOnlineTournament")} return shareOnlineTournament(${id});`)(
+        navigator, SHARE_URL, [natal()], (m: string) => out.toasts.push(m), (_l: string, v: string) => out.prompts.push(v));
+      return out;
+    }
+    it("Compartilhar usa o domínio oficial; desistir não faz nada e falha de verdade copia o convite", async () => {
+      expect(SHARE_URL).toBe("https://www.trucomeugalo.com.br");
+      const falha = (name: string) => async () => { throw Object.assign(new Error(name), { name }); };
+      const ok = await share({ share: async () => {}, clipboard: "ok" });
+      expect(ok.shared).toEqual([{ title: "Torneio de Mano Natalino", text: expect.stringContaining("Torneio de Mano Natalino"), url: SHARE_URL }]);
+      expect(ok.copied).toEqual([]);
+      const desistiu = await share({ share: falha("AbortError"), clipboard: "ok" });
+      expect([desistiu.copied, desistiu.prompts, desistiu.toasts]).toEqual([[], [], []]);
+      const falhou = await share({ share: falha("NotAllowedError"), clipboard: "ok" });
+      expect(falhou.copied).toHaveLength(1);
+      expect(falhou.copied[0]).toContain(SHARE_URL);
+      expect(falhou.toasts).toHaveLength(1);
+      expect((await share({ share: falha("DataError"), clipboard: "nega" })).prompts).toHaveLength(1);
+      expect((await share({})).prompts).toHaveLength(1);
+      expect((await share({ share: async () => {} }, 99)).shared).toEqual([]);
     });
   });
 

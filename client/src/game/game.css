@@ -3025,6 +3025,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 .ot-hero-facts>div+div{border-left:1px solid #8a5f2c88}
 .ot-hero-facts small{display:block;font-size:.82rem;color:#e6d3b0}
 .ot-hero-facts b{display:block;font-family:Georgia,'Times New Roman',serif;font-size:1.08rem;line-height:1.35;font-variant-numeric:lining-nums}
+.ot-hero-facts small.ot-hero-tz{font-size:.68rem}
+.ot-hero-facts>div{display:flex;flex-direction:column;justify-content:center}
 .ot-hero-count{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 .6rem;margin-top:.6rem;font-size:.92rem;font-weight:700}
 .ot-hero-slots{height:11px;margin-top:.4rem;border-radius:6px;overflow:hidden;background:#120804;box-shadow:inset 0 1px 3px #000,0 1px 0 #6e4a2266}
 .ot-hero-slots.seg{box-shadow:none;border-radius:0;-webkit-mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--n) - 4px),#0000 0 calc(100%/var(--n)));mask:repeating-linear-gradient(90deg,#000 0 calc(100%/var(--n) - 4px),#0000 0 calc(100%/var(--n)))}
