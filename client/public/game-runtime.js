@@ -11001,15 +11001,14 @@ function watchTournamentsClock(tournaments) {
   const now = Date.now();
   const times = waiting.map(t => new Date(t.scheduledStartAt).getTime());
   // Hora recém-passada: consulta de 15 em 15 s, por no máximo 10 min, até o sorteio aparecer.
-  const drawing = times.some(at => at <= now && now - at < 600000);
-  const next = Math.min(...times.filter(at => at > now));
-  const wait = Math.min(drawing ? 15000 : Infinity, next - now + 200, 3600000);
-  if (!drawing && !Number.isFinite(next)) return;
+  const waits = times.filter(at => at > now).map(at => at - now + 200);
+  if (times.some(at => at <= now && now - at < 600000)) waits.push(15000);
+  if (!waits.length) return;
   _tournamentsClockTimer = setTimeout(() => {
     if (!onlineTourneyTabOpen()) return;
     renderTournamentsList(_tournamentsData);
     if (_tournamentsData.some(t => t.status === 'registering' && tournamentIsClosed(t))) loadOnlineTournaments();
-  }, wait);
+  }, Math.min(3600000, ...waits));
 }
 
 function renderTournamentsList(tournaments) {
