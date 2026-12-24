@@ -2938,11 +2938,14 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   .tourney-tabs{gap:.25rem;padding-left:.5rem;padding-right:.5rem}
   .tourney-tabs .tab-btn{flex:1 0 auto;padding:.4rem .45rem;font-size:.7rem}
 }
+@media (max-width:360px){
+  .tourney-tabs{gap:.2rem;padding-left:.4rem;padding-right:.4rem}
+  .tourney-tabs .tab-btn{padding:.4rem .3rem;font-size:.62rem}
+}
 .ot-panel{color:var(--tg-cream)}
-.ot-title{font-size:1rem;font-weight:800;margin:.1rem 0 .6rem}
+.ot-title{max-width:640px;margin:.1rem auto .6rem;font-size:1.05rem;font-weight:800}
 .ot-help{font-size:.75rem;line-height:1.45;color:var(--tg-pampa)}
 .ot-card,.ot-reminders,.ot-create,.ot-empty{width:100%;max-width:640px;margin:0 auto .8rem;border-radius:14px;border:1px solid rgba(224,176,32,.38);background:rgba(61,42,26,.72)}
-.ot-title{max-width:640px;margin-left:auto;margin-right:auto}
 .ot-card{padding:.95rem;position:relative;overflow:hidden}
 .ot-card.official{border:2px solid var(--tg-gold-light)}
 .ot-card.running{border-color:rgba(255,140,140,.55)}

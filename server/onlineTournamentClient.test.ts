@@ -286,6 +286,14 @@ describe("botão da Home: o que aparece em cada situação (executa a função r
     expect(out.joined).toEqual([4]);
     expect(out.toasts).toEqual([]);
   });
+  it("já inscrito (mesmo com o torneio lotado): avisa que está inscrito e não pede confirmação", () => {
+    for (const currentPlayers of [3, 16]) {
+      const out = run({ tournaments: [t({ joined: true, currentPlayers })] });
+      expect(out.joined).toEqual([]);
+      expect(out.toasts).toHaveLength(1);
+      expect(out.toasts[0][0]).toContain("Você já está inscrito");
+    }
+  });
   it("erro na consulta: mostra o erro (ou um aviso genérico) e não inscreve nem diz que não abriu", () => {
     const comErro = run({ error: "Falha de rede" });
     expect(comErro.toasts).toEqual([["Falha de rede", "warn"]]);
@@ -293,5 +301,124 @@ describe("botão da Home: o que aparece em cada situação (executa a função r
     expect(semResposta.toasts[0][0]).toContain("Não foi possível consultar");
     expect(semResposta.toasts[0][1]).toBe("warn");
     expect(comErro.joined).toEqual([]);
+  });
+});
+
+describe("aba 1×1 Online: o que cada pessoa vê (executa as funções reais)", () => {
+  const escape = (v: unknown) => String(v ?? "").replace(/[&<>'"]/g, c => `&#${c.charCodeAt(0)};`);
+  function render(tournaments: any[], me: number | null = 50, filter = "all"): string {
+    const el = { innerHTML: "" };
+    const factory = new Function("document", "window", "escapeRoomText", "_tournamentFilter",
+      `${extractFunction(runtimeSource, "renderTournamentsList")} return renderTournamentsList;`);
+    factory({ getElementById: () => el }, { localUser: me === null ? null : { id: me } }, escape, filter)(tournaments);
+    return el.innerHTML;
+  }
+  const t = (over: Record<string, unknown> = {}) => ({
+    id: 7, creatorId: 1, name: "Torneio de Mano Natalino", status: "registering", official: true, autoStart: true, joined: false,
+    currentPlayers: 1, maxPlayers: 16, currentRound: 0, prize: null, players: [{ userName: "Ana" }],
+    scheduledStartAt: new Date(Date.now() + 86_400_000).toISOString(), ...over,
+  });
+
+  it("quem não está inscrito vê só Me inscrever; quem está vê só que está inscrito e Sair", () => {
+    const fora = render([t()]);
+    expect(fora).toContain("joinOnlineTournament(7)");
+    expect(fora).not.toContain("leaveOnlineTournament");
+    const dentro = render([t({ joined: true })]);
+    expect(dentro).toContain("Você está inscrito");
+    expect(dentro).toContain("leaveOnlineTournament(7)");
+    expect(dentro).not.toContain("joinOnlineTournament");
+  });
+  it("lotado: sem Me inscrever para quem está fora, e quem está dentro continua podendo sair", () => {
+    expect(render([t({ currentPlayers: 16 })])).toContain("Vagas esgotadas");
+    expect(render([t({ currentPlayers: 16 })])).not.toContain("joinOnlineTournament");
+    expect(render([t({ currentPlayers: 16, joined: true })])).toContain("leaveOnlineTournament(7)");
+  });
+  it("sorteio automático com o horário já passado: inscrições encerradas", () => {
+    const html = render([t({ scheduledStartAt: new Date(Date.now() - 1000).toISOString() })]);
+    expect(html).toContain("Inscrições encerradas");
+    expect(html).not.toContain("joinOnlineTournament");
+    expect(html).not.toContain("Inscrições abertas");
+    // Sem sorteio automático o horário é só informativo: a inscrição continua.
+    expect(render([t({ autoStart: false, scheduledStartAt: new Date(Date.now() - 1000).toISOString() })])).toContain("joinOnlineTournament(7)");
+  });
+  it("editar, cancelar e sortear são só de quem criou; sortear só com a chave cheia", () => {
+    const outro = render([t({ currentPlayers: 16 })]);
+    for (const f of ["editOnlineTournament", "cancelOnlineTournament", "startOnlineTournamentManually"]) expect(outro).not.toContain(f);
+    const dono = render([t()], 1);
+    expect(dono).toContain("editOnlineTournament(7)");
+    expect(dono).toContain("cancelOnlineTournament(7)");
+    expect(dono).not.toContain("startOnlineTournamentManually");
+    expect(render([t({ currentPlayers: 16 })], 1)).toContain("startOnlineTournamentManually(7)");
+    expect(render([t({ status: "completed" })], 1)).toContain("duplicateOnlineTournament(7)");
+  });
+  it("em andamento não oferece inscrição nem saída", () => {
+    const html = render([t({ status: "active", currentRound: 1, joined: true })]);
+    expect(html).toContain("rodada 2");
+    expect(html).not.toMatch(/joinOnlineTournament|leaveOnlineTournament/);
+  });
+  it("o oficial aberto vem primeiro e a ordem dos outros não muda; a lista recebida não é alterada", () => {
+    const lista = [t({ id: 1, official: false, name: "Um" }), t({ id: 2, official: false, name: "Dois" }), t({ id: 3, name: "Oficial" })];
+    const html = render(lista);
+    const [oficial, um, dois] = ["Oficial<", "Um<", "Dois<"].map(nome => html.indexOf(nome));
+    expect(oficial).toBeGreaterThan(-1);
+    expect(um).toBeGreaterThan(oficial);
+    expect(dois).toBeGreaterThan(um);
+    expect(lista.map(x => x.id)).toEqual([1, 2, 3]);
+  });
+  it("nome, prêmio e jogadores entram como texto", () => {
+    const html = render([t({ name: "<img src=x onerror=1>", prize: "<b>p</b>", players: [{ userName: "<i>j</i>" }] })]);
+    expect(html).not.toMatch(/<img|<b>p|<i>j/);
+  });
+  it("sem campeonato, diz onde a inscrição vai aparecer em vez de mandar criar", () => {
+    const html = render([]);
+    expect(html).toContain("Nenhum campeonato aberto no momento");
+    expect(html).toContain("Me inscrever");
+  });
+
+  it("a aba online empilha os blocos (block) e, sem conexão, conecta", () => {
+    const run = (tab: string, connected: boolean) => {
+      const els: Record<string, any> = {};
+      const calls: string[] = [];
+      const factory = new Function("document", "loadTourneyHistory", "renderBracketInner", "loadOnlineTournaments", "ensureSocket", "sio", "sioConnected",
+        `let _currentTourneyTab = 'piquetes'; ${extractFunction(runtimeSource, "switchTourneyTab")} return switchTourneyTab;`);
+      factory({ getElementById: (id: string) => (els[id] ??= { style: {}, classList: { toggle: () => {} } }) },
+        () => calls.push("historico"), () => calls.push("chave"), () => calls.push("lista"), () => calls.push("conecta"), connected ? {} : null, connected)(tab);
+      return { calls, display: (n: string) => els[`tourney-panel-${n}`].style.display };
+    };
+    const online = run("online", false);
+    expect(online.display("online")).toBe("block");
+    expect(online.display("piquetes")).toBe("none");
+    expect(online.calls).toEqual(["lista", "conecta"]);
+    expect(run("online", true).calls).toEqual(["lista"]);
+    for (const outra of ["piquetes", "bracket", "history"]) {
+      expect(run(outra, true).display(outra)).toBe("flex");
+      expect(run(outra, true).display("online")).toBe("none");
+    }
+  });
+  it("a lista vem antes dos lembretes e da criação, que fica recolhida", () => {
+    const at = (s: string) => legacyMarkup.indexOf(s);
+    expect(at('id="ot-tournaments-list"')).toBeGreaterThan(at('id="tourney-panel-online"'));
+    expect(at('id="ot-push-reminders"')).toBeGreaterThan(at('id="ot-tournaments-list"'));
+    expect(at('id="ot-create"')).toBeGreaterThan(at('id="ot-push-reminders"'));
+    expect(at('id="ot-name"')).toBeGreaterThan(at('id="ot-create"'));
+    expect(legacyMarkup).toContain('<details id="ot-create" class="ot-create">');
+  });
+  it("erro sem lista carregada oferece tentar de novo; com lista, ela continua", () => {
+    const run = (data: any[]) => {
+      const el = { innerHTML: "lista" };
+      const factory = new Function("sio", "sioConnected", "document", "window", "renderTournamentsList", "refreshTournamentReminderControl", "_tournamentsData",
+        `${extractFunction(runtimeSource, "loadOnlineTournaments")} return loadOnlineTournaments;`);
+      factory({ emit: (_e: string, _p: unknown, cb: (r: any) => void) => cb({ error: "falhou" }) }, true, { getElementById: () => el }, {}, () => {}, () => {}, data)();
+      return el.innerHTML;
+    };
+    expect(run([])).toContain("Tentar de novo");
+    expect(run([{ id: 1 }])).toBe("lista");
+  });
+  it("Me inscrever sem conta abre o cadastro e não fica esperando conexão", () => {
+    const calls: string[] = [];
+    const factory = new Function("localStorage", "openModal", "laShowScreen", "toast", "waitForAuth", "sio", "sioConnected", "sioAuthenticated",
+      `${extractFunction(runtimeSource, "joinOnlineTournament")} return joinOnlineTournament;`);
+    factory({ getItem: () => null }, (m: string) => calls.push(m), (s: string) => calls.push(s), () => {}, () => calls.push("espera"), null, false, false)(7);
+    expect(calls).toEqual(["m-auth", "la-register"]);
   });
 });

@@ -10824,6 +10824,13 @@ async function markAllNotificationsRead() {
 }
 
 function joinOnlineTournament(tournamentId) {
+  // Sem conta, esperar a conexão não leva a nada: abre o cadastro, como o botão da Home.
+  if (!localStorage.getItem('truco_local_user')) {
+    openModal('m-auth');
+    laShowScreen('la-register');
+    toast('Crie sua conta para se inscrever no torneio.', 'info');
+    return;
+  }
   if (!sio || !sioConnected || !sioAuthenticated) {
     toast('Conectando...', 'info');
     waitForAuth(function() { joinOnlineTournament(tournamentId); });
@@ -10920,7 +10927,12 @@ function loadOnlineTournaments() {
   // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
   const loadSeq = window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
   sio.emit('list_tournaments', {}, (res) => {
-    if (res.error || loadSeq !== window._tournamentsLoadSeq) return;
+    if (loadSeq !== window._tournamentsLoadSeq) return;
+    if (res.error) {
+      // Lista já carregada continua na tela; sem nenhuma, o "Buscando..." não pode ficar para sempre.
+      if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div class="ot-empty">Não foi possível buscar os campeonatos agora.<div class="ot-main"><button type="button" class="ot-btn" onclick="loadOnlineTournaments()">Tentar de novo</button></div></div>';
+      return;
+    }
     _tournamentsData = res.tournaments || [];
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();
@@ -10951,11 +10963,15 @@ function renderTournamentsList(tournaments) {
     const playerNames = (t.players || []).map(p => p.userName).join(', ');
     const isCreator = Number(window.localUser?.id) === Number(t.creatorId);
     const scheduledLabel = t.scheduledStartAt ? new Date(t.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
-    const status = isRegistering ? '<span class="ot-open">Inscrições abertas</span>'
+    // Sorteio automático com o horário já passado: o servidor não aceita mais inscrição (a chave sai em instantes).
+    const isClosed = !!(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= Date.now());
+    const status = isRegistering && !isClosed ? '<span class="ot-open">Inscrições abertas</span>'
+      : isRegistering ? '<span>Hora do sorteio</span>'
       : isActive ? `<span class="ot-running">Em andamento, rodada ${Number(t.currentRound) + 1}</span>`
       : '<span>Encerrado</span>';
     // Uma ação por vez: quem já está inscrito não vê "Me inscrever", e quem não está não vê "Sair".
     const main = !isRegistering ? ''
+      : isClosed ? `<div class="ot-full">${t.joined ? 'Você está inscrito. Sorteando a chave...' : 'Inscrições encerradas'}</div>`
       : t.joined ? `<div class="ot-in"><span>✅ Você está inscrito</span><button type="button" class="ot-btn danger" onclick="leaveOnlineTournament(${id})">Sair</button></div>`
       : isFull ? '<div class="ot-full">Vagas esgotadas</div>'
       : `<button type="button" class="ot-join" onclick="joinOnlineTournament(${id})">Me inscrever</button>`;
