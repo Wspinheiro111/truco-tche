@@ -10946,6 +10946,11 @@ function forgetTournamentsOfAccount() {
   if (onlineTourneyTabOpen()) setTimeout(retryOnlineTournaments, 0);
 }
 function retryOnlineTournaments() {
+  // Com lista na tela, o aviso de falha sai enquanto a nova consulta anda (e volta se ela também falhar).
+  if (_tournamentsWaitOver && _tournamentsData.length) {
+    _tournamentsWaitOver = false;
+    renderTournamentsList(_tournamentsData);
+  }
   if (!sio || !sioConnected) ensureSocket();
   else if (!sioAuthenticated && currentSocketUserId() !== null) _sioDoAuth(loadOnlineTournaments);
   loadOnlineTournaments();
@@ -10964,7 +10969,7 @@ function loadOnlineTournaments() {
   _tournamentsWaitTimer = setTimeout(() => {
     _tournamentsWaitOver = true;
     if (!hasList()) showTournamentsUnavailable();
-    else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
+    else renderTournamentsList(_tournamentsData);
   }, 10000);
   if (!sio || !sioConnected) return;
   // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
@@ -10975,16 +10980,19 @@ function loadOnlineTournaments() {
     if (!res || res.error) {
       clearTimeout(_tournamentsWaitTimer);
       _tournamentsWaitOver = true;
-      // Lista já carregada continua na tela; sem nenhuma, o "Buscando..." não pode ficar para sempre.
+      // Lista já carregada continua na tela, com aviso; sem nenhuma, o "Buscando..." não pode ficar para sempre.
       if (!hasList()) showTournamentsUnavailable();
-      else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
+      else renderTournamentsList(_tournamentsData);
       return;
     }
     // Resposta de antes da entrada na conta (volta de uma queda): não apaga o que já se sabe da minha inscrição.
     if (askedAs === null && _tournamentsAs !== null && hasList() && tournamentsKnowMe()) return;
     _tournamentsData = res.tournaments || [];
     _tournamentsAs = askedAs;
-    if (tournamentsKnowMe() || !hasList()) clearTimeout(_tournamentsWaitTimer);
+    if (tournamentsKnowMe() || !hasList()) {
+      clearTimeout(_tournamentsWaitTimer);
+      _tournamentsWaitOver = false;
+    }
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();
   });
@@ -11014,6 +11022,8 @@ function watchTournamentsClock(tournaments) {
 function renderTournamentsList(tournaments) {
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
   if (!el) return;
+  // Antes do filtro: com o filtro sem resultado, a tela também precisa mudar na hora marcada.
+  watchTournamentsClock(tournaments || []);
   const filtered = _tournamentFilter === 'all' ? tournaments
     : tournaments.filter(t => t.status === _tournamentFilter);
   if (!filtered || filtered.length === 0) {
@@ -11035,8 +11045,10 @@ function renderTournamentsList(tournaments) {
   // os demais ficam na ordem em que o servidor mandou.
   const officialFirst = t => (isOfficialOpen(t)
     && ((knowsMe && t.joined) || (!tournamentIsClosed(t) && t.currentPlayers < t.maxPlayers)) ? (isChristmas(t) ? 0 : 1) : 2);
-  watchTournamentsClock(tournaments);
-  el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
+  // Lista antiga na tela e a consulta nova não veio: quem decide a inscrição é o servidor, mas a pessoa fica sabendo.
+  const stale = knowsMe && _tournamentsWaitOver
+    ? '<div class="ot-stale" role="status"><span>Sem atualização agora. As vagas podem ter mudado.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>' : '';
+  el.innerHTML = stale + filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
     const isActive = t.status === 'active';
