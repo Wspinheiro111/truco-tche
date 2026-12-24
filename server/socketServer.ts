@@ -2736,6 +2736,8 @@ export function initSocketServer(httpServer: HttpServer): Server {
             official: adminIds.has(t.creatorId),
             autoStart: readAutoStart(storedBracket),
             currentPlayers: players.length,
+            // Só diz a quem pergunta se ELE está inscrito (a tela mostra "Me inscrever" ou "Sair"); os ids dos outros não saem.
+            joined: !!requester && players.some((p: { userId: number }) => p.userId === requester.userId),
             players: players.map((p: { userName: string; seed: number; eliminated: boolean }) => ({ userName: p.userName, seed: p.seed, eliminated: p.eliminated })),
           });
         }

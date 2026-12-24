@@ -327,6 +327,7 @@ def main():
             organizer = pages[0]
             open_tournaments_tab(organizer)
             tournament = f"Copa {RUN}"
+            organizer.locator("#ot-create > summary").click()  # a criação fica recolhida abaixo da lista
             organizer.locator("#ot-name").fill(tournament)
             organizer.locator("#ot-capacity").fill("4")
             organizer.locator("#ot-prize").fill("Cuia de prata")

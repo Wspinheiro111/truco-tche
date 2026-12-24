@@ -32,7 +32,7 @@ const DIRECT_URL = "https://bucket.example/public/certificates/certificado-diret
 
 /** Os campos que a tela de campeonatos lê (client/public/game-runtime.js, renderTournamentsList e afins). */
 const LIST_KEYS = [
-  "autoStart", "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "maxPlayers",
+  "autoStart", "completedAt", "createdAt", "creatorId", "currentPlayers", "currentRound", "id", "joined", "maxPlayers",
   "name", "official", "players", "prize", "scheduledStartAt", "status", "totalRounds",
 ].sort();
 
@@ -148,6 +148,26 @@ describe.skipIf(!mysqlTestUrl)("P1-036-04: a listagem de campeonatos não entreg
     expect(mine).toMatchObject({ id: tournamentId, creatorId: ids.organizer, status: "completed", currentPlayers: 2, maxPlayers: 2 });
     expect(mine.players.map((p: { userName: string }) => p.userName).sort()).toEqual(["Jogador champion", "Jogador stranger"]);
     expect(Object.keys(mine.players[0]).sort()).toEqual(["eliminated", "seed", "userName"]);
+  });
+
+  it("a lista diz só a quem pergunta se ele está inscrito; sem conta, ninguém está", async () => {
+    const [open] = await conn.query<mysql.ResultSetHeader>(
+      "INSERT INTO onlineTournaments (creatorId, name, maxPlayers, status, totalRounds) VALUES (?, ?, 4, 'registering', 2)", [ids.organizer, `${TAG}-aberto`]);
+    try {
+      await conn.query("INSERT INTO onlineTournamentPlayers (tournamentId, userId, userName, seed) VALUES (?, ?, 'Jogador champion', 1)", [open.insertId, ids.champion]);
+      const joinedOf = async (client: ClientSocket) => {
+        const res = await client.timeout(6000).emitWithAck("list_tournaments", {});
+        return (res?.tournaments ?? []).find((t: { id: number }) => t.id === open.insertId)?.joined;
+      };
+      expect(await joinedOf(await connectAs(ids.champion)), "inscrito").toBe(true);
+      expect(await joinedOf(await connectAs(ids.organizer)), "organizador que não se inscreveu").toBe(false);
+      const guest = connectClient(socketUrl, { path: "/api/socketio", transports: ["websocket"], forceNew: true, reconnection: false });
+      clients.push(guest);
+      await new Promise<void>(resolve => guest.on("connect", () => resolve()));
+      expect(await joinedOf(guest), "sem conta").toBe(false);
+    } finally {
+      await conn.query("DELETE FROM onlineTournaments WHERE id = ?", [open.insertId]);
+    }
   });
 
   it("o campeão continua pegando o certificado pela rota protegida (link e download)", async () => {

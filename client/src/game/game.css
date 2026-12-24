@@ -2926,3 +2926,62 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
   #game.g2 .g2-won .g2-trick-tag,
   #online-game:not(.team-mode) .g2-won .g2-trick-tag{position:absolute;width:1px;max-width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(0 0 0 0);clip-path:inset(50%);white-space:nowrap}
 }
+
+/* ══ Torneios: abas e painel "1×1 Online" ══
+   O fundo da tela é madeira escura nos dois temas, então o painel usa cores claras fixas: as variáveis --txt2 e
+   --txt3 do tema claro são marrons e somem nesse fundo. Os blocos ficam um embaixo do outro (display:block em
+   switchTourneyTab) e os campeonatos abertos vêm antes da criação. */
+.tourney-tabs{display:flex;gap:.4rem;padding:.6rem .75rem;border-bottom:1px solid var(--bdr);flex-shrink:0;overflow-x:auto;scrollbar-width:none}
+.tourney-tabs::-webkit-scrollbar{display:none}
+.tourney-tabs .tab-btn{flex-shrink:0}
+@media (max-width:480px){
+  .tourney-tabs{gap:.25rem;padding-left:.5rem;padding-right:.5rem}
+  .tourney-tabs .tab-btn{flex:1 0 auto;padding:.4rem .45rem;font-size:.7rem}
+}
+@media (max-width:360px){
+  .tourney-tabs{gap:.2rem;padding-left:.4rem;padding-right:.4rem}
+  .tourney-tabs .tab-btn{padding:.4rem .3rem;font-size:.62rem}
+}
+.ot-panel{color:var(--tg-cream)}
+.ot-title{max-width:640px;margin:.1rem auto .6rem;font-size:1.05rem;font-weight:800}
+.ot-help{font-size:.75rem;line-height:1.45;color:var(--tg-pampa)}
+.ot-card,.ot-reminders,.ot-create,.ot-empty{width:100%;max-width:640px;margin:0 auto .8rem;border-radius:14px;border:1px solid rgba(224,176,32,.38);background:rgba(61,42,26,.72)}
+.ot-card{padding:.95rem;position:relative;overflow:hidden}
+.ot-card.official{border:2px solid var(--tg-gold-light)}
+.ot-card.running{border-color:rgba(255,140,140,.55)}
+.ot-bar{position:absolute;top:0;left:0;height:4px;background:#5fc76a;transition:width .4s}
+.ot-card.running .ot-bar{background:#ff8c8c}
+.ot-tag{display:inline-block;font-size:.68rem;font-weight:800;color:#201400;background:var(--tg-gold-light);border-radius:999px;padding:.14rem .55rem;margin-bottom:.4rem}
+.ot-name{font-size:1.15rem;font-weight:800;line-height:1.25;color:var(--tg-cream);overflow-wrap:anywhere}
+.ot-info{font-size:.84rem;line-height:1.5;color:var(--tg-cream-dark);margin-top:.3rem;overflow-wrap:anywhere}
+.ot-info b{color:#fff}
+.ot-open{color:#8fe09a;font-weight:700}
+.ot-running{color:#ffb1a8;font-weight:700}
+.ot-prize{color:#f3cd5a}
+.ot-players{font-size:.75rem;color:var(--tg-pampa)}
+.ot-main{margin-top:.8rem}
+.ot-join{display:block;width:100%;min-height:48px;border:0;border-radius:12px;background:var(--green);color:#fff;font:inherit;font-size:1rem;font-weight:800;cursor:pointer}
+.ot-join:hover{background:#1f7d1f}
+.ot-in,.ot-full{display:flex;align-items:center;justify-content:space-between;gap:.6rem;min-height:48px;border-radius:12px;padding:.4rem .7rem;font-size:.9rem;font-weight:700}
+.ot-in{background:rgba(95,199,106,.16);border:1px solid rgba(143,224,154,.55);color:#c9f2ce}
+.ot-full{justify-content:center;background:rgba(255,255,255,.07);color:var(--tg-cream-dark)}
+.ot-links{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.55rem}
+.ot-btn{flex-shrink:0;min-height:40px;padding:.35rem .8rem;border-radius:10px;border:1px solid rgba(243,205,90,.55);background:transparent;color:#f3cd5a;font:inherit;font-size:.78rem;font-weight:700;cursor:pointer}
+.ot-btn.danger{border-color:rgba(255,140,140,.6);color:#ffb1a8}
+.ot-btn.draw{background:var(--tg-gold-light);border-color:var(--tg-gold-light);color:#201400}
+.ot-join:focus-visible,.ot-btn:focus-visible,.ot-create>summary:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.ot-empty{padding:1.4rem 1rem;text-align:center;font-size:.88rem;line-height:1.5;color:var(--tg-cream-dark)}
+.ot-empty-ico{font-size:2rem;line-height:1.2}
+.ot-reminders{display:flex;align-items:center;justify-content:space-between;gap:.7rem;padding:.8rem;border-color:rgba(100,205,137,.4);background:rgba(20,52,34,.6)}
+.ot-reminders-tx{min-width:0}
+.ot-reminders-ttl{font-size:.88rem;font-weight:800;color:#8fe09a;margin-bottom:.15rem}
+.ot-create>summary{padding:.85rem;font-size:.9rem;font-weight:800;color:#f3cd5a;cursor:pointer}
+.ot-create-body{display:grid;gap:.75rem;padding:0 .85rem .95rem}
+.ot-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.6rem;align-items:end}
+.ot-field{display:block;min-width:0;font-size:.78rem;font-weight:600;color:var(--tg-cream-dark)}
+.ot-check{display:flex;align-items:flex-start;gap:.55rem;font-size:.82rem;line-height:1.4;color:var(--tg-cream-dark)}
+.ot-check input{flex-shrink:0;width:20px;height:20px}
+/* O campo de data e hora do iPhone tem largura própria e passa da borda; sem a aparência nativa ele obedece à do bloco. */
+.ot-field .auth-input{display:block;width:100%;min-width:0;max-width:100%;min-height:46px;margin-top:.25rem;font-size:1rem}
+.ot-field input[type="datetime-local"]{-webkit-appearance:none;appearance:none}
+.ot-field input[type="datetime-local"]::-webkit-date-and-time-value{text-align:left}
