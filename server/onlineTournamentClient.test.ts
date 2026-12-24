@@ -375,6 +375,50 @@ describe("aba 1×1 Online: o que cada pessoa vê (executa as funções reais)", 
     expect(html).toContain("Me inscrever");
   });
 
+  describe("capa do torneio de Natal", () => {
+    const natal = (over: Record<string, unknown> = {}) => t({ prize: "Troféu Galo Natalino", scheduledStartAt: "2099-12-25T21:00:00.000Z", ...over });
+    it("só o oficial de Natal com inscrição aberta vira capa, uma vez, e vem antes do Ano Novo", () => {
+      const html = render([t({ id: 8, name: "Torneio de Mano de Ano Novo" }), natal()]);
+      expect(html.match(/class="ot-hero"/g)).toHaveLength(1);
+      expect(html.indexOf("Natalino")).toBeLessThan(html.indexOf("Torneio de Mano de Ano Novo"));
+      expect(html).toContain("Outros campeonatos");
+      expect(html).toContain("joinOnlineTournament(8)");
+      for (const fora of [{ official: false }, { status: "active" }, { status: "completed" }, { name: "Torneio de Mano de Ano Novo" }])
+        expect(render([natal(fora)])).not.toContain("ot-hero");
+    });
+    it("mostra os dados do torneio: nome, prêmio, vagas e formato", () => {
+      const html = render([natal({ currentPlayers: 3 })]);
+      expect(html).toContain('aria-label="Torneio de Mano Natalino"');
+      expect(html).toContain("O campeão leva o <b>Troféu Galo Natalino</b>");
+      expect(html).toContain("3 de 16 inscritos");
+      expect(html).toContain("Restam 13 vagas");
+      expect(html).toContain("Melhor de 3");
+      expect(html).toContain("25/12");
+      expect(render([natal({ currentPlayers: 15 })])).toContain("Resta 1 vaga<");
+      expect(render([natal({ prize: "Caneca" })])).toContain("Prêmio: <b>Caneca</b>");
+      expect(render([natal({ prize: null })])).not.toContain("ot-hero-prize");
+      expect(render([natal({ scheduledStartAt: null })])).toContain("a combinar");
+    });
+    it("nome e prêmio entram como texto e quem criou mantém editar, cancelar e sortear", () => {
+      expect(render([natal({ name: "Natal <img src=x>", prize: "<b>p</b>" })])).not.toMatch(/<img|<b>p/);
+      const dono = render([natal({ currentPlayers: 16 })], 1);
+      for (const f of ["editOnlineTournament(7)", "cancelOnlineTournament(7)", "startOnlineTournamentManually(7)"]) expect(dono).toContain(f);
+      expect(render([natal()])).toContain("openPublicTournamentBracket(7)");
+    });
+    it("Criar o meu abre a criação; Compartilhar aponta para o domínio oficial e desistir não dá erro", () => {
+      const box = { open: false, scrollIntoView: () => {} };
+      new Function("document", `${extractFunction(runtimeSource, "openCreateTournament")} openCreateTournament();`)(
+        { getElementById: (id: string) => (id === "ot-create" ? box : null) });
+      expect(box.open).toBe(true);
+      const shared: any[] = [];
+      new Function("navigator", "SHARE_PUBLIC_URL", "_tournamentsData", `${extractFunction(runtimeSource, "shareOnlineTournament")} shareOnlineTournament(7); shareOnlineTournament(99);`)(
+        { share: (d: unknown) => { shared.push(d); return Promise.reject(new Error("AbortError")); } }, "https://oficial", [natal()]);
+      expect(shared).toHaveLength(1);
+      expect(shared[0].url).toBe("https://oficial");
+      expect(shared[0].text).toContain("Torneio de Mano Natalino");
+    });
+  });
+
   it("a aba online empilha os blocos (block) e, sem conexão, conecta", () => {
     const run = (tab: string, connected: boolean) => {
       const els: Record<string, any> = {};

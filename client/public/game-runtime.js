@@ -10952,9 +10952,12 @@ function renderTournamentsList(tournaments) {
     </div>`;
     return;
   }
-  // O torneio oficial com inscrição aberta vem primeiro; os outros ficam na ordem em que o servidor mandou.
-  const officialFirst = t => (t.official === true && t.status === 'registering' ? 0 : 1);
-  el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map(t => {
+  // O oficial de Natal aberto vira a capa da aba (arte da árvore); depois os outros oficiais com inscrição aberta.
+  // Os demais ficam na ordem em que o servidor mandou. A capa some sozinha quando a chave é sorteada.
+  const isOfficialOpen = t => t.official === true && t.status === 'registering';
+  const isChristmas = t => isOfficialOpen(t) && /natal/i.test(String(t.name || ''));
+  const officialFirst = t => (isChristmas(t) ? 0 : isOfficialOpen(t) ? 1 : 2);
+  el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
     const isActive = t.status === 'active';
@@ -10975,6 +10978,51 @@ function renderTournamentsList(tournaments) {
       : t.joined ? `<div class="ot-in"><span>✅ Você está inscrito</span><button type="button" class="ot-btn danger" onclick="leaveOnlineTournament(${id})">Sair</button></div>`
       : isFull ? '<div class="ot-full">Vagas esgotadas</div>'
       : `<button type="button" class="ot-join" onclick="joinOnlineTournament(${id})">Me inscrever</button>`;
+    if (index === 0 && isChristmas(t)) {
+      const words = String(t.name).trim().split(/\s+/);
+      const last = words.length > 1 ? words.pop() : '';
+      const line = text => `<span aria-hidden="true" style="--n:${Math.max(text.length, 1)}"><i>${escapeRoomText(text)}</i><em>${escapeRoomText(text)}</em></span>`;
+      const start = t.scheduledStartAt ? new Date(t.scheduledStartAt) : null;
+      const weekday = start ? start.toLocaleDateString('pt-BR', { weekday: 'long' }).split('-')[0] : '';
+      const day = start ? `${weekday.charAt(0).toUpperCase()}${weekday.slice(1)}, ${start.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}` : 'Horário';
+      const hour = start ? `às ${start.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}` : 'a combinar';
+      const left = Math.max(0, Number(t.maxPlayers) - Number(t.currentPlayers));
+      const prize = String(t.prize || '').trim();
+      return `
+      <section class="ot-hero">
+        <div class="ot-hero-art" role="img" aria-label="Árvore de Natal com o 1 de Espadas, o 1 de Bastos e o 7 de Espadas"></div>
+        <div class="ot-hero-body">
+        <h2 class="ot-hero-ttl" aria-label="${escapeRoomText(t.name)}">${line(words.join(' '))}${last ? line(last) : ''}</h2>
+        ${prize ? `<p class="ot-hero-prize">${/^trof[eé]u/i.test(prize) ? 'O campeão leva o' : 'Prêmio:'} <b>${escapeRoomText(prize)}</b></p>` : ''}
+        <div class="ot-hero-board">
+          <div class="ot-hero-facts">
+            <div><small>${day}</small><b>${hour}</b></div>
+            <div><small>Mano a mano</small><b>Melhor de 3</b></div>
+            <div><small>Inscrição</small><b>Grátis</b></div>
+          </div>
+          <div class="ot-hero-count"><span>${Number(t.currentPlayers)} de ${Number(t.maxPlayers)} inscritos</span><b>${left === 0 ? 'Vagas esgotadas' : left === 1 ? 'Resta 1 vaga' : `Restam ${left} vagas`}</b></div>
+          <div class="ot-hero-slots${Number(t.maxPlayers) <= 16 ? ' seg' : ''}" style="--n:${Number(t.maxPlayers)}" aria-hidden="true"><i style="width:calc(${Math.min(100, Number(t.currentPlayers) / Number(t.maxPlayers) * 100)}% - 2px)"></i></div>
+        </div>
+        <div class="ot-main">${main}</div>
+        <div class="ot-hero-links">
+          <button type="button" onclick="openTournamentBracket(${id})">Ver chave</button>
+          <button type="button" onclick="shareOnlineTournament(${id})">Compartilhar</button>
+          <button type="button" onclick="openCreateTournament()">Criar o meu</button>
+        </div>
+        </div>
+      </section>
+      <div class="ot-card ot-hero-more">
+        <div class="ot-info">Torneio oficial${t.autoStart ? ' · Sorteio automático no horário' : ''}</div>
+        ${playerNames ? `<div class="ot-info ot-players">👥 ${escapeRoomText(playerNames)}</div>` : ''}
+        <div class="ot-links">
+          ${isCreator && isFull ? `<button type="button" class="ot-btn draw" onclick="startOnlineTournamentManually(${id})">🎲 Sortear e iniciar</button>` : ''}
+          <button type="button" class="ot-btn" onclick="openPublicTournamentBracket(${id})">Página pública</button>
+          ${isCreator ? `<button type="button" class="ot-btn" onclick="editOnlineTournament(${id})">Editar</button><button type="button" class="ot-btn danger" onclick="cancelOnlineTournament(${id})">Cancelar torneio</button>` : ''}
+        </div>
+      </div>
+      ${filtered.length > 1 ? '<div class="ot-title" role="heading" aria-level="2">Outros campeonatos</div>' : ''}
+    `;
+    }
     return `
       <div class="ot-card${t.official === true ? ' official' : ''}${isActive ? ' running' : ''}">
         <div class="ot-bar" style="width:${pct}%"></div>
@@ -10995,6 +11043,28 @@ function renderTournamentsList(tournaments) {
       </div>
     `;
   }).join('');
+}
+
+// Atalhos da capa do torneio. O convite leva para a página inicial, onde está o botão de inscrição.
+function shareOnlineTournament(tournamentId) {
+  const t = (_tournamentsData || []).find(x => Number(x.id) === Number(tournamentId));
+  if (!t) return;
+  const when = t.scheduledStartAt ? ', ' + new Date(t.scheduledStartAt).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+  const text = '🏆 ' + t.name + when + '. Mano a mano, inscrição grátis no Truco Meu Galo!';
+  if (navigator.share) {
+    navigator.share({ title: t.name, text, url: SHARE_PUBLIC_URL }).catch(() => {});
+  } else if (navigator.clipboard) {
+    navigator.clipboard.writeText(text + ' ' + SHARE_PUBLIC_URL).then(() => toast('Convite copiado! 🔗', 'info'), () => prompt('Copie e compartilhe:', text + ' ' + SHARE_PUBLIC_URL));
+  } else {
+    prompt('Copie e compartilhe:', text + ' ' + SHARE_PUBLIC_URL);
+  }
+}
+function openCreateTournament() {
+  const box = document.getElementById('ot-create');
+  if (!box) return;
+  box.open = true;
+  box.scrollIntoView({ block: 'start' });
+  document.getElementById('ot-name')?.focus({ preventScroll: true });
 }
 
 function startOnlineTournamentManually(tournamentId) {
