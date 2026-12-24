@@ -4464,13 +4464,18 @@ let _currentTourneyTab = 'piquetes';
 function switchTourneyTab(tab) {
   _currentTourneyTab = tab;
   ['piquetes','bracket','online','history'].forEach(t => {
-    document.getElementById('tourney-panel-' + t).style.display = t === tab ? 'flex' : 'none';
+    // O painel online tem vários blocos: em 'flex' eles ficavam lado a lado e a lista saía da tela do celular.
+    document.getElementById('tourney-panel-' + t).style.display = t !== tab ? 'none' : t === 'online' ? 'block' : 'flex';
     document.getElementById('tab-' + t).classList.toggle('active', t === tab);
   });
   document.getElementById('tourney-panel-piquetes').style.flexDirection = 'column';
   if (tab === 'history') loadTourneyHistory();
   if (tab === 'bracket') renderBracketInner();
-  if (tab === 'online') loadOnlineTournaments();
+  if (tab === 'online') {
+    loadOnlineTournaments();
+    // Sem conexão, a consulta acima não sai: conecta, e a conexão (e depois a entrada na conta) refaz a consulta.
+    if (!sio || !sioConnected) ensureSocket();
+  }
 }
 
 // ── Start AI Tournament (Torneio dos Piquetes) ──
@@ -9100,8 +9105,12 @@ function ensureSocket() {
     if (sioReconnectTimer) { clearTimeout(sioReconnectTimer); sioReconnectTimer = null; }
     console.log('[SIO] Connected:', sio.id);
     showConnectionBanner('hidden');
+    // Aba 1×1 Online aberta antes de a conexão ficar pronta: a lista aparece agora (também para quem não tem conta).
+    if (_currentTourneyTab === 'online') loadOnlineTournaments();
     // Authenticate before requesting a reconnection, so identity is verified server-side.
     _sioDoAuth(function() {
+      // Só depois da entrada na conta o servidor sabe dizer em quais campeonatos já estou inscrito.
+      if (_currentTourneyTab === 'online') loadOnlineTournaments();
       onlinePlayLockReconnected();
       tryRejoinGame();
       // P2-063-04: quem só assistia volta a receber a mesa (ou é avisado de que ela acabou).
@@ -10838,7 +10847,7 @@ function pickFeaturedTournament(tournaments) {
   // Elegível = oficial, em inscrição, com vaga e (se o sorteio é automático) antes do horário.
   const now = Date.now();
   const open = (tournaments || []).filter(t => t && t.status === 'registering' && t.official === true
-    && t.currentPlayers < t.maxPlayers
+    && (t.joined || t.currentPlayers < t.maxPlayers)
     && !(t.autoStart && t.scheduledStartAt && new Date(t.scheduledStartAt).getTime() <= now));
   if (!open.length) return null;
   const when = t => (t.scheduledStartAt ? new Date(t.scheduledStartAt).getTime() : Number.MAX_SAFE_INTEGER);
@@ -10875,6 +10884,7 @@ function openFeaturedTournament() {
         return;
       }
       const when = featured.scheduledStartAt ? new Date(featured.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : 'horário a combinar';
+      if (featured.joined) { toast('Você já está inscrito: ' + when + '.', 'win'); return; }
       const ok = window.confirm(featured.name + '\n' + when + ' · ' + featured.currentPlayers + '/' + featured.maxPlayers + ' vagas' + (featured.prize ? '\nPrêmio: ' + featured.prize : '') + '\n\nConfirmar inscrição?');
       if (!ok) return;
       joinOnlineTournament(featured.id);
@@ -10904,9 +10914,9 @@ function leaveOnlineTournament(tournamentId) {
 }
 
 function loadOnlineTournaments() {
-  if (!sio || !sioConnected) return;
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
-  if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:1.5rem"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  if (el && !(_tournamentsData && _tournamentsData.length)) el.innerHTML = '<div class="ot-empty"><div class="spinner" style="margin:0 auto .5rem"></div>Buscando campeonatos...</div>';
+  if (!sio || !sioConnected) return;
   // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
   const loadSeq = window._tournamentsLoadSeq = (window._tournamentsLoadSeq || 0) + 1;
   sio.emit('list_tournaments', {}, (res) => {
@@ -10923,53 +10933,48 @@ function renderTournamentsList(tournaments) {
   const filtered = _tournamentFilter === 'all' ? tournaments
     : tournaments.filter(t => t.status === _tournamentFilter);
   if (!filtered || filtered.length === 0) {
-    el.innerHTML = `<div style="text-align:center;color:var(--txt3);font-size:.75rem;padding:2rem">
-      <div style="font-size:2rem;margin-bottom:.5rem">🏆</div>
-      <div>Nenhum campeonato ${_tournamentFilter === 'registering' ? 'aberto para inscrição' : _tournamentFilter === 'active' ? 'em andamento' : 'disponível'} no momento.</div>
-      <div style="margin-top:.4rem;font-size:.65rem">Crie um e chame os guris!</div>
+    el.innerHTML = `<div class="ot-empty">
+      <div class="ot-empty-ico">🏆</div>
+      <div>Nenhum campeonato ${_tournamentFilter === 'registering' ? 'aberto para inscrição' : _tournamentFilter === 'active' ? 'em andamento' : 'aberto'} no momento.</div>
+      <div class="ot-help">Quando as inscrições abrirem, o campeonato aparece aqui com o botão Me inscrever.</div>
     </div>`;
     return;
   }
-  el.innerHTML = filtered.map(t => {
+  // O torneio oficial com inscrição aberta vem primeiro; os outros ficam na ordem em que o servidor mandou.
+  const officialFirst = t => (t.official === true && t.status === 'registering' ? 0 : 1);
+  el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map(t => {
+    const id = Number(t.id);
     const isRegistering = t.status === 'registering';
-    const pct = Math.round((t.currentPlayers / t.maxPlayers) * 100);
-    const statusColor = isRegistering ? 'var(--tg-green,#4caf50)' : '#e94560';
-    const statusLabel = isRegistering ? '✅ Inscrevendo' : '🔴 Em andamento';
+    const isActive = t.status === 'active';
+    const isFull = t.currentPlayers >= t.maxPlayers;
+    const pct = Math.min(100, Math.round((t.currentPlayers / t.maxPlayers) * 100));
     const playerNames = (t.players || []).map(p => p.userName).join(', ');
     const isCreator = Number(window.localUser?.id) === Number(t.creatorId);
-    const isReadyToStart = isRegistering && t.currentPlayers === t.maxPlayers;
     const scheduledLabel = t.scheduledStartAt ? new Date(t.scheduledStartAt).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : '';
+    const status = isRegistering ? '<span class="ot-open">Inscrições abertas</span>'
+      : isActive ? `<span class="ot-running">Em andamento, rodada ${Number(t.currentRound) + 1}</span>`
+      : '<span>Encerrado</span>';
+    // Uma ação por vez: quem já está inscrito não vê "Me inscrever", e quem não está não vê "Sair".
+    const main = !isRegistering ? ''
+      : t.joined ? `<div class="ot-in"><span>✅ Você está inscrito</span><button type="button" class="ot-btn danger" onclick="leaveOnlineTournament(${id})">Sair</button></div>`
+      : isFull ? '<div class="ot-full">Vagas esgotadas</div>'
+      : `<button type="button" class="ot-join" onclick="joinOnlineTournament(${id})">Me inscrever</button>`;
     return `
-      <div style="background:var(--surf);border:1.5px solid ${isRegistering ? 'rgba(200,168,75,.4)' : 'rgba(233,69,96,.3)'};border-radius:var(--r2);padding:.85rem;position:relative;overflow:hidden">
-        <!-- Barra de progresso de inscrição -->
-        <div style="position:absolute;top:0;left:0;height:3px;width:${pct}%;background:${statusColor};transition:width .4s"></div>
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:.5rem">
-          <div style="flex:1;min-width:0">
-            <div style="font-weight:700;font-size:.85rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeRoomText(t.name)}</div>
-            <div style="font-size:.65rem;color:var(--txt3);margin-top:.15rem">
-              <span style="color:${statusColor};font-weight:600">${statusLabel}</span>
-              &nbsp;·&nbsp;
-              <span style="font-weight:700">${t.currentPlayers}/${t.maxPlayers}</span> jogadores
-              &nbsp;·&nbsp;até ${Math.ceil(Math.log2(t.maxPlayers))} rodadas
-            </div>
-            ${t.prize ? `<div style="font-size:.62rem;color:var(--tg-gold,#c8a84b);margin-top:.2rem">🏆 ${escapeRoomText(t.prize)}</div>` : ''}
-            ${scheduledLabel ? `<div style="font-size:.62rem;color:var(--txt2);margin-top:.18rem">🕒 Previsto: ${scheduledLabel}${t.autoStart ? ' · ⏱ Sorteio automático' : ''}</div>` : ''}
-            ${playerNames ? `<div style="font-size:.58rem;color:var(--txt3);margin-top:.25rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 ${escapeRoomText(playerNames)}</div>` : ''}
-          </div>
-          <div style="flex-shrink:0">
-            <div style="display:flex;flex-direction:column;gap:.3rem;align-items:flex-end">
-              ${isRegistering
-                ? `<button onclick="joinOnlineTournament(${t.id})" style="background:var(--tg-green,#4caf50);color:#fff;border:none;padding:.4rem .8rem;border-radius:var(--r);font-size:.7rem;font-weight:700;cursor:pointer">Inscrever</button>
-                   <button onclick="leaveOnlineTournament(${t.id})" style="background:transparent;border:1px solid rgba(255,80,80,.5);color:#ff5050;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:600;cursor:pointer;white-space:nowrap">✖ Sair</button>`
-                : `<span style="font-size:.65rem;color:var(--txt3);padding:.3rem .5rem;border:1px solid var(--bdr);border-radius:var(--r)">🔴 Rodada ${t.currentRound + 1}</span>`
-              }
-              ${isCreator && isReadyToStart ? `<button onclick="startOnlineTournamentManually(${t.id})" style="background:var(--tg-gold,#c8a84b);color:#201400;border:none;padding:.38rem .65rem;border-radius:var(--r);font-size:.62rem;font-weight:800;cursor:pointer;white-space:nowrap">🎲 Sortear e iniciar</button>` : ''}
-              ${isCreator && isRegistering ? `<button onclick="editOnlineTournament(${t.id})" style="background:transparent;border:1px solid rgba(143,212,255,.5);color:#8fd4ff;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:600;cursor:pointer;white-space:nowrap">✏️ Editar</button><button onclick="cancelOnlineTournament(${t.id})" style="background:transparent;border:1px solid rgba(255,80,80,.5);color:#ff8c8c;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:600;cursor:pointer;white-space:nowrap">✖ Cancelar</button>` : ''}
-              ${isCreator && t.status === 'completed' ? `<button onclick="duplicateOnlineTournament(${t.id})" style="background:transparent;border:1px solid rgba(119,216,151,.5);color:#77d897;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:700;cursor:pointer;white-space:nowrap">↻ Nova edição</button>` : ''}
-              <button onclick="openTournamentBracket(${t.id})" style="background:transparent;border:1px solid rgba(200,168,75,.5);color:var(--tg-gold,#c8a84b);padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:600;cursor:pointer;white-space:nowrap">🏆 Ver Chave</button>
-              <button onclick="openPublicTournamentBracket(${t.id})" style="background:transparent;border:1px solid rgba(110,190,255,.48);color:#8fd4ff;padding:.3rem .6rem;border-radius:var(--r);font-size:.62rem;font-weight:600;cursor:pointer;white-space:nowrap">🔗 Página pública</button>
-            </div>
-          </div>
+      <div class="ot-card${t.official === true ? ' official' : ''}${isActive ? ' running' : ''}">
+        <div class="ot-bar" style="width:${pct}%"></div>
+        ${t.official === true ? '<div class="ot-tag">Torneio oficial</div>' : ''}
+        <div class="ot-name">${escapeRoomText(t.name)}</div>
+        <div class="ot-info">${status} · <b>${Number(t.currentPlayers)}/${Number(t.maxPlayers)}</b> inscritos</div>
+        ${scheduledLabel ? `<div class="ot-info">🕒 ${scheduledLabel}${t.autoStart ? ' · Sorteio automático' : ''}</div>` : ''}
+        ${t.prize ? `<div class="ot-info ot-prize">🏆 ${escapeRoomText(t.prize)}</div>` : ''}
+        ${playerNames ? `<div class="ot-info ot-players">👥 ${escapeRoomText(playerNames)}</div>` : ''}
+        ${main ? `<div class="ot-main">${main}</div>` : ''}
+        <div class="ot-links">
+          ${isCreator && isRegistering && isFull ? `<button type="button" class="ot-btn draw" onclick="startOnlineTournamentManually(${id})">🎲 Sortear e iniciar</button>` : ''}
+          <button type="button" class="ot-btn" onclick="openTournamentBracket(${id})">Ver chave</button>
+          <button type="button" class="ot-btn" onclick="openPublicTournamentBracket(${id})">Página pública</button>
+          ${isCreator && isRegistering ? `<button type="button" class="ot-btn" onclick="editOnlineTournament(${id})">Editar</button><button type="button" class="ot-btn danger" onclick="cancelOnlineTournament(${id})">Cancelar torneio</button>` : ''}
+          ${isCreator && t.status === 'completed' ? `<button type="button" class="ot-btn" onclick="duplicateOnlineTournament(${id})">↻ Nova edição</button>` : ''}
         </div>
       </div>
     `;
