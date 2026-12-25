@@ -26,6 +26,7 @@ import {
   turnLeftAt,
   runCountdown,
   safeHttpsUrl,
+  safeMediaUrl,
   sideHasRoom,
   usableSponsors,
   weightedPick,
@@ -70,6 +71,17 @@ describe("espaços de patrocinador", () => {
     expect(safeHttpsUrl("http://exemplo.com.br")).toBe("");
     expect(safeHttpsUrl("javascript:alert(1)")).toBe("");
     expect(safeHttpsUrl(null)).toBe("");
+  });
+
+  it("mostra a mídia guardada no próprio site (VPS) e recusa outros caminhos", () => {
+    const own = "/manus-storage/sponsors/kPCPzCPBgVQ3.jpeg";
+    expect(safeMediaUrl(own)).toBe(own);
+    expect(safeMediaUrl("https://cdn/a.png")).toBe("https://cdn/a.png");
+    for (const bad of ["/manus-storage/avatars/1-0123456789abcdef.jpg", "/manus-storage/sponsors/../x.png", "/manus-storage/sponsors/abc123XY.svg",
+      "//cdn/sponsors/abc123XY.png", "http://cdn/a.png", "javascript:alert(1)", "", null]) expect(safeMediaUrl(bad), String(bad)).toBe("");
+    expect(usableSponsors([{ id: 1, name: "Tchê Vendas", mediaUrl: own }]).map(s => s.id)).toEqual([1]);
+    // O link do clique não aceita caminho do próprio site.
+    expect(safeHttpsUrl(own)).toBe("");
   });
 
   it("descarta patrocinador sem imagem válida", () => {

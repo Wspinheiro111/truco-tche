@@ -14,7 +14,7 @@ import {
   getTodayImpressions,
 } from "./db";
 import { storagePut } from "./storage";
-import { SPONSOR_MEDIA_EXTENSIONS } from "./_core/storageProxy";
+import { SPONSOR_MEDIA_EXTENSIONS, isSponsorMediaPath } from "./_core/storageProxy";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
 import { brToday, isValidCpfCnpj, normalizeDocument, publicSponsor, sponsorsRunningOn } from "./sponsorRules";
@@ -38,7 +38,17 @@ const privateFields = {
 // Sem aceitar 1/0, salvar pelo painel falhava com "expected boolean".
 const activeFlag = z.union([z.boolean(), z.literal(0), z.literal(1)]).transform(v => v === true || v === 1);
 
-const sponsorUrl = z.string().url().refine(value => new URL(value).protocol === "https:", "URL de patrocinador deve usar HTTPS");
+function isHttpsUrl(value: string): boolean {
+  // URL.canParse antes de new URL: no Zod 4 o refine roda mesmo se a checagem anterior falhou, e o TypeError de
+  // new URL chegava ao painel como "Invalid URL".
+  return URL.canParse(value) && new URL(value).protocol === "https:";
+}
+
+const sponsorLink = z.string().refine(isHttpsUrl, "Link inválido: use um endereço completo com https://");
+
+// Na VPS o envio devolve o endereço do próprio site (/manus-storage/sponsors/<id>.<ext>); mídia de fora, só https.
+const sponsorMedia = z.string()
+  .refine(value => isSponsorMediaPath(value) || isHttpsUrl(value), "Imagem ou vídeo com endereço inválido");
 
 export const sponsorRouter = router({
   /**
@@ -98,9 +108,9 @@ export const sponsorRouter = router({
     .input(
       z.object({
         name: z.string().min(1).max(200),
-        mediaUrl: sponsorUrl,
+        mediaUrl: sponsorMedia,
         mediaType: z.enum(["image", "video"]).default("image"),
-        linkUrl: sponsorUrl.nullable().optional(),
+        linkUrl: sponsorLink.nullable().optional(),
         position: z.enum(["top", "bottom"]).default("bottom"),
         active: activeFlag.default(true),
         displayOrder: z.number().min(0).default(0),
@@ -124,9 +134,9 @@ export const sponsorRouter = router({
       z.object({
         id: z.number(),
         name: z.string().min(1).max(200).optional(),
-        mediaUrl: sponsorUrl.optional(),
+        mediaUrl: sponsorMedia.optional(),
         mediaType: z.enum(["image", "video"]).optional(),
-        linkUrl: sponsorUrl.nullable().optional(),
+        linkUrl: sponsorLink.nullable().optional(),
         position: z.enum(["top", "bottom"]).optional(),
         active: activeFlag.optional(),
         displayOrder: z.number().min(0).optional(),

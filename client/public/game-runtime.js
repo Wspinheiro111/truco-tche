@@ -13997,6 +13997,12 @@ function safeSponsorUrl(value, allowBlob) {
   }
 }
 
+// Imagem ou vídeo: arquivo enviado pelo painel e guardado no próprio site, ou https de fora.
+function safeSponsorMediaUrl(value, allowBlob) {
+  if (/^\/manus-storage\/sponsors\/[A-Za-z0-9_-]{6,32}\.(?:png|jpg|jpeg|webp|gif|mp4|webm)$/.test(String(value || ''))) return String(value);
+  return safeSponsorUrl(value, allowBlob);
+}
+
 async function loadAdminSponsors() {
   const list = document.getElementById('admin-sponsor-list');
   if (!list) return;
@@ -14008,7 +14014,7 @@ async function loadAdminSponsors() {
       return;
     }
     list.innerHTML = sponsors.map(s => {
-      const mediaUrl = safeSponsorUrl(s.mediaUrl);
+      const mediaUrl = safeSponsorMediaUrl(s.mediaUrl);
       const name = escapeSponsorText(s.name);
       return `
       <div style="background:#1a1a2e;border:1px solid #333;border-radius:10px;padding:.8rem;display:flex;gap:.8rem;align-items:center">
@@ -14054,7 +14060,7 @@ function openSponsorForm(sponsor) {
   const mediaTypeEl = document.getElementById('sf-media-type');
   if (mediaTypeEl) mediaTypeEl.value = sponsor ? (sponsor.mediaType || 'image') : 'image';
   const preview = document.getElementById('sf-media-preview');
-  const safeMediaUrl = sponsor ? safeSponsorUrl(sponsor.mediaUrl) : '';
+  const safeMediaUrl = sponsor ? safeSponsorMediaUrl(sponsor.mediaUrl) : '';
   if (sponsor && safeMediaUrl) {
     preview.style.display = 'block';
     preview.innerHTML = '';
@@ -14118,7 +14124,7 @@ function updateBannerPreview(mediaUrl, mediaType) {
   var content = document.getElementById('sf-preview-content');
   var label = document.getElementById('sf-preview-label');
   if (!content) return;
-  const safeMediaUrl = safeSponsorUrl(mediaUrl, String(mediaUrl || '').startsWith('blob:'));
+  const safeMediaUrl = safeSponsorMediaUrl(mediaUrl, String(mediaUrl || '').startsWith('blob:'));
   if (!safeMediaUrl) {
     if (placeholder) placeholder.style.display = '';
     content.style.display = 'none';
@@ -14171,7 +14177,9 @@ async function saveSponsor() {
   const preview = document.getElementById('sf-media-preview');
   let mediaUrl = preview.dataset.url || '';
   const mediaType = document.getElementById('sf-media-type').value || 'image';
-  const linkUrl = document.getElementById('sf-link').value.trim() || null;
+  // "site.com.br" sem https:// é o jeito normal de digitar no celular: completa antes de conferir.
+  const linkTyped = document.getElementById('sf-link').value.trim();
+  const linkUrl = linkTyped ? safeSponsorUrl(/^[a-z][a-z0-9+.-]*:\/\//i.test(linkTyped) ? linkTyped : 'https://' + linkTyped) : null;
   const position = document.getElementById('sf-position').value;
   const slideDuration = parseInt(document.getElementById('sf-duration').value) || 8;
   const active = document.getElementById('sf-active').checked ? 1 : 0;
@@ -14182,6 +14190,7 @@ async function saveSponsor() {
   const errEl = document.getElementById('sf-error');
 
   if (!name) { if(errEl){errEl.textContent='Nome \u00e9 obrigat\u00f3rio';errEl.style.display='';} return; }
+  if (linkUrl === '') { if(errEl){errEl.textContent='Link inv\u00e1lido. Use um endere\u00e7o que comece com https://';errEl.style.display='';} return; }
 
   const submitBtn = document.getElementById('sf-submit');
   submitBtn.textContent = 'Salvando...';
@@ -15133,7 +15142,7 @@ function renderSponsorBanner(containerId, sponsors, position) {
   function showSponsor(index) {
     const s = filtered[index];
     const linkUrl = safeSponsorUrl(s.linkUrl);
-    const mediaUrl = safeSponsorUrl(s.mediaUrl);
+    const mediaUrl = safeSponsorMediaUrl(s.mediaUrl);
     const name = escapeSponsorText(s.name);
     const linkStart = linkUrl ? `<a href="${linkUrl}" target="_blank" rel="noopener noreferrer" class="sponsor-slide" data-sponsor-id="${s.id}">` : `<div class="sponsor-slide" data-sponsor-id="${s.id}">`;
     const linkEnd = linkUrl ? '</a>' : '</div>';
