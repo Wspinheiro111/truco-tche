@@ -2972,6 +2972,7 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 .ot-join:focus-visible,.ot-btn:focus-visible,.ot-create>summary:focus-visible{outline:3px solid #fff;outline-offset:2px}
 .ot-empty{padding:1.4rem 1rem;text-align:center;font-size:.88rem;line-height:1.5;color:var(--tg-cream-dark)}
 .ot-empty-ico{font-size:2rem;line-height:1.2}
+.ot-stale{display:flex;align-items:center;justify-content:space-between;gap:.6rem;max-width:640px;margin:0 auto .6rem;padding:.3rem .4rem .3rem .7rem;border-radius:12px;background:rgba(61,42,26,.72);font-size:.78rem;line-height:1.35;color:var(--tg-cream-dark)}
 .ot-reminders{display:flex;align-items:center;justify-content:space-between;gap:.7rem;padding:.8rem;border-color:rgba(100,205,137,.4);background:rgba(20,52,34,.6)}
 .ot-reminders-tx{min-width:0}
 .ot-reminders-ttl{font-size:.88rem;font-weight:800;color:#8fe09a;margin-bottom:.15rem}
@@ -3008,6 +3009,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
 .ot-hero{container-type:inline-size;display:flex;flex-direction:column;max-width:520px;min-height:540px;min-height:max(500px,calc(100cqh - .75rem));margin:-.75rem auto .9rem;padding-bottom:max(.2rem,env(safe-area-inset-bottom));text-align:center;color:#fbf1dc}
 /* Árvore por cima do galpão: a mesa fica sempre no pé da árvore, seja qual for a altura que sobra para a arte. */
 .ot-hero-art{flex:1 1 0;min-height:170px;margin:0 -.75rem;background:url('/arte/torneio/natal-arvore.webp') center bottom/contain no-repeat,linear-gradient(#0a050280,#0a050200 45%),url('/arte/torneio/natal-galpao.webp') center bottom -14px/max(100%,480px) auto no-repeat}
+/* Sobre o céu da capa, sem empurrar o botão de inscrição para fora da tela. */
+.ot-stale:has(+.ot-hero){position:absolute;z-index:1;left:.75rem;right:.75rem;margin:0 auto;background:#1c0f07e6}
 @media (max-height:600px){.ot-hero{min-height:440px}.ot-hero-art{min-height:112px}}
 .ot-hero-body{position:relative;margin:0 -.75rem;padding:.1rem .75rem 0;background:#140a05}
 .ot-hero-body::before{content:"";position:absolute;left:0;right:0;bottom:100%;height:26px;background:linear-gradient(#140a0500,#140a05)}

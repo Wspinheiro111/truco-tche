@@ -108,7 +108,8 @@ describe("botão da Home para o torneio de mano", () => {
   it("a Home tem o botão e ele chama a inscrição direta", () => {
     expect(legacyMarkup).toContain('id="hm-torneio-mano"');
     expect(legacyMarkup).toContain("openFeaturedTournament()");
-    expect(legacyMarkup).toContain("Torneio de Mano Natalino");
+    expect(legacyMarkup).toContain("Torneio de Mano de Ano Novo");
+    expect(legacyMarkup).not.toContain("Torneio de Mano Natalino"); // encerrado em 25/12: a Home não convida mais para ele
   });
   it("escolhe o torneio aberto de início mais próximo e exige conta", () => {
     expect(clientSource).toContain("function pickFeaturedTournament");
@@ -577,13 +578,13 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
     maxPlayers: 16, currentRound: 0, players: [], scheduledStartAt: "2026-12-25T21:00:00Z", ...over,
   });
   /** O cliente inteiro da lista, com conexão, conta e tela de mentira. */
-  function cliente({ me = 50 as number | null, conectado = true, autenticado = true, aberta = true } = {}) {
+  function cliente({ me = 50 as number | null, conectado = true, autenticado = true, aberta = true, filtro = "all" } = {}) {
     const el = { innerHTML: "" };
     const pedidos: Array<(res?: any) => void> = [];
     const calls: string[] = [];
     const st = { me, conectado, autenticado, aberta };
     const api = new Function("document", "window", "escapeRoomText", "st", "emit", "calls", `
-      let _tournamentsData = []; const _tournamentFilter = "all", _currentTourneyTab = "online";
+      let _tournamentsData = []; const _tournamentFilter = ${JSON.stringify(filtro)}, _currentTourneyTab = "online";
       let sio = { emit }, sioConnected = st.conectado, sioAuthenticated = st.autenticado, sioAuthUserId = st.autenticado ? st.me : null;
       const currentSocketUserId = () => st.me;
       const refreshTournamentReminderControl = () => {};
@@ -671,7 +672,7 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
     expect(c.calls).toEqual(["entra na conta"]);
     expect(c.el.innerHTML).not.toMatch(/joinOnlineTournament|leaveOnlineTournament/);
   });
-  it("erro na consulta: sem lista oferece tentar de novo; com lista, ela continua", () => {
+  it("erro na consulta: sem lista oferece tentar de novo; com lista, ela continua com aviso até a próxima resposta", () => {
     const c = cliente();
     c.api.carregar();
     c.pedidos[0]({ error: "falhou" });
@@ -679,10 +680,40 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
     c.api.carregar();
     c.pedidos[1]({ tournaments: [natal()] });
     const antes = c.el.innerHTML;
+    expect(antes).not.toContain("ot-stale");
     c.api.carregar();
     c.pedidos[2]({ error: "falhou" });
+    expect(c.el.innerHTML).toMatch(/^<div class="ot-stale".*retryOnlineTournaments\(\)/);
+    expect(c.el.innerHTML.endsWith(antes)).toBe(true);
+    c.api.tentar();
+    expect(c.el.innerHTML).toBe(antes);
+    c.pedidos[3]({ tournaments: [natal()] });
     vi.advanceTimersByTime(10_000);
     expect(c.el.innerHTML).toBe(antes);
+  });
+  it("lista na tela e consulta sem resposta: em 10 s avisa; a resposta tardia tira o aviso", () => {
+    const c = cliente();
+    c.api.carregar();
+    c.pedidos[0]({ tournaments: [natal()] });
+    c.api.carregar();
+    vi.advanceTimersByTime(9_999);
+    expect(c.el.innerHTML).not.toContain("ot-stale");
+    vi.advanceTimersByTime(1);
+    expect(c.el.innerHTML).toContain("ot-stale");
+    expect(c.el.innerHTML).toContain("joinOnlineTournament(7)");
+    c.pedidos[1]({ tournaments: [natal({ currentPlayers: 16 })] });
+    expect(c.el.innerHTML).not.toContain("ot-stale");
+    expect(c.el.innerHTML).toContain("Vagas esgotadas");
+  });
+  it("filtro sem resultado: a hora marcada continua sendo acompanhada", () => {
+    const c = cliente({ filtro: "active" });
+    c.api.carregar();
+    c.pedidos[0]({ tournaments: [natal()] });
+    expect(c.el.innerHTML).toContain("Nenhum campeonato em andamento");
+    vi.advanceTimersByTime(3_600_500);
+    expect(c.pedidos).toHaveLength(2);
+    c.pedidos[1]({ tournaments: [natal({ status: "active" })] });
+    expect(c.el.innerHTML).toContain("Em andamento, rodada 1");
   });
   it("tela parada: na hora marcada a inscrição fecha sozinha e a chave é consultada até sair", () => {
     const c = cliente();
@@ -726,5 +757,144 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
     expect(oficialNaFrente({ scheduledStartAt: "2026-12-25T19:59:00Z" })).toBe(false);
     expect(oficialNaFrente({ currentPlayers: 16, joined: true })).toBe(true);
     expect(oficialNaFrente({ scheduledStartAt: "2026-12-25T19:59:00Z", joined: true })).toBe(true);
+  });
+});
+
+describe("tela Ver chave (executa as funções reais)", () => {
+  beforeEach(() => { vi.useFakeTimers(); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  function tela() {
+    const nos = new Map<string, any>();
+    const no = (id: string) => {
+      if (!nos.has(id)) nos.set(id, { id, innerHTML: "", textContent: "", style: {}, classes: new Set<string>(), classList: { contains: (c: string) => nos.get(id).classes.has(c) }, insertAdjacentElement() {} });
+      return nos.get(id);
+    };
+    const doc = { hidden: false, getElementById: no };
+    const idas: string[] = [];
+    const pedidos: Array<{ id: number; responder: (d: unknown) => Promise<void>; falhar: () => Promise<void> }> = [];
+    const ouvinte = runtimeSource.match(/sio\.on\('tournament_bracket_updated', (\(data\) => \{[\s\S]*?\n  \})\);/);
+    expect(ouvinte, "ouvinte do aviso da chave").not.toBeNull();
+    const api = new Function("document", "window", "show", "switchTourneyTab", "trpcQuery", "console", `
+      var _currentBracketTournamentId = null, _bracketAutoRefreshTimer = null, _bracketAsked = 0, _bracketShown = 0;
+      ${["escapeRoomText", "tournamentSeriesWins", "openTournamentBracket", "closeTournamentBracket", "renderTournamentBracket", "renderTournamentWalkoverControls"].map(n => extractFunction(runtimeSource, n)).join("\n")}
+      async ${extractFunction(runtimeSource, "loadTournamentBracket")}
+      return { abrir: openTournamentBracket, voltar: closeTournamentBracket, aviso: ${ouvinte![1]} };`)(
+      doc, {},
+      (id: string) => { idas.push(id); for (const n of nos.values()) n.classes.delete("on"); no(id).classes.add("on"); },
+      (aba: string) => idas.push(`aba ${aba}`),
+      (_rota: string, { tournamentId }: { tournamentId: number }) => new Promise((ok, erro) => pedidos.push({
+        id: tournamentId,
+        responder: async d => { ok(d); await vi.advanceTimersByTimeAsync(0); },
+        falhar: async () => { erro(new Error("sem rede")); await vi.advanceTimersByTimeAsync(0); },
+      })),
+      { error() {} },
+    );
+    return { api, pedidos, idas, doc, sair: () => no("tournament-bracket").classes.delete("on"), chave: () => no("tb-bracket").innerHTML as string };
+  }
+  const jogo = (over: Record<string, unknown> = {}) => ({ p1UserId: 1, p1Name: "Juca", p2UserId: 2, p2Name: "Anderson", winnerId: null, status: "pending", bestOf: 3, games: [], roomCode: "ABCD", ...over });
+  const chave = (over: Record<string, unknown> = {}) => ({ id: 7, name: "Natalino", status: "active", players: [], maxPlayers: 16, totalRounds: 3, currentRoundIndex: 0, rounds: [[jogo()]], ...over });
+  const rodadas = (html: string) => [...html.matchAll(/margin-bottom:\.5rem;white-space:nowrap">\s*([^<]*?)\s*<\/div>/g)].map(m => m[1].replace("🔴 ", ""));
+
+  it("em andamento, o nome da rodada sai do total sorteado: a 1ª de três é Quartas, não Final", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave());
+    expect(rodadas(t.chave())).toEqual(["Quartas"]);
+    t.api.abrir(7);
+    await t.pedidos[1].responder(chave({ currentRoundIndex: 2, rounds: [[jogo()], [jogo()], [jogo()]] }));
+    expect(rodadas(t.chave())).toEqual(["Quartas", "Semifinal", "Final"]);
+    t.api.abrir(7);
+    await t.pedidos[2].responder(chave({ totalRounds: 4 }));
+    expect(rodadas(t.chave())).toEqual(["Oitavas"]);
+  });
+  it("encerrado, a última rodada jogada é a final, mesmo que o previsto fosse maior", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave({ status: "completed", totalRounds: 4, currentRoundIndex: 1, rounds: [[jogo(), jogo()], [jogo({ winnerId: 1, winnerName: "Juca", status: "done" })]] }));
+    expect(rodadas(t.chave())).toEqual(["Semifinal", "Final"]);
+  });
+  it("folga em português; série em andamento com o placar dela e sem vencedor; W.O. sem partida não mostra 0 a 0", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave({ rounds: [[jogo({ p2UserId: null, p2Name: "BYE", winnerId: 1, status: "bye" })]] }));
+    expect(t.chave()).toContain("Folga: avança direto");
+    expect(t.chave()).not.toContain("BYE");
+    const selos = () => [...t.chave().matchAll(/margin-left:\.35rem">(\d)<\/span>/g)].map(m => m[1]);
+    t.api.abrir(7);
+    await t.pedidos[1].responder(chave({ rounds: [[jogo({ games: [{ winnerId: 2 }] })]] }));
+    expect(selos()).toEqual(["0", "1"]);
+    expect(t.chave()).not.toContain("line-through");
+    expect(t.chave()).not.toContain("🏆");
+    t.api.abrir(7);
+    await t.pedidos[2].responder(chave({ rounds: [[jogo({ winnerId: 1, status: "done", decisionReason: "walkover" })]] }));
+    expect(selos()).toEqual([]);
+    expect(t.chave()).toContain("Classificado por W.O.");
+    t.api.abrir(7);
+    await t.pedidos[3].responder(chave({ rounds: [[jogo({ winnerId: 1, status: "done", decisionReason: "walkover", games: [{ winnerId: 2 }] })]] }));
+    expect(selos()).toEqual(["0", "1"]);
+  });
+  it("nome do jogador entra como texto, também na dica", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave({ rounds: [[jogo({ p1Name: '"><img src=x onerror=alert(1)>' })]] }));
+    expect(t.chave()).not.toContain("<img");
+    expect(t.chave()).toContain('title="&quot;&gt;&lt;img');
+  });
+  it("aviso do servidor: busca a chave que está aberta e ignora a de outro torneio", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    t.api.aviso({ tournamentId: 8, bracketData: { rounds: [] } });
+    expect(t.pedidos).toHaveLength(1);
+    t.api.aviso({ tournamentId: 7, bracketData: { rounds: [] } });
+    expect(t.pedidos.map(p => p.id)).toEqual([7, 7]);
+  });
+  it("aberta, consulta a cada 8 s; com o aparelho em segundo plano espera; ao sair da tela para", () => {
+    const t = tela();
+    t.api.abrir(7);
+    vi.advanceTimersByTime(16_000);
+    expect(t.pedidos).toHaveLength(3);
+    t.doc.hidden = true;
+    vi.advanceTimersByTime(16_000);
+    expect(t.pedidos).toHaveLength(3);
+    t.doc.hidden = false;
+    vi.advanceTimersByTime(8_000);
+    expect(t.pedidos).toHaveLength(4);
+    t.sair();
+    vi.advanceTimersByTime(8_000);
+    expect(vi.getTimerCount()).toBe(0);
+    expect(t.pedidos).toHaveLength(4);
+  });
+  it("resposta atrasada não troca a mais nova nem a chave de outro torneio; falha mantém a tela", async () => {
+    const t = tela();
+    const com = (nome: string) => chave({ rounds: [[jogo({ p1Name: nome })]] });
+    t.api.abrir(7);
+    vi.advanceTimersByTime(8_000);
+    await t.pedidos[1].responder(com("Nova"));
+    await t.pedidos[0].responder(com("Antiga"));
+    expect(t.chave()).toContain("Nova");
+    vi.advanceTimersByTime(8_000);
+    await t.pedidos[2].falhar();
+    expect(t.chave()).toContain("Nova");
+    vi.advanceTimersByTime(8_000);
+    t.api.abrir(9);
+    await t.pedidos[3].responder(com("Do outro torneio"));
+    expect(t.chave()).toContain("Nova");
+    await t.pedidos[4].responder(com("Do nove"));
+    expect(t.chave()).toContain("Do nove");
+  });
+  it("rede lenta: resposta que demora mais que 8 s ainda aparece", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    vi.advanceTimersByTime(20_000);
+    await t.pedidos[0].responder(chave({ rounds: [[jogo({ p1Name: "Demorada" })]] }));
+    expect(t.chave()).toContain("Demorada");
+  });
+  it("Voltar leva à lista de campeonatos e para de consultar", () => {
+    const t = tela();
+    t.api.abrir(7);
+    t.api.voltar();
+    expect(t.idas).toEqual(["tournament-bracket", "tournament-scr", "aba online"]);
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

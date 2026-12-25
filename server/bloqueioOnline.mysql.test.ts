@@ -31,13 +31,13 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     ids[key] = (res as mysql.ResultSetHeader).insertId;
   }
   /** Termina uma partida 1x1 pelo caminho real do servidor (obrigação gravada + settleOnlineResult). */
-  async function play(p1: string, p2: string, s1: number, s2: number, opts: { walkover?: boolean; hold?: boolean } = {}) {
+  async function play(p1: string, p2: string, s1: number, s2: number, opts: { walkover?: boolean; hold?: boolean; tournamentId?: number } = {}) {
     const code = `B${String(Date.now() % 1e6).padStart(6, "0")}${seq++}`.slice(0, 10);
     roomCodes.push(code);
     await conn.execute("INSERT INTO onlineRooms (code, hostId, hostName, mode) VALUES (?, ?, ?, '1v1')", [code, ids[p1], p1]).catch(() => undefined);
     const obligation = newOnlineResultObligation({
       kind: "1v1", winner: s1 > s2 ? "p1" : "p2", isWalkover: Boolean(opts.walkover), startTime: Date.now() - 60_000,
-      mode: "1v1", tournamentId: null, score: { p1: s1, p2: s2 },
+      mode: "1v1", tournamentId: opts.tournamentId ?? null, score: { p1: s1, p2: s2 },
     });
     await conn.execute(
       "INSERT INTO activeOnlineGames (roomCode, player1Id, player1Name, player2Id, player2Name, stateJson, status) VALUES (?, ?, ?, ?, ?, ?, 'finished')",
@@ -48,6 +48,15 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     const outcome = await settleOnlineResult(db as any, code, noBracket as any);
     expect(outcome.status).toBe("done");
     return outcome as Extract<typeof outcome, { status: "done" }>;
+  }
+  const tournamentIds: number[] = [];
+  /** Torneio gravado: oficial quando quem criou é administrador. */
+  async function addTournament(creator: string) {
+    const [res] = await conn.execute(
+      "INSERT INTO onlineTournaments (name, creatorId, maxPlayers, status, totalRounds) VALUES (?, ?, 16, 'active', 4)", [`${TAG}`, ids[creator]]);
+    const id = (res as mysql.ResultSetHeader).insertId;
+    tournamentIds.push(id);
+    return id;
   }
   const blockOf = async (key: string) => getActiveBlock((await getDb())! as any, ids[key]);
   const adminCaller = (key: string) => appRouter.createCaller({
@@ -61,7 +70,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     process.env.NODE_ENV = "development";
     process.env.DATABASE_URL = url!;
     conn = await mysql.createConnection(url!);
-    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara", "tata", "ugo", "vera", "wando", "xica", "yuri", "zeca", "abel"]) await addUser(k);
+    for (const k of ["ana", "beto", "caio", "dani", "eva", "fabi", "gus", "hugo", "iara", "joao", "kleber", "lia", "nina", "otto", "paulo", "quita", "rui", "sara", "tata", "ugo", "vera", "wando", "xica", "yuri", "zeca", "abel", "bento", "cida", "dora", "edu", "flora", "guto"]) await addUser(k);
     await addUser("chefe", "admin");
     await addUser("chefe2", "admin");
   });
@@ -77,6 +86,7 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
         await conn.execute(`DELETE FROM activeOnlineGames WHERE roomCode IN (${rm})`, roomCodes);
         await conn.execute(`DELETE FROM onlineRooms WHERE code IN (${rm})`, roomCodes);
       }
+      for (const id of tournamentIds) await conn.execute("DELETE FROM onlineTournaments WHERE id = ?", [id]);
       await conn.execute(`DELETE FROM users WHERE id IN (${marks})`, list);
     }
     await conn.end();
@@ -139,6 +149,35 @@ describe.skipIf(!url)("bloqueio de jogo online (MySQL real)", () => {
     expect(out.blocked ?? []).toEqual([]);
     const third = await play("hugo", "iara", 18, 0);
     expect(third.blocked ?? []).toEqual([]);
+  });
+
+  it("torneio oficial: vencer o ausente por 18-0 nas duas partidas não bloqueia ninguém, nem com 18-0 antes ou depois fora dele", async () => {
+    const official = await addTournament("chefe");
+    const nextEdition = await addTournament("chefe");
+    await play("bento", "cida", 18, 0); // fora do torneio
+    for (const tournamentId of [official, official, nextEdition, nextEdition]) {
+      const out = await play("cida", "bento", 0, 18, { tournamentId });
+      expect(out.blocked ?? []).toEqual([]);
+    }
+    expect(await blockOf("bento")).toBeNull();
+    expect(await blockOf("cida")).toBeNull();
+    // As duas de fora seguem seguidas entre si: o torneio oficial no meio não conta nem interrompe.
+    const out = await play("bento", "cida", 18, 0);
+    expect(out.blocked?.map(b => b.userId).sort()).toEqual([ids.bento, ids.cida].sort());
+  });
+
+  it("torneio de jogador comum: a série de 18-0 não bloqueia, mas não serve para fugir da regra", async () => {
+    const first = await addTournament("dora");
+    expect((await play("dora", "edu", 18, 0, { tournamentId: first })).blocked ?? []).toEqual([]);
+    expect((await play("dora", "edu", 18, 0, { tournamentId: first })).blocked ?? []).toEqual([]);
+    expect(await blockOf("dora")).toBeNull();
+    const second = await addTournament("dora");
+    const out = await play("dora", "edu", 18, 0, { tournamentId: second }); // outro torneio, mesma dupla: conta com a anterior
+    expect(out.blocked?.map(b => b.userId).sort()).toEqual([ids.dora, ids.edu].sort());
+
+    const third = await addTournament("flora");
+    await play("flora", "guto", 18, 0, { tournamentId: third });
+    expect((await play("flora", "guto", 18, 0)).blocked?.length).toBe(2); // uma do torneio e uma de fora
   });
 
   it("bloqueio vencido (passou das 48 h) deixa de valer", async () => {

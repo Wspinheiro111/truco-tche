@@ -67,6 +67,7 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
 
   afterAll(async () => {
     for (const id of tournamentIds) {
+      await conn.execute("DELETE FROM onlineMatches WHERE tournamentId = ?", [id]);
       await conn.execute("DELETE FROM onlineRooms WHERE tournamentId = ?", [id]);
       await conn.execute("DELETE FROM onlineTournamentPlayers WHERE tournamentId = ?", [id]);
       await conn.execute("DELETE FROM onlineTournaments WHERE id = ?", [id]);
@@ -140,6 +141,30 @@ describe.skipIf(!url)("torneio melhor de 3 (MySQL real)", () => {
     // Vencedor trocado da mesma partida: inconsistente, nada grava.
     const wrong = await settle(id, m.roomCode, m.p2UserId, m.p1UserId);
     expect(wrong.kind).toBe("inconsistent");
+  });
+
+  it("tela da chave: a 1ª partida gravada não encerra o confronto; ele só fecha com a série decidida (ou por W.O.)", async () => {
+    const { getTournamentBracket } = await import("./db");
+    const { id, t } = await startFour();
+    const [m, other] = t.bracket.rounds[0];
+    const play = async (roomCode: string, winnerId: number, loserId: number) => {
+      await conn.execute(
+        "INSERT INTO onlineMatches (roomCode, player1Id, player1Name, player2Id, player2Name, winnerId, scoreP1, scoreP2, mode, tournamentId) VALUES (?, ?, 'p1', ?, 'p2', ?, 18, 7, '1v1', ?)",
+        [roomCode, m.p1UserId, m.p2UserId, winnerId, id]);
+      await settle(id, roomCode, winnerId, loserId);
+    };
+    const shown = async (index = 0) => (await getTournamentBracket(id))!.rounds[0][index];
+    await play(m.roomCode, m.p1UserId, m.p2UserId);
+    const open = await shown();
+    expect(open).toMatchObject({ status: "pending", bestOf: 3, games: [{ roomCode: m.roomCode, winnerId: m.p1UserId }] });
+    expect(open.winnerId).toBeUndefined(); // sem vencedor, o organizador continua com o W.O. da partida seguinte
+    expect(open.roomCode).not.toBe(m.roomCode);
+    await play(open.roomCode!, m.p1UserId, m.p2UserId);
+    expect(await shown()).toMatchObject({ status: "done", winnerId: m.p1UserId, decisionReason: "played" });
+    // Confronto por W.O., sem nenhuma partida gravada: também aparece encerrado.
+    expect((await shown(1)).status).toBe("pending");
+    await mod.applyTournamentWalkover(fakeIo, id, other.p2UserId, { expectedRoomCode: other.roomCode });
+    expect(await shown(1)).toMatchObject({ status: "done", winnerId: other.p2UserId, decisionReason: "walkover", games: [] });
   });
 
   it("série até o fim: 2 a 0, 2 a 1, rodada fecha só com as duas séries, final também melhor de 3 e W.O. decide o campeão", async () => {

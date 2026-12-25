@@ -1526,7 +1526,7 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
       // definido fora do runtime, por marcador.ts (window.openMarcador): login e cadastro o chamam quando o destino pendente é o marcador
       "openMarcador",
       // restos antigos, sem declaração e sem quem os execute hoje (definidos fora deste arquivo ou nunca)
-      "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "renderTournamentBracketFromSocket", "saveMatchToServer",
+      "G", "conn", "dealOnline", "laShowScreen", "loadHistory", "peer", "saveMatchToServer",
     ].sort());
     expect(free.get("alert")).toEqual(["showCapacitorSetup"]);
     expect(free.get("history")).toEqual(["initLocalAuth"]);

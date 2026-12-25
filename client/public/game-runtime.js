@@ -9817,17 +9817,11 @@ function ensureSocket() {
     enterTournamentMatch(data);
   });
 
-  // Real-time bracket updates — server now carries full bracketData in payload
-  // so we can render immediately without an extra tRPC round-trip.
+  // A chave mudou: quem está com ela aberta busca a tela completa (o aviso traz só a chave,
+  // sem nome do torneio, situação e total de rodadas).
   sio.on('tournament_bracket_updated', (data) => {
     if (_currentBracketTournamentId !== data.tournamentId) return;
-    if (data.bracketData) {
-      // Fast path: server sent full bracket — render directly, no extra fetch
-      renderTournamentBracketFromSocket(data.tournamentId, data.bracketData);
-    } else {
-      // Fallback: older payload without bracketData — fetch from tRPC
-      loadTournamentBracket(data.tournamentId);
-    }
+    loadTournamentBracket(data.tournamentId);
   });
 
   sio.on('tournament_match_result', (data) => {
@@ -10946,6 +10940,11 @@ function forgetTournamentsOfAccount() {
   if (onlineTourneyTabOpen()) setTimeout(retryOnlineTournaments, 0);
 }
 function retryOnlineTournaments() {
+  // Com lista na tela, o aviso de falha sai enquanto a nova consulta anda (e volta se ela também falhar).
+  if (_tournamentsWaitOver && _tournamentsData.length) {
+    _tournamentsWaitOver = false;
+    renderTournamentsList(_tournamentsData);
+  }
   if (!sio || !sioConnected) ensureSocket();
   else if (!sioAuthenticated && currentSocketUserId() !== null) _sioDoAuth(loadOnlineTournaments);
   loadOnlineTournaments();
@@ -10964,7 +10963,7 @@ function loadOnlineTournaments() {
   _tournamentsWaitTimer = setTimeout(() => {
     _tournamentsWaitOver = true;
     if (!hasList()) showTournamentsUnavailable();
-    else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
+    else renderTournamentsList(_tournamentsData);
   }, 10000);
   if (!sio || !sioConnected) return;
   // Só a resposta da consulta mais recente vale: uma resposta atrasada não sobrescreve a nova.
@@ -10975,16 +10974,19 @@ function loadOnlineTournaments() {
     if (!res || res.error) {
       clearTimeout(_tournamentsWaitTimer);
       _tournamentsWaitOver = true;
-      // Lista já carregada continua na tela; sem nenhuma, o "Buscando..." não pode ficar para sempre.
+      // Lista já carregada continua na tela, com aviso; sem nenhuma, o "Buscando..." não pode ficar para sempre.
       if (!hasList()) showTournamentsUnavailable();
-      else if (!tournamentsKnowMe()) renderTournamentsList(_tournamentsData);
+      else renderTournamentsList(_tournamentsData);
       return;
     }
     // Resposta de antes da entrada na conta (volta de uma queda): não apaga o que já se sabe da minha inscrição.
     if (askedAs === null && _tournamentsAs !== null && hasList() && tournamentsKnowMe()) return;
     _tournamentsData = res.tournaments || [];
     _tournamentsAs = askedAs;
-    if (tournamentsKnowMe() || !hasList()) clearTimeout(_tournamentsWaitTimer);
+    if (tournamentsKnowMe() || !hasList()) {
+      clearTimeout(_tournamentsWaitTimer);
+      _tournamentsWaitOver = false;
+    }
     renderTournamentsList(_tournamentsData);
     refreshTournamentReminderControl();
   });
@@ -11014,6 +11016,8 @@ function watchTournamentsClock(tournaments) {
 function renderTournamentsList(tournaments) {
   const el = document.getElementById('ot-tournaments-list') || document.getElementById('sio-tournaments-list');
   if (!el) return;
+  // Antes do filtro: com o filtro sem resultado, a tela também precisa mudar na hora marcada.
+  watchTournamentsClock(tournaments || []);
   const filtered = _tournamentFilter === 'all' ? tournaments
     : tournaments.filter(t => t.status === _tournamentFilter);
   if (!filtered || filtered.length === 0) {
@@ -11035,8 +11039,10 @@ function renderTournamentsList(tournaments) {
   // os demais ficam na ordem em que o servidor mandou.
   const officialFirst = t => (isOfficialOpen(t)
     && ((knowsMe && t.joined) || (!tournamentIsClosed(t) && t.currentPlayers < t.maxPlayers)) ? (isChristmas(t) ? 0 : 1) : 2);
-  watchTournamentsClock(tournaments);
-  el.innerHTML = filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
+  // Lista antiga na tela e a consulta nova não veio: quem decide a inscrição é o servidor, mas a pessoa fica sabendo.
+  const stale = knowsMe && _tournamentsWaitOver
+    ? '<div class="ot-stale" role="status"><span>Não deu para atualizar as vagas.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>' : '';
+  el.innerHTML = stale + filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
     const isActive = t.status === 'active';
@@ -11602,37 +11608,33 @@ function leaveSpectate() {
 
 var _currentBracketTournamentId = null;
 var _bracketAutoRefreshTimer = null;
+var _bracketAsked = 0; // consultas da chave já feitas
+var _bracketShown = 0; // a consulta que está na tela
 
 function openTournamentBracket(tournamentId) {
   _currentBracketTournamentId = tournamentId;
   show('tournament-bracket');
   loadTournamentBracket(tournamentId);
-  // Join tournament socket room for real-time updates
-  if (sio && sioConnected) {
-    sio.emit('join_tournament_room', { tournamentId });
-  }
-  // Polling fallback: only when socket is NOT active.
-  // When connected, tournament_bracket_updated carries the full bracketData
-  // and triggers renderTournamentBracketFromSocket directly — polling would
-  // be redundant and could overwrite fresh socket data with stale DB reads.
+  // Os avisos da chave só chegam a quem está inscrito e conectado. Quem assiste (visitante ou
+  // eliminado que voltou) depende desta consulta, por isso ela vale também com a conexão de pé.
   clearInterval(_bracketAutoRefreshTimer);
-  _bracketAutoRefreshTimer = null;
-  if (!sio || !sioConnected) {
-    _bracketAutoRefreshTimer = setInterval(() => {
-      if (_currentBracketTournamentId) loadTournamentBracket(_currentBracketTournamentId);
-    }, 8000);
-  }
+  _bracketAutoRefreshTimer = setInterval(() => {
+    if (!document.getElementById('tournament-bracket')?.classList.contains('on')) {
+      clearInterval(_bracketAutoRefreshTimer); // saiu da tela sem passar por "Voltar" (ex.: a partida começou)
+      _bracketAutoRefreshTimer = null;
+      return;
+    }
+    if (_currentBracketTournamentId && !document.hidden) loadTournamentBracket(_currentBracketTournamentId);
+  }, 8000);
 }
 
 function closeTournamentBracket() {
   clearInterval(_bracketAutoRefreshTimer);
   _bracketAutoRefreshTimer = null;
-  if (sio && sioConnected && _currentBracketTournamentId) {
-    sio.emit('leave_tournament_room', { tournamentId: _currentBracketTournamentId });
-  }
   _currentBracketTournamentId = null;
-  show('online-lobby');
-  switchOnlineTab('tournaments');
+  // A lista de campeonatos mora na aba "1×1 Online"; o caminho antigo (online-lobby) é a tela de espera de sala.
+  show('tournament-scr');
+  switchTourneyTab('online');
 }
 
 function refreshTournamentBracket() {
@@ -11640,8 +11642,12 @@ function refreshTournamentBracket() {
 }
 
 async function loadTournamentBracket(tournamentId) {
+  const asked = ++_bracketAsked;
   try {
     const data = await trpcQuery('online.tournamentBracket', { tournamentId });
+    if (_currentBracketTournamentId !== tournamentId) return; // fechou ou abriu outra chave enquanto esta respondia
+    if (asked < _bracketShown) return; // chegou depois de uma resposta mais nova
+    _bracketShown = asked;
     if (!data) {
       document.getElementById('tb-bracket').innerHTML =
         '<div style="text-align:center;color:var(--txt3);padding:2rem">Torneio não encontrado.</div>';
@@ -11727,21 +11733,19 @@ function renderTournamentBracket(data) {
     return;
   }
 
-  const roundNames = ['Oitavas', 'Quartas', 'Semifinal', 'Final'];
-  const getRoundName = (i, total) => {
-    if (total === 1) return 'Final';
-    if (i === total - 1) return 'Final';
-    if (i === total - 2) return 'Semifinal';
-    if (i === total - 3) return 'Quartas';
-    return 'Rodada ' + (i + 1);
-  };
+  const getRoundName = (i, total) => ['Final', 'Semifinal', 'Quartas', 'Oitavas'][total - 1 - i] || 'Rodada ' + (i + 1);
+  // As rodadas nascem uma a uma: em andamento, o nome sai do total previsto no sorteio, não das que já existem.
+  const totalRounds = Math.max(data.rounds.length, data.status === 'active' ? Number(data.totalRounds) || 0 : 0);
 
-  const matchHeight = 72;  // px per match card
+  // A tela é escura nos dois temas; o fundo do tema claro deixava o texto claro sobre branco.
+  const cardBg = '#251a0e', cardInk = '#f0e0c0', cardSoft = '#c9ab78', cardLine = 'rgba(200,168,75,.28)';
+  const cardWidth = 184;
+  const oneLine = 'white-space:nowrap;overflow:hidden;text-overflow:ellipsis;'; // a altura do cartão é fixa
+  const matchHeight = 78;  // px per match card (dois nomes e a linha do W.O.)
   const matchGap = 12;     // px gap between matches
   const roundPad = 24;     // top padding per round
 
   bracketEl.innerHTML = data.rounds.map((round, ri) => {
-    const totalRounds = data.rounds.length;
     const isCurrentRound = ri === data.currentRoundIndex && data.status === 'active';
     const roundName = getRoundName(ri, totalRounds);
 
@@ -11759,24 +11763,24 @@ function renderTournamentBracket(data) {
       const borderColor = isDone ? 'rgba(200,168,75,.5)'
         : isPlaying ? '#e94560'
         : isCurrentRound ? 'rgba(200,168,75,.3)'
-        : 'var(--bdr)';
+        : cardLine;
 
       const p1Won = isDone && match.winnerId === match.p1UserId;
       const p2Won = isDone && match.winnerId === match.p2UserId;
 
-      const p1Style = p1Won
-        ? 'font-weight:800;color:var(--tg-gold,#c8a84b)'
-        : (isDone && !p1Won) ? 'opacity:.45;text-decoration:line-through' : 'font-weight:600';
-      const p2Style = p2Won
-        ? 'font-weight:800;color:var(--tg-gold,#c8a84b)'
-        : (isDone && !p2Won) ? 'opacity:.45;text-decoration:line-through' : 'font-weight:600';
+      const wonStyle = 'font-weight:800;color:var(--tg-gold,#c8a84b);';
+      const lostStyle = `color:${cardSoft};text-decoration:line-through;`;
+      const p1Style = p1Won ? wonStyle : isDone ? lostStyle : 'font-weight:600;';
+      const p2Style = p2Won ? wonStyle : isDone ? lostStyle : 'font-weight:600;';
 
-      const seriesWins = tournamentSeriesWins(match);
+      // W.O. sem nenhuma partida: "0 a 0" ao lado dos nomes só confunde.
+      const isWalkover = isDone && match.decisionReason === 'walkover';
+      const seriesWins = isWalkover && !(match.games || []).length ? null : tournamentSeriesWins(match);
       const seriesBadge = (wins) => seriesWins
-        ? `<span style="font-size:.6rem;font-weight:800;color:var(--tg-gold,#c8a84b);margin-left:.35rem">${wins}</span>`
+        ? `<span style="display:inline-block;font-size:.6rem;font-weight:800;color:var(--tg-gold,#c8a84b);margin-left:.35rem">${wins}</span>`
         : '';
       const scoreStr = isDone && match.scoreP1 !== undefined
-        ? `<span style="font-size:.55rem;color:var(--txt3);margin-left:.3rem">${match.scoreP1}×${match.scoreP2}</span>`
+        ? `<span style="font-size:.55rem;color:${cardSoft};margin-left:.3rem">${match.scoreP1}×${match.scoreP2}</span>`
         : '';
 
       const playingBadge = isPlaying
@@ -11784,20 +11788,20 @@ function renderTournamentBracket(data) {
         : '';
 
       const byeContent = isBye
-        ? `<div style="padding:.35rem .5rem;font-size:.7rem;${p1Style}">${escapeRoomText(match.p1Name)}</div>
-           <div style="padding:.35rem .5rem;font-size:.7rem;opacity:.3;font-style:italic">BYE — avance automático</div>`
-        : `<div style="padding:.35rem .5rem;font-size:.7rem;border-bottom:1px solid var(--bdr);${p1Style}">
+        ? `<div title="${escapeRoomText(match.p1Name)}" style="padding:.35rem .5rem;font-size:.7rem;${oneLine}${p1Style}">${escapeRoomText(match.p1Name)}</div>
+           <div style="padding:.35rem .5rem;font-size:.7rem;color:${cardSoft};font-style:italic">Folga: avança direto</div>`
+        : `<div title="${escapeRoomText(match.p1Name)}" style="padding:.35rem .5rem;font-size:.7rem;border-bottom:1px solid ${cardLine};${oneLine}${p1Style}">
              ${p1Won ? '🏆 ' : ''}${escapeRoomText(match.p1Name)}${p1Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p1)}
            </div>
-           <div style="padding:.35rem .5rem;font-size:.7rem;${p2Style}">
+           <div title="${escapeRoomText(match.p2Name)}" style="padding:.35rem .5rem;font-size:.7rem;${oneLine}${p2Style}">
              ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p2)}
            </div>`;
 
-      const walkoverNote = (isDone && match.decisionReason === 'walkover')
-        ? `<div style="padding:.15rem .5rem;font-size:.55rem;font-weight:700;color:var(--txt3);border-top:1px solid var(--bdr)">Classificado por W.O. (ausência)</div>`
+      const walkoverNote = isWalkover
+        ? `<div style="padding:.15rem .5rem;font-size:.55rem;font-weight:700;color:${cardSoft};border-top:1px solid ${cardLine}">Classificado por W.O. (ausência)</div>`
         : '';
 
-      return `<div style="position:absolute;left:0;top:${top}px;width:160px;background:var(--surf);border:1.5px solid ${borderColor};border-radius:var(--r2);overflow:hidden;position:absolute;top:${top}px">
+      return `<div style="position:absolute;left:0;top:${top}px;width:${cardWidth}px;background:${cardBg};color:${cardInk};border:1.5px solid ${borderColor};border-radius:var(--r2);overflow:hidden">
         ${playingBadge}
         ${byeContent}
         ${walkoverNote}
@@ -11814,7 +11818,7 @@ function renderTournamentBracket(data) {
           ${isCurrentRound ? '🔴 ' : ''}${roundName}
         </div>
         <!-- Match cards column -->
-        <div style="position:relative;width:160px;height:${colHeight}px">
+        <div style="position:relative;width:${cardWidth}px;height:${colHeight}px">
           ${matchCards}
         </div>
       </div>

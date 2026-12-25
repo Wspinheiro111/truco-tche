@@ -4,7 +4,13 @@
  * Regra automática (Will, 19/12): duas partidas 1x1 SEGUIDAS de 18-0 entre os mesmos dois
  * jogadores bloqueiam os dois por 48 horas, com aviso. "Seguidas" = as duas últimas partidas
  * gravadas entre essa dupla (qualquer outra partida de cada um com terceiros não interrompe).
- * Não contam: W.O. (desconexão) e partidas que não sejam 1x1. Uma partida que já serviu de
+ * Não contam: W.O. (desconexão) e partidas que não sejam 1x1. Torneio (na melhor de 3 a dupla se
+ * repete por força da chave, e quem comparece contra um ausente vence as duas por 18-0; em 25/12/2026
+ * isso deixou o vencedor de fora da semifinal):
+ * - as partidas de torneio oficial (criado por administrador) não disparam nem entram na sequência;
+ * - nos outros torneios, duas partidas do MESMO torneio não formam par, mas cada uma segue contando
+ *   com as de fora dele (senão bastaria criar torneios de dois jogadores para fugir da regra).
+ * Uma partida que já serviu de
  * gatilho de um bloqueio automático não conta de novo: depois do bloqueio, são necessárias
  * duas partidas 18-0 NOVAS para bloquear outra vez.
  *
@@ -12,9 +18,9 @@
  * Desbloquear (automático ou manual) grava `liftedAt`; a linha fica como histórico.
  * O bloqueio vale para criar sala, entrar em sala, achar partida e entrar em campeonato.
  */
-import { and, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import type { MySql2Database } from "drizzle-orm/mysql2";
-import { onlineBlocks, onlineMatches, users } from "../drizzle/schema";
+import { onlineBlocks, onlineMatches, onlineTournaments, users } from "../drizzle/schema";
 
 type Executor = Pick<MySql2Database<any>, "select" | "insert" | "update">;
 
@@ -112,12 +118,15 @@ export async function applyAutoBlockForMatch(
       and(eq(onlineMatches.player1Id, match.player2Id), eq(onlineMatches.player2Id, match.player1Id)),
     ),
     eq(onlineMatches.mode, "1v1"),
+    // Subconsulta, e não junção: a leitura travada não prende a linha do torneio nem a conta do organizador.
+    sql`NOT EXISTS (SELECT 1 FROM ${onlineTournaments} JOIN ${users} ON ${users.id} = ${onlineTournaments.creatorId} WHERE ${onlineTournaments.id} = ${onlineMatches.tournamentId} AND ${users.role} = 'admin')`,
   );
   // As contas já devem estar travadas por lockPairUsers (antes de gravar a partida); aqui a releitura é travada.
   const recent = await tx.select().from(onlineMatches).where(pair).orderBy(desc(onlineMatches.id)).limit(2).for(LOCK);
   if (recent.length < 2 || recent[0].id !== match.id) return [];
   const previous = recent[1];
   if (!isBlowout(previous)) return [];
+  if (previous.tournamentId !== null && previous.tournamentId === recent[0].tournamentId) return [];
 
   // A partida anterior já ter servido de gatilho de um bloqueio automático não conta de novo.
   const used = await tx.select({ triggerMatchId: onlineBlocks.triggerMatchId }).from(onlineBlocks)
