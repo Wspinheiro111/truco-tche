@@ -52,6 +52,9 @@ a.tt-sp-side-card{cursor:pointer}
 /* Painel: dados do patrocinador */
 .tt-sp-extra{display:flex;flex-direction:column;gap:.55rem}
 .tt-sp-grid{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+/* iPhone: o campo de data tem largura mínima própria e invadia a coluna do lado. */
+#m-sponsor-form label{min-width:0}
+#m-sponsor-form input[type="date"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%}
 .tt-sp-extra textarea{resize:vertical;font-family:inherit}
 .tt-sp-row-extra{color:#c9b98f;font-size:.7rem;margin-top:.15rem}
 .tt-sp-row-extra.pendente{color:#f0b93a}

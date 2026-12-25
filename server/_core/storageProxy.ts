@@ -22,6 +22,11 @@ const PUBLIC_ROOT_MEDIA = /^[a-z0-9]+(?:-[a-z0-9]+)*_[0-9a-f]{8}\.(?:png|jpe?g|w
 /** Formatos aceitos para mídia de patrocinador (o envio do administrador recusa os demais). */
 export const SPONSOR_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] as const;
 const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_MEDIA_EXTENSIONS.join("|")})$`);
+const STORAGE_ROUTE = "/manus-storage/";
+/** Endereço, no próprio site, de uma mídia de patrocinador que a rota pública serve. */
+export function isSponsorMediaPath(value: string): boolean {
+  return value.startsWith(STORAGE_ROUTE) && SPONSOR_MEDIA.test(value.slice(STORAGE_ROUTE.length));
+}
 /** Foto de perfil enviada pelo próprio jogador (sempre JPEG reduzido pelo servidor). */
 const PROFILE_AVATAR = /^avatars\/\d+-[0-9a-f]{16}\.jpg$/;
 const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;

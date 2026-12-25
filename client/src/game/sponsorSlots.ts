@@ -90,11 +90,19 @@ export function safeHttpsUrl(value: unknown): string {
   }
 }
 
-/** Patrocinadores que dá para mostrar: com mídia https válida. */
+/** Mídia enviada pelo painel e guardada no próprio site (mesma regra do servidor, isSponsorMediaPath). */
+const OWN_MEDIA_PATH = /^\/manus-storage\/sponsors\/[A-Za-z0-9_-]{6,32}\.(?:png|jpg|jpeg|webp|gif|mp4|webm)$/;
+
+/** Imagem ou vídeo do patrocinador: arquivo do próprio site ou https de fora. */
+export function safeMediaUrl(value: unknown): string {
+  return typeof value === "string" && OWN_MEDIA_PATH.test(value) ? value : safeHttpsUrl(value);
+}
+
+/** Patrocinadores que dá para mostrar: com mídia válida. */
 export function usableSponsors(list: unknown): SlotSponsor[] {
   if (!Array.isArray(list)) return [];
   return list.filter(
-    (s): s is SlotSponsor => !!s && typeof s.id === "number" && !!safeHttpsUrl(s.mediaUrl),
+    (s): s is SlotSponsor => !!s && typeof s.id === "number" && !!safeMediaUrl(s.mediaUrl),
   );
 }
 
@@ -392,7 +400,7 @@ function sponsorMedia(s: SlotSponsor, className: string): HTMLElement {
     wrap.rel = "noopener noreferrer sponsored";
     wrap.addEventListener("click", () => track(s.id, "click"));
   }
-  const src = safeHttpsUrl(s.mediaUrl);
+  const src = safeMediaUrl(s.mediaUrl);
   if (s.mediaType === "video") {
     const v = document.createElement("video");
     v.src = src;
