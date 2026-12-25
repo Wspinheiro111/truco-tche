@@ -3827,6 +3827,11 @@ export interface BracketMatch {
   winnerName?: string;
   scoreP1?: number;
   scoreP2?: number;
+  /** Série (melhor de N) e como o confronto foi decidido: gravados na chave (onlineTournamentRules.ts). */
+  bestOf?: number;
+  games?: Array<{ roomCode: string; winnerId: number }>;
+  roomCode?: string;
+  decisionReason?: "played" | "walkover";
   status?: "pending" | "playing" | "done" | "bye";
 }
 
@@ -3890,6 +3895,11 @@ export async function getTournamentBracket(tournamentId: number) {
         // BYE match: p2UserId is null (empty slot — never 0 to avoid ID collision)
         if (match.p2UserId === null || match.p2UserId === undefined) {
           return { ...match, status: "bye" as const, winnerName: match.p1Name };
+        }
+        // Série (melhor de N): quem decide o confronto é a chave. Uma partida gravada é só uma partida da série, e
+        // tomá-la como resultado marcava o confronto como encerrado já na 1ª e escondia o W.O. do organizador.
+        if ((match.bestOf ?? 1) > 1) {
+          return { ...match, status: match.winnerId ? ("done" as const) : ("pending" as const) };
         }
         const key = `${match.p1UserId}-${match.p2UserId}`;
         const result = resultMap.get(key);
