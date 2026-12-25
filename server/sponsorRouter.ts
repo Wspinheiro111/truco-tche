@@ -14,7 +14,7 @@ import {
   getTodayImpressions,
 } from "./db";
 import { storagePut } from "./storage";
-import { SPONSOR_MEDIA_EXTENSIONS, isSponsorMediaPath } from "./_core/storageProxy";
+import { SPONSOR_MEDIA_EXTENSIONS, SPONSOR_MEDIA_PATH } from "@shared/sponsorMedia";
 import { nanoid } from "nanoid";
 import { notifyOwner } from "./_core/notification";
 import { brToday, isValidCpfCnpj, normalizeDocument, publicSponsor, sponsorsRunningOn } from "./sponsorRules";
@@ -48,7 +48,7 @@ const sponsorLink = z.string().refine(isHttpsUrl, "Link inválido: use um endere
 
 // Na VPS o envio devolve o endereço do próprio site (/manus-storage/sponsors/<id>.<ext>); mídia de fora, só https.
 const sponsorMedia = z.string()
-  .refine(value => isSponsorMediaPath(value) || isHttpsUrl(value), "Imagem ou vídeo com endereço inválido");
+  .refine(value => SPONSOR_MEDIA_PATH.test(value) || isHttpsUrl(value), "Imagem ou vídeo com endereço inválido");
 
 export const sponsorRouter = router({
   /**

@@ -14,6 +14,7 @@
 // criados aqui e o runtime legado só é "envolvido" pelas funções globais.
 
 import "./sponsorSlots.css";
+import { SPONSOR_MEDIA_PATH } from "@shared/sponsorMedia";
 import { onSocketCreated } from "./socket";
 
 export type SlotSponsor = {
@@ -90,12 +91,9 @@ export function safeHttpsUrl(value: unknown): string {
   }
 }
 
-/** Mídia enviada pelo painel e guardada no próprio site (mesma regra do servidor, isSponsorMediaPath). */
-const OWN_MEDIA_PATH = /^\/manus-storage\/sponsors\/[A-Za-z0-9_-]{6,32}\.(?:png|jpg|jpeg|webp|gif|mp4|webm)$/;
-
 /** Imagem ou vídeo do patrocinador: arquivo do próprio site ou https de fora. */
 export function safeMediaUrl(value: unknown): string {
-  return typeof value === "string" && OWN_MEDIA_PATH.test(value) ? value : safeHttpsUrl(value);
+  return typeof value === "string" && SPONSOR_MEDIA_PATH.test(value) ? value : safeHttpsUrl(value);
 }
 
 /** Patrocinadores que dá para mostrar: com mídia válida. */
