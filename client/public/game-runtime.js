@@ -13998,6 +13998,7 @@ function safeSponsorUrl(value, allowBlob) {
 }
 
 // Imagem ou vídeo: arquivo enviado pelo painel e guardado no próprio site, ou https de fora.
+// Cópia de SPONSOR_MEDIA_PATH (shared/sponsorMedia.ts); patrocinadorPainel.test.ts confere que são iguais.
 function safeSponsorMediaUrl(value, allowBlob) {
   if (/^\/manus-storage\/sponsors\/[A-Za-z0-9_-]{6,32}\.(?:png|jpg|jpeg|webp|gif|mp4|webm)$/.test(String(value || ''))) return String(value);
   return safeSponsorUrl(value, allowBlob);
@@ -14059,6 +14060,8 @@ function openSponsorForm(sponsor) {
   if (endEl) endEl.value = sponsor ? (sponsor.endDate || '') : '';
   const mediaTypeEl = document.getElementById('sf-media-type');
   if (mediaTypeEl) mediaTypeEl.value = sponsor ? (sponsor.mediaType || 'image') : 'image';
+  // O navegador guarda o arquivo escolhido antes: sem limpar, salvar mandaria a imagem de outro patrocinador.
+  document.getElementById('sf-media-file').value = '';
   const preview = document.getElementById('sf-media-preview');
   const safeMediaUrl = sponsor ? safeSponsorMediaUrl(sponsor.mediaUrl) : '';
   if (sponsor && safeMediaUrl) {

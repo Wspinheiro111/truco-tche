@@ -16,6 +16,8 @@ vi.mock("./db", () => ({
 import { ENV } from "./_core/env";
 import { createSponsor, updateSponsor } from "./db";
 import { sponsorRouter } from "./sponsorRouter";
+import { classifyStorageKey } from "./_core/storageProxy";
+import { SPONSOR_MEDIA_EXTENSIONS } from "@shared/sponsorMedia";
 
 const admin = () => sponsorRouter.createCaller({ user: { role: "admin" } as never, req: {} as never, res: {} as never });
 const image = Buffer.from("imagem").toString("base64");
@@ -41,6 +43,31 @@ describe("cadastro de patrocinador com a mídia no disco da VPS", () => {
     expect(vi.mocked(createSponsor).mock.calls[0][0]).toMatchObject({ mediaUrl: url, linkUrl: "https://tchevendas.com.br" });
     await admin().update({ id: 1, mediaUrl: url });
     expect(updateSponsor).toHaveBeenCalledWith(1, { mediaUrl: url });
+  });
+
+  it("envia e cadastra todas as extensões aceitas, e a rota pública serve o arquivo", async () => {
+    for (const ext of SPONSOR_MEDIA_EXTENSIONS) {
+      const { url } = await admin().uploadMedia({ fileName: `ARQ.${ext.toUpperCase()}`, fileData: image, contentType: "application/octet-stream" });
+      expect(url, ext).toMatch(new RegExp(`\\.${ext}$`));
+      await admin().create({ name: "A", mediaUrl: url });
+      expect(classifyStorageKey(url.replace("/manus-storage/", "")), ext).toBe("public");
+    }
+    expect(createSponsor).toHaveBeenCalledTimes(SPONSOR_MEDIA_EXTENSIONS.length);
+  });
+
+  it("confere o nome inteiro: tamanho do identificador e caracteres de controle", async () => {
+    const own = (id: string, tail = "") => `/manus-storage/sponsors/${id}.png${tail}`;
+    for (const mediaUrl of [own("a".repeat(6)), own("a".repeat(32)), own("aA0_-z")]) {
+      await expect(admin().create({ name: "A", mediaUrl }), mediaUrl).resolves.toEqual({ success: true });
+    }
+    vi.clearAllMocks();
+    const bad = [own("a".repeat(5)), own("a".repeat(33)), own("abc 123"), own("abcç123"), ` ${own("abc123")}`];
+    for (const c of ["\n", "\r", "\r\n", "\t", "\0", "\u2028", " "]) bad.push(own("abc123", c), own(`abc${c}123`), c + own("abc123"));
+    for (const mediaUrl of bad) {
+      await expect(admin().create({ name: "A", mediaUrl }), JSON.stringify(mediaUrl)).rejects.toThrow("Imagem ou vídeo com endereço inválido");
+      expect(classifyStorageKey(mediaUrl.replace("/manus-storage/", "")), JSON.stringify(mediaUrl)).toBe("denied");
+    }
+    expect(createSponsor).not.toHaveBeenCalled();
   });
 
   it("continua aceitando mídia https de fora", async () => {

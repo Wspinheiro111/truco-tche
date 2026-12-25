@@ -2,6 +2,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { SPONSOR_MEDIA_EXTENSIONS, SPONSOR_MEDIA_PATH } from "@shared/sponsorMedia";
 import { safeMediaUrl } from "./sponsorSlots";
 
 const runtime = readFileSync(path.resolve(__dirname, "../../public/game-runtime.js"), "utf8");
@@ -32,7 +33,40 @@ async function save(link: string) {
   return { trpcMutation, uploadSponsorMedia, error: get("sf-error").textContent };
 }
 
+/** Abre o formulário com um arquivo que ficou escolhido da vez anterior; como no navegador, value = "" o descarta. */
+function reopen(sponsor: Record<string, unknown> | null) {
+  const el = () => ({ value: "", textContent: "", innerHTML: "", style: {} as Record<string, string>, dataset: {} as Record<string, string>, checked: false, appendChild() {} });
+  const els: Record<string, ReturnType<typeof el>> = {};
+  const get = (id: string) => (els[id] ??= el());
+  let files: unknown[] = [{ name: "outro.jpeg" }];
+  Object.defineProperty(get("sf-media-file"), "value", { set: (v: string) => { if (v === "") files = []; } });
+  const run = new Function(
+    "document", "openModal", "updateBannerPreview", "_editingSponsorId", "sponsor",
+    `${functionSource("safeSponsorUrl")}\n${functionSource("safeSponsorMediaUrl")}\n${functionSource("openSponsorForm")}\nopenSponsorForm(sponsor);`,
+  );
+  run({ getElementById: get, createElement: el }, () => {}, () => {}, null, sponsor);
+  return { files, mediaUrl: get("sf-media-preview").dataset.url };
+}
+
 describe("painel de patrocinador", () => {
+  it("a cópia da regra no painel é igual à do servidor e do jogo", () => {
+    const copy = /if \(\/(\^.+\$)\/\.test/.exec(functionSource("safeSponsorMediaUrl"));
+    expect(copy?.[1]).toBe(SPONSOR_MEDIA_PATH.source);
+  });
+
+  it("jogo e painel aceitam todas as extensões e recusam caractere de controle", () => {
+    const legacy = new Function(`${functionSource("safeSponsorUrl")}\n${functionSource("safeSponsorMediaUrl")}\nreturn safeSponsorMediaUrl;`)() as (v: unknown) => string;
+    for (const show of [legacy, safeMediaUrl]) {
+      for (const ext of SPONSOR_MEDIA_EXTENSIONS) expect(show(`/manus-storage/sponsors/abc123.${ext}`)).toBe(`/manus-storage/sponsors/abc123.${ext}`);
+      for (const c of ["\n", "\r", "\t", "\0", "\u2028"]) expect(show(OWN + c), JSON.stringify(c)).toBe("");
+    }
+  });
+
+  it("reabrir o formulário descarta o arquivo escolhido antes", () => {
+    expect(reopen(null)).toEqual({ files: [], mediaUrl: "" });
+    expect(reopen({ id: 2, name: "B", mediaUrl: OWN, mediaType: "image" })).toEqual({ files: [], mediaUrl: OWN });
+  });
+
   it("aceita as mesmas mídias que o jogo mostra", () => {
     const legacy = new Function(`${functionSource("safeSponsorUrl")}\n${functionSource("safeSponsorMediaUrl")}\nreturn safeSponsorMediaUrl;`)() as (v: unknown, blob?: boolean) => string;
     expect(legacy(OWN)).toBe(OWN);
