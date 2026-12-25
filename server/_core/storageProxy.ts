@@ -2,6 +2,7 @@ import type { Express, Request } from "express";
 import { eq } from "drizzle-orm";
 import { ENV } from "./env";
 import { localStorageEnabled, localStorageOpen } from "../storageLocal";
+import { SPONSOR_MEDIA_KEY } from "@shared/sponsorMedia";
 
 /**
  * P1-002 (auditoria geral de 2026-12-07): a rota pede ao armazenamento uma URL assinada com a credencial do
@@ -19,9 +20,6 @@ import { localStorageEnabled, localStorageOpen } from "../storageLocal";
  *   - qualquer outra chave (outras pastas, `generated/`, outras extensões): 404, sem consultar o armazenamento.
  */
 const PUBLIC_ROOT_MEDIA = /^[a-z0-9]+(?:-[a-z0-9]+)*_[0-9a-f]{8}\.(?:png|jpe?g|webp)$/;
-/** Formatos aceitos para mídia de patrocinador (o envio do administrador recusa os demais). */
-export const SPONSOR_MEDIA_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "mp4", "webm"] as const;
-const SPONSOR_MEDIA = new RegExp(`^sponsors/[A-Za-z0-9_-]{6,32}\\.(?:${SPONSOR_MEDIA_EXTENSIONS.join("|")})$`);
 /** Foto de perfil enviada pelo próprio jogador (sempre JPEG reduzido pelo servidor). */
 const PROFILE_AVATAR = /^avatars\/\d+-[0-9a-f]{16}\.jpg$/;
 const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-f]{32})?\.pdf$/;
@@ -29,7 +27,7 @@ const CHAMPION_CERTIFICATE = /^certificates\/tournament-(\d+)-champion(?:-[0-9a-
 export type StorageKeyAccess = "public" | "profile_avatar" | "champion_certificate" | "denied";
 
 export function classifyStorageKey(key: string): StorageKeyAccess {
-  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA.test(key)) return "public";
+  if (PUBLIC_ROOT_MEDIA.test(key) || SPONSOR_MEDIA_KEY.test(key)) return "public";
   if (PROFILE_AVATAR.test(key)) return "profile_avatar";
   if (CHAMPION_CERTIFICATE.test(key)) return "champion_certificate";
   return "denied";
