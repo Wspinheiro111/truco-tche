@@ -195,6 +195,7 @@ function load(cfg: Record<string, unknown> = {}, opts: { storageFails?: boolean;
       getItem: (k: string) => (k in store ? store[k] : null),
       setItem: (k: string, v: string) => { if (opts.storageFails) throw new Error("QuotaExceededError"); store[k] = v; },
     },
+    setTimeout: () => 0, // a nova tentativa da imagem tem teste próprio (cartaEmBranco.test.ts)
     _replayData: null,
     timerMax: 30,
     cpuReplayTable: () => ({ ai: [{ suit: "Copas", rank: 3 }], hu: [{ suit: "Bastos", rank: 1 }] }),
@@ -325,7 +326,7 @@ describe("P2-050-02: a troca só mexe nas imagens que são cartas do jogo", () =
   it("toda carta desenhada com cimg passa pela marcação (mão, mesa, histórico, online e replay)", () => {
     // renderReadableCard é o caminho de mão, mesa, histórico e online; o replay usa a miniatura própria.
     const uses = [...runtime.matchAll(/cimg\(/g)].map((m) => runtime.slice(Math.max(0, runtime.lastIndexOf("\n", m.index!) + 1), runtime.indexOf("\n", m.index!)));
-    const outside = uses.filter((l) => !/function cimg\(|const u = cimg\(|const next = cimg\(|const src = cimg\(card\);|attachCardArt\(img, c\); img\.src = cimg\(c\)/.test(l));
+    const outside = uses.filter((l) => !/function cimg\(|const u = cimg\(|const urls = DECK_SUITS\.flatMap\(.*cimg\(|const next = cimg\(|const src = cimg\(card\);|attachCardArt\(img, c\); img\.src = cimg\(c\)/.test(l));
     expect(outside).toEqual([]);
   });
 });

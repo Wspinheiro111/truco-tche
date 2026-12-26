@@ -252,7 +252,56 @@ function attachCardArt(img, card, holder){
   if (holder) {
     img.addEventListener('error', () => holder.classList.add('card-img-failed'));
     img.addEventListener('load', () => holder.classList.remove('card-img-failed'));
+    // Carta que não virou (26/12): enquanto a imagem baixa, a carta mostra o valor e o naipe (card-img-loading).
+    img.addEventListener('error', () => holder.classList.remove('card-img-loading'));
+    img.addEventListener('load', () => holder.classList.remove('card-img-loading'));
+    retryCardArt(img);
   }
+}
+// A imagem que falhou é pedida de novo enquanto a carta estiver na tela, com espera crescente e número limitado
+// de tentativas; antes, a mão podia ficar sem a arte até a carta sair.
+const CARD_ART_RETRY_MS = [1000, 2000, 4000, 8000, 8000, 8000];
+function retryCardArt(img){
+  let tries = 0;
+  img.addEventListener('load', () => { tries = 0; });
+  img.addEventListener('error', () => {
+    if (tries >= CARD_ART_RETRY_MS.length) return;
+    const failed = img.getAttribute('src');
+    setTimeout(() => {
+      // Carta que já saiu da tela, ou que trocou de baralho nesse meio tempo, não pede a imagem antiga.
+      // O ?r= muda o endereço: o Safari (WebKit) não pede de novo um endereço que acabou de falhar no mesmo elemento.
+      if (img.isConnected && img.getAttribute('src') === failed) img.setAttribute('src', `${failed.split('?')[0]}?r=${tries}`);
+    }, CARD_ART_RETRY_MS[tries++]);
+  });
+}
+// Baixa antes da hora as 40 cartas do baralho em uso, poucas por vez para não atrapalhar a partida. Chamada ao abrir
+// o lobby online e as mesas. As imagens ficam guardadas aqui para a carta aparecer pronta; quem ligou a economia de
+// dados do aparelho fica sem isso (as cartas baixam quando aparecem).
+const DECK_WARM_AT_ONCE = 3;
+const DECK_WARM = {};
+function warmDeck(){
+  const id = cardDeckId();
+  if (DECK_WARM[id] || (navigator.connection && navigator.connection.saveData)) return;
+  const kept = DECK_WARM[id] = [];
+  const urls = DECK_SUITS.flatMap(suit => DECK_RANKS.map(rank => cimg({ suit, rank }))).filter(Boolean);
+  let failed = false;
+  let open = 0;
+  const next = () => {
+    const url = urls.shift();
+    if (!url) {
+      // Faltou alguma: a próxima abertura do lobby ou da mesa tenta de novo.
+      if (!open && failed) delete DECK_WARM[id];
+      return;
+    }
+    open++;
+    const img = document.createElement('img');
+    img.setAttribute('fetchpriority', 'low');
+    img.onload = () => { open--; next(); };
+    img.onerror = () => { open--; failed = true; next(); };
+    img.src = url;
+    kept.push(img);
+  };
+  for (let i = 0; i < DECK_WARM_AT_ONCE; i++) next();
 }
 // Troca a arte das cartas que já estão na tela (mão, mesa, histórico, online, replay), sem refazer a
 // partida. O endereço novo vem do manifesto, para naipe e número válidos; o resto não é tocado.
@@ -1857,6 +1906,7 @@ function show(id){
   if(!_showEl){console.warn('show(): screen not found:',id);return;}
   _showEl.style.removeProperty('display');
   _showEl.classList.add('on');
+  if(id==='online-lobby'||id==='online-game'||id==='game')typeof warmDeck==='function'&&warmDeck();
   if(id!=='game'){const t=document.getElementById('first-tip');if(t)t.classList.add('hidden');}
   // P3-062-R3-02: sair da tela do jogo com a partida avulsa em andamento é abandoná-la nesta aba (não há volta a ela
   // daqui): a trava da conta é solta e a gravação fica para retomar em outra aba ou ao recarregar.
@@ -2159,6 +2209,8 @@ function renderReadableCard(element, card, compact = false) {
     // quando uma imagem carregar (por exemplo depois de trocar o baralho), a arte volta.
     attachCardArt(art, card, element);
     art.src = src;
+    // Imagem já baixada aparece pronta; a que ainda vem da rede deixa o valor e o naipe à vista até chegar.
+    if (!art.complete) element.classList.add('card-img-loading');
     art.alt = '';
     element.appendChild(art);
   }

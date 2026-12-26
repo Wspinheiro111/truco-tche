@@ -2164,8 +2164,8 @@ body:has(.modal:not(.hidden)) .onboarding-overlay { display: none !important; }
    já jogadas lado a lado, "Tua vez" tracejado, mão embaixo e
    botões que dizem quanto vale cada jogada.
 ══════════════════════════════════════════════════════════════ */
-/* nas mesas novas a arte da carta já mostra o valor; a legenda volta se a imagem falhar */
-:is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed) .card-caption{display:none}
+/* nas mesas novas a arte da carta já mostra o valor; a legenda aparece enquanto a imagem baixa e volta se ela falhar */
+:is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed,.card-img-loading) .card-caption{display:none}
 :is(#game.g2,#online-game) .readable-card.card-img-failed img{display:none}
 .og-sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 

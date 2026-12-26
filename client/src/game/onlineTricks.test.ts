@@ -292,7 +292,7 @@ describe("histórico das vazas numa retomada de estado (P3-15-01 residual)", () 
 describe("cartas, assentos, faixa e script das cartas", () => {
   it("só esconde a legenda nas mesas novas, e ela volta se a imagem falhar (P2-15-04)", () => {
     expect(css).not.toMatch(/^\.readable-card:has\(img\) \.card-caption\{display:none\}/m);
-    expect(css).toContain(":is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed) .card-caption{display:none}");
+    expect(css).toContain(":is(#game.g2,#online-game) .readable-card:has(img):not(.card-img-failed,.card-img-loading) .card-caption{display:none}");
     const fn = runtime.slice(runtime.indexOf("function renderReadableCard"), runtime.indexOf("function renderTable"));
     // PR #50 (P2-050-01): o ouvinte de erro passou para attachCardArt e vale a cada falha (sem { once: true }).
     expect(fn).toContain("attachCardArt(art, card, element);");
