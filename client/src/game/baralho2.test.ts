@@ -81,6 +81,8 @@ class FakeEl {
   tabIndex = -1;
   checked = false;
   value = "";
+  complete = false; // imagem ainda a caminho
+  isConnected = true;
   constructor(tag: string, private doc: FakeDoc) { this.tag = tag.toUpperCase(); }
   get className() { return [...this.classes].join(" "); }
   set className(v: string) { this.classes = new Set(v.split(/\s+/).filter(Boolean)); }
@@ -110,6 +112,10 @@ class FakeEl {
   }
   focus() { this.doc.activeElement = this; }
   closest(sel: string): FakeEl | null {
+    if (sel === ".readable-card") {
+      for (let el: FakeEl | null = this; el; el = el.parentElement) if (el.classes.has("readable-card")) return el;
+      return null;
+    }
     const m = /^#([\w-]+)$/.exec(sel);
     if (!m) throw new Error(`closest não previsto: ${sel}`);
     for (let el: FakeEl | null = this; el; el = el.parentElement) if (el.id === m[1]) return el;
@@ -185,6 +191,7 @@ function load(cfg: Record<string, unknown> = {}, opts: { storageFails?: boolean;
   add(doc.body, "div", { class: "replay-info" });
   const table = add(doc.body, "div", { id: "mesa" });
 
+  const timers: Array<{ fn: () => void; ms: number }> = [];
   const context: Record<string, unknown> = {
     window: opts.noManifest ? {} : { __TRUCO_CARD_DECKS: CARD_DECKS },
     CARD_IMGS: CARD_DECKS["1"],
@@ -195,7 +202,7 @@ function load(cfg: Record<string, unknown> = {}, opts: { storageFails?: boolean;
       getItem: (k: string) => (k in store ? store[k] : null),
       setItem: (k: string, v: string) => { if (opts.storageFails) throw new Error("QuotaExceededError"); store[k] = v; },
     },
-    setTimeout: () => 0, // a nova tentativa da imagem tem teste próprio (cartaEmBranco.test.ts)
+    setTimeout: (fn: () => void, ms: number) => timers.push({ fn, ms }), // a nova tentativa da imagem só roda com h.tick()
     _replayData: null,
     timerMax: 30,
     cpuReplayTable: () => ({ ai: [{ suit: "Copas", rank: 3 }], hu: [{ suit: "Bastos", rank: 1 }] }),
@@ -223,7 +230,8 @@ function load(cfg: Record<string, unknown> = {}, opts: { storageFails?: boolean;
     return ev;
   };
   const checked = () => [b1, b2].map((b) => b.getAttribute("aria-checked"));
-  return { doc, store, run, card, key, checked, b1, b2, add, table, get cfg() { return cfgNow(); }, context };
+  const tick = () => { const t = timers.shift(); t?.fn(); return t?.ms; };
+  return { doc, store, run, card, key, timers, tick, checked, b1, b2, add, table, get cfg() { return cfgNow(); }, context };
 }
 
 describe("Baralho 2: qual baralho vale", () => {
@@ -270,6 +278,50 @@ describe("P2-050-01: a carta continua legível a cada falha da imagem", () => {
     img.fire("load"); // a rede voltou
     expect(holder.classList.contains("card-img-failed")).toBe(false);
     expect(caption.textContent).toBe("7 E");
+  });
+
+  // Rodada 1 do GPT no PR #99 (P2): a arte nova que demora não pode deixar a carta sem identificação.
+  it("trocar de baralho mostra o valor e o naipe até a arte nova chegar", () => {
+    const h = load({ deck: "2" });
+    const { holder, img } = h.card("Espadas", 7);
+    img.fire("load");
+    expect(holder.classList.contains("card-img-loading")).toBe(false);
+    let marked: boolean | null = null;
+    const set = img.setAttribute.bind(img);
+    img.setAttribute = (k, v) => { if (k === "src") marked = holder.classList.contains("card-img-loading"); set(k, v); };
+    h.run("setDeck('1')");
+    expect(marked).toBe(true); // a marca vem antes do endereço
+    expect(holder.classList.contains("card-img-loading")).toBe(true);
+    img.fire("load");
+    expect(holder.classList.contains("card-img-loading")).toBe(false);
+    h.run("setDeck('2')");
+    img.fire("error"); // a nova falhou: vale a marca de falha
+    expect([holder.classList.contains("card-img-loading"), holder.classList.contains("card-img-failed")]).toEqual([false, true]);
+  });
+
+  it("trocar para um baralho já baixado, ou escolher o mesmo, não pisca o texto", () => {
+    const h = load({ deck: "2" });
+    const { holder, img } = h.card("Espadas", 7);
+    img.fire("load");
+    h.run("setDeck('2')");
+    expect(holder.classList.contains("card-img-loading")).toBe(false);
+    img.complete = true;
+    h.run("setDeck('1')");
+    expect(holder.classList.contains("card-img-loading")).toBe(false);
+  });
+
+  // Rodada 1 do GPT no PR #99 (P3): as tentativas de uma arte não gastam as da outra.
+  it("esgotar as tentativas de um baralho não tira as do outro", () => {
+    const h = load({ deck: "2" });
+    const { img } = h.card("Espadas", 7);
+    img.fire("error");
+    for (let i = 0; i < 6; i++) { h.tick(); img.fire("error"); }
+    expect(h.timers).toHaveLength(0); // esgotou
+    h.run("setDeck('1')");
+    const waits: Array<number | undefined> = [];
+    img.fire("error");
+    while (h.timers.length) { waits.push(h.tick()); expect(img.getAttribute("src")).toMatch(/^\/cartas\/espadas-7\.jpg\?r=\d+$/); img.fire("error"); }
+    expect(waits).toEqual([1000, 2000, 4000, 8000, 8000, 8000]);
   });
 
   it("o tratamento de erro não é descartável (sem { once: true })", () => {

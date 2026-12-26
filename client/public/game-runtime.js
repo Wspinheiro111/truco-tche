@@ -263,14 +263,18 @@ function attachCardArt(img, card, holder){
 const CARD_ART_RETRY_MS = [1000, 2000, 4000, 8000, 8000, 8000];
 function retryCardArt(img){
   let tries = 0;
+  let art = '';
+  let asked = 0;
   img.addEventListener('load', () => { tries = 0; });
   img.addEventListener('error', () => {
-    if (tries >= CARD_ART_RETRY_MS.length) return;
     const failed = img.getAttribute('src');
+    // As tentativas são de cada arte: trocar de baralho começa a contagem de novo.
+    if (failed.split('?')[0] !== art) { art = failed.split('?')[0]; tries = 0; }
+    if (tries >= CARD_ART_RETRY_MS.length) return;
     setTimeout(() => {
       // Carta que já saiu da tela, ou que trocou de baralho nesse meio tempo, não pede a imagem antiga.
       // O ?r= muda o endereço: o Safari (WebKit) não pede de novo um endereço que acabou de falhar no mesmo elemento.
-      if (img.isConnected && img.getAttribute('src') === failed) img.setAttribute('src', `${failed.split('?')[0]}?r=${tries}`);
+      if (img.isConnected && img.getAttribute('src') === failed) img.setAttribute('src', `${failed.split('?')[0]}?r=${++asked}`);
     }, CARD_ART_RETRY_MS[tries++]);
   });
 }
@@ -312,7 +316,13 @@ function swapCardImages(){
     if (!DECK_SUITS.includes(suit) || !DECK_RANKS.includes(rank)) return;
     const next = cimg({ suit, rank });
     // A marca de falha só sai quando a nova imagem carregar (ouvinte de load); até lá o texto fica.
-    if (typeof next === 'string' && next && img.getAttribute('src') !== next) img.setAttribute('src', next);
+    if (typeof next !== 'string' || !next || img.getAttribute('src') === next) return;
+    // A arte nova pode demorar: o valor e o naipe ficam à vista até ela chegar. Marca antes de trocar o endereço,
+    // para o load ou o error da imagem nova sempre achar a marca; imagem já baixada não pisca o texto.
+    const holder = img.closest('.readable-card');
+    if (holder) holder.classList.add('card-img-loading');
+    img.setAttribute('src', next);
+    if (holder && img.complete) holder.classList.remove('card-img-loading');
   });
 }
 function renderDeckPicker(){
