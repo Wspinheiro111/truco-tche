@@ -1865,6 +1865,8 @@ function show(id){
   if(id!=='game'&&id!=='online-game'&&typeof fxFlorAudioStop==='function')fxFlorAudioStop();
   // P2-072-03: a fala gravada de um canto (e a narração que esperava por ela) também para junto.
   if(id!=='game'&&id!=='online-game'&&typeof fxVoiceStop==='function')fxVoiceStop();
+  // P3-096-R2-02: sair da chave do torneio por qualquer caminho encerra as consultas e os avisos dela.
+  if(id!=='tournament-bracket'&&typeof leaveTournamentBracket==='function')leaveTournamentBracket();
   if(id==='home')renderHome();
   if(id==='profile-scr')renderProfile();
   if(id==='online-lobby'){const _onm=document.getElementById('online-nm');if(_onm)_onm.value=TT_P.name;}
@@ -11020,10 +11022,14 @@ function renderTournamentsList(tournaments) {
   watchTournamentsClock(tournaments || []);
   const filtered = _tournamentFilter === 'all' ? tournaments
     : tournaments.filter(t => t.status === _tournamentFilter);
+  // A consulta nova não veio e a tela mostra a última lista: a pessoa fica sabendo e pode tentar de novo.
+  const staleNotice = what => `<div class="ot-stale" role="status"><span>Não deu para atualizar ${what}.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>`;
   if (!filtered || filtered.length === 0) {
-    el.innerHTML = `<div class="ot-empty">
+    // Sem nenhum campeonato guardado, trocar o filtro não pode transformar a falha em "nenhum campeonato".
+    if (_tournamentsWaitOver && !(tournaments && tournaments.length)) { showTournamentsUnavailable(); return; }
+    el.innerHTML = (_tournamentsWaitOver ? staleNotice('a lista') : '') + `<div class="ot-empty">
       <div class="ot-empty-ico">🏆</div>
-      <div>Nenhum campeonato ${_tournamentFilter === 'registering' ? 'aberto para inscrição' : _tournamentFilter === 'active' ? 'em andamento' : 'aberto'} no momento.</div>
+      <div>Nenhum campeonato ${_tournamentFilter === 'registering' ? 'aberto para inscrição' : _tournamentFilter === 'active' ? 'em andamento' : 'aberto'} ${_tournamentsWaitOver ? 'na última lista que chegou' : 'no momento'}.</div>
       <div class="ot-help">Quando as inscrições abrirem, o campeonato aparece aqui com o botão Me inscrever.</div>
     </div>`;
     return;
@@ -11039,9 +11045,8 @@ function renderTournamentsList(tournaments) {
   // os demais ficam na ordem em que o servidor mandou.
   const officialFirst = t => (isOfficialOpen(t)
     && ((knowsMe && t.joined) || (!tournamentIsClosed(t) && t.currentPlayers < t.maxPlayers)) ? (isChristmas(t) ? 0 : 1) : 2);
-  // Lista antiga na tela e a consulta nova não veio: quem decide a inscrição é o servidor, mas a pessoa fica sabendo.
-  const stale = knowsMe && _tournamentsWaitOver
-    ? '<div class="ot-stale" role="status"><span>Não deu para atualizar as vagas.</span><button type="button" class="ot-btn" onclick="retryOnlineTournaments()">Tentar de novo</button></div>' : '';
+  // Quem decide a inscrição é o servidor. Sem a minha inscrição conferida, o próprio cartão oferece tentar de novo.
+  const stale = knowsMe && _tournamentsWaitOver ? staleNotice('as vagas') : '';
   el.innerHTML = stale + filtered.slice().sort((a, b) => officialFirst(a) - officialFirst(b)).map((t, index) => {
     const id = Number(t.id);
     const isRegistering = t.status === 'registering';
@@ -11608,30 +11613,31 @@ function leaveSpectate() {
 
 var _currentBracketTournamentId = null;
 var _bracketAutoRefreshTimer = null;
+var _bracketVisit = 0; // muda a cada abertura e a cada saída da tela
 var _bracketAsked = 0; // consultas da chave já feitas
 var _bracketShown = 0; // a consulta que está na tela
 
 function openTournamentBracket(tournamentId) {
+  leaveTournamentBracket(); // abrir de novo, ou abrir outra, encerra a visita anterior
   _currentBracketTournamentId = tournamentId;
   show('tournament-bracket');
   loadTournamentBracket(tournamentId);
   // Os avisos da chave só chegam a quem está inscrito e conectado. Quem assiste (visitante ou
   // eliminado que voltou) depende desta consulta, por isso ela vale também com a conexão de pé.
-  clearInterval(_bracketAutoRefreshTimer);
   _bracketAutoRefreshTimer = setInterval(() => {
-    if (!document.getElementById('tournament-bracket')?.classList.contains('on')) {
-      clearInterval(_bracketAutoRefreshTimer); // saiu da tela sem passar por "Voltar" (ex.: a partida começou)
-      _bracketAutoRefreshTimer = null;
-      return;
-    }
-    if (_currentBracketTournamentId && !document.hidden) loadTournamentBracket(_currentBracketTournamentId);
+    if (!document.hidden) loadTournamentBracket(tournamentId);
   }, 8000);
 }
 
-function closeTournamentBracket() {
+// Chamada por show() em toda troca de tela: "Voltar", a partida que começou, o menu.
+function leaveTournamentBracket() {
   clearInterval(_bracketAutoRefreshTimer);
   _bracketAutoRefreshTimer = null;
   _currentBracketTournamentId = null;
+  _bracketVisit++;
+}
+
+function closeTournamentBracket() {
   // A lista de campeonatos mora na aba "1×1 Online"; o caminho antigo (online-lobby) é a tela de espera de sala.
   show('tournament-scr');
   switchTourneyTab('online');
@@ -11643,9 +11649,10 @@ function refreshTournamentBracket() {
 
 async function loadTournamentBracket(tournamentId) {
   const asked = ++_bracketAsked;
+  const visit = _bracketVisit;
   try {
     const data = await trpcQuery('online.tournamentBracket', { tournamentId });
-    if (_currentBracketTournamentId !== tournamentId) return; // fechou ou abriu outra chave enquanto esta respondia
+    if (visit !== _bracketVisit) return; // saiu da tela ou abriu a chave de novo enquanto esta respondia
     if (asked < _bracketShown) return; // chegou depois de uma resposta mais nova
     _bracketShown = asked;
     if (!data) {
@@ -11777,11 +11784,15 @@ function renderTournamentBracket(data) {
       const isWalkover = isDone && match.decisionReason === 'walkover';
       const seriesWins = isWalkover && !(match.games || []).length ? null : tournamentSeriesWins(match);
       const seriesBadge = (wins) => seriesWins
-        ? `<span style="display:inline-block;font-size:.6rem;font-weight:800;color:var(--tg-gold,#c8a84b);margin-left:.35rem">${wins}</span>`
+        ? `<span style="flex:none;font-size:.6rem;font-weight:800;color:var(--tg-gold,#c8a84b);margin-left:.35rem">${wins}</span>`
         : '';
       const scoreStr = isDone && match.scoreP1 !== undefined
-        ? `<span style="font-size:.55rem;color:${cardSoft};margin-left:.3rem">${match.scoreP1}×${match.scoreP2}</span>`
+        ? `<span style="flex:none;font-size:.55rem;font-weight:800;color:${cardSoft};margin-left:.3rem">${match.scoreP1}×${match.scoreP2}</span>`
         : '';
+      // Só o nome encolhe (reticências): o placar fica fora dele e nunca é cortado.
+      const side = (name, won, nameStyle, wins, line) => `<div title="${escapeRoomText(name)}" style="display:flex;align-items:baseline;padding:.35rem .5rem;font-size:.7rem;${line}">
+             <span style="min-width:0;${oneLine}${nameStyle}">${won ? '🏆 ' : ''}${escapeRoomText(name)}</span>${won ? scoreStr : ''}${seriesBadge(wins)}
+           </div>`;
 
       const playingBadge = isPlaying
         ? `<div style="position:absolute;top:-6px;right:6px;background:#e94560;color:#fff;font-size:.5rem;font-weight:700;padding:1px 5px;border-radius:4px;animation:pulse 1s infinite">🔴 AO VIVO</div>`
@@ -11790,12 +11801,8 @@ function renderTournamentBracket(data) {
       const byeContent = isBye
         ? `<div title="${escapeRoomText(match.p1Name)}" style="padding:.35rem .5rem;font-size:.7rem;${oneLine}${p1Style}">${escapeRoomText(match.p1Name)}</div>
            <div style="padding:.35rem .5rem;font-size:.7rem;color:${cardSoft};font-style:italic">Folga: avança direto</div>`
-        : `<div title="${escapeRoomText(match.p1Name)}" style="padding:.35rem .5rem;font-size:.7rem;border-bottom:1px solid ${cardLine};${oneLine}${p1Style}">
-             ${p1Won ? '🏆 ' : ''}${escapeRoomText(match.p1Name)}${p1Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p1)}
-           </div>
-           <div title="${escapeRoomText(match.p2Name)}" style="padding:.35rem .5rem;font-size:.7rem;${oneLine}${p2Style}">
-             ${p2Won ? '🏆 ' : ''}${escapeRoomText(match.p2Name)}${p2Won ? scoreStr : ''}${seriesBadge(seriesWins && seriesWins.p2)}
-           </div>`;
+        : side(match.p1Name, p1Won, p1Style, seriesWins && seriesWins.p1, `border-bottom:1px solid ${cardLine}`)
+          + side(match.p2Name, p2Won, p2Style, seriesWins && seriesWins.p2, '');
 
       const walkoverNote = isWalkover
         ? `<div style="padding:.15rem .5rem;font-size:.55rem;font-weight:700;color:${cardSoft};border-top:1px solid ${cardLine}">Classificado por W.O. (ausência)</div>`

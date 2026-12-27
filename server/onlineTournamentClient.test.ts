@@ -593,6 +593,7 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
       ${listSource()}
       return {
         carregar: loadOnlineTournaments, tentar: retryOnlineTournaments, esquecer: forgetTournamentsOfAccount,
+        desenhar: () => renderTournamentsList(_tournamentsData), // o que filterTournaments faz depois de trocar o filtro
         entrou() { sioAuthenticated = true; sioAuthUserId = st.me; },
         caiu() { sioAuthenticated = false; sioAuthUserId = null; },
       };`)(
@@ -715,6 +716,42 @@ describe("aba 1×1 Online: conta, espera e relógio (ressalvas da auditoria do P
     c.pedidos[1]({ tournaments: [natal({ status: "active" })] });
     expect(c.el.innerHTML).toContain("Em andamento, rodada 1");
   });
+  it("filtro sem resultado e consulta que falha: avisa que a lista é antiga e oferece tentar de novo", () => {
+    const c = cliente({ filtro: "active" });
+    c.api.carregar();
+    c.pedidos[0]({ tournaments: [natal()] });
+    const antes = c.el.innerHTML;
+    expect(antes).toContain("Nenhum campeonato em andamento no momento");
+    expect(antes).not.toContain("ot-stale");
+    const avisa = () => {
+      expect(c.el.innerHTML).toMatch(/^<div class="ot-stale"[^>]*><span>Não deu para atualizar a lista\.<\/span>.*retryOnlineTournaments\(\)/);
+      expect(c.el.innerHTML).toContain("Nenhum campeonato em andamento na última lista que chegou");
+      expect(c.el.innerHTML).not.toContain("no momento");
+    };
+    c.api.carregar(); // sem resposta
+    vi.advanceTimersByTime(10_000);
+    avisa();
+    c.api.tentar();
+    expect(c.el.innerHTML).toBe(antes);
+    c.pedidos[2]({ error: "falhou" });
+    avisa();
+    c.api.tentar();
+    c.pedidos[3]({ tournaments: [natal({ status: "active" })] });
+    expect(c.el.innerHTML).toContain("Em andamento, rodada 1");
+    expect(c.el.innerHTML).not.toContain("ot-stale");
+  });
+  it("sem lista nenhuma e consulta que falhou: trocar o filtro não vira 'nenhum campeonato'", () => {
+    const c = cliente();
+    c.api.carregar();
+    c.pedidos[0]({ error: "falhou" });
+    c.api.desenhar();
+    expect(c.el.innerHTML).toContain("Não foi possível buscar os campeonatos agora");
+    expect(c.el.innerHTML).toContain("retryOnlineTournaments()");
+    c.api.tentar();
+    c.pedidos[1]({ tournaments: [] });
+    c.api.desenhar();
+    expect(c.el.innerHTML).toContain("Nenhum campeonato aberto no momento");
+  });
   it("tela parada: na hora marcada a inscrição fecha sozinha e a chave é consultada até sair", () => {
     const c = cliente();
     c.api.carregar();
@@ -767,30 +804,38 @@ describe("tela Ver chave (executa as funções reais)", () => {
   function tela() {
     const nos = new Map<string, any>();
     const no = (id: string) => {
-      if (!nos.has(id)) nos.set(id, { id, innerHTML: "", textContent: "", style: {}, classes: new Set<string>(), classList: { contains: (c: string) => nos.get(id).classes.has(c) }, insertAdjacentElement() {} });
+      const classes = new Set<string>();
+      if (!nos.has(id)) nos.set(id, { id, innerHTML: "", textContent: "", style: { removeProperty() {} }, insertAdjacentElement() {},
+        classList: { add: (c: string) => { classes.add(c); if (c === "on") idas.push(id); }, remove: (c: string) => classes.delete(c) } });
       return nos.get(id);
     };
-    const doc = { hidden: false, getElementById: no };
     const idas: string[] = [];
+    const doc = { hidden: false, getElementById: no, querySelectorAll: () => [...nos.values()] };
     const pedidos: Array<{ id: number; responder: (d: unknown) => Promise<void>; falhar: () => Promise<void> }> = [];
-    const ouvinte = runtimeSource.match(/sio\.on\('tournament_bracket_updated', (\(data\) => \{[\s\S]*?\n  \})\);/);
-    expect(ouvinte, "ouvinte do aviso da chave").not.toBeNull();
-    const api = new Function("document", "window", "show", "switchTourneyTab", "trpcQuery", "console", `
-      var _currentBracketTournamentId = null, _bracketAutoRefreshTimer = null, _bracketAsked = 0, _bracketShown = 0;
-      ${["escapeRoomText", "tournamentSeriesWins", "openTournamentBracket", "closeTournamentBracket", "renderTournamentBracket", "renderTournamentWalkoverControls"].map(n => extractFunction(runtimeSource, n)).join("\n")}
+    const ouvinte = (nome: string) => {
+      const achado = runtimeSource.match(new RegExp(`sio\\.on\\('${nome}', (\\(data\\) => \\{[\\s\\S]*?\\n  \\})\\);`));
+      expect(achado, `ouvinte de ${nome}`).not.toBeNull();
+      return achado![1];
+    };
+    const avisos: string[] = [];
+    const api = new Function("document", "window", "switchTourneyTab", "trpcQuery", "console", "toast", `
+      var _currentBracketTournamentId = null, _bracketAutoRefreshTimer = null, _bracketVisit = 0, _bracketAsked = 0, _bracketShown = 0;
+      let _tournamentsData = [];
+      const cpuSaveLeft = () => {}, renderHome = () => {}, SFX = { click() {} }, renderTournamentsList = () => {};
+      ${["show", "escapeRoomText", "tournamentSeriesWins", "openTournamentBracket", "leaveTournamentBracket", "closeTournamentBracket", "renderTournamentBracket", "renderTournamentWalkoverControls"].map(n => extractFunction(runtimeSource, n)).join("\n")}
       async ${extractFunction(runtimeSource, "loadTournamentBracket")}
-      return { abrir: openTournamentBracket, voltar: closeTournamentBracket, aviso: ${ouvinte![1]} };`)(
+      return { abrir: openTournamentBracket, voltar: closeTournamentBracket, ir: show, aviso: ${ouvinte("tournament_bracket_updated")},
+        resultado: ${ouvinte("tournament_match_result")}, cancelado: ${ouvinte("tournament_cancelled")} };`)(
       doc, {},
-      (id: string) => { idas.push(id); for (const n of nos.values()) n.classes.delete("on"); no(id).classes.add("on"); },
       (aba: string) => idas.push(`aba ${aba}`),
       (_rota: string, { tournamentId }: { tournamentId: number }) => new Promise((ok, erro) => pedidos.push({
         id: tournamentId,
         responder: async d => { ok(d); await vi.advanceTimersByTimeAsync(0); },
         falhar: async () => { erro(new Error("sem rede")); await vi.advanceTimersByTimeAsync(0); },
       })),
-      { error() {} },
+      { error() {}, warn() {} }, (texto: string) => avisos.push(texto),
     );
-    return { api, pedidos, idas, doc, sair: () => no("tournament-bracket").classes.delete("on"), chave: () => no("tb-bracket").innerHTML as string };
+    return { api, pedidos, idas, avisos, doc, chave: () => no("tb-bracket").innerHTML as string };
   }
   const jogo = (over: Record<string, unknown> = {}) => ({ p1UserId: 1, p1Name: "Juca", p2UserId: 2, p2Name: "Anderson", winnerId: null, status: "pending", bestOf: 3, games: [], roomCode: "ABCD", ...over });
   const chave = (over: Record<string, unknown> = {}) => ({ id: 7, name: "Natalino", status: "active", players: [], maxPlayers: 16, totalRounds: 3, currentRoundIndex: 0, rounds: [[jogo()]], ...over });
@@ -860,10 +905,62 @@ describe("tela Ver chave (executa as funções reais)", () => {
     t.doc.hidden = false;
     vi.advanceTimersByTime(8_000);
     expect(t.pedidos).toHaveLength(4);
-    t.sair();
-    vi.advanceTimersByTime(8_000);
+    t.api.ir("online-game");
     expect(vi.getTimerCount()).toBe(0);
+    vi.advanceTimersByTime(16_000);
     expect(t.pedidos).toHaveLength(4);
+  });
+  it("saiu da chave sem usar Voltar: aviso do servidor não consulta, não avisa nem muda a tela em que a pessoa está", async () => {
+    const t = tela();
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave());
+    t.api.aviso({ tournamentId: 7 });
+    t.api.ir("online-game"); // a partida começou com a segunda consulta ainda no caminho
+    const antes = t.chave();
+    await t.pedidos[1].responder(chave({ rounds: [[jogo({ p1Name: "Atrasada" })]] }));
+    expect(t.chave()).toBe(antes);
+    t.api.aviso({ tournamentId: 7 });
+    t.api.resultado({ tournamentId: 7 });
+    expect(t.pedidos).toHaveLength(2);
+    expect(t.avisos).toEqual([]);
+    t.api.cancelado({ tournamentId: 7 });
+    expect(t.idas).toEqual(["tournament-bracket", "online-game"]);
+    // De volta à chave, os avisos valem outra vez.
+    t.api.abrir(7);
+    t.api.resultado({ tournamentId: 7 });
+    expect(t.pedidos).toHaveLength(4);
+    expect(t.avisos).toContain("🏆 Resultado registrado! Chave atualizada.");
+  });
+  it("abrir A, B e A de novo: a resposta da primeira visita não entra na tela", async () => {
+    const t = tela();
+    const com = (nome: string) => chave({ rounds: [[jogo({ p1Name: nome })]] });
+    t.api.abrir(7);
+    t.api.abrir(9);
+    t.api.abrir(7);
+    await t.pedidos[0].responder(com("Primeira visita"));
+    await t.pedidos[1].responder(com("Do nove"));
+    expect(t.chave()).toBe("");
+    await t.pedidos[2].responder(com("Visita de agora"));
+    expect(t.chave()).toContain("Visita de agora");
+    // O mesmo ao sair e voltar para a mesma chave.
+    vi.advanceTimersByTime(8_000);
+    t.api.ir("home");
+    t.api.abrir(7);
+    await t.pedidos[3].responder(com("De antes de sair"));
+    expect(t.chave()).toContain("Visita de agora");
+  });
+  it("nome comprido: só o nome encolhe; o placar da série e o da partida ficam fora do trecho cortado", async () => {
+    const t = tela();
+    const nome = "Nome Comprido Que Não Cabe No Cartão Da Chave";
+    /** Cada lado do confronto: o que está dentro do trecho que ganha reticências e o que vem depois dele. */
+    const lados = () => [...t.chave().matchAll(/<div title="[^"]*" style="display:flex;[^"]*">\s*<span style="min-width:0;[^"]*text-overflow:ellipsis;[^"]*">([^<]*)<\/span>(.*)/g)]
+      .map(m => ({ nome: m[1], fora: [...m[2].matchAll(/<span style="flex:none;[^"]*">([^<]*)<\/span>/g)].map(x => x[1]) }));
+    t.api.abrir(7);
+    await t.pedidos[0].responder(chave({ rounds: [[jogo({ p1Name: nome, p2Name: nome, games: [{ winnerId: 1 }, { winnerId: 2 }] })]] }));
+    expect(lados()).toEqual([{ nome, fora: ["1"] }, { nome, fora: ["1"] }]);
+    t.api.abrir(7);
+    await t.pedidos[1].responder(chave({ rounds: [[jogo({ p1Name: nome, p2Name: nome, bestOf: 1, winnerId: 2, status: "done", scoreP1: 7, scoreP2: 18 })]] }));
+    expect(lados()).toEqual([{ nome, fora: [] }, { nome: `🏆 ${nome}`, fora: ["7×18"] }]);
   });
   it("resposta atrasada não troca a mais nova nem a chave de outro torneio; falha mantém a tela", async () => {
     const t = tela();
