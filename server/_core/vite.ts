@@ -73,6 +73,11 @@ export function serveStatic(
     );
   }
 
+  // Cartas: o aparelho guarda a imagem por 7 dias em vez de perguntar ao servidor a cada carta desenhada. Se a arte de
+  // uma carta mudar, troque também o nome do arquivo (ou da pasta), senão quem já jogou vê a antiga até o prazo acabar.
+  for (const deck of ["cartas", "cartas2"]) {
+    app.use(`/${deck}`, express.static(path.join(distPath, deck), { maxAge: "7d", index: false, redirect: false }));
+  }
   app.use(express.static(distPath));
   registerApiNotFound(app);
 

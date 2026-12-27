@@ -1147,13 +1147,14 @@ describe("o jogo lido pela árvore do analisador: as portas que o texto não enx
     // responde volta a "não feito"). Recebe função, nunca texto, e não toca no jogo (TT_G).
     // Ressalvas do PR #94 (lista de campeonatos): +2 ArrowFunction, o limite de 10 s da espera pela lista e o relógio que fecha a inscrição na
     // hora do sorteio, e +1 Identifier, `setTimeout(retryOnlineTournaments, 0)` na troca de conta. Recebem função, nunca texto, e não tocam no jogo (TT_G).
-    expect(timerKinds).toEqual({ ArrowFunction: 73, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
+    expect(timerKinds).toEqual({ ArrowFunction: 74, ConditionalExpression: 2, FunctionExpression: 2, Identifier: 48 });
     // PR de efeitos (14/12): +4 ArrowFunction e -1 Identifier. Os sons do motor de som (passos agendados por `later`, que guarda o número do temporizador para o interruptor poder cancelar), a distribuição
     // das cartas (`fxDealBegin`: `() => fxDealReveal(…)` e `() => pile.remove()`) e o fim do aviso de quem cantou (`fxNotice`) recebem função, nunca texto, e não tocam no jogo (TT_G); o `setTimeout(dealNext, …)` da animação antiga saiu.
     // O 48º Identifier é a espera entre reenvios do resultado da chave local (`new Promise(r => setTimeout(r, waitMs(attempt)))` em
     // sendBracketResult, prêmio da chave no saldo, decisão do Will de 07/12); recebe a função `r`, não texto, e não toca no jogo.
     // O 60º Arrow é a espera da tela de fim online pela mostra das cartas (`setTimeout(() => showOnlineGameOver(...), 200)`, rodada 2 do PR da Flor, P3-FLOR-06); não recebe texto nem toca no jogo.
     // Os três a mais que o PR #23 vêm da mostra das cartas de quem corre (`setTimeout(done, …)` em playFoldReveal: três saídas do mesmo remover da tela); nenhum recebe texto nem toca no jogo.
+    // O 74º Arrow é a nova tentativa da imagem da carta que falhou (retryCardArt); recebe função e só mexe no endereço da imagem, não no jogo.
     // Com o PR #23 a conta é a mesma de antes (os mesmos 107 temporizadores, as mesmas funções): passaram a ser marcados por guardedTimeout.
     expect(guardWrapperTimers).toBe(1);
     expect(game).toContain("function guardedTimeout(fn,ms){const G=TT_G,hand=G.handNo,gen=G._gen;return setTimeout(()=>{if(TT_G!==G||TT_G.handNo!==hand||TT_G._gen!==gen)return;fn();},ms);}");
