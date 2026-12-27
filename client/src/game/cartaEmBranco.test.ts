@@ -28,7 +28,7 @@ class El {
   alt = "";
   isConnected = true;
   requests: string[] = [];
-  constructor(public tag: string, public complete: boolean) {}
+  constructor(public tag: string, public complete: boolean, public naturalWidth = 0) {}
   classList = { add: (c: string) => { this.classes.add(c); }, remove: (c: string) => { this.classes.delete(c); } };
   setAttribute(k: string, v: string) { this.attrs[k] = v; if (k === "src") this.requests.push(v); }
   getAttribute(k: string) { return this.attrs[k] ?? null; }
@@ -39,7 +39,7 @@ class El {
   fire(t: "load" | "error") { (this.handlers[t] || []).forEach(fn => fn()); (t === "load" ? this.onload : this.onerror)?.(); }
 }
 
-function load(opts: { cached?: boolean; saveData?: boolean } = {}) {
+function load(opts: { cached?: boolean; broken?: boolean; saveData?: boolean } = {}) {
   const made: El[] = [];
   const timers: Array<{ fn: () => void; ms: number }> = [];
   const cfg: { deck?: string } = {};
@@ -47,7 +47,7 @@ function load(opts: { cached?: boolean; saveData?: boolean } = {}) {
     window: { __TRUCO_CARD_DECKS: CARD_DECKS }, CARD_IMGS: CARD_DECKS["1"], CFG: cfg,
     SUIT_SYMBOLS: { Copas: "♥" },
     navigator: opts.saveData ? { connection: { saveData: true } } : {},
-    document: { createElement: (tag: string) => { const el = new El(tag, !!opts.cached); made.push(el); return el; } },
+    document: { createElement: (tag: string) => { const el = new El(tag, !!(opts.cached || opts.broken), opts.cached ? 640 : 0); made.push(el); return el; } },
     setTimeout: (fn: () => void, ms: number) => { timers.push({ fn, ms }); return timers.length; },
   };
   vm.createContext(context);
@@ -76,6 +76,10 @@ describe("a carta nunca fica em branco enquanto a imagem baixa", () => {
 
   it("imagem que já estava no aparelho: a arte aparece direto, sem piscar o texto", () => {
     expect(load({ cached: true }).card().holder.classes.has("card-img-loading")).toBe(false);
+  });
+
+  it("imagem completa mas quebrada: valor e naipe à vista", () => {
+    expect(load({ broken: true }).card().holder.classes.has("card-img-loading")).toBe(true);
   });
 
   it("o CSS só esconde o valor e o naipe quando a imagem não está carregando nem falhou", () => {

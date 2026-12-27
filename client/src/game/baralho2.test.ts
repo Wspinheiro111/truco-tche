@@ -82,6 +82,7 @@ class FakeEl {
   checked = false;
   value = "";
   complete = false; // imagem ainda a caminho
+  naturalWidth = 0;
   isConnected = true;
   constructor(tag: string, private doc: FakeDoc) { this.tag = tag.toUpperCase(); }
   get className() { return [...this.classes].join(" "); }
@@ -306,8 +307,36 @@ describe("P2-050-01: a carta continua legível a cada falha da imagem", () => {
     h.run("setDeck('2')");
     expect(holder.classList.contains("card-img-loading")).toBe(false);
     img.complete = true;
+    img.naturalWidth = 640;
     h.run("setDeck('1')");
     expect(holder.classList.contains("card-img-loading")).toBe(false);
+  });
+
+  // Rodada 2 do GPT no PR #99 (P3-099-R2-02): complete também é verdadeiro para a imagem que falhou.
+  it("imagem completa mas quebrada mantém o valor e o naipe à vista na troca", () => {
+    const h = load({ deck: "2" });
+    const { holder, img } = h.card("Espadas", 7);
+    img.fire("load");
+    img.complete = true;
+    h.run("setDeck('1')");
+    expect(holder.classList.contains("card-img-loading")).toBe(true);
+  });
+
+  // Rodada 2 do GPT no PR #99 (P3-099-R2-01): Baralho 2, 1 e 2 de novo, com uma tentativa ainda marcada.
+  it("ir e voltar de baralho descarta a tentativa de antes da troca", () => {
+    const h = load({ deck: "2" });
+    const { img } = h.card("Espadas", 7);
+    img.fire("error");
+    h.run("setDeck('1')");
+    h.run("setDeck('2')");
+    const src = img.getAttribute("src");
+    expect(src).toBe("/cartas2/espadas-7.jpg");
+    expect(h.tick()).toBe(1000); // a de antes da troca vence e não pede nada
+    expect(img.getAttribute("src")).toBe(src);
+    img.fire("error"); // a arte atual falhou: tem as próprias tentativas, desde o começo
+    expect(h.timers.map((t) => t.ms)).toEqual([1000]);
+    h.tick();
+    expect(img.getAttribute("src")).toBe("/cartas2/espadas-7.jpg?r=1");
   });
 
   // Rodada 1 do GPT no PR #99 (P3): as tentativas de uma arte não gastam as da outra.

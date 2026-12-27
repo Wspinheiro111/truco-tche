@@ -263,16 +263,19 @@ function attachCardArt(img, card, holder){
 const CARD_ART_RETRY_MS = [1000, 2000, 4000, 8000, 8000, 8000];
 function retryCardArt(img){
   let tries = 0;
-  let art = '';
+  let swap = img.artSwap;
   let asked = 0;
   img.addEventListener('load', () => { tries = 0; });
   img.addEventListener('error', () => {
     const failed = img.getAttribute('src');
-    // As tentativas são de cada arte: trocar de baralho começa a contagem de novo.
-    if (failed.split('?')[0] !== art) { art = failed.split('?')[0]; tries = 0; }
+    // Cada troca de baralho (img.artSwap, contada em swapCardImages) começa a contagem de novo.
+    if (swap !== img.artSwap) { swap = img.artSwap; tries = 0; }
     if (tries >= CARD_ART_RETRY_MS.length) return;
+    const at = swap;
     setTimeout(() => {
-      // Carta que já saiu da tela, ou que trocou de baralho nesse meio tempo, não pede a imagem antiga.
+      // Trocou de baralho nesse meio tempo, mesmo que já tenha voltado: esta tentativa é de antes da troca e não vale.
+      if (img.artSwap !== at) return;
+      // Carta que já saiu da tela não pede a imagem de novo.
       // O ?r= muda o endereço: o Safari (WebKit) não pede de novo um endereço que acabou de falhar no mesmo elemento.
       if (img.isConnected && img.getAttribute('src') === failed) img.setAttribute('src', `${failed.split('?')[0]}?r=${++asked}`);
     }, CARD_ART_RETRY_MS[tries++]);
@@ -321,8 +324,10 @@ function swapCardImages(){
     // para o load ou o error da imagem nova sempre achar a marca; imagem já baixada não pisca o texto.
     const holder = img.closest('.readable-card');
     if (holder) holder.classList.add('card-img-loading');
+    img.artSwap = (img.artSwap || 0) + 1;
     img.setAttribute('src', next);
-    if (holder && img.complete) holder.classList.remove('card-img-loading');
+    // complete também vale para a imagem que falhou; naturalWidth confirma que há arte para mostrar.
+    if (holder && img.complete && img.naturalWidth > 0) holder.classList.remove('card-img-loading');
   });
 }
 function renderDeckPicker(){
@@ -2220,7 +2225,7 @@ function renderReadableCard(element, card, compact = false) {
     attachCardArt(art, card, element);
     art.src = src;
     // Imagem já baixada aparece pronta; a que ainda vem da rede deixa o valor e o naipe à vista até chegar.
-    if (!art.complete) element.classList.add('card-img-loading');
+    if (!(art.complete && art.naturalWidth > 0)) element.classList.add('card-img-loading');
     art.alt = '';
     element.appendChild(art);
   }
